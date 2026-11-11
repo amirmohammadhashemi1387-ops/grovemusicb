@@ -1153,7 +1153,7 @@ function genreCaseSql(column = "genre") {
     WHEN ${g} LIKE '%metal%' THEN 'Metal'
     WHEN ${g} LIKE '%country%' OR ${g} LIKE '%bluegrass%' THEN 'Country'
     WHEN ${g} LIKE '%r&b%' OR ${g} LIKE '%rnb%' OR ${g} LIKE '%soul%' THEN 'R&B / Soul'
-    ELSE 'Other'
+    ELSE NULL
   END`;
 }
 
