@@ -2,16 +2,31 @@
 // Grove Music Bot - v4.8 (Fixed Search, Widget API & SetGenre)
 // ==========================================
 
-const BOT_TOKEN = '9217210312:AAFuYZnO86Ff2pflcZFfj2bLmnVYER6pEts';
+// Runtime credentials are supplied through Cloudflare Worker Secrets.
+// These module-level values are initialized from this Worker environment at
+// the beginning of each request and scheduled invocation.
+let BOT_TOKEN = '';
+let LASTFM_API_KEY = '';
+let SPOTIFY_CLIENT_ID = '';
+let SPOTIFY_CLIENT_SECRET = '';
+let APIFY_TOKENS = [];
+
+function loadRuntimeSecrets(env) {
+  BOT_TOKEN = String(env.BOT_TOKEN || '').trim();
+  LASTFM_API_KEY = String(env.LASTFM_API_KEY || '').trim();
+  SPOTIFY_CLIENT_ID = String(env.SPOTIFY_CLIENT_ID || '').trim();
+  SPOTIFY_CLIENT_SECRET = String(env.SPOTIFY_CLIENT_SECRET || '').trim();
+  APIFY_TOKENS = String(env.APIFY_TOKENS || '')
+    .split(/[\s,]+/)
+    .map(token => token.trim())
+    .filter(Boolean);
+}
+
 const CHANNEL_ID = '@Grove_street_music';
 const CHANNEL_USERNAME = 'Grove_street_music';
 const ADMIN_IDS = [1113439693, 8480671643];
 const BOT_USERNAME = 'grovemusicbot';
 const APIFY_ACTOR = 'dev00~shazam-song-recognition-api';
-const LASTFM_API_KEY = 'dd92931d2d4addeffe6c5cd1242deacb';
-const SPOTIFY_CLIENT_ID = 'f261b32eabd24fc6a0e6fde9d94a1c47';
-const SPOTIFY_CLIENT_SECRET = '80702d7f63e54d4cbe58dfe6e76143c7';
-const APIFY_TOKENS = ['apify_api_nQPs7Lb7mrC9yCZjbA9Hm6xxpMTegE2oQgQU'];
 
 const W = {
   fa: {
@@ -606,10 +621,34 @@ function getSongKey(artist, title) {
   return 's' + (h2 >>> 0).toString(36) + (h1 >>> 0).toString(36);
 }
 
+function constantTimeEqual(a, b) {
+  const x = String(a || ''), y = String(b || '');
+  let diff = x.length ^ y.length;
+  const n = Math.max(x.length, y.length);
+  for (let i = 0; i < n; i++) diff |= (x.charCodeAt(i % (x.length || 1)) || 0) ^ (y.charCodeAt(i % (y.length || 1)) || 0);
+  return diff === 0;
+}
+
+async function signMediaToken(value, expires, secret) {
+  if (!secret || String(secret).length < 32) return null;
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(String(value) + '.' + String(expires))));
+  return Array.from(sig, b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function verifyMediaToken(value, expiresRaw, signature, secret, maxAgeSeconds = 3600) {
+  const expires = Number(expiresRaw);
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(expires) || expires <= now || expires > now + maxAgeSeconds || !signature) return false;
+  const expected = await signMediaToken(value, expires, secret);
+  return !!expected && constantTimeEqual(expected, signature.toLowerCase());
+}
+
 async function checkMembership(userId) {
   try {
     const res = await tgApi('getChatMember', { chat_id: CHANNEL_ID, user_id: userId });
-    return res.ok && ['creator', 'administrator', 'member'].includes(res.result.status);
+    const member = res && res.result;
+    return !!(res.ok && member && (['creator', 'administrator', 'member'].includes(member.status) || (member.status === 'restricted' && member.is_member === true)));
   } catch (e) { console.error('checkMembership:', e.message); return false; }
 }
 
@@ -722,10 +761,12 @@ async function handleAudioMessage(message, origin, env) {
     const reliableMeta = (artist !== 'Unknown Artist' && !artistFromFile && title !== 'Unknown Title' && !titleFromFile && !wasDirty);
 
     if (!reliableMeta) {
-      const publicAudioUrl = origin + '/audio/' + encodeURIComponent(fileId);
+      const mediaExpires = Math.floor(Date.now() / 1000) + 900;
+      const mediaSignature = await signMediaToken('audio:' + fileId, mediaExpires, env.MEDIA_SIGNING_SECRET);
+      const publicAudioUrl = mediaSignature ? (origin + '/audio/' + encodeURIComponent(fileId) + '?expires=' + mediaExpires + '&sig=' + mediaSignature) : null;
       let success = false;
       let tokenIndex = 0;
-      while (tokenIndex < APIFY_TOKENS.length && !success) {
+      while (publicAudioUrl && tokenIndex < APIFY_TOKENS.length && !success) {
         try {
           const apifyUrl = 'https://api.apify.com/v2/acts/' + APIFY_ACTOR + '/run-sync-get-dataset-items?token=' + APIFY_TOKENS[tokenIndex] + '&timeout=120';
           const apifyRes = await fetch(apifyUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ audioUrl: publicAudioUrl }), signal: AbortSignal.timeout(45000) });
@@ -964,8 +1005,15 @@ async function handleCallbackQuery(q, env) {
   const chatId = q.message.chat.id;
   const msgId = q.message.message_id;
   const data = q.data;
+  const actorId = Number(q.from?.id || chatId);
+  const isAdminActor = ADMIN_IDS.includes(actorId);
   try {
     const t = T[await getUserLang(chatId, env)];
+    if (!isAdminActor && data !== 'check_join' && !(await checkMembership(actorId))) {
+      await sendForceJoin(chatId, env);
+      try { await tgApi('answerCallbackQuery', { callback_query_id: cbId, text: t.not_joined, show_alert: true }); } catch (_) {}
+      return;
+    }
 
     if (data === 'start_search') { await tgApi('sendMessage', { chat_id: chatId, text: t.search_prompt, reply_markup: { inline_keyboard: [[{ text: t.cancel, callback_data: 'cancel_search', style: 'danger' }]] } }); return tgApi('answerCallbackQuery', { callback_query_id: cbId }); }
     if (data === 'cancel_search') { try { await tgApi('deleteMessage', { chat_id: chatId, message_id: msgId }); } catch (e) {} return tgApi('answerCallbackQuery', { callback_query_id: cbId }); }
@@ -994,14 +1042,14 @@ async function handleCallbackQuery(q, env) {
       return tgApi('answerCallbackQuery', { callback_query_id: cbId });
     }
     if (data === 'check_join') {
-      if (await checkMembership(chatId)) {
+      if (await checkMembership(actorId)) {
         try { await tgApi('deleteMessage', { chat_id: chatId, message_id: msgId }); } catch (e) {}
         await tgApi('sendMessage', { chat_id: chatId, text: t.welcome + CHANNEL_ID, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: t.search_btn, callback_data: 'start_search', style: 'primary' }]] } });
         return tgApi('answerCallbackQuery', { callback_query_id: cbId, text: t.joined });
       } else return tgApi('answerCallbackQuery', { callback_query_id: cbId, text: t.not_joined, show_alert: true });
     }
 
-    if (!ADMIN_IDS.includes(chatId) && !data.startsWith('get-')) return;
+    if (!isAdminActor && !data.startsWith('get-')) return;
 
     const dashIdx = data.indexOf('-');
     const action = dashIdx >= 0 ? data.slice(0, dashIdx) : data;
@@ -1162,29 +1210,40 @@ function buildMiniAppHTML() {
   :root{color-scheme:dark;--bg:#090711;--glass:rgba(255,255,255,.075);--glass2:rgba(255,255,255,.11);--line:rgba(255,255,255,.14);--purple:#b62cff;--pink:#ed78ff;--muted:#b8acc8;--text:#fff}*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;min-height:100vh;color:var(--text);font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;background:radial-gradient(ellipse at 15% -8%,rgba(156,54,255,.32),transparent 38%),radial-gradient(ellipse at 100% 35%,rgba(80,35,130,.25),transparent 42%),linear-gradient(160deg,#130d20,#090711 65%);padding:env(safe-area-inset-top) 14px calc(112px + env(safe-area-inset-bottom));overflow-x:hidden}body:before{content:"";position:fixed;inset:0;pointer-events:none;background:linear-gradient(120deg,transparent 25%,rgba(255,255,255,.025) 48%,transparent 68%);z-index:-1}.wrap{max-width:720px;margin:auto}.glass{background:linear-gradient(135deg,rgba(255,255,255,.105),rgba(255,255,255,.035));border:1px solid var(--line);box-shadow:0 12px 36px rgba(0,0,0,.24),inset 0 1px rgba(255,255,255,.12);backdrop-filter:blur(24px) saturate(150%);-webkit-backdrop-filter:blur(24px) saturate(150%)}.head{text-align:center;padding:24px 8px 20px}.logo{width:58px;height:58px;margin:0 auto 9px;border-radius:20px;display:grid;place-items:center;font-size:30px;background:linear-gradient(145deg,rgba(203,90,255,.32),rgba(110,32,180,.12));border:1px solid rgba(234,177,255,.28);box-shadow:0 0 34px rgba(176,38,255,.3),inset 0 1px rgba(255,255,255,.25)}.brand{font-size:27px;font-weight:950;letter-spacing:2px;background:linear-gradient(90deg,#e5a0ff,#b83cff,#f2c0ff);background-clip:text;-webkit-background-clip:text;color:transparent;filter:drop-shadow(0 0 14px rgba(190,65,255,.35))}.sub{font-size:10px;letter-spacing:4px;color:#bca9d0;margin-top:5px}.stats{display:inline-flex;margin-top:15px;padding:8px 15px;border:1px solid rgba(219,153,255,.23);border-radius:30px;background:rgba(255,255,255,.055);color:#ead7f8;font-size:12px;backdrop-filter:blur(16px)}.searchWrap{position:relative;margin:4px 0 12px}.searchIcon{position:absolute;left:16px;top:50%;transform:translateY(-50%);font-size:17px;color:#c99ce9}.search{width:100%;padding:16px 44px 16px 46px;border-radius:18px;border:1px solid var(--line);background:rgba(255,255,255,.065);color:white;font-size:15px;outline:none;box-shadow:inset 0 1px rgba(255,255,255,.07);backdrop-filter:blur(20px)}.search::placeholder{color:#9e91ae}.search:focus{border-color:rgba(211,130,255,.7);box-shadow:0 0 0 3px rgba(176,38,255,.13),0 8px 30px rgba(176,38,255,.12)}.clearSearch{position:absolute;right:10px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:#c8b5d8;font-size:19px;padding:7px}.toolbar{display:flex;gap:9px;margin:10px 0 16px}.random{flex:1;border:1px solid rgba(255,255,255,.22);border-radius:16px;padding:14px 12px;color:white;font-weight:850;font-size:14px;background:linear-gradient(110deg,rgba(160,28,255,.9),rgba(211,67,255,.8));box-shadow:0 9px 25px rgba(153,0,255,.22),inset 0 1px rgba(255,255,255,.3)}.random:active,.chip:active,.play:active,.pager button:active,.toolBtn:active{transform:scale(.97)}.filters{display:flex;gap:8px;overflow-x:auto;padding:4px 1px 14px;scrollbar-width:none}.filters::-webkit-scrollbar{display:none}.chip{flex:0 0 auto;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.055);color:#e8dced;padding:10px 15px;border-radius:30px;white-space:nowrap;font-size:12px;backdrop-filter:blur(16px);transition:.2s}.chip.active{background:linear-gradient(110deg,#8f20dc,#ca52f5);border-color:rgba(255,255,255,.28);box-shadow:0 5px 18px rgba(164,39,255,.25);font-weight:800}.section{font-size:13px;color:#dfc9ef;margin:7px 3px 12px;font-weight:750;letter-spacing:.2px}.list{display:grid;gap:9px;transition:opacity .2s}.song{display:flex;align-items:center;gap:12px;padding:12px;border-radius:19px;border:1px solid rgba(255,255,255,.12);background:linear-gradient(130deg,rgba(255,255,255,.09),rgba(255,255,255,.035));box-shadow:0 7px 22px rgba(0,0,0,.13),inset 0 1px rgba(255,255,255,.07);backdrop-filter:blur(18px);transition:transform .18s,border-color .18s}.song:active{transform:scale(.985)}.disc{width:46px;height:46px;border-radius:16px;display:grid;place-items:center;flex-shrink:0;background:linear-gradient(145deg,rgba(202,70,255,.85),rgba(100,30,160,.75));border:1px solid rgba(255,255,255,.22);font-size:22px;box-shadow:0 5px 20px rgba(164,37,255,.2)}.meta{min-width:0;flex:1}.title{font-weight:750;font-size:13px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.artist{font-size:11px;color:var(--muted);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.play{border:1px solid rgba(255,255,255,.22);border-radius:13px;background:linear-gradient(120deg,#9b1ce8,#c43df1);color:white;font-weight:850;padding:10px 13px;min-width:64px;box-shadow:0 5px 15px rgba(154,0,255,.2)}.play:disabled{opacity:.5}.pager{display:flex;align-items:center;justify-content:center;gap:14px;margin:18px 0 22px;color:#d8c8e5;font-size:12px}.pager button{border:1px solid var(--line);background:rgba(255,255,255,.07);color:white;border-radius:13px;padding:10px 14px;backdrop-filter:blur(16px)}.pager button:disabled{opacity:.3}.empty,.notice{text-align:center;color:var(--muted);padding:30px 8px;border:1px dashed rgba(255,255,255,.12);border-radius:18px}.player{position:fixed;left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:5;max-width:696px;margin:auto;padding:12px;border:1px solid rgba(234,182,255,.28);border-radius:23px;background:linear-gradient(145deg,rgba(54,31,72,.88),rgba(20,13,31,.9));box-shadow:0 18px 50px rgba(0,0,0,.48),0 0 30px rgba(168,47,255,.18),inset 0 1px rgba(255,255,255,.18);backdrop-filter:blur(32px) saturate(170%);-webkit-backdrop-filter:blur(32px) saturate(170%)}.player[hidden]{display:none}.playerTop{display:flex;gap:11px;align-items:center}.cover{width:46px;height:46px;border-radius:15px;display:grid;place-items:center;background:linear-gradient(145deg,#c44cff,#542078);border:1px solid rgba(255,255,255,.24);font-size:23px;box-shadow:0 0 20px rgba(174,46,255,.24)}.playerMeta{min-width:0;flex:1}.playerMeta b,.playerMeta small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.playerMeta b{font-size:13px}.playerMeta small{color:#c2b1d2;font-size:11px;margin-top:3px}.miniControls{display:flex;align-items:center;gap:8px}.iconBtn{width:38px;height:38px;border:1px solid rgba(255,255,255,.17);border-radius:13px;background:rgba(255,255,255,.08);color:white;font-size:16px}.iconBtn.main{background:linear-gradient(135deg,#a521ed,#d24cff);border-color:rgba(255,255,255,.25);font-size:18px}.progressLine{display:flex;align-items:center;gap:8px;margin:9px 2px 2px;color:#c9b8d8;font-size:10px}.progressLine input{flex:1;min-width:0;accent-color:#d65bff;height:4px}.expandedTools{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}.toolBtn,.toolLink{border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.075);color:#f7edff;border-radius:12px;padding:9px 10px;text-decoration:none;font-size:11px;backdrop-filter:blur(14px)}.toolBtn:active{background:rgba(192,70,255,.22)}.playerToggle{font-size:11px;color:#d9b9ed;background:none;border:0;padding:6px}.player.collapsed .progressLine,.player.collapsed .expandedTools{display:none}.player.collapsed{padding:9px 11px}.modal{position:fixed;inset:0;background:rgba(5,3,10,.68);z-index:20;display:none;align-items:flex-end;justify-content:center;padding:14px;backdrop-filter:blur(8px)}.modalBox{width:100%;max-width:520px;background:linear-gradient(145deg,rgba(55,34,72,.96),rgba(20,13,31,.97));border:1px solid rgba(236,184,255,.25);border-radius:25px;padding:20px;box-shadow:0 20px 70px #0009;backdrop-filter:blur(30px)}.modalHead{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}.modalBox h3{font-size:17px;margin:0}.modalBox p{font-size:13px;color:#d2c1df;margin:11px 0}.modalBox button{border:1px solid var(--line);background:rgba(255,255,255,.1);color:white;border-radius:11px;padding:8px 12px}.foot{text-align:center;color:#887994;font-size:10px;margin:25px 0 5px}
   </style></head><body><main class="wrap"><header class="head"><div class="logo">&#127911;</div><div class="brand">GROVE MUSIC</div><div class="sub">YOUR MUSIC LIBRARY</div><div class="stats"><span id="total">Loading library…</span></div></header><div class="toolbar"><button class="random" id="randomBtn">✦ &nbsp; Random discovery</button></div><div class="searchWrap"><span class="searchIcon">⌕</span><input class="search" id="search" placeholder="Search songs or artists…" autocomplete="off"><button class="clearSearch" id="clearSearch" aria-label="Clear search">×</button></div><nav class="filters" id="genres"><button class="chip active" data-genre="All">All</button></nav><div class="section" id="section">All songs</div><section class="list" id="list"><div class="empty">Loading songs…</div></section><div class="pager"><button id="prev">← Previous</button><span id="page">1 / 1</span><button id="next">Next →</button></div><div class="foot">GROVE STREET MUSIC · YOUR SOUND SPACE</div></main><section class="player glass collapsed" id="player" hidden><div class="playerTop"><div class="cover">♫</div><div class="playerMeta"><b id="nowTitle">Select a song</b><small id="nowArtist">Grove Music</small></div><div class="miniControls"><button class="iconBtn" id="expandPlayer" aria-label="Expand player">⌃</button><button class="iconBtn main" id="playPause" aria-label="Play or pause">▶</button></div></div><div class="progressLine"><span id="currentTime">0:00</span><input id="seek" type="range" min="0" max="1000" value="0"><span id="duration">0:00</span></div><audio id="audio" preload="none"></audio><div class="expandedTools"><button class="toolBtn" id="prevTrack">⏮ Previous</button><button class="toolBtn" id="nextTrack">Next ⏭</button><button class="toolBtn" id="sendBtn">↗ Send to Telegram</button><button class="toolBtn" id="infoBtn">ⓘ Details</button><button class="toolBtn" id="favBtn">♡ Favorite</button><a class="toolLink" id="downloadBtn" href="#" download>↓ Save</a></div></section><div class="modal" id="detailsModal"><div class="modalBox"><div class="modalHead"><h3 id="detailTitle">Song details</h3><button id="closeDetails">Close</button></div><p id="detailArtist"></p><p id="detailAlbum"></p><p id="detailGenre"></p></div></div><script>
   const tg=window.Telegram?.WebApp;if(tg){tg.ready();tg.expand();try{tg.setHeaderColor('#100b1c');tg.setBackgroundColor('#100b1c')}catch(e){}}
-  const $=id=>document.getElementById(id);let genre='All',page=0,totalPages=1,searchTimer=null,loading=false,currentSong=null,queue=[],shuffle=false;const audio=$('audio');
-  async function api(url,opts={}){const r=await fetch(url,{...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});if(!r.ok)throw new Error('Request failed ('+r.status+')');return r.json()}
+  const $=id=>document.getElementById(id);let genre='All',page=0,totalPages=1,searchTimer=null,loading=false,currentSong=null,queue=[],shuffle=false,favoriteIds=new Set();const audio=$('audio');
+  async function api(url,opts={}){const r=await fetch(url,{...opts,headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg?.initData||'',...(opts.headers||{})}});if(!r.ok)throw new Error('Request failed ('+r.status+')');return r.json()}
   function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-  function isFav(id){try{return JSON.parse(localStorage.getItem('grove_favs')||'[]').includes(Number(id))}catch(e){return false}}
+  function isFav(id){return favoriteIds.has(Number(id))}
+  async function loadFavorites(){const d=await api('/api/app/favorites');favoriteIds=new Set((d.favorites||[]).map(Number));if(currentSong)$('favBtn').textContent=isFav(currentSong.id)?'♥ Favorited':'♡ Favorite';}
   async function loadGenres(){const d=await api('/api/app/genres');$('total').textContent=Number(d.total||0).toLocaleString()+' tracks · '+Math.ceil((d.total||0)/15)+' pages';const box=$('genres');box.innerHTML='';[{name:'All',count:Number(d.total||0)},...(d.genres||[])].forEach(g=>{const name=typeof g==='string'?g:g.name;const count=typeof g==='string'?null:Number(g.count||0);const b=document.createElement('button');b.className='chip'+(name===genre?' active':'');b.textContent=name+(count===null?'':' · '+count.toLocaleString());b.dataset.genre=name;b.onclick=()=>{genre=name;page=0;loadGenres().then(loadSongs)};box.appendChild(b)})}
   async function loadSongs(){if(loading)return;loading=true;$('list').style.opacity='.45';try{const q=new URLSearchParams({genre,page:String(page)});const term=$('search').value.trim();if(term)q.set('q',term);const d=await api('/api/app/songs?'+q);totalPages=Math.max(1,Number(d.total_pages||1));page=Math.min(page,totalPages-1);$('section').textContent=(genre==='All'?'All songs':genre)+(term?' · Search results':'');$('list').innerHTML='';queue=d.songs||[];if(!queue.length){$('list').innerHTML='<div class="empty">No songs found.</div>'}else queue.forEach(s=>{const row=document.createElement('article');row.className='song';row.innerHTML='<div class="disc">♫</div><div class="meta"><div class="title">'+esc(s.title)+'</div><div class="artist">'+esc(s.artist)+'</div></div><button class="play">Play</button>';const btn=row.querySelector('button');btn.onclick=()=>playSong(s.id,btn);$('list').appendChild(row)});$('page').textContent=(page+1)+' / '+totalPages;$('prev').disabled=page<=0;$('next').disabled=page>=totalPages-1}catch(e){$('list').innerHTML='<div class="notice">Could not load songs. Please try again.</div>'}finally{$('list').style.opacity='1';loading=false}}
   function fmt(t){if(!Number.isFinite(t))return '0:00';const m=Math.floor(t/60),s=Math.floor(t%60);return m+':'+String(s).padStart(2,'0')}
-  async function playSong(id,btn){if(btn){btn.disabled=true;btn.textContent='…'}try{const d=await api('/api/app/song?id='+encodeURIComponent(id));if(!d.song)throw new Error('Song not found');currentSong=d.song;$('player').hidden=false;$('player').classList.remove('collapsed');$('nowTitle').textContent=d.song.title;$('nowArtist').textContent=d.song.artist;$('audio').src='/api/app/stream?id='+encodeURIComponent(id);$('downloadBtn').href=$('audio').src;$('downloadBtn').download=(d.song.artist+' - '+d.song.title+'.mp3').replace(/[\\/:*?"<>|]/g,'_');$('favBtn').textContent=isFav(id)?'♥ Favorited':'♡ Favorite';$('playPause').textContent='Ⅱ';await audio.play();$('player').scrollIntoView({behavior:'smooth',block:'nearest'})}catch(e){alert('Could not play this song: '+e.message)}finally{if(btn){btn.disabled=false;btn.textContent='Play'}}}
+  async function playSong(id,btn){if(btn){btn.disabled=true;btn.textContent='…'}try{const d=await api('/api/app/song?id='+encodeURIComponent(id));if(!d.song)throw new Error('Song not found');currentSong=d.song;$('player').hidden=false;$('player').classList.remove('collapsed');$('nowTitle').textContent=d.song.title;$('nowArtist').textContent=d.song.artist;if(!d.stream_url)throw new Error('Secure stream link unavailable.');$('audio').src=d.stream_url;$('downloadBtn').href=$('audio').src;$('downloadBtn').download=(d.song.artist+' - '+d.song.title+'.mp3').replace(/[\\/:*?"<>|]/g,'_');$('favBtn').textContent=isFav(id)?'♥ Favorited':'♡ Favorite';$('playPause').textContent='Ⅱ';await audio.play();$('player').scrollIntoView({behavior:'smooth',block:'nearest'})}catch(e){alert('Could not play this song: '+e.message)}finally{if(btn){btn.disabled=false;btn.textContent='Play'}}}
   $('playPause').onclick=()=>{if(!audio.src)return;if(audio.paused)audio.play().catch(()=>{});else audio.pause()};audio.addEventListener('play',()=>$('playPause').textContent='Ⅱ');audio.addEventListener('pause',()=>$('playPause').textContent='▶');audio.addEventListener('timeupdate',()=>{if(audio.duration){$('seek').value=Math.round(audio.currentTime/audio.duration*1000);$('currentTime').textContent=fmt(audio.currentTime);$('duration').textContent=fmt(audio.duration)}});audio.addEventListener('loadedmetadata',()=>{$('duration').textContent=fmt(audio.duration)});$('seek').oninput=()=>{if(audio.duration)audio.currentTime=(Number($('seek').value)/1000)*audio.duration};
   $('expandPlayer').onclick=()=>{$('player').classList.toggle('collapsed');$('expandPlayer').textContent=$('player').classList.contains('collapsed')?'⌃':'⌄'};
   function stepTrack(direction){if(!queue.length)return;let i=queue.findIndex(x=>Number(x.id)===Number(currentSong?.id));if(shuffle){let n=Math.floor(Math.random()*queue.length);if(queue.length>1&&n===i)n=(n+1)%queue.length;i=n}else i+=direction;if(i<0||i>=queue.length){if(direction>0){page++;if(page<totalPages)loadSongs().then(()=>queue[0]&&playSong(queue[0].id));else page=totalPages-1}return}playSong(queue[i].id)}$('prevTrack').onclick=()=>stepTrack(-1);$('nextTrack').onclick=()=>stepTrack(1);audio.addEventListener('ended',()=>stepTrack(1));
   $('sendBtn').onclick=async()=>{if(!currentSong)return;if(!tg?.initData){alert('Open this Mini App inside Telegram first.');return}const b=$('sendBtn');b.disabled=true;try{const d=await api('/api/app/play',{method:'POST',body:JSON.stringify({id:currentSong.id,initData:tg.initData})});if(!d.ok)throw new Error(d.error||'Could not send');tg.showPopup?.({title:'Grove Music',message:'Sent to your Telegram chat.',buttons:[{type:'ok'}]})}catch(e){alert(e.message)}finally{b.disabled=false}};
   $('infoBtn').onclick=()=>{if(!currentSong)return;$('detailTitle').textContent=currentSong.title;$('detailArtist').textContent='Artist: '+(currentSong.artist||'Unknown');$('detailAlbum').textContent='Album: '+(currentSong.album||'Unknown');$('detailGenre').textContent='Genre: '+(currentSong.genre||'Unknown');$('detailsModal').style.display='flex'};$('closeDetails').onclick=()=>$('detailsModal').style.display='none';$('detailsModal').onclick=e=>{if(e.target===$('detailsModal'))$('detailsModal').style.display='none'};
-  $('favBtn').onclick=()=>{if(!currentSong)return;let a=[];try{a=JSON.parse(localStorage.getItem('grove_favs')||'[]')}catch(e){}const id=Number(currentSong.id);a=a.includes(id)?a.filter(x=>x!==id):[...a,id];localStorage.setItem('grove_favs',JSON.stringify(a));$('favBtn').textContent=isFav(id)?'♥ Favorited':'♡ Favorite'};
+  $('favBtn').onclick=async()=>{if(!currentSong)return;const id=Number(currentSong.id),wasFav=isFav(id),b=$('favBtn');b.disabled=true;try{await api('/api/app/favorite',{method:'POST',body:JSON.stringify({id,favorite:!wasFav})});if(wasFav)favoriteIds.delete(id);else favoriteIds.add(id);b.textContent=isFav(id)?'♥ Favorited':'♡ Favorite'}catch(e){alert('Could not update favorites: '+e.message)}finally{b.disabled=false}};
   $('prev').onclick=()=>{if(page>0){page--;loadSongs()}};$('next').onclick=()=>{if(page<totalPages-1){page++;loadSongs()}};$('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{page=0;loadSongs()},280)});$('clearSearch').onclick=()=>{$('search').value='';page=0;loadSongs();$('search').focus()};$('randomBtn').onclick=async()=>{const b=$('randomBtn');b.disabled=true;b.textContent='Finding your next track…';try{const d=await api('/api/app/random');if(!d.song?.id)throw new Error('No songs are available.');await playSong(d.song.id)}catch(e){alert(e.message||'Could not play a random song')}finally{b.disabled=false;b.textContent='✦  Random discovery'}};
-  loadGenres().then(loadSongs).catch(()=>{$('total').textContent='Grove Music';$('list').innerHTML='<div class="notice">Unable to connect to the library.</div>'});
+  loadGenres().then(loadSongs).catch(()=>{$('total').textContent='Grove Music';$('list').innerHTML='<div class="notice">Unable to connect to the library.</div>'});loadFavorites().catch(()=>{});
   </script></body></html>`;
 }
 export default {
   async fetch(request, env, ctx) {
+    loadRuntimeSecrets(env);
+    if (!BOT_TOKEN) return new Response('Worker is missing the BOT_TOKEN secret.', { status: 500 });
     const url = new URL(request.url);
     if (url.pathname === '/app' || url.pathname === '/app/') {
       return new Response(buildMiniAppHTML(), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+    }
+    let miniAppUser = null;
+    if (url.pathname.startsWith('/api/app/') && url.pathname !== '/api/app/stream') {
+      miniAppUser = await verifyMiniAppInitData(request.headers.get('X-Telegram-Init-Data') || '');
+      if (!miniAppUser) return Response.json({ error: 'Open Grove Music from Telegram.' }, { status: 401 });
+      if (!ADMIN_IDS.includes(Number(miniAppUser.id)) && !(await checkMembership(Number(miniAppUser.id)))) {
+        return Response.json({ error: 'Join the Grove Street Music channel to use the player.' }, { status: 403 });
+      }
     }
     if (url.pathname === '/api/app/genres' && request.method === 'GET') {
       try {
@@ -1217,24 +1276,59 @@ export default {
       } catch (e) { return Response.json({ error: 'Database query failed' }, { status: 500 }); }
     }
     if (url.pathname === '/api/app/song' && request.method === 'GET') {
-      try { const id=Number(url.searchParams.get('id')); if(!Number.isSafeInteger(id)||id<=0)return Response.json({error:'Invalid song.'},{status:400}); const song=await env.MY_DB.prepare('SELECT rowid AS id,title,artist,album,genre FROM songs WHERE rowid=? AND file_id IS NOT NULL').bind(id).first(); return Response.json({song:song||null},{headers:{'Cache-Control':'no-store'}}); }
-      catch(e){return Response.json({error:'Could not load song.'},{status:500});}
+      try {
+        const id = Number(url.searchParams.get('id'));
+        if (!Number.isSafeInteger(id) || id <= 0) return Response.json({ error: 'Invalid song.' }, { status: 400 });
+        const song = await env.MY_DB.prepare('SELECT rowid AS id,title,artist,album,genre FROM songs WHERE rowid=? AND file_id IS NOT NULL').bind(id).first();
+        if (!song) return Response.json({ song: null }, { headers: { 'Cache-Control': 'no-store' } });
+        const expires = Math.floor(Date.now() / 1000) + 3600;
+        const sig = await signMediaToken('stream:' + id, expires, env.MEDIA_SIGNING_SECRET);
+        if (!sig) return Response.json({ error: 'MEDIA_SIGNING_SECRET is not configured.' }, { status: 503 });
+        song.stream_url = '/api/app/stream?id=' + id + '&expires=' + expires + '&sig=' + sig;
+        return Response.json({ song, stream_url: song.stream_url }, { headers: { 'Cache-Control': 'no-store' } });
+      } catch (e) { return Response.json({ error: 'Could not load song.' }, { status: 500 }); }
+    }
+    if (url.pathname === '/api/app/favorites' && request.method === 'GET') {
+      try {
+        await env.MY_DB.prepare('CREATE TABLE IF NOT EXISTS user_favorites (user_id INTEGER NOT NULL, song_id INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT (unixepoch()), PRIMARY KEY (user_id, song_id))').run();
+        const { results } = await env.MY_DB.prepare('SELECT song_id FROM user_favorites WHERE user_id = ? ORDER BY created_at DESC').bind(Number(miniAppUser.id)).all();
+        return Response.json({ favorites: (results || []).map(r => Number(r.song_id)) }, { headers: { 'Cache-Control': 'no-store' } });
+      } catch (e) { return Response.json({ error: 'Could not load favorites.' }, { status: 500 }); }
+    }
+    if (url.pathname === '/api/app/favorite' && request.method === 'POST') {
+      try {
+        const body = await request.json();
+        const id = Number(body.id);
+        if (!Number.isSafeInteger(id) || id <= 0) return Response.json({ error: 'Invalid song.' }, { status: 400 });
+        const exists = await env.MY_DB.prepare('SELECT rowid FROM songs WHERE rowid = ? AND file_id IS NOT NULL').bind(id).first();
+        if (!exists) return Response.json({ error: 'Song not found.' }, { status: 404 });
+        await env.MY_DB.prepare('CREATE TABLE IF NOT EXISTS user_favorites (user_id INTEGER NOT NULL, song_id INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT (unixepoch()), PRIMARY KEY (user_id, song_id))').run();
+        if (body.favorite === true) await env.MY_DB.prepare('INSERT OR IGNORE INTO user_favorites (user_id, song_id) VALUES (?, ?)').bind(Number(miniAppUser.id), id).run();
+        else await env.MY_DB.prepare('DELETE FROM user_favorites WHERE user_id = ? AND song_id = ?').bind(Number(miniAppUser.id), id).run();
+        return Response.json({ ok: true, favorite: body.favorite === true });
+      } catch (e) { return Response.json({ error: 'Could not update favorite.' }, { status: 500 }); }
     }
     if (url.pathname === '/api/app/stream' && request.method === 'GET') {
       try {
-        const id=Number(url.searchParams.get('id')); if(!Number.isSafeInteger(id)||id<=0)return new Response('Invalid song',{status:400});
-        const song=await env.MY_DB.prepare('SELECT file_id FROM songs WHERE rowid=? AND file_id IS NOT NULL').bind(id).first(); if(!song?.file_id)return new Response('Song not found',{status:404});
-        const fi=await tgApi('getFile',{file_id:song.file_id}); const fileUrl='https://api.telegram.org/file/bot'+BOT_TOKEN+'/'+fi.result.file_path;
-        const headers={}; const range=request.headers.get('Range'); if(range)headers.Range=range;
-        const upstream=await fetch(fileUrl,{headers}); const outHeaders=new Headers(); outHeaders.set('Content-Type', 'audio/mpeg'); outHeaders.set('Accept-Ranges','bytes'); outHeaders.set('Cache-Control','private, max-age=3600');
-        for(const h of ['Content-Length','Content-Range']){const v=upstream.headers.get(h);if(v)outHeaders.set(h,v)}
-        return new Response(upstream.body,{status:upstream.status===206?206:200,headers:outHeaders});
-      } catch(e){return new Response('Audio stream unavailable',{status:502});}
+        const id = Number(url.searchParams.get('id'));
+        if (!Number.isSafeInteger(id) || id <= 0) return new Response('Invalid song', { status: 400 });
+        if (!(await verifyMediaToken('stream:' + id, url.searchParams.get('expires'), url.searchParams.get('sig'), env.MEDIA_SIGNING_SECRET, 3600))) return new Response('Invalid or expired stream link', { status: 403 });
+        const song = await env.MY_DB.prepare('SELECT file_id FROM songs WHERE rowid=? AND file_id IS NOT NULL').bind(id).first();
+        if (!song?.file_id) return new Response('Song not found', { status: 404 });
+        const fi = await tgApi('getFile', { file_id: song.file_id });
+        const fileUrl = 'https://api.telegram.org/file/bot' + BOT_TOKEN + '/' + fi.result.file_path;
+        const headers = {}; const range = request.headers.get('Range'); if (range) headers.Range = range;
+        const upstream = await fetch(fileUrl, { headers });
+        if (!upstream.ok && upstream.status !== 206) return new Response('Audio source unavailable', { status: 502 });
+        const outHeaders = new Headers(); outHeaders.set('Content-Type', upstream.headers.get('Content-Type') || 'audio/mpeg'); outHeaders.set('Accept-Ranges', 'bytes'); outHeaders.set('Cache-Control', 'private, no-store');
+        for (const h of ['Content-Length', 'Content-Range']) { const v = upstream.headers.get(h); if (v) outHeaders.set(h, v); }
+        return new Response(upstream.body, { status: upstream.status, headers: outHeaders });
+      } catch (e) { return new Response('Audio stream unavailable', { status: 502 }); }
     }
     if (url.pathname === '/api/app/play' && request.method === 'POST') {
       try {
         const body = await request.json();
-        const user = await verifyMiniAppInitData(body.initData);
+        const user = miniAppUser;
         if (!user) return Response.json({ ok: false, error: 'Open this Mini App through Telegram and try again.' }, { status: 401 });
         const id = Number(body.id);
         if (!Number.isSafeInteger(id) || id <= 0) return Response.json({ ok: false, error: 'Invalid song.' }, { status: 400 });
@@ -1245,21 +1339,32 @@ export default {
       } catch (e) { return Response.json({ ok: false, error: 'Could not send the song. Start the bot first, then retry.' }, { status: 500 }); }
     }
     if (url.pathname.startsWith('/audio/')) {
-      const fId = url.pathname.split('/')[2];
-      if (!fId) return new Response('Missing', { status: 400 });
+      const rawId = url.pathname.split('/')[2];
+      if (!rawId) return new Response('Missing', { status: 400 });
       try {
-        const fi = await tgApi('getFile', { file_id: decodeURIComponent(fId) });
+        const fId = decodeURIComponent(rawId);
+        if (!(await verifyMediaToken('audio:' + fId, url.searchParams.get('expires'), url.searchParams.get('sig'), env.MEDIA_SIGNING_SECRET, 900))) return new Response('Invalid or expired media link', { status: 403 });
+        const fi = await tgApi('getFile', { file_id: fId });
         const fu = 'https://api.telegram.org/file/bot' + BOT_TOKEN + '/' + fi.result.file_path;
-        return new Response((await fetch(fu)).body, { headers: { 'Content-Type': 'audio/mpeg' } });
-      } catch (e) { return new Response('Error: ' + e.message, { status: 500 }); }
+        const upstream = await fetch(fu);
+        if (!upstream.ok) return new Response('Audio source unavailable', { status: 502 });
+        return new Response(upstream.body, { headers: { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'private, no-store' } });
+      } catch (e) { return new Response('Audio unavailable', { status: 502 }); }
     }
     if (request.method !== 'POST') return new Response('Bot is running', { status: 200 });
+    const expectedWebhookSecret = env.TELEGRAM_WEBHOOK_SECRET;
+    const receivedWebhookSecret = request.headers.get('X-Telegram-Bot-Api-Secret-Token') || '';
+    if (!expectedWebhookSecret || !constantTimeEqual(receivedWebhookSecret, expectedWebhookSecret)) return new Response('Unauthorized webhook', { status: 401 });
     try {
       const u = await request.json();
 
       if (u.widget_query) {
         const widgetQuery = u.widget_query;
         const chatId = widgetQuery.from.id;
+        if (!ADMIN_IDS.includes(Number(chatId)) && !(await checkMembership(Number(chatId)))) {
+          try { await tgApi('answerWidgetQuery', { widget_query_id: widgetQuery.id, data: JSON.stringify({ ok: false, error: 'Join the channel first, then open the player again.' }) }); } catch (_) {}
+          return new Response('OK', { status: 200 });
+        }
         let reqData = {};
         try { reqData = JSON.parse(widgetQuery.data); } catch (e) {}
 
@@ -1402,6 +1507,12 @@ export default {
       if (u.callback_query) { ctx.waitUntil(handleCallbackQuery(u.callback_query, env)); return new Response('OK', { status: 200 }); }
       const m = u.message;
       if (!m) return new Response('OK', { status: 200 });
+      const actorId = Number(m.from?.id || m.chat.id);
+      const messageIsAdmin = ADMIN_IDS.includes(actorId);
+      if (m.chat.type === 'private' && !messageIsAdmin && m.text !== '/start' && !(await checkMembership(actorId))) {
+        await sendForceJoin(m.chat.id, env);
+        return new Response('OK', { status: 200 });
+      }
 
       if (m.text === '/myid') { await tgApi('sendMessage', { chat_id: m.chat.id, text: '\uD83C\uDD94 ID: <code>' + m.chat.id + '</code>', parse_mode: 'HTML' }); return new Response('OK', { status: 200 }); }
 
@@ -1460,7 +1571,7 @@ export default {
       if (m.text) {
         const text = m.text;
         const chatId = m.chat.id;
-        const isAdmin = ADMIN_IDS.includes(chatId);
+        const isAdmin = ADMIN_IDS.includes(actorId);
         const t = T[await getUserLang(chatId, env)];
 
         if (isAdmin) {
@@ -1514,6 +1625,26 @@ export default {
         if (text === '/language' || text === '/lang') { await sendLanguageMenu(chatId); return new Response('OK', { status: 200 }); }
 
         if (text === '/bulkfix' && isAdmin) { await setState(chatId, 'bulkfix', '', env); await tgApi('sendMessage', { chat_id: chatId, text: t.bulkfix, parse_mode: 'HTML' }); return new Response('OK', { status: 200 }); }
+
+        if (text === '/failed' && isAdmin) {
+          try {
+            await env.MY_DB.prepare('CREATE TABLE IF NOT EXISTS failed_schedules (id INTEGER PRIMARY KEY AUTOINCREMENT, original_id INTEGER, post_id TEXT, target_time INTEGER, data TEXT, retry_count INTEGER, last_error TEXT, failed_at INTEGER, sent_message_id INTEGER, caption_message_id INTEGER)').run();
+            const { results } = await env.MY_DB.prepare('SELECT id, post_id, retry_count, last_error, failed_at FROM failed_schedules ORDER BY failed_at DESC LIMIT 10').all();
+            const lines = (results || []).map(r => '#' + r.id + ' | post ' + r.post_id + ' | tries: ' + r.retry_count + '\n' + String(r.last_error || '').slice(0, 180));
+            await tgApi('sendMessage', { chat_id: chatId, text: lines.length ? '<b>Failed scheduled posts</b>\n\n' + escapeHtml(lines.join('\n\n')) + '\n\nUse /retryfailed ID to retry.' : 'No failed scheduled posts.', parse_mode: 'HTML' });
+          } catch (e) { await tgApi('sendMessage', { chat_id: chatId, text: 'Could not load failed posts: ' + escapeHtml(e.message), parse_mode: 'HTML' }); }
+          return new Response('OK', { status: 200 });
+        }
+        if (text.startsWith('/retryfailed') && isAdmin) {
+          const failedId = Number(text.split(/\s+/)[1]);
+          if (!Number.isSafeInteger(failedId) || failedId <= 0) { await tgApi('sendMessage', { chat_id: chatId, text: 'Usage: /retryfailed ID' }); return new Response('OK', { status: 200 }); }
+          const failed = await env.MY_DB.prepare('SELECT * FROM failed_schedules WHERE id = ?').bind(failedId).first();
+          if (!failed) { await tgApi('sendMessage', { chat_id: chatId, text: 'Failed post not found.' }); return new Response('OK', { status: 200 }); }
+          await env.MY_DB.prepare('INSERT INTO schedules (post_id, target_time, data, retry_count, last_error, sent_message_id, caption_message_id) VALUES (?, ?, ?, 0, NULL, ?, ?)').bind(failed.post_id, Date.now(), failed.data, failed.sent_message_id || null, failed.caption_message_id || null).run();
+          await env.MY_DB.prepare('DELETE FROM failed_schedules WHERE id = ?').bind(failedId).run();
+          await tgApi('sendMessage', { chat_id: chatId, text: 'Queued failed post #' + failedId + ' for immediate retry.' });
+          return new Response('OK', { status: 200 });
+        }
 
         if (text === '/stats' && isAdmin) {
           const c = await env.MY_DB.prepare('SELECT COUNT(*) as c, SUM(CASE WHEN channel_msg_id > 0 THEN 1 ELSE 0 END) as wl FROM songs').first();
@@ -1797,7 +1928,7 @@ export default {
 
         if (text.startsWith('/start')) {
           const payload = text.split(' ')[1];
-          if (!isAdmin && !(await checkMembership(chatId))) {
+          if (!isAdmin && !(await checkMembership(actorId))) {
             if (payload && payload.startsWith('ver_')) await setState(chatId, 'pending', payload, env);
             await sendForceJoin(chatId, env);
             return new Response('OK', { status: 200 });
@@ -1844,6 +1975,11 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
+    loadRuntimeSecrets(env);
+    if (!BOT_TOKEN) {
+      console.error('Scheduled task skipped: BOT_TOKEN secret is missing.');
+      return;
+    }
     const now = Date.now();
 
     try {
@@ -1866,36 +2002,70 @@ export default {
       }
     } catch (e) { console.error('backup error:', e.message); }
 
-    const { results } = await env.MY_DB.prepare('SELECT * FROM schedules WHERE target_time <= ?').bind(now).all();
+    try { await env.MY_DB.prepare('ALTER TABLE schedules ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0').run(); } catch (_) {}
+    try { await env.MY_DB.prepare('ALTER TABLE schedules ADD COLUMN last_error TEXT').run(); } catch (_) {}
+    try { await env.MY_DB.prepare('ALTER TABLE schedules ADD COLUMN sent_message_id INTEGER').run(); } catch (_) {}
+    try { await env.MY_DB.prepare('ALTER TABLE schedules ADD COLUMN caption_message_id INTEGER').run(); } catch (_) {}
+    try { await env.MY_DB.prepare('CREATE TABLE IF NOT EXISTS failed_schedules (id INTEGER PRIMARY KEY AUTOINCREMENT, original_id INTEGER, post_id TEXT, target_time INTEGER, data TEXT, retry_count INTEGER, last_error TEXT, failed_at INTEGER, sent_message_id INTEGER, caption_message_id INTEGER)').run(); } catch (e) { console.error('failed_schedules migration:', e.message); }
+    try { await env.MY_DB.prepare('ALTER TABLE failed_schedules ADD COLUMN sent_message_id INTEGER').run(); } catch (_) {}
+    try { await env.MY_DB.prepare('ALTER TABLE failed_schedules ADD COLUMN caption_message_id INTEGER').run(); } catch (_) {}
+    const { results } = await env.MY_DB.prepare('SELECT * FROM schedules WHERE target_time <= ? ORDER BY target_time ASC').bind(now).all();
     if (!results) return;
     for (const row of results) {
       try {
         const d = JSON.parse(row.data);
+        // If Telegram accepted the media on a previous attempt, finish indexing/cleanup without reposting it.
+        if (row.sent_message_id) {
+          if (d.mediaType !== 'video' && d.mediaType !== 'animation') {
+            await saveSongToIndex(d.fileId, d.title, d.artist, row.sent_message_id, env, d.album, d.genre);
+          }
+          await env.MY_DB.prepare('DELETE FROM schedules WHERE id = ?').bind(row.id).run();
+          continue;
+        }
 
         if (d.mediaType === 'video' || d.mediaType === 'animation') {
           const method = d.mediaType === 'video' ? 'sendVideo' : 'sendAnimation';
           const paramName = d.mediaType === 'video' ? 'video' : 'animation';
           const ap = { chat_id: CHANNEL_ID, [paramName]: d.fileId, caption: d.caption, parse_mode: 'HTML', reply_markup: d.inlineKeyboard };
           if (d.targetMsgId) ap.reply_to_message_id = d.targetMsgId;
-          await tgApi(method, ap);
+          const mediaResult = await tgApi(method, ap);
+          await env.MY_DB.prepare('UPDATE schedules SET sent_message_id = ? WHERE id = ?').bind(mediaResult.result.message_id, row.id).run();
         } else {
           let channelKeyboard = JSON.parse(JSON.stringify(d.inlineKeyboard));
           const { results: vRes } = await env.MY_DB.prepare('SELECT COUNT(*) as count FROM versions WHERE song_key = ?').bind(d.songKey).all();
           const hasVersions = vRes && vRes.length > 0 && vRes[0].count > 0;
           if (hasVersions) channelKeyboard.inline_keyboard.push([{ text: T.en.other_versions, url: 'https://t.me/' + BOT_USERNAME + '?start=ver_' + d.songKey, style: 'success' }]);
 
-          let pMsgId = null;
-          if (d.artworkUrl) { const p = await tgApi('sendPhoto', { chat_id: CHANNEL_ID, photo: d.artworkUrl, caption: d.caption1, parse_mode: 'HTML' }).catch(() => null); if (p) pMsgId = p.result.message_id; }
-          else { const txt = await tgApi('sendMessage', { chat_id: CHANNEL_ID, text: d.caption1, parse_mode: 'HTML' }).catch(() => null); if (txt) pMsgId = txt.result.message_id; }
+          let pMsgId = row.caption_message_id || null;
+          if (!pMsgId) {
+            if (d.artworkUrl) { const p = await tgApi('sendPhoto', { chat_id: CHANNEL_ID, photo: d.artworkUrl, caption: d.caption1, parse_mode: 'HTML' }).catch(() => null); if (p) pMsgId = p.result.message_id; }
+            else { const txt = await tgApi('sendMessage', { chat_id: CHANNEL_ID, text: d.caption1, parse_mode: 'HTML' }).catch(() => null); if (txt) pMsgId = txt.result.message_id; }
+            if (pMsgId) await env.MY_DB.prepare('UPDATE schedules SET caption_message_id = ? WHERE id = ?').bind(pMsgId, row.id).run();
+          }
           const ap = { chat_id: CHANNEL_ID, audio: d.fileId, caption: d.caption2, parse_mode: 'HTML', reply_markup: channelKeyboard };
           if (pMsgId) ap.reply_to_message_id = pMsgId;
           const ar = await tgApi('sendAudio', ap);
+          await env.MY_DB.prepare('UPDATE schedules SET sent_message_id = ? WHERE id = ?').bind(ar.result.message_id, row.id).run();
           await saveSongToIndex(d.fileId, d.title, d.artist, ar.result.message_id, env, d.album, d.genre);
         }
 
         await env.MY_DB.prepare('DELETE FROM schedules WHERE id = ?').bind(row.id).run();
       } catch (e) {
-        try { await env.MY_DB.prepare('DELETE FROM schedules WHERE id = ?').bind(row.id).run(); } catch (_) {}
+        const retryCount = Number(row.retry_count || 0) + 1;
+        const errorText = String(e?.message || e || 'Unknown publishing error').slice(0, 500);
+        if (retryCount < 5) {
+          const delays = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
+          try {
+            await env.MY_DB.prepare('UPDATE schedules SET retry_count = ?, last_error = ?, target_time = ? WHERE id = ?').bind(retryCount, errorText, now + delays[Math.min(retryCount - 1, delays.length - 1)], row.id).run();
+          } catch (updateError) { console.error('schedule retry update failed:', updateError.message, 'original:', errorText); }
+        } else {
+          try {
+            await env.MY_DB.prepare('INSERT INTO failed_schedules (original_id, post_id, target_time, data, retry_count, last_error, failed_at, sent_message_id, caption_message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(row.id, row.post_id, row.target_time, row.data, retryCount, errorText, now, row.sent_message_id || null, row.caption_message_id || null).run();
+            await env.MY_DB.prepare('DELETE FROM schedules WHERE id = ?').bind(row.id).run();
+            try { await tgApi('sendMessage', { chat_id: ADMIN_IDS[0], text: '⚠️ A scheduled post failed after 5 attempts and was moved to failed_schedules. Use /failed to inspect and /retryfailed ID to retry.\nError: ' + errorText.slice(0, 300) }); } catch (_) {}
+          } catch (archiveError) { console.error('Could not archive failed schedule; original row retained:', archiveError.message); }
+        }
+        console.error('Scheduled post failed; retry', retryCount, 'post', row.post_id, errorText);
       }
     }
   }
