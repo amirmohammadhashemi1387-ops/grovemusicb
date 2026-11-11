@@ -1,5 +1,5 @@
 // ==========================================
-// Grove Music Bot - v4.5 (Search in All + Grid Genres)
+// Grove Music Bot - v4.8 (Fixed Search, Widget API & SetGenre)
 // ==========================================
 
 const BOT_TOKEN = '9217210312:AAFuYZnO86Ff2pflcZFfj2bLmnVYER6pEts';
@@ -13,7 +13,6 @@ const SPOTIFY_CLIENT_ID = 'f261b32eabd24fc6a0e6fde9d94a1c47';
 const SPOTIFY_CLIENT_SECRET = '80702d7f63e54d4cbe58dfe6e76143c7';
 const APIFY_TOKENS = ['apify_api_nQPs7Lb7mrC9yCZjbA9Hm6xxpMTegE2oQgQU'];
 
-// 🌐 دیکشنری متن‌های ویجت (چند زبانه)
 const W = {
   fa: {
     title: '\u067E\u0644\u06CC\u0631 \u0645\u0648\u0632\u06CC\u06A9 Grove',
@@ -89,7 +88,6 @@ const W = {
   }
 };
 
-// 🎨 ویجت با گرید ژانرها + سرچ فقط در All
 function buildWidgetHTML(lang) {
   const w = W[lang] || W['fa'];
   return `
@@ -101,175 +99,77 @@ function buildWidgetHTML(lang) {
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
   body {
     background: linear-gradient(135deg, #0f0c29 0%, #302b63 50%, #24243e 100%);
-    color: white;
-    display: flex;
-    justify-content: center;
-    align-items: flex-start;
-    min-height: 100vh;
-    padding: 12px;
+    color: white; display: flex; justify-content: center; align-items: flex-start; min-height: 100vh; padding: 12px;
   }
   .container {
-    background: rgba(255, 255, 255, 0.08);
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 22px;
-    padding: 16px 16px 18px;
-    width: 100%;
-    max-width: 340px;
-    min-height: 280px;
-    max-height: 90vh;
-    overflow-y: auto;
-    box-shadow: 0 25px 45px rgba(0, 0, 0, 0.4);
-    text-align: center;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
+    background: rgba(255, 255, 255, 0.08); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+    border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 22px; padding: 16px 16px 18px;
+    width: 100%; max-width: 340px; min-height: 280px; max-height: 90vh; overflow-y: auto;
+    box-shadow: 0 25px 45px rgba(0, 0, 0, 0.4); text-align: center; display: flex; flex-direction: column; gap: 12px;
   }
   .container::-webkit-scrollbar { width: 4px; }
   .container::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 2px; }
 
-  .search-bar {
-    display: flex;
-    gap: 8px;
-    flex-shrink: 0;
-    margin-bottom: 4px;
-  }
+  .search-bar { display: flex; gap: 8px; flex-shrink: 0; margin-bottom: 4px; }
   .search-bar input {
-    flex: 1;
-    padding: 10px 12px;
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    border-radius: 10px;
-    color: white;
-    font-size: 13px;
-    outline: none;
-    font-family: inherit;
-    min-width: 0;
+    flex: 1; padding: 10px 12px; background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 10px; color: white; font-size: 13px; outline: none; font-family: inherit; min-width: 50px;
   }
-  .search-bar input::placeholder { color: rgba(255, 255, 255, 0.4); }
-  .search-bar input:focus { border-color: #1DB954; background: rgba(255,255,255,0.12); }
-  .search-btn {
-    padding: 10px 14px;
-    background: #1DB954;
-    border: none;
-    border-radius: 10px;
-    color: #000;
-    font-size: 15px;
-    cursor: pointer;
-    font-weight: bold;
-    flex-shrink: 0;
-  }
+  .search-bar input::placeholder { color: rgba(255, 255, 255, 0.6); }
+  .search-bar input:focus { border-color: #1DB954; background: rgba(255,255,255,0.15); }
+  .search-btn { padding: 10px 14px; background: #1DB954; border: none; border-radius: 10px; color: #000; font-size: 15px; cursor: pointer; font-weight: bold; flex-shrink: 0; }
   .search-btn:hover { background: #1ed760; }
 
   h2 { font-size: 16px; margin-bottom: 8px; font-weight: 700; line-height: 1.3; }
   .btn {
-    display: block;
-    width: 100%;
-    padding: 12px;
-    margin-bottom: 8px;
-    background: rgba(255, 255, 255, 0.1);
-    color: white;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    border-radius: 12px;
-    font-size: 14px;
-    cursor: pointer;
-    transition: background 0.2s;
-    font-family: inherit;
-    flex-shrink: 0;
+    display: block; width: 100%; padding: 12px; margin-bottom: 8px; background: rgba(255, 255, 255, 0.1);
+    color: white; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 12px; font-size: 14px;
+    cursor: pointer; transition: background 0.2s; font-family: inherit; flex-shrink: 0;
   }
   .btn:hover { background: rgba(255, 255, 255, 0.2); }
   .btn:active { transform: scale(0.98); }
   .btn-primary { background: #1DB954; color: #000; border: none; font-weight: bold; }
   .btn-primary:hover { background: #1ed760; }
 
-  .song-list {
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-    margin-bottom: 12px;
-    max-height: 280px;
-    overflow-y: auto;
-    padding-right: 2px;
-    flex-shrink: 0;
-  }
+  .song-list { display: flex; flex-direction: column; gap: 7px; margin-bottom: 12px; max-height: 280px; overflow-y: auto; padding-right: 2px; flex-shrink: 0; }
   .song-list::-webkit-scrollbar { width: 4px; }
   .song-list::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.25); border-radius: 2px; }
-  .song-list::-webkit-scrollbar-track { background: transparent; }
-
+  
   #genreContainer {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 6px;
-    max-height: none;
-    overflow-y: visible;
-    margin-bottom: 14px;
-    padding-right: 0;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 6px; max-height: none; overflow-y: visible; margin-bottom: 14px; padding-right: 0;
   }
   #genreContainer .song-item {
-    padding: 10px 8px;
-    text-align: center;
-    border-left: none;
-    border-bottom: 3px solid #1DB954;
-    font-size: 12.5px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-height: 42px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    white-space: nowrap;
-    font-weight: 600;
+    padding: 10px 8px; text-align: center; border-left: none; border-bottom: 3px solid #1DB954; font-size: 12.5px;
+    overflow: hidden; text-overflow: ellipsis; min-height: 42px; display: flex; align-items: center; justify-content: center; white-space: nowrap; font-weight: 600;
   }
   #genreContainer .song-item:last-child {
-    grid-column: 1 / -1;
-    min-height: 44px;
-    font-weight: bold;
-    font-size: 13px;
-    background: rgba(29, 185, 84, 0.15);
-    border-bottom-color: #1DB954;
+    grid-column: 1 / -1; min-height: 44px; font-weight: bold; font-size: 13px; background: rgba(29, 185, 84, 0.15); border-bottom-color: #1DB954;
   }
 
   .song-item {
-    padding: 11px 12px;
-    background: rgba(255,255,255,0.06);
-    border-radius: 10px;
-    font-size: 13px;
-    cursor: pointer;
-    text-align: left;
-    border-left: 3px solid #1DB954;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    transition: background 0.15s;
-    flex-shrink: 0;
+    padding: 11px 12px; background: rgba(255,255,255,0.06); border-radius: 10px; font-size: 13px; cursor: pointer;
+    text-align: left; border-left: 3px solid #1DB954; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background 0.15s; flex-shrink: 0;
   }
   .song-item:hover { background: rgba(255,255,255,0.15); }
   .song-item:active { background: rgba(29, 185, 84, 0.3); }
 
   .nav-btns { display: flex; gap: 8px; margin-bottom: 10px; flex-shrink: 0; }
-  .nav-btn {
-    flex: 1;
-    padding: 10px;
-    background: rgba(255,255,255,0.1);
-    border: 1px solid rgba(255,255,255,0.15);
-    color: white;
-    border-radius: 10px;
-    cursor: pointer;
-    font-size: 13px;
-    font-family: inherit;
-  }
+  .nav-btn { flex: 1; padding: 10px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.15); color: white; border-radius: 10px; cursor: pointer; font-size: 13px; font-family: inherit; }
   .nav-btn:hover { background: rgba(255,255,255,0.2); }
 
   .status { font-size: 12px; color: rgba(255,255,255,0.7); margin-top: 4px; min-height: 16px; flex-shrink: 0; }
   .hidden { display: none !important; }
   .empty { font-size: 13px; color: rgba(255,255,255,0.6); padding: 20px 0; text-align: center; }
-
   #menuView { display: flex; flex-direction: column; justify-content: center; flex: 1; min-height: 180px; }
 </style>
 </head>
 <body>
   <div class="container">
+    <div class="search-bar">
+      <input type="text" id="searchInput" placeholder="${w.search_ph}" />
+      <button class="search-btn" id="searchBtn">${w.search}</button>
+    </div>
+
     <div id="menuView">
       <h2>${w.title}</h2>
       <button class="btn btn-primary" id="randomBtn">${w.random}</button>
@@ -292,10 +192,6 @@ function buildWidgetHTML(lang) {
 
     <div id="listView" class="hidden">
       <h2 id="listTitle"></h2>
-      <div class="search-bar hidden" id="searchBar">
-        <input type="text" id="searchInput" placeholder="${w.search_ph}" />
-        <button class="search-btn" id="searchBtn">${w.search}</button>
-      </div>
       <div class="song-list" id="songContainer"></div>
       <div class="nav-btns" id="navBtns">
         <button class="nav-btn" id="prevBtn">${w.prev}</button>
@@ -304,19 +200,24 @@ function buildWidgetHTML(lang) {
       <button class="btn" id="backFromListBtn">${w.back}</button>
     </div>
 
+    <div id="searchView" class="hidden">
+      <h2 id="searchTitle"></h2>
+      <div class="song-list" id="searchContainer"></div>
+      <button class="btn" id="backFromSearchBtn">${w.back}</button>
+    </div>
+
     <div id="statusText" class="status"></div>
   </div>
   <script>
     let currentPage = 0;
     let currentGenre = '';
-    let inSearchMode = false;
-    const views = ['menuView', 'genreView', 'listView'];
+    
+    const views = ['menuView', 'genreView', 'listView', 'searchView'];
     const status = document.getElementById('statusText');
     const songContainer = document.getElementById('songContainer');
     const prevBtn = document.getElementById('prevBtn');
     const nextBtn = document.getElementById('nextBtn');
     const navBtns = document.getElementById('navBtns');
-    const searchBar = document.getElementById('searchBar');
     const searchInput = document.getElementById('searchInput');
 
     function showView(id) {
@@ -335,33 +236,14 @@ function buildWidgetHTML(lang) {
     };
 
     document.getElementById('genreBtn').onclick = () => showView('genreView');
-
-    document.getElementById('backFromGenreBtn').onclick = () => {
-      searchInput.value = '';
-      inSearchMode = false;
-      showView('menuView');
-    };
-
-    document.getElementById('backFromListBtn').onclick = () => {
-      searchInput.value = '';
-      inSearchMode = false;
-      showView('genreView');
-    };
+    document.getElementById('backFromGenreBtn').onclick = () => showView('menuView');
+    document.getElementById('backFromListBtn').onclick = () => showView('genreView');
+    document.getElementById('backFromSearchBtn').onclick = () => showView('menuView');
 
     function loadSongsByGenre(genre, page) {
       currentGenre = genre;
-      inSearchMode = false;
-      searchInput.value = '';
       showView('listView');
       document.getElementById('listTitle').textContent = genre === 'All' ? '${w.all}' : '# ' + genre;
-
-      if (genre === 'All') {
-        searchBar.classList.remove('hidden');
-      } else {
-        searchBar.classList.add('hidden');
-      }
-      navBtns.classList.remove('hidden');
-
       showStatus('${w.loading}');
       songContainer.innerHTML = '';
       currentPage = page;
@@ -394,33 +276,30 @@ function buildWidgetHTML(lang) {
 
     function doSearch() {
       const q = searchInput.value.trim();
-      if (!q) {
-        loadSongsByGenre('All', 0);
-        return;
-      }
-      inSearchMode = true;
-      document.getElementById('listTitle').textContent = '${w.search_results}: ' + q;
-      navBtns.classList.add('hidden');
-      showStatus('${w.loading}');
-      songContainer.innerHTML = '';
+      if (!q) return;
+      
+      showView('searchView');
+      document.getElementById('searchTitle').textContent = '${w.search_results}: ' + q;
+      const c = document.getElementById('searchContainer');
+      c.innerHTML = '<div class="empty">${w.loading}</div>';
 
       TelegramWidget.request(JSON.stringify({ action: 'search', q: q })).then((res) => {
-        clearStatus();
         try {
           const data = JSON.parse(res.result || '{}');
           if (!data.songs || data.songs.length === 0) {
-            songContainer.innerHTML = '<div class="empty">${w.no_songs}</div>';
+            c.innerHTML = '<div class="empty">${w.no_songs}</div>';
             return;
           }
+          c.innerHTML = '';
           data.songs.forEach(song => {
             const div = document.createElement('div');
             div.className = 'song-item';
             div.textContent = song.title + ' - ' + song.artist;
             div.onclick = () => playSong(song.file_id);
-            songContainer.appendChild(div);
+            c.appendChild(div);
           });
-        } catch(e) { showStatus('${w.error}'); }
-      }).catch(() => showStatus('${w.error}'));
+        } catch(e) { c.innerHTML = '<div class="empty">${w.error}</div>'; }
+      }).catch(() => { c.innerHTML = '<div class="empty">${w.error}</div>'; });
     }
 
     document.getElementById('searchBtn').onclick = doSearch;
@@ -497,9 +376,9 @@ const T = {
     myid: '\uD83C\uDD94 \u0622\u06CC\u062F\u06CC:',
     rec_error: '\u26A0\uFE0F \u062E\u0637\u0627: ',
     not_found: '\u274C \u0634\u0646\u0627\u0633\u0627\u06CC\u06CC \u0646\u0634\u062F.',
-    bulkfix: '\uD83D\uDCE6 <b>Link Fix Mode Activated</b>\n\nForward channel posts to this chat. The bot will ONLY update their links without posting.\n\nSend /done when finished.',
-    bulkfix_done: '\u2705 Link Fix Mode closed.',
-    link_added: '\u2705 \u0644\u06CC\u0646\u06A9 \u0628\u0631\u0627\u06CC \u0622\u0647\u0646\u06AF \u062B\u062B\u062A \u0634\u062F.',
+    bulkfix: '\uD83D\uDCE6 <b>\u062D\u0627\u0644\u062A \u062A\u0639\u0645\u06CC\u0631 \u0644\u06CC\u0646\u06A9 \u0641\u0639\u0627\u0644 \u0634\u062F</b>\n\n\u0627\u0632 \u0627\u06CC\u0646 \u0628\u0647 \u0628\u0639\u062F \u067E\u0633\u062A\u200C\u0647\u0627\u06CC \u06A9\u0627\u0646\u0627\u0644 \u0631\u0627 \u0628\u0647 \u0627\u06CC\u0646 \u0686\u062A \u0641\u0648\u0631\u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F \u062A\u0627 \u0641\u0642\u0637 \u0644\u06CC\u0646\u06A9\u0634\u0627\u0646 \u0622\u067E\u062F\u06CC\u062A \u0634\u0648\u062F.\n\n\u067E\u0633 \u0627\u0632 \u067E\u0627\u06CC\u0627\u0646\u060C /done \u0631\u0627 \u0628\u0641\u0631\u0633\u062A\u06CC\u062F.',
+    bulkfix_done: '\u2705 \u062D\u0627\u0644\u062A \u062A\u0639\u0645\u06CC\u0631 \u0644\u06CC\u0646\u06A9 \u0628\u0633\u062A\u0647 \u0634\u062F.',
+    link_added: '\u2705 \u0644\u06CC\u0646\u06A9 \u0628\u0631\u0627\u06CC \u0622\u0647\u0646\u06AF \u062B\u0628\u062A \u0634\u062F.',
     bulkfix_updated: '\u2705 <b>\u0622\u067E\u062F\u06CC\u062A \u0634\u062F</b>',
     bulkfix_notfound: '\u26A0\uFE0F \u062F\u0631 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F:',
     invalid_link: '\u274C \u0644\u06CC\u0646\u06A9 \u0646\u0627\u0645\u0639\u062A\u0628\u0631.',
@@ -507,6 +386,7 @@ const T = {
     db_status: '\uD83D\uDDC4 <b>DB Status</b>',
     usage_setmsg: '\uD83D\uDCDD <b>Usage:</b>\n<code>/setmsg &lt;rowid&gt; &lt;msg_id&gt;</code>\n\nExample: <code>/setmsg 12 453</code>',
     usage_addlink: '\uD83D\uDCDD <b>Usage:</b>\n<code>/addlink &lt;link&gt; &lt;song name&gt;</code>',
+    usage_setgenre: '\uD83D\uDCDD <b>Usage:</b>\n<code>/setgenre &lt;song name&gt; &lt;genre&gt;</code>\n\nExample: <code>/setgenre Shape of You Pop</code>',
     must_be_numbers: '\u274C rowid and msg_id must be numbers.',
     row_not_found: '\u274C Row not found: ',
     updated: '\u2705 Updated:',
@@ -523,7 +403,7 @@ const T = {
     purge_done: '\u2705 \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC \u062A\u0645\u0627\u0645 \u0634\u062F!',
     album_label: '\uD83D\uDCBF Album:',
     video_received: '\uD83C\uDFAC \u0648\u06CC\u062F\u06CC\u0648 \u062F\u0631\u06CC\u0627\u0641\u062A \u0634\u062F. \u0644\u0637\u0641\u0627\u064B \u0644\u06CC\u0646\u06A9 \u067E\u0633\u062A \u06A9\u0627\u0646\u0627\u0644 \u0622\u0647\u0646\u06AF \u0631\u0627 \u0628\u0641\u0631\u0633\u062A\u06CC\u062F.',
-    song_not_found_db: '\u274C \u0622\u0647\u0646\u06AF \u062F\u0631 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F. \u0644\u0637\u0641\u0627\u064B \u0627\u0628\u062A\u062F\u0627 \u0622\u0647\u0646\u06AF \u0631\u0627 \u0628\u0647 \u0631\u0628\u0627\u062A \u0628\u0641\u0631\u0633\u062A\u06CC\u062F \u062A\u0627 \u062F\u0631 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u062B\u062B\u062A \u0634\u062F.',
+    song_not_found_db: '\u274C \u0622\u0647\u0646\u06AF \u062F\u0631 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F. \u0644\u0637\u0641\u0627\u064B \u0627\u0628\u062A\u062F\u0627 \u0622\u0647\u0646\u06AF \u0631\u0627 \u0628\u0647 \u0631\u0628\u0627\u062A \u0628\u0641\u0631\u0633\u062A\u06CC\u062F \u062A\u0627 \u062F\u0631 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u062B\u0628\u062A \u0634\u0648\u062F.',
     invalid_link_format: '\u274C \u0641\u0631\u0645\u062A \u0644\u06CC\u0646\u06A9 \u0627\u0634\u062A\u0628\u0627\u0647 \u0627\u0633\u062A.'
   },
   en: {
@@ -581,8 +461,9 @@ const T = {
     invalid_link: '\u274C Invalid link.',
     not_found_name: '\u274C Not found: ',
     db_status: '\uD83D\uDDC4 <b>DB Status</b>',
-    usage_setmsg: '\uD83D\uDCDD <b>Usage:</b>\n<code>/setmsg &lt;rowid&gt; &lt;msg_id&gt;</code>',
+    usage_setmsg: '\uD83D\uDCDD <b>Usage:</b>\n<code>/setmsg &lt;rowid&gt; &lt;msg_id&gt;</code>\n\nExample: <code>/setmsg 12 453</code>',
     usage_addlink: '\uD83D\uDCDD <b>Usage:</b>\n<code>/addlink &lt;link&gt; &lt;song name&gt;</code>',
+    usage_setgenre: '\uD83D\uDCDD <b>Usage:</b>\n<code>/setgenre &lt;song name&gt; &lt;genre&gt;</code>\n\nExample: <code>/setgenre Shape of You Pop</code>',
     must_be_numbers: '\u274C rowid and msg_id must be numbers.',
     row_not_found: '\u274C Row not found: ',
     updated: '\u2705 Updated:',
@@ -659,6 +540,7 @@ const T = {
     db_status: '\uD83D\uDDC4 <b>DB Status</b>',
     usage_setmsg: '\uD83D\uDCDD <b>Usage:</b>\n<code>/setmsg &lt;rowid&gt; &lt;msg_id&gt;</code>',
     usage_addlink: '\uD83D\uDCDD <b>Usage:</b>\n<code>/addlink &lt;link&gt; &lt;song name&gt;</code>',
+    usage_setgenre: '\uD83D\uDCDD <b>Usage:</b>\n<code>/setgenre &lt;song name&gt; &lt;genre&gt;</code>',
     must_be_numbers: '\u274C rowid and msg_id must be numbers.',
     row_not_found: '\u274C Row not found: ',
     updated: '\u2705 Updated:',
@@ -735,6 +617,7 @@ const T = {
     db_status: '\uD83D\uDDC4 <b>DB Status</b>',
     usage_setmsg: '\uD83D\uDCDD <b>Usage:</b>\n<code>/setmsg &lt;rowid&gt; &lt;msg_id&gt;</code>',
     usage_addlink: '\uD83D\uDCDD <b>Usage:</b>\n<code>/addlink &lt;link&gt; &lt;song name&gt;</code>',
+    usage_setgenre: '\uD83D\uDCDD <b>Usage:</b>\n<code>/setgenre &lt;song name&gt; &lt;genre&gt;</code>',
     must_be_numbers: '\u274C rowid and msg_id must be numbers.',
     row_not_found: '\u274C Row not found: ',
     updated: '\u2705 Updated:',
@@ -1002,7 +885,7 @@ async function handleAudioMessage(message, origin, env) {
           max_tokens: 30
         });
         if (aiResponse && aiResponse.response) {
-          const aiGenres = aiResponse.response.split(',').map(g => g.trim().replace(/^[-*\s]+/, ''));
+          const aiGenres = aiResponse.response.split(',').map(g => g.trim().replace(/^[-\*\s]+/, ''));
           aiGenres.forEach(g => { if (g.length > 1 && g.length < 25) rawGenres.push(g); });
         }
       } catch (e) { console.error('AI Error:', e.message); }
@@ -1288,16 +1171,12 @@ export default {
     try {
       const u = await request.json();
 
-      // ============================================================
-      // 🎯 ویجت
-      // ============================================================
       if (u.widget_query) {
         const widgetQuery = u.widget_query;
         const chatId = widgetQuery.from.id;
         let reqData = {};
         try { reqData = JSON.parse(widgetQuery.data); } catch (e) {}
 
-        // 🔍 Search
         if (reqData.action === 'search') {
           const q = (reqData.q || '').trim().toLowerCase().substring(0, 50);
           let songs = [];
@@ -1316,7 +1195,6 @@ export default {
           return new Response('OK', { status: 200 });
         }
 
-        // 🎲 Random
         if (reqData.action === 'random') {
           try {
             await tgApi('answerWidgetQuery', {
@@ -1352,7 +1230,6 @@ export default {
           return new Response('OK', { status: 200 });
         }
 
-        // 📜 List by Genre
         else if (reqData.action === 'list_by_genre') {
           const page = reqData.page || 0;
           const limit = 5;
@@ -1369,9 +1246,9 @@ export default {
           } else if (genre === 'Hip-Hop') {
             sql += " AND (lower(genre) LIKE '%hip%' OR lower(genre) LIKE '%rap%')";
           } else if (genre === 'Pop') {
-            sql += " AND lower(genre) LIKE '%pop%'";
+            sql += " AND (lower(genre) LIKE '%pop%')";
           } else if (genre === 'Rock') {
-            sql += " AND lower(genre) LIKE '%rock%'";
+            sql += " AND (lower(genre) LIKE '%rock%')";
           } else if (genre === 'Electronic') {
             sql += " AND (lower(genre) LIKE '%electro%' OR lower(genre) LIKE '%edm%' OR lower(genre) LIKE '%house%')";
           }
@@ -1402,7 +1279,6 @@ export default {
           return new Response('OK', { status: 200 });
         }
 
-        // 🎵 Play
         else if (reqData.action === 'play') {
           try {
             await tgApi('answerWidgetQuery', {
@@ -1625,6 +1501,37 @@ export default {
             await env.MY_DB.prepare('UPDATE songs SET channel_msg_id = ? WHERE rowid = ?').bind(msgId, matched.rowid).run();
             await tgApi('sendMessage', { chat_id: chatId, text: t.link_added + '\n\n<b>#' + matched.rowid + '</b>\n' + escapeHtml(matched.artist) + ' - ' + escapeHtml(matched.title) + '\n' + buildChannelLink(msgId), parse_mode: 'HTML' });
           } else { await tgApi('sendMessage', { chat_id: chatId, text: t.not_found_name + '"' + escapeHtml(songName) + '"' }); }
+          return new Response('OK', { status: 200 });
+        }
+
+        // 🆕 دستور جدید برای تنظیم دستی ژانر
+        if (text.startsWith('/setgenre') && isAdmin) {
+          const parts = text.replace('/setgenre', '').trim().split(' ');
+          if (parts.length < 2) { 
+            await tgApi('sendMessage', { chat_id: chatId, text: t.usage_setgenre, parse_mode: 'HTML' }); 
+            return new Response('OK', { status: 200 }); 
+          }
+          const genre = parts.pop();
+          const songName = parts.join(' ').toLowerCase();
+          
+          if (!songName) { 
+            await tgApi('sendMessage', { chat_id: chatId, text: t.usage_setgenre, parse_mode: 'HTML' }); 
+            return new Response('OK', { status: 200 }); 
+          }
+
+          const { results } = await env.MY_DB.prepare('SELECT rowid, title, artist, genre FROM songs WHERE instr(lower(title), ?) > 0 OR instr(lower(artist), ?) > 0 LIMIT 1').bind(songName, songName).all();
+          
+          if (results && results.length > 0) {
+            const matched = results[0];
+            await env.MY_DB.prepare('UPDATE songs SET genre = ? WHERE rowid = ?').bind(genre, matched.rowid).run();
+            await tgApi('sendMessage', { 
+              chat_id: chatId, 
+              text: `✅ ژانر تنظیم شد:\n\n<b>آهنگ:</b> ${escapeHtml(matched.artist)} - ${escapeHtml(matched.title)}\n<b>ژانر:</b> <code>${escapeHtml(genre)}</code>`, 
+              parse_mode: 'HTML' 
+            });
+          } else {
+            await tgApi('sendMessage', { chat_id: chatId, text: t.not_found_name + '"' + escapeHtml(songName) + '"' });
+          }
           return new Response('OK', { status: 200 });
         }
 
