@@ -110,12 +110,20 @@ function buildWidgetHTML(lang) {
   .container::-webkit-scrollbar { width: 4px; }
   .container::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 2px; }
   .header { display: flex; flex-direction: column; align-items: center; justify-content: center; margin-bottom: 10px; gap: 5px; }
-  .logo { font-size: 40px; filter: drop-shadow(0 0 15px rgba(29, 185, 84, 0.6)); animation: pulse 2s infinite; }
-  @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.05); } 100% { transform: scale(1); } }
+  .logo {
+    font-size: 40px;
+    filter: drop-shadow(0 0 15px rgba(0, 191, 255, 0.8));
+    animation: pulse 2s infinite;
+  }
+  @keyframes pulse {
+    0% { transform: scale(1); }
+    50% { transform: scale(1.05); }
+    100% { transform: scale(1); }
+  }
   .channel-name {
     font-size: 18px; font-weight: 900; letter-spacing: 1px;
-    color: #1DB954;
-    text-shadow: 0 0 10px rgba(29, 185, 84, 0.4);
+    color: #00BFFF;
+    text-shadow: 0 0 10px rgba(0, 191, 255, 0.5);
   }
   h2 { font-size: 16px; margin-bottom: 8px; font-weight: 700; line-height: 1.3; }
   .btn { display: block; width: 100%; padding: 12px; margin-bottom: 8px; background: rgba(255, 255, 255, 0.1); color: white; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 12px; font-size: 14px; cursor: pointer; transition: background 0.2s; font-family: inherit; flex-shrink: 0; }
@@ -166,6 +174,7 @@ function buildWidgetHTML(lang) {
       <div class="song-list" id="songContainer"></div>
       <div class="nav-btns" id="navBtns">
         <button class="nav-btn" id="prevBtn">${w.prev}</button>
+        <span id="pageIndicator" style="font-size:13px; display:flex; align-items:center; justify-content:center; color:#ccc; min-width:50px;">1 / 1</span>
         <button class="nav-btn" id="nextBtn">${w.next}</button>
       </div>
       <button class="btn" id="backFromListBtn">${w.back}</button>
@@ -204,6 +213,7 @@ function buildWidgetHTML(lang) {
           }
           data.songs.forEach(song => { const div = document.createElement('div'); div.className = 'song-item'; div.textContent = song.title + ' - ' + song.artist; div.onclick = () => playSong(song.file_id); songContainer.appendChild(div); });
           prevBtn.style.display = page > 0 ? 'block' : 'none'; nextBtn.style.display = data.has_next ? 'block' : 'none';
+          document.getElementById('pageIndicator').textContent = (page + 1) + ' / ' + (data.total_pages || 1);
         } catch(e) { showStatus('${w.error}'); }
       }).catch(() => showStatus('${w.error}'));
     }
@@ -1102,16 +1112,14 @@ export default {
               btns.push([{ text: '\uD83C\uDFB5 \u0645\u0634\u0627\u0647\u062F\u0647 \u062F\u0631 \u06A9\u0627\u0646\u0627\u0644', url: buildChannelLink(song.channel_msg_id), style: 'primary' }]);
             }
             const p = {
-              chat_id: chatId,
-              audio: song.file_id,
-              title: song.title,
-              performer: song.artist,
+              chat_id: chatId, audio: song.file_id, title: song.title, performer: song.artist,
               caption: '\uD83C\uDFB5 <b>' + escapeHtml(song.artist) + '</b> - ' + escapeHtml(song.title) + '\n\n\uD83D\uDDA4 @Grove_street_music',
               parse_mode: 'HTML'
             };
             if (btns.length > 0) p.reply_markup = { inline_keyboard: btns };
             
-            ctx.waitUntil(tgApi('sendAudio', p).catch(e => console.error('random send error:', e)));
+            // Wait for the audio send to finish after answering the widget query.
+            await tgApi('sendAudio', p).catch(e => console.error('random error:', e));
           }
           return new Response('OK', { status: 200 });
         }
@@ -1121,23 +1129,25 @@ export default {
           const limit = 5;
           const offset = page * limit;
           const genre = reqData.genre || 'All';
-          let sql = 'SELECT file_id, title, artist, channel_msg_id FROM songs WHERE file_id IS NOT NULL';
+
+          // Shared filters for the count and song queries.
+          let condition = " AND file_id IS NOT NULL";
           const params = [];
-          if (genre === 'Phonk') {
-            sql += " AND (lower(genre) LIKE '%phonk%' OR lower(title) LIKE '%phonk%' OR lower(title) LIKE '%drift%' OR lower(artist) LIKE '%phonk%')";
-          } else if (genre === 'Funk') {
-            sql += " AND (lower(genre) LIKE '%funk%' OR lower(title) LIKE '%funk%' OR lower(artist) LIKE '%mc %' OR lower(artist) LIKE '%dj %')";
-          } else if (genre === 'Hip-Hop') {
-            sql += " AND (lower(genre) LIKE '%hip%' OR lower(genre) LIKE '%rap%')";
-          } else if (genre === 'Pop') {
-            sql += " AND (lower(genre) LIKE '%pop%')";
-          } else if (genre === 'Rock') {
-            sql += " AND (lower(genre) LIKE '%rock%')";
-          } else if (genre === 'Electronic') {
-            sql += " AND (lower(genre) LIKE '%electro%' OR lower(genre) LIKE '%edm%' OR lower(genre) LIKE '%house%')";
-          }
-          sql += ' ORDER BY lower(title) ASC LIMIT ? OFFSET ?';
+          if (genre === 'Phonk') condition += " AND (lower(genre) LIKE '%phonk%' OR lower(title) LIKE '%phonk%' OR lower(title) LIKE '%drift%' OR lower(artist) LIKE '%phonk%')";
+          else if (genre === 'Funk') condition += " AND (lower(genre) LIKE '%funk%' OR lower(title) LIKE '%funk%' OR lower(artist) LIKE '%mc %' OR lower(artist) LIKE '%dj %')";
+          else if (genre === 'Hip-Hop') condition += " AND (lower(genre) LIKE '%hip%' OR lower(genre) LIKE '%rap%')";
+          else if (genre === 'Pop') condition += " AND (lower(genre) LIKE '%pop%')";
+          else if (genre === 'Rock') condition += " AND (lower(genre) LIKE '%rock%')";
+          else if (genre === 'Electronic') condition += " AND (lower(genre) LIKE '%electro%' OR lower(genre) LIKE '%edm%' OR lower(genre) LIKE '%house%')";
+
+          // 1. Count all matching songs for the page indicator.
+          const countRes = await env.MY_DB.prepare("SELECT COUNT(*) as total FROM songs WHERE 1=1" + condition).first();
+          const totalPages = Math.ceil((countRes ? countRes.total : 0) / limit) || 1;
+
+          // 2. Fetch songs for the current page.
+          const sql = "SELECT file_id, title, artist, channel_msg_id FROM songs WHERE 1=1" + condition + ' ORDER BY lower(title) ASC LIMIT ? OFFSET ?';
           params.push(limit + 1, offset);
+
           const { results } = await env.MY_DB.prepare(sql).bind(...params).all();
           const songs = [];
           let hasNext = false;
@@ -1147,7 +1157,11 @@ export default {
               songs.push({ file_id: results[i].file_id, title: results[i].title, artist: results[i].artist });
             }
           }
-          await tgApi('answerWidgetQuery', { widget_query_id: widgetQuery.id, data: JSON.stringify({ songs, has_next: hasNext }) });
+
+          await tgApi('answerWidgetQuery', {
+            widget_query_id: widgetQuery.id,
+            data: JSON.stringify({ songs, has_next: hasNext, total_pages: totalPages })
+          });
           return new Response('OK', { status: 200 });
         }
 
@@ -1165,16 +1179,13 @@ export default {
               btns.push([{ text: '\uD83C\uDFB5 \u0645\u0634\u0627\u0647\u062F\u0647 \u062F\u0631 \u06A9\u0627\u0646\u0627\u0644', url: buildChannelLink(song.channel_msg_id), style: 'primary' }]);
             }
             const p = {
-              chat_id: chatId,
-              audio: song.file_id,
-              title: song.title,
-              performer: song.artist,
+              chat_id: chatId, audio: song.file_id, title: song.title, performer: song.artist,
               caption: '\uD83C\uDFB5 <b>' + escapeHtml(song.artist) + '</b> - ' + escapeHtml(song.title) + '\n\n\uD83D\uDDA4 @Grove_street_music',
               parse_mode: 'HTML'
             };
             if (btns.length > 0) p.reply_markup = { inline_keyboard: btns };
             
-            ctx.waitUntil(tgApi('sendAudio', p).catch(e => console.error('play send error:', e)));
+            await tgApi('sendAudio', p).catch(e => console.error('play error:', e));
           }
           return new Response('OK', { status: 200 });
         }
