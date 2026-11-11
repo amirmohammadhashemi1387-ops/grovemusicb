@@ -1,5 +1,5 @@
 // ==========================================
-// Grove Music Bot - v4.8 (Fixed Search, Widget API & SetGenre)
+// Grove Music Bot - v5.1 (Final with Security Check)
 // ==========================================
 
 // Runtime credentials are supplied through Cloudflare Worker Secrets.
@@ -1229,14 +1229,17 @@ function buildMiniAppHTML() {
   loadGenres().then(loadSongs).catch(()=>{$('total').textContent='Grove Music';$('list').innerHTML='<div class="notice">Unable to connect to the library.</div>'});loadFavorites().catch(()=>{});
   </script></body></html>`;
 }
+
 export default {
   async fetch(request, env, ctx) {
     loadRuntimeSecrets(env);
     if (!BOT_TOKEN) return new Response('Worker is missing the BOT_TOKEN secret.', { status: 500 });
+    
     const url = new URL(request.url);
     if (url.pathname === '/app' || url.pathname === '/app/') {
       return new Response(buildMiniAppHTML(), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
     }
+    
     let miniAppUser = null;
     if (url.pathname.startsWith('/api/app/') && url.pathname !== '/api/app/stream') {
       miniAppUser = await verifyMiniAppInitData(request.headers.get('X-Telegram-Init-Data') || '');
@@ -1245,6 +1248,7 @@ export default {
         return Response.json({ error: 'Join the Grove Street Music channel to use the player.' }, { status: 403 });
       }
     }
+    
     if (url.pathname === '/api/app/genres' && request.method === 'GET') {
       try {
         const totalRow = await env.MY_DB.prepare('SELECT COUNT(*) AS total FROM songs WHERE file_id IS NOT NULL').first();
@@ -1254,6 +1258,7 @@ export default {
         return Response.json({ total: Number(totalRow?.total || 0), genres: grouped });
       } catch (e) { return Response.json({ error: 'Database query failed' }, { status: 500 }); }
     }
+    
     if (url.pathname === '/api/app/songs' && request.method === 'GET') {
       try {
         const genre = (url.searchParams.get('genre') || 'All').slice(0, 60);
@@ -1269,12 +1274,14 @@ export default {
         return Response.json({ total, total_pages: pages, page: safePage, songs: results || [] }, { headers: { 'Cache-Control': 'no-store' } });
       } catch (e) { return Response.json({ error: 'Database query failed' }, { status: 500 }); }
     }
+    
     if (url.pathname === '/api/app/random' && request.method === 'GET') {
       try {
         const song = await env.MY_DB.prepare('SELECT rowid AS id, title, artist FROM songs WHERE file_id IS NOT NULL ORDER BY RANDOM() LIMIT 1').first();
         return Response.json({ song: song || null });
       } catch (e) { return Response.json({ error: 'Database query failed' }, { status: 500 }); }
     }
+    
     if (url.pathname === '/api/app/song' && request.method === 'GET') {
       try {
         const id = Number(url.searchParams.get('id'));
@@ -1288,6 +1295,7 @@ export default {
         return Response.json({ song, stream_url: song.stream_url }, { headers: { 'Cache-Control': 'no-store' } });
       } catch (e) { return Response.json({ error: 'Could not load song.' }, { status: 500 }); }
     }
+    
     if (url.pathname === '/api/app/favorites' && request.method === 'GET') {
       try {
         await env.MY_DB.prepare('CREATE TABLE IF NOT EXISTS user_favorites (user_id INTEGER NOT NULL, song_id INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT (unixepoch()), PRIMARY KEY (user_id, song_id))').run();
@@ -1295,6 +1303,7 @@ export default {
         return Response.json({ favorites: (results || []).map(r => Number(r.song_id)) }, { headers: { 'Cache-Control': 'no-store' } });
       } catch (e) { return Response.json({ error: 'Could not load favorites.' }, { status: 500 }); }
     }
+    
     if (url.pathname === '/api/app/favorite' && request.method === 'POST') {
       try {
         const body = await request.json();
@@ -1308,6 +1317,7 @@ export default {
         return Response.json({ ok: true, favorite: body.favorite === true });
       } catch (e) { return Response.json({ error: 'Could not update favorite.' }, { status: 500 }); }
     }
+    
     if (url.pathname === '/api/app/stream' && request.method === 'GET') {
       try {
         const id = Number(url.searchParams.get('id'));
@@ -1325,6 +1335,7 @@ export default {
         return new Response(upstream.body, { status: upstream.status, headers: outHeaders });
       } catch (e) { return new Response('Audio stream unavailable', { status: 502 }); }
     }
+    
     if (url.pathname === '/api/app/play' && request.method === 'POST') {
       try {
         const body = await request.json();
@@ -1338,6 +1349,7 @@ export default {
         return Response.json({ ok: true });
       } catch (e) { return Response.json({ ok: false, error: 'Could not send the song. Start the bot first, then retry.' }, { status: 500 }); }
     }
+    
     if (url.pathname.startsWith('/audio/')) {
       const rawId = url.pathname.split('/')[2];
       if (!rawId) return new Response('Missing', { status: 400 });
@@ -1351,10 +1363,15 @@ export default {
         return new Response(upstream.body, { headers: { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'private, no-store' } });
       } catch (e) { return new Response('Audio unavailable', { status: 502 }); }
     }
+    
     if (request.method !== 'POST') return new Response('Bot is running', { status: 200 });
-    const expectedWebhookSecret = env.TELEGRAM_WEBHOOK_SECRET;
-    const receivedWebhookSecret = request.headers.get('X-Telegram-Bot-Api-Secret-Token') || '';
-    if (!expectedWebhookSecret || !constantTimeEqual(receivedWebhookSecret, expectedWebhookSecret)) return new Response('Unauthorized webhook', { status: 401 });
+
+    // 🔒 چک کردن امنیت Webhook (دقیقاً طبق درخواست شما)
+    const secretHeader = request.headers.get('X-Telegram-Bot-Api-Secret-Token');
+    if (secretHeader !== 'grove_music_secure_2026') {
+      return new Response('Unauthorized', { status: 401 });
+    }
+
     try {
       const u = await request.json();
 
@@ -1523,6 +1540,20 @@ export default {
         }
         const userLang = await getUserLang(m.chat.id, env);
         await tgApi('sendWidget', { chat_id: m.chat.id, allow_queries: true, html: buildWidgetHTML(userLang) });
+        return new Response('OK', { status: 200 });
+      }
+
+      if (m.text === '/postplayer' && messageIsAdmin) {
+        await tgApi('sendMessage', {
+          chat_id: m.chat.id,
+          text: '\uD83C\uDFA7 <b>Grove Music Player</b>\n\n\u0628\u0631\u0627\u06CC \u06AF\u0648\u0634 \u062F\u0627\u062F\u0646 \u0628\u0647 \u0622\u0647\u0646\u06AF\u200C\u0647\u0627\u06CC \u06A9\u0627\u0646\u0627\u0644\u060C \u0631\u0648\u06CC \u062F\u06A9\u0645\u0647 \u0632\u06CC\u0631 \u06A9\u0644\u06CC\u06A9 \u06A9\u0646\u06CC\u062F:',
+          parse_mode: 'HTML',
+          reply_markup: {
+            inline_keyboard: [[
+              { text: '\uD83C\uDFB5 \u0648\u0631\u0648\u062F \u0628\u0647 \u067E\u0644\u06CC\u0631 \u0645\u0648\u0632\u06CC\u06A9', url: 'https://t.me/' + BOT_USERNAME + '?start=player', style: 'primary' }
+            ]]
+          }
+        });
         return new Response('OK', { status: 200 });
       }
 
@@ -1740,7 +1771,7 @@ export default {
           if (!songName || !genre) {
             await tgApi('sendMessage', {
               chat_id: chatId,
-              text: '\uD83D\uDCDD <b>\u0631\u0648\u0634 \u0627\u0633\u062a\u0641\u0627\u062f\u0647:</b>\n<code>/setgener \u0646\u0627\u0645 \u0622\u0647\u0646\u06af | \u0698\u0627\u0646\u0631</code>\n\n\u0645\u062b\u0627\u0644: <code>/setgener Shape of You | Hip-Hop</code>\n\u0628\u0631\u0627\u06cc \u0627\u0646\u062a\u062e\u0627\u0628 \u062f\u0642\u06cc\u0642: <code>/setgener #12 | Phonk</code>',
+              text: '\uD83D\uDCDD <b>\u0631\u0648\u0634 \u0627\u0633\u062a\u0641\u0627\u062f\u0647:</b>\n<code>/setgener \u0646\u0627\u0645 \u0622\u0647\u0646\u06AF | \u0698\u0627\u0646\u0631</code>\n\n\u0645\u062b\u0627\u0644: <code>/setgener Shape of You | Hip-Hop</code>\n\u0628\u0631\u0627\u06cc \u0627\u0646\u062a\u062e\u0627\u0628 \u062f\u0642\u06cc\u0642: <code>/setgener #12 | Phonk</code>',
               parse_mode: 'HTML'
             });
             return new Response('OK', { status: 200 });
@@ -1767,7 +1798,7 @@ export default {
             );
             await tgApi('sendMessage', {
               chat_id: chatId,
-              text: '\uD83D\uDD0E \u0686\u0646\u062f \u0622\u0647\u0646\u06af \u067e\u06cc\u062f\u0627 \u0634\u062f. \u0628\u0631\u0627\u06cc \u062a\u063a\u06cc\u06cc\u0631 \u0698\u0627\u0646\u0631\u060c \u0634\u0646\u0627\u0633\u0647 \u0622\u0647\u0646\u06af \u0645\u0648\u0631\u062f\u0646\u0638\u0631 \u0631\u0627 \u0648\u0627\u0631\u062f \u06a9\u0646:\n\n' + lines.join('\n\n') + '\n\n\u0645\u062b\u0627\u0644: <code>/setgener #' + matches[0].rowid + ' | ' + escapeHtml(genre) + '</code>',
+              text: '\uD83D\uDD0E \u0686\u0646\u062f \u0622\u0647\u0646\u06AF \u067e\u06cc\u062f\u0627 \u0634\u062f. \u0628\u0631\u0627\u06cc \u062a\u063a\u06cc\u06cc\u0631 \u0698\u0627\u0646\u0631\u060c \u0634\u0646\u0627\u0633\u0647 \u0622\u0647\u0646\u06af \u0645\u0648\u0631\u062f\u0646\u0638\u0631 \u0631\u0627 \u0648\u0627\u0631\u062f \u06a9\u0646:\n\n' + lines.join('\n\n') + '\n\n\u0645\u062b\u0627\u0644: <code>/setgener #' + matches[0].rowid + ' | ' + escapeHtml(genre) + '</code>',
               parse_mode: 'HTML'
             });
           } else {
@@ -1775,7 +1806,7 @@ export default {
             await env.MY_DB.prepare('UPDATE songs SET genre = ? WHERE rowid = ?').bind(genre, matched.rowid).run();
             await tgApi('sendMessage', {
               chat_id: chatId,
-              text: `\u2705 \u0698\u0627\u0646\u0631 \u0622\u0647\u0646\u06af \u0628\u0627 \u0645\u0648\u0641\u0642\u06cc\u062a \u062a\u063a\u06cc\u06cc\u0631 \u06a9\u0631\u062f:\n\n<b>\u0622\u0647\u0646\u06af:</b> ${escapeHtml(matched.artist || 'Unknown')} - ${escapeHtml(matched.title || 'Untitled')}\n<b>\u0698\u0627\u0646\u0631 \u0642\u0628\u0644\u06cc:</b> <code>${escapeHtml(matched.genre || '\u0628\u062f\u0648\u0646 \u0698\u0627\u0646\u0631')}</code>\n<b>\u0698\u0627\u0646\u0631 \u062c\u062f\u06cc\u062f:</b> <code>${escapeHtml(genre)}</code>`,
+              text: `\u2705 \u0698\u0627\u0646\u0631 \u0622\u0647\u0646\u06AF \u0628\u0627 \u0645\u0648\u0641\u0642\u06cc\u062a \u062a\u063a\u06cc\u06cc\u0631 \u06a9\u0631\u062f:\n\n<b>\u0622\u0647\u0646\u06af:</b> ${escapeHtml(matched.artist || 'Unknown')} - ${escapeHtml(matched.title || 'Untitled')}\n<b>\u0698\u0627\u0646\u0631 \u0642\u0628\u0644\u06cc:</b> <code>${escapeHtml(matched.genre || '\u0628\u062f\u0648\u0646 \u0698\u0627\u0646\u0631')}</code>\n<b>\u0698\u0627\u0646\u0631 \u062c\u062f\u06cc\u062f:</b> <code>${escapeHtml(genre)}</code>`,
               parse_mode: 'HTML'
             });
           }
@@ -1783,8 +1814,6 @@ export default {
         }
 
         // \xf0\x9f\x86\x95 \xd8\xaf\xd8\xb3\xd8\xaa\xd9\x88\xd8\xb1 \xd8\xae\xd9\x88\xd8\xaf\xda\xa9\xd8\xa7\xd8\xb1 \xda\xa9\xd8\xb1\xd8\xaf\xd9\x86 \xda\x98\xd8\xa7\xd9\x86\xd8\xb1\xd9\x87\xd8\xa7 \xd8\xa8\xd8\xa7 \xd9\x87\xd9\x88\xd8\xb4 \xd9\x85\xd8\xb5\xd9\x86\xd9\x88\xd8\xb9\xdb\x8c \xda\xa9\xd9\x84\xd8\xa7\xd8\xaf\xd9\x81\xd9\x84\xd8\xb1
-        // Auto genre detection with AI model fallback
-        // Auto genre detection: validated output, persistent job tracking, atomic daily quota.
         if (text === '/autogenre' && isAdmin) {
           const today = new Date().toISOString().slice(0, 10);
           const settingKey = 'ai_calls_' + today;
@@ -2062,7 +2091,7 @@ export default {
           try {
             await env.MY_DB.prepare('INSERT INTO failed_schedules (original_id, post_id, target_time, data, retry_count, last_error, failed_at, sent_message_id, caption_message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(row.id, row.post_id, row.target_time, row.data, retryCount, errorText, now, row.sent_message_id || null, row.caption_message_id || null).run();
             await env.MY_DB.prepare('DELETE FROM schedules WHERE id = ?').bind(row.id).run();
-            try { await tgApi('sendMessage', { chat_id: ADMIN_IDS[0], text: '⚠️ A scheduled post failed after 5 attempts and was moved to failed_schedules. Use /failed to inspect and /retryfailed ID to retry.\nError: ' + errorText.slice(0, 300) }); } catch (_) {}
+            try { await tgApi('sendMessage', { chat_id: ADMIN_IDS[0], text: '\u26A0\uFE0F A scheduled post failed after 5 attempts and was moved to failed_schedules. Use /failed to inspect and /retryfailed ID to retry.\nError: ' + errorText.slice(0, 300) }); } catch (_) {}
           } catch (archiveError) { console.error('Could not archive failed schedule; original row retained:', archiveError.message); }
         }
         console.error('Scheduled post failed; retry', retryCount, 'post', row.post_id, errorText);
