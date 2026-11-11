@@ -112,7 +112,7 @@ function buildWidgetHTML(lang) {
   .header { display: flex; flex-direction: column; align-items: center; justify-content: center; margin-bottom: 10px; gap: 5px; }
   .logo {
     font-size: 40px;
-    filter: drop-shadow(0 0 15px rgba(0, 191, 255, 0.8));
+    filter: drop-shadow(0 0 15px rgba(214, 91, 255, 0.9));
     animation: pulse 2s infinite;
   }
   @keyframes pulse {
@@ -122,8 +122,8 @@ function buildWidgetHTML(lang) {
   }
   .channel-name {
     font-size: 18px; font-weight: 900; letter-spacing: 1px;
-    color: #00BFFF;
-    text-shadow: 0 0 10px rgba(0, 191, 255, 0.5);
+    color: #B026FF;
+    text-shadow: 0 0 10px rgba(176, 38, 255, 0.65);
   }
   h2 { font-size: 16px; margin-bottom: 8px; font-weight: 700; line-height: 1.3; }
   .btn { display: block; width: 100%; padding: 12px; margin-bottom: 8px; background: rgba(255, 255, 255, 0.1); color: white; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 12px; font-size: 14px; cursor: pointer; transition: background 0.2s; font-family: inherit; flex-shrink: 0; }
