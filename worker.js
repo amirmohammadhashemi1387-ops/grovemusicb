@@ -1172,28 +1172,19 @@ export default {
         else if (reqData.action === 'play') {
           const { results } = await env.MY_DB.prepare('SELECT * FROM songs WHERE file_id = ?').bind(reqData.file_id).all();
           
-          try {
-            await tgApi('answerWidgetQuery', { widget_query_id: widgetQuery.id, data: JSON.stringify({ ok: true }) });
-          } catch (e) {}
+          try { await tgApi('answerWidgetQuery', { widget_query_id: widgetQuery.id, data: JSON.stringify({ ok: true }) }); } catch (e) {}
 
           if (results && results.length > 0) {
             const song = results[0];
-            const btns = [];
-            if (song.channel_msg_id && song.channel_msg_id > 0) {
-              btns.push([{ text: '\uD83C\uDFB5 \u0645\u0634\u0627\u0647\u062F\u0647 \u062F\u0631 \u06A9\u0627\u0646\u0627\u0644', url: buildChannelLink(song.channel_msg_id), style: 'primary' }]);
-            }
-            const p = {
-              chat_id: chatId, audio: song.file_id, title: song.title, performer: song.artist,
-              caption: '\uD83C\uDFB5 <b>' + escapeHtml(song.artist) + '</b> - ' + escapeHtml(song.title) + '\n\n\uD83D\uDDA4 @Grove_street_music',
-              parse_mode: 'HTML'
-            };
-            if (btns.length > 0) p.reply_markup = { inline_keyboard: btns };
-            
             try {
-              await tgApi('sendAudio', p);
+              // Test message before sending the audio.
+              await tgApi('sendMessage', { chat_id: chatId, text: '\u23f3 \u062f\u0631 \u062d\u0627\u0644 \u0627\u0631\u0633\u0627\u0644 \u0622\u0647\u0646\u06af: ' + song.title });
+              
+              // Send the audio file.
+              await tgApi('sendAudio', { chat_id: chatId, audio: song.file_id, title: song.title, performer: song.artist });
+              
             } catch (err) {
-              // Send the error directly to the admin.
-              await tgApi('sendMessage', { chat_id: ADMIN_IDS[0], text: '\u274c \u062e\u0637\u0627\u06cc \u0627\u0631\u0633\u0627\u0644 \u0622\u0647\u0646\u06af \u0627\u0632 \u0648\u06cc\u062c\u062a:\n' + err.message });
+              await tgApi('sendMessage', { chat_id: chatId, text: '\u274c \u062e\u0637\u0627: ' + err.message });
             }
           }
           return new Response('OK', { status: 200 });
