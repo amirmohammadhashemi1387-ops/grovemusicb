@@ -1,0 +1,1784 @@
+// ==========================================
+// Grove Music Bot - v4.5 (Search in All + Grid Genres)
+// ==========================================
+
+const BOT_TOKEN = '9217210312:AAFuYZnO86Ff2pflcZFfj2bLmnVYER6pEts';
+const CHANNEL_ID = '@Grove_street_music';
+const CHANNEL_USERNAME = 'Grove_street_music';
+const ADMIN_IDS = [1113439693, 8480671643];
+const BOT_USERNAME = 'grovemusicbot';
+const APIFY_ACTOR = 'dev00~shazam-song-recognition-api';
+const LASTFM_API_KEY = 'dd92931d2d4addeffe6c5cd1242deacb';
+const SPOTIFY_CLIENT_ID = 'f261b32eabd24fc6a0e6fde9d94a1c47';
+const SPOTIFY_CLIENT_SECRET = '80702d7f63e54d4cbe58dfe6e76143c7';
+const APIFY_TOKENS = ['apify_api_nQPs7Lb7mrC9yCZjbA9Hm6xxpMTegE2oQgQU'];
+
+// 🌐 دیکشنری متن‌های ویجت (چند زبانه)
+const W = {
+  fa: {
+    title: '\u067E\u0644\u06CC\u0631 \u0645\u0648\u0632\u06CC\u06A9 Grove',
+    random: '\uD83C\uDFB2 \u0622\u0647\u0646\u06AF \u062A\u0635\u0627\u062F\u0641\u06CC',
+    by_genre: '\uD83D\uDCDC \u0627\u0646\u062A\u062E\u0627\u0628 \u0627\u0632 \u0698\u0627\u0646\u0631\u0647\u0627',
+    back: '\uD83D\uDD19 \u0628\u0627\u0632\u06AF\u0634\u062A',
+    loading: '\u062F\u0631 \u062D\u0627\u0644 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC...',
+    no_songs: '\u0622\u0647\u0646\u06AF\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.',
+    prev: '\u2B05\uFE0F \u0642\u0628\u0644\u06CC',
+    next: '\u0628\u0639\u062F\u06CC \u27A1\uFE0F',
+    sending: '\u062F\u0631 \u062D\u0627\u0644 \u0627\u0631\u0633\u0627\u0644...',
+    sent: '\u0627\u0631\u0633\u0627\u0644 \u0634\u062F!',
+    error: '\u062E\u0637\u0627 \u062F\u0631 \u0627\u0631\u062A\u0628\u0627\u0637',
+    select_genre: '\u0698\u0627\u0646\u0631 \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F:',
+    all: '\u0647\u0645\u0647 \u0622\u0647\u0646\u06AF\u200C\u0647\u0627',
+    search: '\uD83D\uDD0D',
+    search_ph: '\u0646\u0627\u0645 \u0622\u0647\u0646\u06AF...',
+    search_results: '\u0646\u062A\u0627\u06CC\u062C \u062C\u0633\u062A\u062C\u0648'
+  },
+  en: {
+    title: 'Grove Music Player',
+    random: '\uD83C\uDFB2 Random Song',
+    by_genre: '\uD83D\uDCDC Browse by Genre',
+    back: '\uD83D\uDD19 Back',
+    loading: 'Loading...',
+    no_songs: 'No songs found.',
+    prev: '\u2B05\uFE0F Prev',
+    next: 'Next \u27A1\uFE0F',
+    sending: 'Sending...',
+    sent: 'Sent!',
+    error: 'Connection Error',
+    select_genre: 'Select a Genre:',
+    all: 'All Songs',
+    search: '\uD83D\uDD0D',
+    search_ph: 'Song name...',
+    search_results: 'Results'
+  },
+  ru: {
+    title: '\u041F\u043B\u0435\u0435\u0440 Grove',
+    random: '\uD83C\uDFB2 \u0421\u043B\u0443\u0447\u0430\u0439\u043D\u0430\u044F \u043F\u0435\u0441\u043D\u044F',
+    by_genre: '\uD83D\uDCDC \u0412\u044B\u0431\u0440\u0430\u0442\u044C \u043F\u043E \u0436\u0430\u043D\u0440\u0443',
+    back: '\uD83D\uDD19 \u041D\u0430\u0437\u0430\u0434',
+    loading: '\u0417\u0430\u0433\u0440\u0443\u0437\u043A\u0430...',
+    no_songs: '\u041F\u0435\u0441\u043D\u0438 \u043D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D\u044B.',
+    prev: '\u2B05\uFE0F \u041D\u0430\u0437\u0430\u0434',
+    next: '\u0412\u043F\u0435\u0440\u0435\u0434 \u27A1\uFE0F',
+    sending: '\u041E\u0442\u043F\u0440\u0430\u0432\u043A\u0430...',
+    sent: '\u041E\u0442\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u043E!',
+    error: '\u041E\u0448\u0438\u0431\u043A\u0430 \u0441\u043E\u0435\u0434\u0438\u043D\u0435\u043D\u0438\u044F',
+    select_genre: '\u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u0436\u0430\u043D\u0440:',
+    all: '\u0412\u0441\u0435 \u043F\u0435\u0441\u043D\u0438',
+    search: '\uD83D\uDD0D',
+    search_ph: '\u041D\u0430\u0437\u0432\u0430\u043D\u0438\u0435...',
+    search_results: '\u0420\u0435\u0437\u0443\u043B\u044C\u0442\u0430\u0442\u044B'
+  },
+  ar: {
+    title: '\u0645\u0634\u063A\u0644 Grove',
+    random: '\uD83C\uDFB2 \u0623\u063A\u0646\u064A\u0629 \u0639\u0634\u0648\u0627\u0626\u064A\u0629',
+    by_genre: '\uD83D\uDCDC \u0627\u062E\u062A\u0631 \u062D\u0633\u0628 \u0627\u0644\u0646\u0648\u0639',
+    back: '\uD83D\uDD19 \u0631\u062C\u0648\u0639',
+    loading: '\u062C\u0627\u0631\u064A \u0627\u0644\u062A\u062D\u0645\u064A\u0644...',
+    no_songs: '\u0644\u0627 \u062A\u0648\u062C\u062F \u0623\u063A\u0627\u0646\u064A.',
+    prev: '\u2B05\uFE0F \u0627\u0644\u0633\u0627\u0628\u0642',
+    next: '\u0627\u0644\u062A\u0627\u0644\u064A \u27A1\uFE0F',
+    sending: '\u062C\u0627\u0631\u064A \u0627\u0644\u0625\u0631\u0633\u0627\u0644...',
+    sent: '\u062A\u0645 \u0627\u0644\u0625\u0631\u0633\u0627\u0644!',
+    error: '\u062E\u0637\u0623 \u0641\u064A \u0627\u0644\u0627\u062A\u0635\u0627\u0644',
+    select_genre: '\u0627\u062E\u062A\u0631 \u0627\u0644\u0646\u0648\u0639:',
+    all: '\u0643\u0644 \u0627\u0644\u0623\u063A\u0627\u0646\u064A',
+    search: '\uD83D\uDD0D',
+    search_ph: '\u0627\u0633\u0645 \u0627\u0644\u0623\u063A\u0646\u064A\u0629...',
+    search_results: '\u0627\u0644\u0646\u062A\u0627\u0626\u062C'
+  }
+};
+
+// 🎨 ویجت با گرید ژانرها + سرچ فقط در All
+function buildWidgetHTML(lang) {
+  const w = W[lang] || W['fa'];
+  return `
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  body {
+    background: linear-gradient(135deg, #0f0c29 0%, #302b63 50%, #24243e 100%);
+    color: white;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    min-height: 100vh;
+    padding: 12px;
+  }
+  .container {
+    background: rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 22px;
+    padding: 16px 16px 18px;
+    width: 100%;
+    max-width: 340px;
+    min-height: 280px;
+    max-height: 90vh;
+    overflow-y: auto;
+    box-shadow: 0 25px 45px rgba(0, 0, 0, 0.4);
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .container::-webkit-scrollbar { width: 4px; }
+  .container::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 2px; }
+
+  .search-bar {
+    display: flex;
+    gap: 8px;
+    flex-shrink: 0;
+    margin-bottom: 4px;
+  }
+  .search-bar input {
+    flex: 1;
+    padding: 10px 12px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 10px;
+    color: white;
+    font-size: 13px;
+    outline: none;
+    font-family: inherit;
+    min-width: 0;
+  }
+  .search-bar input::placeholder { color: rgba(255, 255, 255, 0.4); }
+  .search-bar input:focus { border-color: #1DB954; background: rgba(255,255,255,0.12); }
+  .search-btn {
+    padding: 10px 14px;
+    background: #1DB954;
+    border: none;
+    border-radius: 10px;
+    color: #000;
+    font-size: 15px;
+    cursor: pointer;
+    font-weight: bold;
+    flex-shrink: 0;
+  }
+  .search-btn:hover { background: #1ed760; }
+
+  h2 { font-size: 16px; margin-bottom: 8px; font-weight: 700; line-height: 1.3; }
+  .btn {
+    display: block;
+    width: 100%;
+    padding: 12px;
+    margin-bottom: 8px;
+    background: rgba(255, 255, 255, 0.1);
+    color: white;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 12px;
+    font-size: 14px;
+    cursor: pointer;
+    transition: background 0.2s;
+    font-family: inherit;
+    flex-shrink: 0;
+  }
+  .btn:hover { background: rgba(255, 255, 255, 0.2); }
+  .btn:active { transform: scale(0.98); }
+  .btn-primary { background: #1DB954; color: #000; border: none; font-weight: bold; }
+  .btn-primary:hover { background: #1ed760; }
+
+  .song-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    margin-bottom: 12px;
+    max-height: 280px;
+    overflow-y: auto;
+    padding-right: 2px;
+    flex-shrink: 0;
+  }
+  .song-list::-webkit-scrollbar { width: 4px; }
+  .song-list::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.25); border-radius: 2px; }
+  .song-list::-webkit-scrollbar-track { background: transparent; }
+
+  #genreContainer {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    max-height: none;
+    overflow-y: visible;
+    margin-bottom: 14px;
+    padding-right: 0;
+  }
+  #genreContainer .song-item {
+    padding: 10px 8px;
+    text-align: center;
+    border-left: none;
+    border-bottom: 3px solid #1DB954;
+    font-size: 12.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-height: 42px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  #genreContainer .song-item:last-child {
+    grid-column: 1 / -1;
+    min-height: 44px;
+    font-weight: bold;
+    font-size: 13px;
+    background: rgba(29, 185, 84, 0.15);
+    border-bottom-color: #1DB954;
+  }
+
+  .song-item {
+    padding: 11px 12px;
+    background: rgba(255,255,255,0.06);
+    border-radius: 10px;
+    font-size: 13px;
+    cursor: pointer;
+    text-align: left;
+    border-left: 3px solid #1DB954;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: background 0.15s;
+    flex-shrink: 0;
+  }
+  .song-item:hover { background: rgba(255,255,255,0.15); }
+  .song-item:active { background: rgba(29, 185, 84, 0.3); }
+
+  .nav-btns { display: flex; gap: 8px; margin-bottom: 10px; flex-shrink: 0; }
+  .nav-btn {
+    flex: 1;
+    padding: 10px;
+    background: rgba(255,255,255,0.1);
+    border: 1px solid rgba(255,255,255,0.15);
+    color: white;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: 13px;
+    font-family: inherit;
+  }
+  .nav-btn:hover { background: rgba(255,255,255,0.2); }
+
+  .status { font-size: 12px; color: rgba(255,255,255,0.7); margin-top: 4px; min-height: 16px; flex-shrink: 0; }
+  .hidden { display: none !important; }
+  .empty { font-size: 13px; color: rgba(255,255,255,0.6); padding: 20px 0; text-align: center; }
+
+  #menuView { display: flex; flex-direction: column; justify-content: center; flex: 1; min-height: 180px; }
+</style>
+</head>
+<body>
+  <div class="container">
+    <div id="menuView">
+      <h2>${w.title}</h2>
+      <button class="btn btn-primary" id="randomBtn">${w.random}</button>
+      <button class="btn" id="genreBtn">${w.by_genre}</button>
+    </div>
+
+    <div id="genreView" class="hidden">
+      <h2>${w.select_genre}</h2>
+      <div class="song-list" id="genreContainer">
+        <div class="song-item" onclick="loadSongsByGenre('Phonk', 0)"># Phonk</div>
+        <div class="song-item" onclick="loadSongsByGenre('Funk', 0)"># Funk</div>
+        <div class="song-item" onclick="loadSongsByGenre('Hip-Hop', 0)"># Hip-Hop</div>
+        <div class="song-item" onclick="loadSongsByGenre('Pop', 0)"># Pop</div>
+        <div class="song-item" onclick="loadSongsByGenre('Rock', 0)"># Rock</div>
+        <div class="song-item" onclick="loadSongsByGenre('Electronic', 0)"># Electronic</div>
+        <div class="song-item" onclick="loadSongsByGenre('All', 0)">${w.all}</div>
+      </div>
+      <button class="btn" id="backFromGenreBtn">${w.back}</button>
+    </div>
+
+    <div id="listView" class="hidden">
+      <h2 id="listTitle"></h2>
+      <div class="search-bar hidden" id="searchBar">
+        <input type="text" id="searchInput" placeholder="${w.search_ph}" />
+        <button class="search-btn" id="searchBtn">${w.search}</button>
+      </div>
+      <div class="song-list" id="songContainer"></div>
+      <div class="nav-btns" id="navBtns">
+        <button class="nav-btn" id="prevBtn">${w.prev}</button>
+        <button class="nav-btn" id="nextBtn">${w.next}</button>
+      </div>
+      <button class="btn" id="backFromListBtn">${w.back}</button>
+    </div>
+
+    <div id="statusText" class="status"></div>
+  </div>
+  <script>
+    let currentPage = 0;
+    let currentGenre = '';
+    let inSearchMode = false;
+    const views = ['menuView', 'genreView', 'listView'];
+    const status = document.getElementById('statusText');
+    const songContainer = document.getElementById('songContainer');
+    const prevBtn = document.getElementById('prevBtn');
+    const nextBtn = document.getElementById('nextBtn');
+    const navBtns = document.getElementById('navBtns');
+    const searchBar = document.getElementById('searchBar');
+    const searchInput = document.getElementById('searchInput');
+
+    function showView(id) {
+      views.forEach(v => document.getElementById(v).classList.add('hidden'));
+      document.getElementById(id).classList.remove('hidden');
+    }
+    function showStatus(msg) { status.textContent = msg; }
+    function clearStatus() { status.textContent = ''; }
+
+    document.getElementById('randomBtn').onclick = () => {
+      showStatus('${w.sending}');
+      TelegramWidget.request(JSON.stringify({ action: 'random' })).then(() => {
+        showStatus('${w.sent}');
+        setTimeout(clearStatus, 3000);
+      }).catch(() => showStatus('${w.error}'));
+    };
+
+    document.getElementById('genreBtn').onclick = () => showView('genreView');
+
+    document.getElementById('backFromGenreBtn').onclick = () => {
+      searchInput.value = '';
+      inSearchMode = false;
+      showView('menuView');
+    };
+
+    document.getElementById('backFromListBtn').onclick = () => {
+      searchInput.value = '';
+      inSearchMode = false;
+      showView('genreView');
+    };
+
+    function loadSongsByGenre(genre, page) {
+      currentGenre = genre;
+      inSearchMode = false;
+      searchInput.value = '';
+      showView('listView');
+      document.getElementById('listTitle').textContent = genre === 'All' ? '${w.all}' : '# ' + genre;
+
+      if (genre === 'All') {
+        searchBar.classList.remove('hidden');
+      } else {
+        searchBar.classList.add('hidden');
+      }
+      navBtns.classList.remove('hidden');
+
+      showStatus('${w.loading}');
+      songContainer.innerHTML = '';
+      currentPage = page;
+
+      TelegramWidget.request(JSON.stringify({ action: 'list_by_genre', genre: genre, page: page })).then((res) => {
+        clearStatus();
+        try {
+          const data = JSON.parse(res.result || '{}');
+          if (!data.songs || data.songs.length === 0) {
+            songContainer.innerHTML = '<div class="empty">${w.no_songs}</div>';
+            prevBtn.style.display = page > 0 ? 'block' : 'none';
+            nextBtn.style.display = 'none';
+            return;
+          }
+          data.songs.forEach(song => {
+            const div = document.createElement('div');
+            div.className = 'song-item';
+            div.textContent = song.title + ' - ' + song.artist;
+            div.onclick = () => playSong(song.file_id);
+            songContainer.appendChild(div);
+          });
+          prevBtn.style.display = page > 0 ? 'block' : 'none';
+          nextBtn.style.display = data.has_next ? 'block' : 'none';
+        } catch(e) { showStatus('${w.error}'); }
+      }).catch(() => showStatus('${w.error}'));
+    }
+
+    prevBtn.onclick = () => loadSongsByGenre(currentGenre, currentPage - 1);
+    nextBtn.onclick = () => loadSongsByGenre(currentGenre, currentPage + 1);
+
+    function doSearch() {
+      const q = searchInput.value.trim();
+      if (!q) {
+        loadSongsByGenre('All', 0);
+        return;
+      }
+      inSearchMode = true;
+      document.getElementById('listTitle').textContent = '${w.search_results}: ' + q;
+      navBtns.classList.add('hidden');
+      showStatus('${w.loading}');
+      songContainer.innerHTML = '';
+
+      TelegramWidget.request(JSON.stringify({ action: 'search', q: q })).then((res) => {
+        clearStatus();
+        try {
+          const data = JSON.parse(res.result || '{}');
+          if (!data.songs || data.songs.length === 0) {
+            songContainer.innerHTML = '<div class="empty">${w.no_songs}</div>';
+            return;
+          }
+          data.songs.forEach(song => {
+            const div = document.createElement('div');
+            div.className = 'song-item';
+            div.textContent = song.title + ' - ' + song.artist;
+            div.onclick = () => playSong(song.file_id);
+            songContainer.appendChild(div);
+          });
+        } catch(e) { showStatus('${w.error}'); }
+      }).catch(() => showStatus('${w.error}'));
+    }
+
+    document.getElementById('searchBtn').onclick = doSearch;
+    searchInput.addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') doSearch();
+    });
+
+    function playSong(fileId) {
+      showStatus('${w.sending}');
+      TelegramWidget.request(JSON.stringify({ action: 'play', file_id: fileId })).then(() => {
+        showStatus('${w.sent}');
+        setTimeout(clearStatus, 3000);
+      }).catch(() => showStatus('${w.error}'));
+    }
+  </script>
+</body>
+</html>
+  `;
+}
+
+function escapeHtml(s) {
+  if (s === null || s === undefined) return '';
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function buildChannelLink(msgId) {
+  return 'https://t.me/' + CHANNEL_USERNAME + '/' + msgId;
+}
+
+const T = {
+  fa: {
+    welcome: '\uD83D\uDC4B <b>\u0628\u0647 \u0631\u0628\u0627\u062A \u0645\u0648\u0632\u06CC\u06A9 Grove \u062E\u0648\u0634 \u0622\u0645\u062F\u06CC\u062F!</b>\n\n\uD83D\uDD0D \u0646\u0627\u0645 \u0622\u0647\u0646\u06AF \u06CC\u0627 \u062E\u0648\u0627\u0646\u0646\u062F\u0647 \u0631\u0627 \u0628\u0641\u0631\u0633\u062A\u06CC\u062F.\n\n\uD83D\uDCE2 <b>\u062F\u0633\u062A\u0648\u0631\u0627\u062A:</b>\n\u25AA\uFE0F /player - \u067E\u062E\u0634 \u0645\u0648\u0632\u06CC\u06A9 (\u0648\u06CC\u062C\u062A)\n\u25AA\uFE0F /language - \u062A\u063A\u06CC\u06CC\u0631 \u0632\u0628\u0627\u0646\n\n\uD83C\uDFA7 ',
+    lang_changed: '\u2705 \u0632\u0628\u0627\u0646 \u0641\u0627\u0631\u0633\u06CC',
+    join_req: '\u26A0\uFE0F <b>\u0627\u0628\u062A\u062F\u0627 \u0639\u0636\u0648 \u06A9\u0627\u0646\u0627\u0644 \u0634\u0648\u06CC\u062F.</b>',
+    join_btn: '\uD83D\uDCE2 \u0639\u0636\u0648\u06CC\u062A \u062F\u0631 \u06A9\u0627\u0646\u0627\u0644',
+    check_join: '\u2705 \u062A\u0627\u06CC\u06CC\u062F',
+    joined: '\u2705 \u062A\u0627\u06CC\u06CC\u062F \u0634\u062F!',
+    not_joined: '\u274C \u0639\u0636\u0648 \u0646\u0634\u062F\u0647\u200C\u0627\u06CC\u062F!',
+    search_btn: '\uD83D\uDD0D \u062C\u0633\u062A\u062C\u0648',
+    search_prompt: '\uD83D\uDD0D \u0646\u0627\u0645 \u0622\u0647\u0646\u06AF \u0631\u0627 \u0628\u0641\u0631\u0633\u062A\u06CC\u062F:',
+    no_results: '\u274C \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.',
+    results: '\uD83D\uDD0D <b>\u0646\u062A\u0627\u06CC\u062C:</b>',
+    cancel: '\u274C \u0644\u063A\u0648',
+    link_btn: '\uD83C\uDFB5 \u0645\u0634\u0627\u0647\u062F\u0647 \u062F\u0631 \u06A9\u0627\u0646\u0627\u0644',
+    sent: '\u2705 \u0627\u0631\u0633\u0627\u0644 \u0634\u062F!',
+    post_channel: '\uD83D\uDCE4 <b>\u0627\u0631\u0633\u0627\u0644 \u0628\u0647 \u06A9\u0627\u0646\u0627\u0644</b>',
+    send_now: '\uD83D\uDE80 \u0641\u0648\u0631\u06CC',
+    m15: '\u23F0 \u06F1\u06F5 \u062F\u0642\u06CC\u0642\u0647',
+    m30: '\u23F0 \u06F3\u06F0 \u062F\u0642\u06CC\u0642\u0647',
+    h1: '\u23F0 \u06F1 \u0633\u0627\u0639\u062A',
+    h2: '\u23F0 \u06F2 \u0633\u0627\u0639\u062A',
+    imported: '\u2705 \u0627\u0636\u0627\u0641\u0647 \u0634\u062F',
+    import_prompt: '\uD83D\uDCE5 \u062D\u0627\u0644\u062A \u0627\u06CC\u0645\u067E\u0648\u0631\u062A \u0641\u0639\u0627\u0644 \u0634\u062F. \u0622\u0647\u0646\u06AF \u0628\u0641\u0631\u0633\u062A\u06CC\u062F \u0648 \u062F\u0631 \u0622\u062E\u0631 /done \u0628\u0632\u0646\u06CC\u062F.',
+    import_done: '\u2705 \u062A\u0645\u0627\u0645 \u0634\u062F.',
+    other_versions: '\uD83C\uDFB5 \u0633\u0627\u06CC\u0631 \u0646\u0633\u062E\u0647\u200C\u0647\u0627',
+    add_version: '\u2795 \u0627\u0641\u0632\u0648\u062F\u0646 \u0646\u0633\u062E\u0647',
+    del_versions: '\uD83D\uDDD1 \u062D\u0630\u0641',
+    select_version: '\uD83C\uDFB5 \u0646\u0633\u062E\u0647 \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F:',
+    no_versions: '\u274C \u0646\u0633\u062E\u0647 \u062F\u06CC\u06AF\u0631\u06CC \u0646\u06CC\u0633\u062A.',
+    done: '\u2705 \u0627\u062A\u0645\u0627\u0645',
+    cancel_op: '\u274C \u0644\u063A\u0648',
+    close: '\uD83D\uDD19 \u0628\u0633\u062A\u0646',
+    del_title: '\uD83D\uDDD1 <b>\u062D\u0630\u0641 \u06A9\u0646:</b>',
+    all_del: '\uD83D\uDDD1 <b>\u0647\u0645\u0647 \u062D\u0630\u0641 \u0634\u062F\u0646\u062F</b>',
+    del_prefix: '\u274C ',
+    ver_recv: '\u2705 \u0646\u0633\u062E\u0647 \u062F\u0631\u06CC\u0627\u0641\u062A \u0634\u062F. \u0641\u0627\u06CC\u0644 \u0628\u0639\u062F\u06CC:',
+    send_files: '\uD83D\uDCE5 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u062F\u06CC\u06AF\u0631 \u0631\u0627 \u0628\u0641\u0631\u0633\u062A\u06CC\u062F.',
+    now_playing: '\uD83C\uDFB6 <b>Now Playing</b>',
+    artist: '\uD83D\uDC64 Artist:',
+    title: '\uD83C\uDFB5 Title:',
+    released: '\uD83D\uDCC5 Released:',
+    lyrics: '\uD83D\uDCDC <b>Lyrics:</b>',
+    genres: '\uD83C\uDFBC <b>Genres:</b>',
+    join_us: '\u0639\u0636\u0648\u06CC\u062A',
+    myid: '\uD83C\uDD94 \u0622\u06CC\u062F\u06CC:',
+    rec_error: '\u26A0\uFE0F \u062E\u0637\u0627: ',
+    not_found: '\u274C \u0634\u0646\u0627\u0633\u0627\u06CC\u06CC \u0646\u0634\u062F.',
+    bulkfix: '\uD83D\uDCE6 <b>Link Fix Mode Activated</b>\n\nForward channel posts to this chat. The bot will ONLY update their links without posting.\n\nSend /done when finished.',
+    bulkfix_done: '\u2705 Link Fix Mode closed.',
+    link_added: '\u2705 \u0644\u06CC\u0646\u06A9 \u0628\u0631\u0627\u06CC \u0622\u0647\u0646\u06AF \u062B\u062B\u062A \u0634\u062F.',
+    bulkfix_updated: '\u2705 <b>\u0622\u067E\u062F\u06CC\u062A \u0634\u062F</b>',
+    bulkfix_notfound: '\u26A0\uFE0F \u062F\u0631 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F:',
+    invalid_link: '\u274C \u0644\u06CC\u0646\u06A9 \u0646\u0627\u0645\u0639\u062A\u0628\u0631.',
+    not_found_name: '\u274C \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F: ',
+    db_status: '\uD83D\uDDC4 <b>DB Status</b>',
+    usage_setmsg: '\uD83D\uDCDD <b>Usage:</b>\n<code>/setmsg &lt;rowid&gt; &lt;msg_id&gt;</code>\n\nExample: <code>/setmsg 12 453</code>',
+    usage_addlink: '\uD83D\uDCDD <b>Usage:</b>\n<code>/addlink &lt;link&gt; &lt;song name&gt;</code>',
+    must_be_numbers: '\u274C rowid and msg_id must be numbers.',
+    row_not_found: '\u274C Row not found: ',
+    updated: '\u2705 Updated:',
+    no_rows: '\u274C No rows matching: ',
+    dedupe_start: '\uD83D\uDD04 \u062F\u0631 \u062D\u0627\u0644 \u0627\u0635\u0644\u0627\u062D \u062A\u06A9\u0631\u0627\u0631\u06CC\u200C\u0647\u0627...',
+    dedupe_done: '\u2705 \u0627\u0635\u0644\u0627\u062D \u062A\u06A9\u0631\u0627\u0631\u06CC \u062A\u0645\u0627\u0645 \u0634\u062F.',
+    stats_title: '\uD83D\uDCCA <b>\u0622\u0645\u0627\u0631</b>',
+    stats_total: '\u06A9\u0644 \u0622\u0647\u0646\u06AF\u200C\u0647\u0627:',
+    stats_linked: '\u062F\u0627\u0631\u0627\u06CC \u0644\u06CC\u0646\u06A9:',
+    stats_missing: '\u0641\u0627\u0642\u062F \u0644\u06CC\u0646\u06A9:',
+    stats_top: '\u0628\u0631\u062A\u0631\u06CC\u0646 \u062E\u0648\u0627\u0646\u0646\u062F\u0647\u200C\u0647\u0627:',
+    random_empty: '\u274C \u0622\u0647\u0646\u06AF\u06CC \u062F\u0631 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u0646\u06CC\u0633\u062A.',
+    purge_start: '\uD83E\uDDF9 \u062F\u0631 \u062D\u0627\u0644 \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC...',
+    purge_done: '\u2705 \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC \u062A\u0645\u0627\u0645 \u0634\u062F!',
+    album_label: '\uD83D\uDCBF Album:',
+    video_received: '\uD83C\uDFAC \u0648\u06CC\u062F\u06CC\u0648 \u062F\u0631\u06CC\u0627\u0641\u062A \u0634\u062F. \u0644\u0637\u0641\u0627\u064B \u0644\u06CC\u0646\u06A9 \u067E\u0633\u062A \u06A9\u0627\u0646\u0627\u0644 \u0622\u0647\u0646\u06AF \u0631\u0627 \u0628\u0641\u0631\u0633\u062A\u06CC\u062F.',
+    song_not_found_db: '\u274C \u0622\u0647\u0646\u06AF \u062F\u0631 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F. \u0644\u0637\u0641\u0627\u064B \u0627\u0628\u062A\u062F\u0627 \u0622\u0647\u0646\u06AF \u0631\u0627 \u0628\u0647 \u0631\u0628\u0627\u062A \u0628\u0641\u0631\u0633\u062A\u06CC\u062F \u062A\u0627 \u062F\u0631 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u062B\u062B\u062A \u0634\u062F.',
+    invalid_link_format: '\u274C \u0641\u0631\u0645\u062A \u0644\u06CC\u0646\u06A9 \u0627\u0634\u062A\u0628\u0627\u0647 \u0627\u0633\u062A.'
+  },
+  en: {
+    welcome: '\uD83D\uDC4B <b>Welcome to Grove Music Bot!</b>\n\n\uD83D\uDD0D Send a song name.\n\n\uD83D\uDCE2 <b>Commands:</b>\n\u25AA\uFE0F /player - Play Music (Widget)\n\u25AA\uFE0F /language - Change Language\n\n\uD83C\uDFA7 ',
+    lang_changed: '\u2705 English',
+    join_req: '\u26A0\uFE0F <b>Join channel first.</b>',
+    join_btn: '\uD83D\uDCE2 Join Channel',
+    check_join: '\u2705 Check',
+    joined: '\u2705 Confirmed!',
+    not_joined: '\u274C Not joined!',
+    search_btn: '\uD83D\uDD0D Search',
+    search_prompt: '\uD83D\uDD0D Send song name:',
+    no_results: '\u274C Not found.',
+    results: '\uD83D\uDD0D <b>Results:</b>',
+    cancel: '\u274C Cancel',
+    link_btn: '\uD83C\uDFB5 View in Channel',
+    sent: '\u2705 Sent!',
+    post_channel: '\uD83D\uDCE4 <b>Post to Channel</b>',
+    send_now: '\uD83D\uDE80 Now',
+    m15: '\u23F0 15 min',
+    m30: '\u23F0 30 min',
+    h1: '\u23F0 1 hour',
+    h2: '\u23F0 2 hours',
+    imported: '\u2705 Added',
+    import_prompt: '\uD83D\uDCE5 Import mode. Send /done when finished.',
+    import_done: '\u2705 Done.',
+    other_versions: '\uD83C\uDFB5 Other Versions',
+    add_version: '\u2795 Add Version',
+    del_versions: '\uD83D\uDDD1 Delete',
+    select_version: '\uD83C\uDFB5 Select version:',
+    no_versions: '\u274C No other versions.',
+    done: '\u2705 Done',
+    cancel_op: '\u274C Cancel',
+    close: '\uD83D\uDD19 Close',
+    del_title: '\uD83D\uDDD1 <b>Delete:</b>',
+    all_del: '\uD83D\uDDD1 <b>All deleted</b>',
+    del_prefix: '\u274C ',
+    ver_recv: '\u2705 Version received. Next file:',
+    send_files: '\uD83D\uDCE5 Send more files.',
+    now_playing: '\uD83C\uDFB6 <b>Now Playing</b>',
+    artist: '\uD83D\uDC64 Artist:',
+    title: '\uD83C\uDFB5 Title:',
+    released: '\uD83D\uDCC5 Released:',
+    lyrics: '\uD83D\uDCDC <b>Lyrics:</b>',
+    genres: '\uD83C\uDFBC <b>Genres:</b>',
+    join_us: 'Join',
+    myid: '\uD83C\uDD94 ID:',
+    rec_error: '\u26A0\uFE0F Error: ',
+    not_found: '\u274C Not recognized.',
+    bulkfix: '\uD83D\uDCE6 <b>Link Fix Mode Activated</b>\n\nForward channel posts to this chat. The bot will ONLY update their links without posting.\n\nSend /done when finished.',
+    bulkfix_done: '\u2705 Link Fix Mode closed.',
+    link_added: '\u2705 Link added.',
+    bulkfix_updated: '\u2705 <b>Updated</b>',
+    bulkfix_notfound: '\u26A0\uFE0F Not found in DB:',
+    invalid_link: '\u274C Invalid link.',
+    not_found_name: '\u274C Not found: ',
+    db_status: '\uD83D\uDDC4 <b>DB Status</b>',
+    usage_setmsg: '\uD83D\uDCDD <b>Usage:</b>\n<code>/setmsg &lt;rowid&gt; &lt;msg_id&gt;</code>',
+    usage_addlink: '\uD83D\uDCDD <b>Usage:</b>\n<code>/addlink &lt;link&gt; &lt;song name&gt;</code>',
+    must_be_numbers: '\u274C rowid and msg_id must be numbers.',
+    row_not_found: '\u274C Row not found: ',
+    updated: '\u2705 Updated:',
+    no_rows: '\u274C No rows matching: ',
+    dedupe_start: '\uD83D\uDD04 Fixing duplicates...',
+    dedupe_done: '\u2705 Dedupe completed.',
+    stats_title: '\uD83D\uDCCA <b>Statistics</b>',
+    stats_total: 'Total songs:',
+    stats_linked: 'With link:',
+    stats_missing: 'Missing link:',
+    stats_top: 'Top artists:',
+    random_empty: '\u274C No songs in DB.',
+    purge_start: '\uD83E\uDDF9 Cleaning duplicates...',
+    purge_done: '\u2705 Purge complete!',
+    album_label: '\uD83D\uDCBF Album:',
+    video_received: '\uD83C\uDFAC Video received. Please send the channel post link of the song.',
+    song_not_found_db: '\u274C Song not found in DB. Please add it first.',
+    invalid_link_format: '\u274C Invalid link format.'
+  },
+  ru: {
+    welcome: '\uD83D\uDC4B <b>\u0414\u043E\u0431\u0440\u043E \u043F\u043E\u0436\u0430\u043B\u043E\u0432\u0430\u0442\u044C \u0432 Grove Music Bot!</b>\n\n\uD83D\uDD0D \u041E\u0442\u043F\u0440\u0430\u0432\u044C\u0442\u0435 \u043D\u0430\u0437\u0432\u0430\u043D\u0438\u0435 \u043F\u0435\u0441\u043D\u0438.\n\n\uD83D\uDCE2 <b>\u041A\u043E\u043C\u0430\u043D\u0434\u044B:</b>\n\u25AA\uFE0F /player - \u041F\u043B\u0435\u0435\u0440\n\u25AA\uFE0F /language - \u042F\u0437\u044B\u043A\n\n\uD83C\uDFA7 ',
+    lang_changed: '\u2705 \u0420\u0443\u0441\u0441\u043A\u0438\u0439',
+    join_req: '\u26A0\uFE0F <b>\u0421\u043D\u0430\u0447\u0430\u043B\u0430 \u043F\u043E\u0434\u043F\u0438\u0448\u0438\u0442\u0435\u0441\u044C.</b>',
+    join_btn: '\uD83D\uDCE2 \u041F\u043E\u0434\u043F\u0438\u0441\u0430\u0442\u044C\u0441\u044F',
+    check_join: '\u2705 \u041F\u0440\u043E\u0432\u0435\u0440\u0438\u0442\u044C',
+    joined: '\u2705 \u041F\u043E\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0435\u043D\u043E!',
+    not_joined: '\u274C \u041D\u0435 \u043F\u043E\u0434\u043F\u0438\u0441\u0430\u043D\u044B!',
+    search_btn: '\uD83D\uDD0D \u041F\u043E\u0438\u0441\u043A',
+    search_prompt: '\uD83D\uDD0D \u041E\u0442\u043F\u0440\u0430\u0432\u044C\u0442\u0435 \u043D\u0430\u0437\u0432\u0430\u043D\u0438\u0435:',
+    no_results: '\u274C \u041D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D\u043E.',
+    results: '\uD83D\uDD0D <b>\u0420\u0435\u0437\u0443\u043B\u044C\u0442\u0430\u0442\u044B:</b>',
+    cancel: '\u274C \u041E\u0442\u043C\u0435\u043D\u0430',
+    link_btn: '\uD83C\uDFB5 \u041F\u043E\u0441\u043C\u043E\u0442\u0440\u0435\u0442\u044C',
+    sent: '\u2705 \u041E\u0442\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u043E!',
+    post_channel: '\uD83D\uDCE4 <b>\u041F\u043E\u0441\u0442</b>',
+    send_now: '\uD83D\uDE80 \u0421\u0435\u0439\u0447\u0430\u0441',
+    m15: '\u23F0 15 \u043C\u0438\u043D',
+    m30: '\u23F0 30 \u043C\u0438\u043D',
+    h1: '\u23F0 1 \u0447\u0430\u0441',
+    h2: '\u23F0 2 \u0447\u0430\u0441\u0430',
+    imported: '\u2705 \u0414\u043E\u0431\u0430\u0432\u043B\u0435\u043D\u043E',
+    import_prompt: '\uD83D\uDCE5 \u0420\u0435\u0436\u0438\u043C \u0438\u043C\u043F\u043E\u0440\u0442\u0430.',
+    import_done: '\u2705 \u0413\u043E\u0442\u043E\u0432\u043E.',
+    other_versions: '\uD83C\uDFB5 \u0414\u0440\u0443\u0433\u0438\u0435',
+    add_version: '\u2795 \u0414\u043E\u0431\u0430\u0432\u0438\u0442\u044C',
+    del_versions: '\uD83D\uDDD1 \u0423\u0434\u0430\u043B\u0438\u0442\u044C',
+    select_version: '\uD83C\uDFB5 \u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435:',
+    no_versions: '\u274C \u041D\u0435\u0442.',
+    done: '\u2705 \u0413\u043E\u0442\u043E\u0432\u043E',
+    cancel_op: '\u274C \u041E\u0442\u043C\u0435\u043D\u0430',
+    close: '\uD83D\uDD19 \u0417\u0430\u043A\u0440\u044B\u0442\u044C',
+    del_title: '\uD83D\uDDD1 <b>\u0423\u0434\u0430\u043B\u0438\u0442\u044C:</b>',
+    all_del: '\uD83D\uDDD1 <b>\u0412\u0441\u0435 \u0443\u0434\u0430\u043B\u0435\u043D\u043E</b>',
+    del_prefix: '\u274C ',
+    ver_recv: '\u2705 \u0412\u0435\u0440\u0441\u0438\u044F \u043F\u043E\u043B\u0443\u0447\u0435\u043D\u0430.',
+    send_files: '\uD83D\uDCE5 \u0424\u0430\u0439\u043B\u044B:',
+    now_playing: '\uD83C\uDFB6 <b>Now Playing</b>',
+    artist: '\uD83D\uDC64 Artist:',
+    title: '\uD83C\uDFB5 Title:',
+    released: '\uD83D\uDCC5 Released:',
+    lyrics: '\uD83D\uDCDC <b>Lyrics:</b>',
+    genres: '\uD83C\uDFBC <b>Genres:</b>',
+    join_us: '\u041F\u043E\u0434\u043F\u0438\u0441\u0430\u0442\u044C\u0441\u044F',
+    myid: '\uD83C\uDD94 ID:',
+    rec_error: '\u26A0\uFE0F \u041E\u0448\u0438\u0431\u043A\u0430: ',
+    not_found: '\u274C \u041D\u0435 \u0440\u0430\u0441\u043F\u043E\u0437\u043D\u0430\u043D\u043E.',
+    bulkfix: '\uD83D\uDCE6 <b>Link Fix Mode Activated</b>\n\nForward channel posts to this chat. The bot will ONLY update their links without posting.\n\nSend /done when finished.',
+    bulkfix_done: '\u2705 Link Fix Mode closed.',
+    link_added: '\u2705 \u0414\u043E\u0431\u0430\u0432\u043B\u0435\u043D\u043E.',
+    bulkfix_updated: '\u2705 <b>\u041E\u0431\u043D\u043E\u0432\u043B\u0435\u043D\u043E</b>',
+    bulkfix_notfound: '\u26A0\uFE0F \u041D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D\u043E:',
+    invalid_link: '\u274C \u041D\u0435\u0432\u0435\u0440\u043D\u0430\u044F \u0441\u0441\u044B\u043B\u043A\u0430.',
+    not_found_name: '\u274C \u041D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D\u043E: ',
+    db_status: '\uD83D\uDDC4 <b>DB Status</b>',
+    usage_setmsg: '\uD83D\uDCDD <b>Usage:</b>\n<code>/setmsg &lt;rowid&gt; &lt;msg_id&gt;</code>',
+    usage_addlink: '\uD83D\uDCDD <b>Usage:</b>\n<code>/addlink &lt;link&gt; &lt;song name&gt;</code>',
+    must_be_numbers: '\u274C rowid and msg_id must be numbers.',
+    row_not_found: '\u274C Row not found: ',
+    updated: '\u2705 Updated:',
+    no_rows: '\u274C No rows matching: ',
+    dedupe_start: '\uD83D\uDD04 Fixing duplicates...',
+    dedupe_done: '\u2705 Dedupe completed.',
+    stats_title: '\uD83D\uDCCA <b>Statistics</b>',
+    stats_total: 'Total songs:',
+    stats_linked: 'With link:',
+    stats_missing: 'Missing link:',
+    stats_top: 'Top artists:',
+    random_empty: '\u274C No songs in DB.',
+    purge_start: '\uD83E\uDDF9 Cleaning duplicates...',
+    purge_done: '\u2705 Purge complete!',
+    album_label: '\uD83D\uDCBF Album:',
+    video_received: '\uD83C\uDFAC Video received. Please send the channel post link of the song.',
+    song_not_found_db: '\u274C Song not found in DB. Please add it first.',
+    invalid_link_format: '\u274C Invalid link format.'
+  },
+  ar: {
+    welcome: '\uD83D\uDC4B <b>\u0645\u0631\u062D\u0628\u0627\u064B \u0628\u0643!</b>\n\n\uD83D\uDD0D \u0623\u0631\u0633\u0644 \u0627\u0633\u0645 \u0627\u0644\u0623\u063A\u0646\u064A\u0629.\n\n\uD83D\uDCE2 <b>\u0627\u0644\u0623\u0648\u0627\u0645\u0631:</b>\n\u25AA\uFE0F /player - \u0645\u0634\u063A\u0644 \u0627\u0644\u0645\u0648\u0633\u064A\u0642\u0649\n\u25AA\uFE0F /language - \u0627\u0644\u0644\u063A\u0629\n\n\uD83C\uDFA7 ',
+    lang_changed: '\u2705 \u0627\u0644\u0639\u0631\u0628\u064A\u0629',
+    join_req: '\u26A0\uFE0F <b>\u0627\u0646\u0636\u0645 \u0644\u0644\u0642\u0646\u0627\u0629.</b>',
+    join_btn: '\uD83D\uDCE2 \u0627\u0646\u0636\u0645',
+    check_join: '\u2705 \u062A\u062D\u0642\u0642',
+    joined: '\u2705 \u062A\u0645!',
+    not_joined: '\u274C \u0644\u0645 \u062A\u0646\u0636\u0645!',
+    search_btn: '\uD83D\uDD0D \u0628\u062D\u062B',
+    search_prompt: '\uD83D\uDD0D \u0623\u0631\u0633\u0644 \u0627\u0644\u0627\u0633\u0645:',
+    no_results: '\u274C \u0644\u0645 \u064A\u0648\u062C\u062F.',
+    results: '\uD83D\uDD0D <b>\u0627\u0644\u0646\u062A\u0627\u0626\u062C:</b>',
+    cancel: '\u274C \u0625\u0644\u063A\u0627\u0621',
+    link_btn: '\uD83C\uDFB5 \u0639\u0631\u0636',
+    sent: '\u2705 \u062A\u0645 \u0627\u0644\u0625\u0631\u0633\u0627\u0644!',
+    post_channel: '\uD83D\uDCE4 <b>\u0646\u0634\u0631</b>',
+    send_now: '\uD83D\uDE80 \u0627\u0644\u0622\u0646',
+    m15: '\u23F0 15 \u062F',
+    m30: '\u23F0 30 \u062F',
+    h1: '\u23F0 \u0633\u0627\u0639\u0629',
+    h2: '\u23F0 \u0633\u0627\u0639\u062A\u0627\u0646',
+    imported: '\u2705 \u062A\u0645\u062A \u0627\u0644\u0625\u0636\u0627\u0641\u0629',
+    import_prompt: '\uD83D\uDCE5 \u0648\u0636\u0639 \u0627\u0644\u0627\u0633\u062A\u064A\u0631\u0627\u062F.',
+    import_done: '\u2705 \u062A\u0645.',
+    other_versions: '\uD83C\uDFB5 \u0646\u0633\u062E \u0623\u062E\u0631\u0649',
+    add_version: '\u2795 \u0625\u0636\u0627\u0641\u0629',
+    del_versions: '\uD83D\uDDD1 \u062D\u0630\u0641',
+    select_version: '\uD83C\uDFB5 \u0627\u062E\u062A\u0631:',
+    no_versions: '\u274C \u0644\u0627 \u064A\u0648\u062C\u062F.',
+    done: '\u2705 \u062A\u0645',
+    cancel_op: '\u274C \u0625\u0644\u063A\u0627\u0621',
+    close: '\uD83D\uDD19 \u0625\u063A\u0644\u0627\u0642',
+    del_title: '\uD83D\uDDD1 <b>\u062D\u0630\u0641:</b>',
+    all_del: '\uD83D\uDDD1 <b>\u062A\u0645 \u0627\u0644\u062D\u0630\u0641</b>',
+    del_prefix: '\u274C ',
+    ver_recv: '\u2705 \u062A\u0645 \u0627\u0644\u0627\u0633\u062A\u0644\u0627\u0645.',
+    send_files: '\uD83D\uDCE5 \u0627\u0644\u0645\u0632\u064A\u062F:',
+    now_playing: '\uD83C\uDFB6 <b>Now Playing</b>',
+    artist: '\uD83D\uDC64 Artist:',
+    title: '\uD83C\uDFB5 Title:',
+    released: '\uD83D\uDCC5 Released:',
+    lyrics: '\uD83D\uDCDC <b>Lyrics:</b>',
+    genres: '\uD83C\uDFBC <b>Genres:</b>',
+    join_us: '\u0627\u0646\u0636\u0645',
+    myid: '\uD83C\uDD94 ID:',
+    rec_error: '\u26A0\uFE0F \u062E\u0637\u0623: ',
+    not_found: '\u274C \u0644\u0645 \u064A\u062A\u0645 \u0627\u0644\u062A\u0639\u0631\u0641.',
+    bulkfix: '\uD83D\uDCE6 <b>Link Fix Mode Activated</b>\n\nForward channel posts to this chat. The bot will ONLY update their links without posting.\n\nSend /done when finished.',
+    bulkfix_done: '\u2705 Link Fix Mode closed.',
+    link_added: '\u2705 \u062A\u0645\u062A \u0627\u0644\u0625\u0636\u0627\u0641\u0629.',
+    bulkfix_updated: '\u2705 <b>\u062A\u0645 \u0627\u0644\u062A\u062D\u062F\u064A\u062B</b>',
+    bulkfix_notfound: '\u26A0\uFE0F \u0644\u0645 \u064A\u0648\u062C\u062F:',
+    invalid_link: '\u274C \u0631\u0627\u0628\u0637 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.',
+    not_found_name: '\u274C \u0644\u0645 \u064A\u0648\u062C\u062F: ',
+    db_status: '\uD83D\uDDC4 <b>DB Status</b>',
+    usage_setmsg: '\uD83D\uDCDD <b>Usage:</b>\n<code>/setmsg &lt;rowid&gt; &lt;msg_id&gt;</code>',
+    usage_addlink: '\uD83D\uDCDD <b>Usage:</b>\n<code>/addlink &lt;link&gt; &lt;song name&gt;</code>',
+    must_be_numbers: '\u274C rowid and msg_id must be numbers.',
+    row_not_found: '\u274C Row not found: ',
+    updated: '\u2705 Updated:',
+    no_rows: '\u274C No rows matching: ',
+    dedupe_start: '\uD83D\uDD04 Fixing duplicates...',
+    dedupe_done: '\u2705 Dedupe completed.',
+    stats_title: '\uD83D\uDCCA <b>Statistics</b>',
+    stats_total: 'Total songs:',
+    stats_linked: 'With link:',
+    stats_missing: 'Missing link:',
+    stats_top: 'Top artists:',
+    random_empty: '\u274C No songs in DB.',
+    purge_start: '\uD83E\uDDF9 Cleaning duplicates...',
+    purge_done: '\u2705 Purge complete!',
+    album_label: '\uD83D\uDCBF Album:',
+    video_received: '\uD83C\uDFAC \u062A\u0645 \u0627\u0633\u062A\u0644\u0627\u0645 \u0627\u0644\u0641\u064A\u062F\u064A\u0648. \u064A\u0631\u062C\u0649 \u0625\u0631\u0633\u0627\u0644 \u0631\u0627\u0628\u0637 \u0627\u0644\u0645\u0646\u0634\u0648\u0631.',
+    song_not_found_db: '\u274C \u0627\u0644\u0623\u063A\u0646\u064A\u0629 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F\u0629. \u064A\u0631\u062C\u0649 \u0625\u0636\u0627\u0641\u062A\u0647\u0627 \u0623\u0648\u0644\u0627\u064B.',
+    invalid_link_format: '\u274C \u0631\u0627\u0628\u0637 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.'
+  }
+};
+
+async function getUserLang(chatId, env) { const row = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id = ?').bind(chatId).first(); return (row && row.lang) || 'fa'; }
+async function setUserLang(chatId, lang, env) { await env.MY_DB.prepare('INSERT INTO user_states (chat_id, lang) VALUES (?, ?) ON CONFLICT(chat_id) DO UPDATE SET lang = excluded.lang').bind(chatId, lang).run(); }
+async function getState(chatId, env) { return await env.MY_DB.prepare('SELECT state_type, payload FROM user_states WHERE chat_id = ?').bind(chatId).first(); }
+async function setState(chatId, type, payload, env) { await env.MY_DB.prepare('INSERT INTO user_states (chat_id, state_type, payload) VALUES (?, ?, ?) ON CONFLICT(chat_id) DO UPDATE SET state_type = excluded.state_type, payload = excluded.payload').bind(chatId, type, payload || '').run(); }
+async function clearState(chatId, env) { await env.MY_DB.prepare('DELETE FROM user_states WHERE chat_id = ?').bind(chatId).run(); }
+
+async function tgApi(method, params) {
+  const res = await fetch('https://api.telegram.org/bot' + BOT_TOKEN + '/' + method, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params) });
+  const data = await res.json();
+  if (!data.ok) throw new Error(data.description);
+  return data;
+}
+
+function getSongKey(artist, title) {
+  const str = (artist + ' ' + title).toLowerCase().trim();
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0, ch; i < str.length; i++) { ch = str.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return 's' + (h2 >>> 0).toString(36) + (h1 >>> 0).toString(36);
+}
+
+async function checkMembership(userId) {
+  try {
+    const res = await tgApi('getChatMember', { chat_id: CHANNEL_ID, user_id: userId });
+    return res.ok && ['creator', 'administrator', 'member'].includes(res.result.status);
+  } catch (e) { console.error('checkMembership:', e.message); return false; }
+}
+
+async function saveSongToIndex(fileId, title, artist, channelMsgId, env, album, genre) {
+  const existing = await env.MY_DB.prepare('SELECT channel_msg_id, album, genre FROM songs WHERE file_id = ?').bind(fileId).first();
+  const albumToSave = (album && String(album).trim()) ? String(album).trim() : (existing ? existing.album : '');
+  const genreToSave = (genre && String(genre).trim()) ? String(genre).trim() : (existing ? existing.genre : '');
+
+  if (existing) {
+    const newMsgId = (channelMsgId && channelMsgId > 0) ? channelMsgId : existing.channel_msg_id;
+    await env.MY_DB.prepare('UPDATE songs SET title = ?, artist = ?, channel_msg_id = ?, album = ?, genre = ? WHERE file_id = ?').bind(title, artist, newMsgId, albumToSave || '', genreToSave || '', fileId).run();
+  } else {
+    await env.MY_DB.prepare('INSERT INTO songs (file_id, title, artist, channel_msg_id, album, genre) VALUES (?, ?, ?, ?, ?, ?)').bind(fileId, title, artist, channelMsgId || null, albumToSave || '', genreToSave || '').run();
+  }
+}
+
+async function sendForceJoin(chatId, env) {
+  const t = T[await getUserLang(chatId, env)];
+  await tgApi('sendMessage', { chat_id: chatId, text: t.join_req, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: t.join_btn, url: 'https://t.me/' + CHANNEL_USERNAME, style: 'primary' }], [{ text: t.check_join, callback_data: 'check_join', style: 'success' }]] } });
+}
+
+async function sendLanguageMenu(chatId) {
+  await tgApi('sendMessage', { chat_id: chatId, text: '\uD83C\uDF10 Select language / \u0632\u0628\u0627\u0646 / \u042F\u0437\u044B\u043A / \u0627\u0644\u0644\u063A\u0629:', reply_markup: { inline_keyboard: [[{ text: '\uD83C\uDDEE\uD83C\uDDF7 \u0641\u0627\u0631\u0633\u06CC', callback_data: 'setlang_fa' }, { text: '\uD83C\uDDEC\uD83C\uDDE7 English', callback_data: 'setlang_en' }], [{ text: '\uD83C\uDDF7\uD83C\uDDFA \u0420\u0443\u0441\u0441\u043A\u0438\u0439', callback_data: 'setlang_ru' }, { text: '\uD83C\uDDF8\uD83C\uDDE6 \u0627\u0644\u0639\u0631\u0628\u064A\u0629', callback_data: 'setlang_ar' }]] } });
+}
+
+async function performSearch(chatId, query, env, t) {
+  const q = query.substring(0, 50).toLowerCase().trim();
+  if (!q) return tgApi('sendMessage', { chat_id: chatId, text: t.no_results });
+  const { results } = await env.MY_DB.prepare('SELECT rowid as id, * FROM songs WHERE instr(lower(title), ?) > 0 OR instr(lower(artist), ?) > 0 LIMIT 10').bind(q, q).all();
+  if (!results || results.length === 0) return tgApi('sendMessage', { chat_id: chatId, text: t.no_results });
+  await tgApi('sendMessage', { chat_id: chatId, text: t.results, parse_mode: 'HTML', reply_markup: { inline_keyboard: results.map(r => [{ text: '\uD83C\uDFB5 ' + r.artist + ' - ' + r.title, callback_data: 'find-' + r.id, style: 'primary' }]) } });
+}
+
+async function sendVersionsToUser(chatId, songKey, env, lang) {
+  const t = T[lang];
+  const { results } = await env.MY_DB.prepare('SELECT rowid as id, * FROM versions WHERE song_key = ?').bind(songKey).all();
+  if (results && results.length > 0) await tgApi('sendMessage', { chat_id: chatId, text: t.select_version, parse_mode: 'HTML', reply_markup: { inline_keyboard: results.map(v => [{ text: '\uD83C\uDFB5 ' + v.label, callback_data: 'get-' + v.id, style: 'primary' }]) } });
+  else await tgApi('sendMessage', { chat_id: chatId, text: t.no_versions });
+}
+
+async function updateOriginalPost(chatId, state, env) {
+  const { results } = await env.MY_DB.prepare('SELECT COUNT(*) as c FROM versions WHERE song_key = ?').bind(state.key).all();
+  const hasV = results && results[0] && results[0].c > 0;
+  const t = T[await getUserLang(chatId, env)];
+  if (!state.origAudioMsgId) return;
+  let kb = state.origKeyboard || { inline_keyboard: [] };
+  if (kb.inline_keyboard) {
+    kb.inline_keyboard = kb.inline_keyboard.filter(r => !r.some(b =>
+      (b.callback_data && (b.callback_data.startsWith('addver-') || b.callback_data.startsWith('manver-'))) ||
+      (b.url && b.url.includes('?start=ver_' + state.key))
+    ));
+    if (hasV) kb.inline_keyboard.push([{ text: t.other_versions, url: 'https://t.me/' + BOT_USERNAME + '?start=ver_' + state.key, style: 'success' }]);
+    kb.inline_keyboard.push([{ text: t.add_version, callback_data: 'addver-' + state.key, style: 'primary' }]);
+    if (hasV) kb.inline_keyboard.push([{ text: t.del_versions, callback_data: 'manver-' + state.key, style: 'danger' }]);
+  }
+  try { await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: state.origAudioMsgId, reply_markup: kb }); } catch (e) {}
+}
+
+async function handleAudioMessage(message, origin, env) {
+  const chatId = message.chat.id;
+  const fileId = message.audio.file_id;
+  const t = T[await getUserLang(chatId, env)];
+  const tCap = T.en;
+  try {
+    let artist = message.audio.performer || 'Unknown Artist';
+    let title = message.audio.title || 'Unknown Title';
+    let album = message.audio.album || '';
+    let releaseDate = '';
+    let lyrics = '';
+    let artworkUrl = null;
+    let rawGenres = [];
+    let song = null;
+    let titleFromFile = false;
+    let artistFromFile = false;
+
+    if (message.audio.file_name) {
+      const fileName = message.audio.file_name.replace(/\.(mp3|m4a|ogg|wav|flac|aac)$/i, '');
+      if (title === 'Unknown Title') { title = fileName; titleFromFile = true; }
+      if (artist === 'Unknown Artist' && fileName.includes(' - ')) {
+        const parts = fileName.split(' - ');
+        artist = parts[0].trim();
+        title = parts.slice(1).join(' - ').trim();
+        artistFromFile = true; titleFromFile = true;
+      }
+    }
+    artist = artist.replace(/\s+/g, ' ').trim();
+    title = title.replace(/\s+/g, ' ').trim();
+    album = String(album).replace(/\s+/g, ' ').trim();
+
+    const dirtyArtist = artist;
+    artist = artist.replace(/\s*-\s*Topic/gi, '').replace(/VEVO/gi, '').replace(/\s+/g, ' ').trim();
+    const wasDirty = (dirtyArtist !== artist);
+
+    const lowerCheck = (artist + ' ' + title).toLowerCase();
+    if (lowerCheck.includes('phonk') || lowerCheck.includes('drift') || lowerCheck.includes('aggrophonck')) rawGenres.push('phonk');
+    if (lowerCheck.includes('funk') || lowerCheck.includes('baile') || lowerCheck.includes('brazilian') || artist.toLowerCase().startsWith('mc ') || artist.toLowerCase().startsWith('dj ')) rawGenres.push('funk');
+
+    const reliableMeta = (artist !== 'Unknown Artist' && !artistFromFile && title !== 'Unknown Title' && !titleFromFile && !wasDirty);
+
+    if (!reliableMeta) {
+      const publicAudioUrl = origin + '/audio/' + encodeURIComponent(fileId);
+      let success = false;
+      let tokenIndex = 0;
+      while (tokenIndex < APIFY_TOKENS.length && !success) {
+        try {
+          const apifyUrl = 'https://api.apify.com/v2/acts/' + APIFY_ACTOR + '/run-sync-get-dataset-items?token=' + APIFY_TOKENS[tokenIndex] + '&timeout=120';
+          const apifyRes = await fetch(apifyUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ audioUrl: publicAudioUrl }), signal: AbortSignal.timeout(45000) });
+          if (apifyRes.ok) { const items = await apifyRes.json(); song = items[0]; success = true; }
+        } catch (e) {}
+        if (!success) tokenIndex++;
+      }
+      if (success && song && song.title) {
+        artist = song.artist || song.artist_name || song.subtitle || (song.artists && song.artists[0] && song.artists[0].name) || artist;
+        title = song.title || song.name || title;
+        lyrics = song.lyrics || '';
+        artworkUrl = song.albumArt || song.cover || song.image || null;
+
+        if (song.genre) {
+          if (Array.isArray(song.genre)) {
+            song.genre.forEach(gg => { if (gg && typeof gg === 'string') rawGenres.push(gg); });
+          } else if (typeof song.genre === 'string') {
+            rawGenres.push(song.genre);
+          }
+        }
+        if (song.album) album = song.album;
+      } else if (artist === 'Unknown Artist' || title === 'Unknown Title') {
+        return tgApi('sendMessage', { chat_id: chatId, text: t.not_found, reply_to_message_id: message.message_id });
+      }
+    }
+
+    if (!lyrics || lyrics.trim() === '') {
+      try {
+        const lyricsRes = await fetch('https://api.lyrics.ovh/v1/' + encodeURIComponent(artist) + '/' + encodeURIComponent(title), { signal: AbortSignal.timeout(5000) });
+        if (lyricsRes.ok) { const ld = await lyricsRes.json(); if (ld.lyrics) lyrics = ld.lyrics.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim(); }
+      } catch (e) {}
+    }
+
+    if (!artworkUrl || !releaseDate || rawGenres.length < 6 || !album) {
+      try {
+        const credentials = btoa(SPOTIFY_CLIENT_ID + ':' + SPOTIFY_CLIENT_SECRET);
+        const tokenRes = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Authorization': 'Basic ' + credentials }, body: 'grant_type=client_credentials', signal: AbortSignal.timeout(5000) });
+        const tokenData = await tokenRes.json();
+        if (tokenData.access_token) {
+          const searchRes = await fetch('https://api.spotify.com/v1/search?q=' + encodeURIComponent(artist + ' ' + title) + '&type=track&limit=1', { headers: { 'Authorization': 'Bearer ' + tokenData.access_token }, signal: AbortSignal.timeout(5000) });
+          const sd = await searchRes.json();
+          if (sd.tracks && sd.tracks.items.length > 0) {
+            const track = sd.tracks.items[0];
+            if (!releaseDate && track.album && track.album.release_date) releaseDate = track.album.release_date;
+            if (!artworkUrl && track.album && track.album.images.length > 0) artworkUrl = track.album.images[0].url;
+            if (!album && track.album && track.album.name) album = track.album.name;
+            const artistId = track.artists[0] && track.artists[0].id;
+            if (artistId) {
+              const ar = await fetch('https://api.spotify.com/v1/artists/' + artistId, { headers: { 'Authorization': 'Bearer ' + tokenData.access_token }, signal: AbortSignal.timeout(5000) });
+              const ad = await ar.json();
+              if (ad.genres) ad.genres.forEach(g => rawGenres.push(g));
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
+    if (!artworkUrl || !releaseDate || rawGenres.length < 6 || !album) {
+      try {
+        const dS = await fetch('https://api.deezer.com/search?q=' + encodeURIComponent(artist + ' ' + title), { signal: AbortSignal.timeout(5000) });
+        const dD = await dS.json();
+        if (dD.data && dD.data.length > 0) {
+          const tD = await fetch('https://api.deezer.com/track/' + dD.data[0].id, { signal: AbortSignal.timeout(5000) });
+          const td = await tD.json();
+          if (!releaseDate && td.release_date && td.release_date !== '0000-00-00') releaseDate = td.release_date;
+          if (!artworkUrl && td.album && td.album.cover_xl) artworkUrl = td.album.cover_xl;
+          if (!album && td.album && td.album.title) album = td.album.title;
+          if (td.album && td.album.id) {
+            const aD = await fetch('https://api.deezer.com/album/' + td.album.id, { signal: AbortSignal.timeout(5000) });
+            const ad = await aD.json();
+            if (ad.genres && ad.genres.data) ad.genres.data.forEach(g => rawGenres.push(g.name));
+          }
+        }
+      } catch (e) {}
+    }
+
+    if (!artworkUrl || rawGenres.length < 6) {
+      try {
+        const lf = await fetch('https://ws.audioscrobbler.com/2.0/?method=artist.getTopTags&api_key=' + LASTFM_API_KEY + '&artist=' + encodeURIComponent(artist) + '&format=json', { signal: AbortSignal.timeout(5000) });
+        const ld = await lf.json();
+        if (ld.toptags && ld.toptags.tag) {
+          let tags = Array.isArray(ld.toptags.tag) ? ld.toptags.tag : [ld.toptags.tag];
+          const metaTags = ['seen live', 'favorites', 'favourite', 'spotify', 'female vocalists', 'male vocalists', 'awesome', 'love', 'beautiful', 'party', 'usa', 'uk', 'american', 'british', 'canadian', 'album', 'single', 'track', 'songs', 'youtube', 'soundcloud', 'chill', 'summer', 'happy', 'sad', 'melancholy', 'greatest hits', 'best', 'cover', 'remix', 'live', 'top', 'favorite', 'good', 'cool', 'amazing', 'epic', 'classic', 'oldies', 'swag', 'experimental', 'underground', 'indie', '00s', '80s', '90s', '10s', '2020s'];
+          tags.filter(tg => tg.name && tg.name.length > 2 && !metaTags.includes(tg.name.toLowerCase())).slice(0, 6).forEach(tg => rawGenres.push(tg.name));
+        }
+      } catch (e) {}
+    }
+
+    if (!releaseDate || !artworkUrl || !album) {
+      try {
+        const it = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(artist + ' ' + title) + '&entity=song&limit=1', { signal: AbortSignal.timeout(5000) });
+        const id = await it.json();
+        if (id.resultCount > 0) {
+          const track = id.results[0];
+          if (!releaseDate && track.releaseDate) releaseDate = track.releaseDate.split('T')[0];
+          if (!artworkUrl && track.artworkUrl100) artworkUrl = track.artworkUrl100.replace('100x100bb', '600x600bb');
+          if (!album && track.collectionName) album = track.collectionName;
+          if (track.primaryGenreName) rawGenres.push(track.primaryGenreName);
+        }
+      } catch (e) {}
+    }
+
+    if (!releaseDate) releaseDate = 'N/A';
+    if (rawGenres.length === 0 && /[\u0600-\u06FF]/.test(artist + ' ' + title)) rawGenres.push('Persian');
+
+    if (env.AI) {
+      try {
+        const aiResponse = await env.AI.run('@cf/meta/llama-3-8b-instruct', {
+          messages: [
+            { role: 'system', content: 'You are a music genre expert. Reply ONLY with a comma-separated list of 2 to 4 music genres for the given artist and title. Do not include any other text, no explanations. Example: Phonk, Drift Phonk, Hip-Hop. If the artist name starts with MC or DJ, or contains Baile or Funk, output Brazilian Funk. If the title contains Phonk or Drift, output Phonk.' },
+            { role: 'user', content: `Artist: ${artist}, Title: ${title}` }
+          ],
+          temperature: 0.1,
+          max_tokens: 30
+        });
+        if (aiResponse && aiResponse.response) {
+          const aiGenres = aiResponse.response.split(',').map(g => g.trim().replace(/^[-*\s]+/, ''));
+          aiGenres.forEach(g => { if (g.length > 1 && g.length < 25) rawGenres.push(g); });
+        }
+      } catch (e) { console.error('AI Error:', e.message); }
+    }
+
+    let uniqueGenres = [...new Set(rawGenres.map(g => {
+        let s = String(g).trim();
+        let lower = s.toLowerCase();
+        if (lower === 'electro' || lower === 'electro-pop') return 'Electronic';
+        if (lower === 'hip hop' || lower === 'hip-hop') return 'Hip-Hop';
+        if (lower === 'lo-fi' || lower === 'lofi') return 'Lofi';
+        if (lower === 'r&b' || lower === 'rnb') return 'R&B';
+        if (lower === 'dance') return '';
+        return s.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
+    }))].filter(g => g !== '');
+
+    const priorityGenres = ['phonk', 'funk', 'drift'];
+    uniqueGenres.sort((a, b) => {
+        const aStr = String(a).toLowerCase();
+        const bStr = String(b).toLowerCase();
+        const aPri = priorityGenres.some(p => aStr.includes(p)) ? 1 : 0;
+        const bPri = priorityGenres.some(p => bStr.includes(p)) ? 1 : 0;
+        return bPri - aPri;
+    });
+
+    const finalGenres = uniqueGenres.slice(0, 5);
+    const genreToSave = finalGenres.join(', ');
+
+    let allHashtags = [];
+    finalGenres.forEach(g => {
+      if (!g) return;
+      const strG = Array.isArray(g) ? g.join(',') : String(g);
+      const parts = strG.split(/[\/,]|\s+and\s+/i);
+      parts.forEach(part => {
+        if (!part) return;
+        const clean = part.toLowerCase().replace(/[^a-z0-9\u0600-\u06FF\u0400-\u04FF]+/g, '_').replace(/^_+|_+$/g, '');
+        if (clean && clean !== 'dance') allHashtags.push('#' + clean);
+      });
+    });
+
+    if (uniqueGenres.some(g => String(g).toLowerCase().includes('phonk')) && !allHashtags.some(h => h.includes('phonk'))) allHashtags.unshift('#phonk');
+    if (uniqueGenres.some(g => String(g).toLowerCase().includes('funk')) && !allHashtags.some(h => h.includes('funk'))) allHashtags.unshift('#funk');
+
+    const uniqueHashtags = [...new Set(['#trend', ...allHashtags])].slice(0, 6);
+    const hashtags = uniqueHashtags.length > 0 ? uniqueHashtags.join(' \u00A6 ') : '';
+
+    const sep = '\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501';
+    const albumLine = album ? '\n' + tCap.album_label + ' <b>' + escapeHtml(album) + '</b>' : '';
+
+    const caption1 = tCap.now_playing + '\n' + sep + '\n' + tCap.artist + ' <b>' + escapeHtml(artist) + '</b>\n' + tCap.title + ' <b><u>' + escapeHtml(title) + '</u></b>' + albumLine + '\n' + tCap.released + ' ' + escapeHtml(releaseDate) + '\n' + sep + '\n\uD83D\uDDA4 <a href="https://t.me/' + CHANNEL_USERNAME + '">' + CHANNEL_ID + '</a>';
+
+    let lyricBlock = '';
+    if (lyrics && lyrics.trim()) {
+      lyricBlock = '<blockquote expandable>' + tCap.lyrics + '\n' + escapeHtml(lyrics.slice(0, 450)) + '...</blockquote>\n\n';
+    }
+
+    const genreBlock = hashtags ? '<blockquote>' + tCap.genres + ' ' + hashtags + '</blockquote>\n\n' : '';
+    const caption2 = lyricBlock + genreBlock + '\uD83D\uDDA4 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
+
+    let firstMessageId = null;
+    if (artworkUrl && artworkUrl.startsWith('http')) {
+      try {
+        const pr = await tgApi('sendPhoto', { chat_id: chatId, photo: artworkUrl, caption: caption1, parse_mode: 'HTML' });
+        firstMessageId = pr.result.message_id;
+      } catch (e) {
+        try { await tgApi('sendMessage', { chat_id: chatId, text: '\u26A0\uFE0F Photo Error: ' + e.message }); } catch (e2) {}
+      }
+    }
+    if (!firstMessageId) {
+      try {
+        const tr = await tgApi('sendMessage', { chat_id: chatId, text: caption1, parse_mode: 'HTML' });
+        firstMessageId = tr.result.message_id;
+      } catch (e) {
+        try {
+          const plain = caption1.replace(/<[^>]*>/g, '');
+          const tr2 = await tgApi('sendMessage', { chat_id: chatId, text: plain });
+          firstMessageId = tr2.result.message_id;
+        } catch(e3) {}
+      }
+    }
+
+    const songKey = getSongKey(artist, title);
+    const baseKb = {
+      inline_keyboard: [
+        [{ text: 'Spotify', url: 'https://open.spotify.com/search/' + encodeURIComponent(artist + ' ' + title), style: 'success' }, { text: 'YouTube', url: 'https://www.youtube.com/results?search_query=' + encodeURIComponent(artist + ' ' + title), style: 'danger' }],
+        [{ text: 'Join', url: 'https://t.me/' + CHANNEL_USERNAME, style: 'primary' }]
+      ]
+    };
+
+    const adminKeyboard = JSON.parse(JSON.stringify(baseKb));
+    const { results: vResults } = await env.MY_DB.prepare('SELECT COUNT(*) as count FROM versions WHERE song_key = ?').bind(songKey).all();
+    const hasVersions = vResults && vResults.length > 0 && vResults[0].count > 0;
+    if (hasVersions) adminKeyboard.inline_keyboard.push([{ text: t.other_versions, url: 'https://t.me/' + BOT_USERNAME + '?start=ver_' + songKey, style: 'success' }]);
+    adminKeyboard.inline_keyboard.push([{ text: t.add_version, callback_data: 'addver-' + songKey, style: 'primary' }]);
+    if (hasVersions) adminKeyboard.inline_keyboard.push([{ text: t.del_versions, callback_data: 'manver-' + songKey, style: 'danger' }]);
+
+    const audioParams = { chat_id: chatId, audio: fileId, caption: caption2, parse_mode: 'HTML', reply_markup: adminKeyboard };
+    if (firstMessageId) audioParams.reply_to_message_id = firstMessageId;
+    try { await tgApi('sendAudio', audioParams); }
+    catch (e) { if (audioParams.reply_to_message_id) { delete audioParams.reply_to_message_id; await tgApi('sendAudio', audioParams); } else throw e; }
+
+    const uniqueId = Math.random().toString(36).substring(2, 8);
+    await env.MY_DB.prepare('INSERT INTO pending_posts (post_id, data) VALUES (?, ?)').bind(uniqueId, JSON.stringify({ userChatId: chatId, fileId, caption1, caption2, artworkUrl, inlineKeyboard: baseKb, songKey, title, artist, album, genre: genreToSave, mediaType: 'audio' })).run();
+
+    await tgApi('sendMessage', {
+      chat_id: chatId, text: t.post_channel, parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: [
+        [{ text: t.send_now, callback_data: 'pnow-' + uniqueId, style: 'success' }],
+        [{ text: t.m15, callback_data: 's15-' + uniqueId }, { text: t.m30, callback_data: 's30-' + uniqueId }],
+        [{ text: t.h1, callback_data: 's60-' + uniqueId }, { text: t.h2, callback_data: 's120-' + uniqueId }],
+        [{ text: t.cancel, callback_data: 'scancel-' + uniqueId, style: 'danger' }]
+      ] }
+    });
+  } catch (err) { try { await tgApi('sendMessage', { chat_id: chatId, text: '\u26A0\uFE0F ' + err.message }); } catch (_) {} }
+}
+
+async function handleCallbackQuery(q, env) {
+  const cbId = q.id;
+  const chatId = q.message.chat.id;
+  const msgId = q.message.message_id;
+  const data = q.data;
+  try {
+    const t = T[await getUserLang(chatId, env)];
+
+    if (data === 'start_search') { await tgApi('sendMessage', { chat_id: chatId, text: t.search_prompt, reply_markup: { inline_keyboard: [[{ text: t.cancel, callback_data: 'cancel_search', style: 'danger' }]] } }); return tgApi('answerCallbackQuery', { callback_query_id: cbId }); }
+    if (data === 'cancel_search') { try { await tgApi('deleteMessage', { chat_id: chatId, message_id: msgId }); } catch (e) {} return tgApi('answerCallbackQuery', { callback_query_id: cbId }); }
+    if (data.startsWith('find-')) {
+      const { results } = await env.MY_DB.prepare('SELECT * FROM songs WHERE rowid = ?').bind(data.replace('find-', '')).all();
+      const s = results && results[0];
+      if (s) {
+        const p = { chat_id: chatId, audio: s.file_id, caption: '\uD83C\uDFB5 <b>' + escapeHtml(s.artist) + '</b> - <b>' + escapeHtml(s.title) + '</b>', parse_mode: 'HTML' };
+        if (s.channel_msg_id > 0) p.reply_markup = { inline_keyboard: [[{ text: t.link_btn, url: buildChannelLink(s.channel_msg_id), style: 'primary' }]] };
+        await tgApi('sendAudio', p);
+      } else await tgApi('sendMessage', { chat_id: chatId, text: t.no_results });
+      return tgApi('answerCallbackQuery', { callback_query_id: cbId });
+    }
+    if (data.startsWith('setlang_')) {
+      const newLang = data.replace('setlang_', '');
+      await setUserLang(chatId, newLang, env);
+      const newT = T[newLang];
+      await tgApi('editMessageText', { chat_id: chatId, message_id: msgId, text: newT.lang_changed });
+      const state = await getState(chatId, env);
+      if (state && state.state_type === 'pending' && state.payload && state.payload.startsWith('ver_')) {
+        await clearState(chatId, env);
+        await sendVersionsToUser(chatId, state.payload.replace('ver_', ''), env, newLang);
+        return tgApi('answerCallbackQuery', { callback_query_id: cbId });
+      }
+      await tgApi('sendMessage', { chat_id: chatId, text: newT.welcome + CHANNEL_ID, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: newT.search_btn, callback_data: 'start_search', style: 'primary' }]] } });
+      return tgApi('answerCallbackQuery', { callback_query_id: cbId });
+    }
+    if (data === 'check_join') {
+      if (await checkMembership(chatId)) {
+        try { await tgApi('deleteMessage', { chat_id: chatId, message_id: msgId }); } catch (e) {}
+        await tgApi('sendMessage', { chat_id: chatId, text: t.welcome + CHANNEL_ID, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: t.search_btn, callback_data: 'start_search', style: 'primary' }]] } });
+        return tgApi('answerCallbackQuery', { callback_query_id: cbId, text: t.joined });
+      } else return tgApi('answerCallbackQuery', { callback_query_id: cbId, text: t.not_joined, show_alert: true });
+    }
+
+    if (!ADMIN_IDS.includes(chatId) && !data.startsWith('get-')) return;
+
+    const dashIdx = data.indexOf('-');
+    const action = dashIdx >= 0 ? data.slice(0, dashIdx) : data;
+    const uid = dashIdx >= 0 ? data.slice(dashIdx + 1) : '';
+
+    if (action === 'get') {
+      const { results } = await env.MY_DB.prepare('SELECT * FROM versions WHERE rowid = ?').bind(uid).all();
+      if (results && results[0]) await tgApi('sendAudio', { chat_id: chatId, audio: results[0].file_id, caption: '\uD83D\uDD0A ' + results[0].label });
+      return tgApi('answerCallbackQuery', { callback_query_id: cbId });
+    }
+    if (action === 'closedel') { await clearState(chatId, env); try { await tgApi('deleteMessage', { chat_id: chatId, message_id: msgId }); } catch (e) {} return tgApi('answerCallbackQuery', { callback_query_id: cbId }); }
+    if (action === 'manver') {
+      const { results } = await env.MY_DB.prepare('SELECT rowid as id, * FROM versions WHERE song_key = ?').bind(uid).all();
+      if (!results || results.length === 0) return tgApi('answerCallbackQuery', { callback_query_id: cbId, text: t.no_versions, show_alert: true });
+      await setState(chatId, 'manver_panel', JSON.stringify({ songKey: uid, audioMsgId: msgId, originalKeyboard: q.message.reply_markup }), env);
+      const kb = results.map(v => [{ text: t.del_prefix + v.label, callback_data: 'delver-' + v.id, style: 'danger' }]);
+      kb.push([{ text: t.close, callback_data: 'closedel-x', style: 'primary' }]);
+      await tgApi('sendMessage', { chat_id: chatId, text: t.del_title, parse_mode: 'HTML', reply_markup: { inline_keyboard: kb } });
+      return tgApi('answerCallbackQuery', { callback_query_id: cbId });
+    }
+    if (action === 'delver') {
+      const v = await env.MY_DB.prepare('SELECT song_key FROM versions WHERE rowid = ?').bind(uid).first();
+      await env.MY_DB.prepare('DELETE FROM versions WHERE rowid = ?').bind(uid).run();
+      if (v && v.song_key) {
+        const s = await getState(chatId, env);
+        if (s && s.state_type === 'manver_panel') {
+          const ps = JSON.parse(s.payload);
+          if (ps.songKey === v.song_key) await updateOriginalPost(chatId, { key: ps.songKey, origAudioMsgId: ps.audioMsgId, origKeyboard: ps.originalKeyboard }, env);
+        }
+      }
+      let newKb = q.message.reply_markup ? q.message.reply_markup.inline_keyboard : [];
+      newKb = newKb.filter(row => !row.some(btn => btn.callback_data === data));
+      if (newKb.length === 1 && newKb[0][0].callback_data === 'closedel-x') {
+        await tgApi('editMessageText', { chat_id: chatId, message_id: msgId, text: t.all_del, parse_mode: 'HTML' });
+        await clearState(chatId, env);
+      } else {
+        await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: newKb } });
+      }
+      return tgApi('answerCallbackQuery', { callback_query_id: cbId });
+    }
+    if (action === 'cancelver') {
+      const s = await getState(chatId, env);
+      if (s && s.state_type === 'version') { const sd = JSON.parse(s.payload); await env.MY_DB.prepare('DELETE FROM versions WHERE song_key = ?').bind(sd.key).run(); await updateOriginalPost(chatId, sd, env); }
+      await clearState(chatId, env);
+      return tgApi('editMessageText', { chat_id: chatId, message_id: msgId, text: t.cancel_op });
+    }
+    if (action === 'donever') {
+      const s = await getState(chatId, env);
+      if (s && s.state_type === 'version') { const sd = JSON.parse(s.payload); await clearState(chatId, env); await updateOriginalPost(chatId, sd, env); }
+      return tgApi('editMessageText', { chat_id: chatId, message_id: msgId, text: t.done });
+    }
+    if (action === 'addver') {
+      await setState(chatId, 'version', JSON.stringify({ key: uid, origAudioMsgId: msgId, origKeyboard: q.message.reply_markup }), env);
+      await tgApi('sendMessage', { chat_id: chatId, text: t.send_files });
+      return tgApi('answerCallbackQuery', { callback_query_id: cbId });
+    }
+    if (action === 'pnow') {
+      const { results } = await env.MY_DB.prepare('SELECT * FROM pending_posts WHERE post_id = ?').bind(uid).all();
+      if (!results || results.length === 0) return tgApi('answerCallbackQuery', { callback_query_id: cbId, text: 'Expired', show_alert: true });
+      const pd = JSON.parse(results[0].data);
+
+      if (pd.mediaType === 'video' || pd.mediaType === 'animation') {
+        const method = pd.mediaType === 'video' ? 'sendVideo' : 'sendAnimation';
+        const paramName = pd.mediaType === 'video' ? 'video' : 'animation';
+        const ap = { chat_id: CHANNEL_ID, [paramName]: pd.fileId, caption: pd.caption, parse_mode: 'HTML', reply_markup: pd.inlineKeyboard };
+        if (pd.targetMsgId) ap.reply_to_message_id = pd.targetMsgId;
+        await tgApi(method, ap);
+      } else {
+        let channelKeyboard = JSON.parse(JSON.stringify(pd.inlineKeyboard));
+        const { results: vRes } = await env.MY_DB.prepare('SELECT COUNT(*) as count FROM versions WHERE song_key = ?').bind(pd.songKey).all();
+        const hasVersions = vRes && vRes.length > 0 && vRes[0].count > 0;
+        if (hasVersions) channelKeyboard.inline_keyboard.push([{ text: T.en.other_versions, url: 'https://t.me/' + BOT_USERNAME + '?start=ver_' + pd.songKey, style: 'success' }]);
+
+        let pMsgId = null;
+        if (pd.artworkUrl) {
+          const photo = await tgApi('sendPhoto', { chat_id: CHANNEL_ID, photo: pd.artworkUrl, caption: pd.caption1, parse_mode: 'HTML' }).catch(() => null);
+          if (photo) pMsgId = photo.result.message_id;
+        } else {
+          const txt = await tgApi('sendMessage', { chat_id: CHANNEL_ID, text: pd.caption1, parse_mode: 'HTML' }).catch(() => null);
+          if (txt) pMsgId = txt.result.message_id;
+        }
+        const ap = { chat_id: CHANNEL_ID, audio: pd.fileId, caption: pd.caption2, parse_mode: 'HTML', reply_markup: channelKeyboard };
+        if (pMsgId) ap.reply_to_message_id = pMsgId;
+        const ar = await tgApi('sendAudio', ap);
+        await saveSongToIndex(pd.fileId, pd.title, pd.artist, ar.result.message_id, env, pd.album, pd.genre);
+      }
+
+      await env.MY_DB.prepare('DELETE FROM pending_posts WHERE post_id = ?').bind(uid).run();
+      return tgApi('editMessageText', { chat_id: chatId, message_id: msgId, text: t.sent });
+    }
+    if (action === 'scancel') {
+      try { await tgApi('deleteMessage', { chat_id: chatId, message_id: msgId }); } catch (e) {}
+      await env.MY_DB.prepare('DELETE FROM pending_posts WHERE post_id = ?').bind(uid).run();
+      return tgApi('answerCallbackQuery', { callback_query_id: cbId, text: t.cancel });
+    }
+    if (/^s\d+$/.test(action)) {
+      const min = parseInt(action.substring(1));
+      if (!isNaN(min)) {
+        const { results } = await env.MY_DB.prepare('SELECT * FROM pending_posts WHERE post_id = ?').bind(uid).all();
+        if (results && results.length > 0) {
+          await env.MY_DB.prepare('INSERT INTO schedules (post_id, target_time, data) VALUES (?, ?, ?)').bind(uid, Date.now() + min * 60000, results[0].data).run();
+          await env.MY_DB.prepare('DELETE FROM pending_posts WHERE post_id = ?').bind(uid).run();
+          await tgApi('editMessageText', { chat_id: chatId, message_id: msgId, text: '\u2705 ' + min + ' min' });
+        }
+      }
+      return tgApi('answerCallbackQuery', { callback_query_id: cbId });
+    }
+  } catch (err) { try { await tgApi('answerCallbackQuery', { callback_query_id: cbId, text: '\u26A0\uFE0F ' + err.message, show_alert: true }); } catch (_) {} }
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith('/audio/')) {
+      const fId = url.pathname.split('/')[2];
+      if (!fId) return new Response('Missing', { status: 400 });
+      try {
+        const fi = await tgApi('getFile', { file_id: decodeURIComponent(fId) });
+        const fu = 'https://api.telegram.org/file/bot' + BOT_TOKEN + '/' + fi.result.file_path;
+        return new Response((await fetch(fu)).body, { headers: { 'Content-Type': 'audio/mpeg' } });
+      } catch (e) { return new Response('Error: ' + e.message, { status: 500 }); }
+    }
+    if (request.method !== 'POST') return new Response('Bot is running', { status: 200 });
+    try {
+      const u = await request.json();
+
+      // ============================================================
+      // 🎯 ویجت
+      // ============================================================
+      if (u.widget_query) {
+        const widgetQuery = u.widget_query;
+        const chatId = widgetQuery.from.id;
+        let reqData = {};
+        try { reqData = JSON.parse(widgetQuery.data); } catch (e) {}
+
+        // 🔍 Search
+        if (reqData.action === 'search') {
+          const q = (reqData.q || '').trim().toLowerCase().substring(0, 50);
+          let songs = [];
+          if (q) {
+            try {
+              const { results } = await env.MY_DB.prepare(
+                'SELECT file_id, title, artist FROM songs WHERE file_id IS NOT NULL AND (instr(lower(title), ?) > 0 OR instr(lower(artist), ?) > 0) ORDER BY lower(title) ASC LIMIT 20'
+              ).bind(q, q).all();
+              songs = (results || []).map(r => ({ file_id: r.file_id, title: r.title, artist: r.artist }));
+            } catch (e) { console.error('search error:', e.message); }
+          }
+          await tgApi('answerWidgetQuery', {
+            widget_query_id: widgetQuery.id,
+            data: JSON.stringify({ songs })
+          });
+          return new Response('OK', { status: 200 });
+        }
+
+        // 🎲 Random
+        if (reqData.action === 'random') {
+          try {
+            await tgApi('answerWidgetQuery', {
+              widget_query_id: widgetQuery.id,
+              data: JSON.stringify({ ok: true })
+            });
+          } catch (e) { console.error('random answerWidgetQuery:', e.message); }
+
+          ctx.waitUntil((async () => {
+            try {
+              const { results } = await env.MY_DB.prepare(
+                'SELECT * FROM songs WHERE file_id IS NOT NULL ORDER BY RANDOM() LIMIT 1'
+              ).all();
+              if (!results || results.length === 0) return;
+              const song = results[0];
+              const btns = [];
+              if (song.channel_msg_id && song.channel_msg_id > 0) {
+                btns.push([{ text: '\uD83C\uDFB5 \u0645\u0634\u0627\u0647\u062F\u0647 \u062F\u0631 \u06A9\u0627\u0646\u0627\u0644', url: buildChannelLink(song.channel_msg_id), style: 'primary' }]);
+              }
+              const p = {
+                chat_id: chatId,
+                audio: song.file_id,
+                title: song.title,
+                performer: song.artist,
+                caption: '\uD83C\uDFB5 <b>' + escapeHtml(song.artist) + '</b> - ' + escapeHtml(song.title) + '\n\n\uD83D\uDDA4 @Grove_street_music',
+                parse_mode: 'HTML'
+              };
+              if (btns.length > 0) p.reply_markup = { inline_keyboard: btns };
+              await tgApi('sendAudio', p);
+            } catch (e) { console.error('random sendAudio:', e.message); }
+          })());
+
+          return new Response('OK', { status: 200 });
+        }
+
+        // 📜 List by Genre
+        else if (reqData.action === 'list_by_genre') {
+          const page = reqData.page || 0;
+          const limit = 5;
+          const offset = page * limit;
+          const genre = reqData.genre || 'All';
+
+          let sql = 'SELECT file_id, title, artist, channel_msg_id FROM songs WHERE file_id IS NOT NULL';
+          const params = [];
+
+          if (genre === 'Phonk') {
+            sql += " AND (lower(genre) LIKE '%phonk%' OR lower(title) LIKE '%phonk%' OR lower(title) LIKE '%drift%' OR lower(artist) LIKE '%phonk%')";
+          } else if (genre === 'Funk') {
+            sql += " AND (lower(genre) LIKE '%funk%' OR lower(title) LIKE '%funk%' OR lower(artist) LIKE '%mc %' OR lower(artist) LIKE '%dj %')";
+          } else if (genre === 'Hip-Hop') {
+            sql += " AND (lower(genre) LIKE '%hip%' OR lower(genre) LIKE '%rap%')";
+          } else if (genre === 'Pop') {
+            sql += " AND lower(genre) LIKE '%pop%'";
+          } else if (genre === 'Rock') {
+            sql += " AND lower(genre) LIKE '%rock%'";
+          } else if (genre === 'Electronic') {
+            sql += " AND (lower(genre) LIKE '%electro%' OR lower(genre) LIKE '%edm%' OR lower(genre) LIKE '%house%')";
+          }
+
+          sql += ' ORDER BY lower(title) ASC LIMIT ? OFFSET ?';
+          params.push(limit + 1, offset);
+
+          const { results } = await env.MY_DB.prepare(sql).bind(...params).all();
+
+          const songs = [];
+          let hasNext = false;
+          if (results && results.length > 0) {
+            if (results.length > limit) hasNext = true;
+            for (let i = 0; i < Math.min(results.length, limit); i++) {
+              songs.push({
+                file_id: results[i].file_id,
+                title: results[i].title,
+                artist: results[i].artist
+              });
+            }
+          }
+
+          await tgApi('answerWidgetQuery', {
+            widget_query_id: widgetQuery.id,
+            data: JSON.stringify({ songs, has_next: hasNext })
+          });
+
+          return new Response('OK', { status: 200 });
+        }
+
+        // 🎵 Play
+        else if (reqData.action === 'play') {
+          try {
+            await tgApi('answerWidgetQuery', {
+              widget_query_id: widgetQuery.id,
+              data: JSON.stringify({ ok: true })
+            });
+          } catch (e) { console.error('play answerWidgetQuery:', e.message); }
+
+          ctx.waitUntil((async () => {
+            try {
+              const { results } = await env.MY_DB.prepare('SELECT * FROM songs WHERE file_id = ?').bind(reqData.file_id).all();
+              if (!results || results.length === 0) return;
+              const song = results[0];
+              const btns = [];
+              if (song.channel_msg_id && song.channel_msg_id > 0) {
+                btns.push([{ text: '\uD83C\uDFB5 \u0645\u0634\u0627\u0647\u062F\u0647 \u062F\u0631 \u06A9\u0627\u0646\u0627\u0644', url: buildChannelLink(song.channel_msg_id), style: 'primary' }]);
+              }
+              const p = {
+                chat_id: chatId,
+                audio: song.file_id,
+                title: song.title,
+                performer: song.artist,
+                caption: '\uD83C\uDFB5 <b>' + escapeHtml(song.artist) + '</b> - ' + escapeHtml(song.title) + '\n\n\uD83D\uDDA4 @Grove_street_music',
+                parse_mode: 'HTML'
+              };
+              if (btns.length > 0) p.reply_markup = { inline_keyboard: btns };
+              await tgApi('sendAudio', p);
+            } catch (e) { console.error('play sendAudio:', e.message); }
+          })());
+
+          return new Response('OK', { status: 200 });
+        }
+
+        try { await tgApi('answerWidgetQuery', { widget_query_id: widgetQuery.id, data: JSON.stringify({ ok: false }) }); } catch (e) {}
+        return new Response('OK', { status: 200 });
+      }
+
+      if (u.callback_query) { ctx.waitUntil(handleCallbackQuery(u.callback_query, env)); return new Response('OK', { status: 200 }); }
+      const m = u.message;
+      if (!m) return new Response('OK', { status: 200 });
+
+      if (m.text === '/myid') { await tgApi('sendMessage', { chat_id: m.chat.id, text: '\uD83C\uDD94 ID: <code>' + m.chat.id + '</code>', parse_mode: 'HTML' }); return new Response('OK', { status: 200 }); }
+
+      if (m.text === '/player') {
+        if (m.chat.type !== 'private') {
+          await tgApi('sendMessage', { chat_id: m.chat.id, text: '\u26A0\uFE0F \u0627\u06CC\u0646 \u062F\u0633\u062A\u0648\u0631 \u0641\u0642\u0637 \u062F\u0631 \u0686\u062A \u062E\u0635\u0648\u0635\u06CC \u0628\u0627 \u0631\u0628\u0627\u062A \u06A9\u0627\u0631 \u0645\u06CC\u200C\u06A9\u0646\u062F.' });
+          return new Response('OK', { status: 200 });
+        }
+        const userLang = await getUserLang(m.chat.id, env);
+        await tgApi('sendWidget', { chat_id: m.chat.id, allow_queries: true, html: buildWidgetHTML(userLang) });
+        return new Response('OK', { status: 200 });
+      }
+
+      if (m.audio && ADMIN_IDS.includes(m.chat.id) && m.forward_from_chat && m.forward_from_message_id) {
+        const s = await getState(m.chat.id, env);
+        const isFromChannel = (m.forward_from_chat.username === CHANNEL_USERNAME) || (m.forward_from_chat.id && String(m.forward_from_chat.id) === String(CHANNEL_ID));
+        if (s && s.state_type === 'bulkfix' && isFromChannel) {
+          const fwdMsgId = m.forward_from_message_id;
+          const fileId = m.audio.file_id;
+          const title = (m.audio.title || '').trim();
+          const performer = (m.audio.performer || '').trim();
+          const t = T[await getUserLang(m.chat.id, env)];
+          const byFileId = await env.MY_DB.prepare('SELECT rowid, title, artist FROM songs WHERE file_id = ?').bind(fileId).first();
+          let matched = byFileId;
+          if (!matched && title && performer) matched = await env.MY_DB.prepare('SELECT rowid, title, artist FROM songs WHERE lower(title) = lower(?) AND lower(artist) = lower(?) LIMIT 1').bind(title, performer).first();
+          if (matched) {
+            await env.MY_DB.prepare('UPDATE songs SET channel_msg_id = ? WHERE rowid = ?').bind(fwdMsgId, matched.rowid).run();
+            await tgApi('sendMessage', { chat_id: m.chat.id, text: t.bulkfix_updated + '\n<b>' + escapeHtml(matched.artist) + '</b> - ' + escapeHtml(matched.title) + '\nmsg_id = <code>' + fwdMsgId + '</code>', parse_mode: 'HTML' });
+          } else {
+            await tgApi('sendMessage', { chat_id: m.chat.id, text: t.bulkfix_notfound + '\n<b>' + escapeHtml(performer || '?') + '</b> - ' + escapeHtml(title || '?'), parse_mode: 'HTML' });
+          }
+          return new Response('OK', { status: 200 });
+        }
+      }
+
+      if (m.audio && ADMIN_IDS.includes(m.chat.id)) {
+        const s = await getState(m.chat.id, env);
+        if (s && s.state_type === 'version') {
+          const sd = JSON.parse(s.payload);
+          const label = m.audio.title || m.audio.file_name || 'New';
+          const vId = 'v' + sd.key.replace(/[^a-z0-9]/gi, '') + Math.random().toString(36).substring(2, 8);
+          await env.MY_DB.prepare('INSERT INTO versions (version_id, song_key, label, file_id) VALUES (?, ?, ?, ?)').bind(vId, sd.key, label, m.audio.file_id).run();
+          const t2 = T[await getUserLang(m.chat.id, env)];
+          await tgApi('sendMessage', { chat_id: m.chat.id, text: t2.ver_recv, reply_markup: { inline_keyboard: [[{ text: t2.done, callback_data: 'donever-' + sd.key, style: 'success' }], [{ text: t2.cancel_op, callback_data: 'cancelver-' + sd.key, style: 'danger' }]] } });
+          return new Response('OK', { status: 200 });
+        }
+        if (s && s.state_type === 'import') {
+          let oid = (m.forward_from_chat && m.forward_from_chat.username === CHANNEL_USERNAME) ? m.forward_from_message_id : null;
+          await saveSongToIndex(m.audio.file_id, m.audio.title || 'Unknown', m.audio.performer || 'Unknown', oid, env, m.audio.album || '', '');
+          const t2 = T[await getUserLang(m.chat.id, env)];
+          await tgApi('sendMessage', { chat_id: m.chat.id, text: t2.imported });
+          return new Response('OK', { status: 200 });
+        }
+      }
+
+      if (m.text) {
+        const text = m.text;
+        const chatId = m.chat.id;
+        const isAdmin = ADMIN_IDS.includes(chatId);
+        const t = T[await getUserLang(chatId, env)];
+
+        if (isAdmin) {
+          const s = await getState(chatId, env);
+          if (s && s.state_type === 'awaiting_video_link') {
+            const mId = text.match(/\/(\d+)\/?$/);
+            if (!mId) {
+              await tgApi('sendMessage', { chat_id: chatId, text: t.invalid_link_format });
+              return new Response('OK', { status: 200 });
+            }
+            const msgId = parseInt(mId[1]);
+            const songRow = await env.MY_DB.prepare('SELECT artist, title FROM songs WHERE channel_msg_id = ?').bind(msgId).first();
+            if (!songRow) {
+              await clearState(chatId, env);
+              await tgApi('sendMessage', { chat_id: chatId, text: t.song_not_found_db });
+              return new Response('OK', { status: 200 });
+            }
+
+            const pd = JSON.parse(s.payload);
+            const songLink = buildChannelLink(msgId);
+            const caption = `<blockquote>#edit</blockquote>\n\uD83C\uDFB5 <a href="${songLink}">Music</a> | <b><a href="${songLink}">${escapeHtml(songRow.artist)} - ${escapeHtml(songRow.title)}</a></b>\n\n\uD83D\uDDA4 @${CHANNEL_USERNAME}`;
+            const kb = { inline_keyboard: [[{ text: 'Join', url: 'https://t.me/' + CHANNEL_USERNAME, style: 'primary' }]] };
+
+            const method = pd.mediaType === 'video' ? 'sendVideo' : 'sendAnimation';
+            const paramName = pd.mediaType === 'video' ? 'video' : 'animation';
+            await tgApi(method, { chat_id: chatId, [paramName]: pd.fileId, caption: caption, parse_mode: 'HTML', reply_markup: kb });
+
+            const uniqueId = Math.random().toString(36).substring(2, 8);
+            await env.MY_DB.prepare('INSERT INTO pending_posts (post_id, data) VALUES (?, ?)').bind(uniqueId, JSON.stringify({
+              mediaType: pd.mediaType,
+              fileId: pd.fileId,
+              caption: caption,
+              inlineKeyboard: kb,
+              targetMsgId: msgId
+            })).run();
+
+            await clearState(chatId, env);
+            await tgApi('sendMessage', {
+              chat_id: chatId, text: t.post_channel, parse_mode: 'HTML',
+              reply_markup: { inline_keyboard: [
+                [{ text: t.send_now, callback_data: 'pnow-' + uniqueId, style: 'success' }],
+                [{ text: t.m15, callback_data: 's15-' + uniqueId }, { text: t.m30, callback_data: 's30-' + uniqueId }],
+                [{ text: t.h1, callback_data: 's60-' + uniqueId }, { text: t.h2, callback_data: 's120-' + uniqueId }],
+                [{ text: t.cancel, callback_data: 'scancel-' + uniqueId, style: 'danger' }]
+              ] }
+            });
+            return new Response('OK', { status: 200 });
+          }
+        }
+
+        if (text === '/language' || text === '/lang') { await sendLanguageMenu(chatId); return new Response('OK', { status: 200 }); }
+
+        if (text === '/bulkfix' && isAdmin) { await setState(chatId, 'bulkfix', '', env); await tgApi('sendMessage', { chat_id: chatId, text: t.bulkfix, parse_mode: 'HTML' }); return new Response('OK', { status: 200 }); }
+
+        if (text === '/stats' && isAdmin) {
+          const c = await env.MY_DB.prepare('SELECT COUNT(*) as c, SUM(CASE WHEN channel_msg_id > 0 THEN 1 ELSE 0 END) as wl FROM songs').first();
+          const top = await env.MY_DB.prepare('SELECT artist, COUNT(*) as cnt FROM songs GROUP BY lower(artist) ORDER BY cnt DESC LIMIT 5').all();
+          const total = (c && c.c) || 0;
+          const linked = (c && c.wl) || 0;
+          const topLines = (top.results || []).map((r, i) => (i + 1) + '. ' + escapeHtml(r.artist) + ' \u2014 <b>' + r.cnt + '</b>').join('\n');
+          const statsText = t.stats_title + '\n\n' + t.stats_total + ' <b>' + total + '</b>\n' + t.stats_linked + ' <b>' + linked + '</b>\n' + t.stats_missing + ' <b>' + (total - linked) + '</b>\n\n' + t.stats_top + '\n' + (topLines || '\u2014');
+          await tgApi('sendMessage', { chat_id: chatId, text: statsText, parse_mode: 'HTML' });
+          return new Response('OK', { status: 200 });
+        }
+
+        if (text === '/random') {
+          const { results } = await env.MY_DB.prepare('SELECT rowid, file_id, title, artist, channel_msg_id, album FROM songs WHERE channel_msg_id > 0 ORDER BY RANDOM() LIMIT 1').all();
+          if (!results || results.length === 0) {
+            await tgApi('sendMessage', { chat_id: chatId, text: t.random_empty });
+          } else {
+            const s = results[0];
+            const caption = '\uD83C\uDFB5 <b>' + escapeHtml(s.artist) + '</b> - <b>' + escapeHtml(s.title) + '</b>' + (s.album ? '\n' + T.en.album_label + ' ' + escapeHtml(s.album) : '');
+            try {
+              await tgApi('sendAudio', { chat_id: chatId, audio: s.file_id, caption, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: t.link_btn, url: buildChannelLink(s.channel_msg_id), style: 'primary' }]] } });
+            } catch (e) {
+              await tgApi('sendMessage', { chat_id: chatId, text: '\u26A0\uFE0F ' + e.message });
+            }
+          }
+          return new Response('OK', { status: 200 });
+        }
+
+        if (text === '/purge' && isAdmin) {
+          await tgApi('sendMessage', { chat_id: chatId, text: t.purge_start });
+          const cleanRes = await env.MY_DB.prepare(
+            "UPDATE songs SET artist = TRIM(REPLACE(REPLACE(REPLACE(REPLACE(artist, ' - Topic', ''), ' - VEVO', ''), 'VEVO', ''), 'Topic', '')) WHERE artist LIKE '%Topic%' OR artist LIKE '%VEVO%'"
+          ).run();
+          const cleaned = (cleanRes.meta && cleanRes.meta.changes) || 0;
+          const { results: dupes } = await env.MY_DB.prepare(
+            'SELECT channel_msg_id, COUNT(*) as c FROM songs WHERE channel_msg_id > 0 GROUP BY channel_msg_id HAVING c > 1'
+          ).all();
+          let deleted = 0, groups = 0;
+          if (dupes && dupes.length) {
+            for (const d of dupes) {
+              groups++;
+              const delRes = await env.MY_DB.prepare(
+                'DELETE FROM songs WHERE channel_msg_id = ? AND rowid > (SELECT MIN(rowid) FROM songs WHERE channel_msg_id = ?)'
+              ).bind(d.channel_msg_id, d.channel_msg_id).run();
+              deleted += (delRes.meta && delRes.meta.changes) || 0;
+            }
+          }
+          await tgApi('sendMessage', {
+            chat_id: chatId,
+            text: t.purge_done + '\n\nArtists cleaned: <b>' + cleaned + '</b>\nDuplicate groups: <b>' + groups + '</b>\nRows deleted: <b>' + deleted + '</b>',
+            parse_mode: 'HTML'
+          });
+          return new Response('OK', { status: 200 });
+        }
+
+        if (text.startsWith('/addlink') && isAdmin) {
+          const parts = text.replace('/addlink', '').trim().split(' ');
+          if (parts.length < 3) { await tgApi('sendMessage', { chat_id: chatId, text: t.usage_addlink, parse_mode: 'HTML' }); return new Response('OK', { status: 200 }); }
+          const link = parts[0];
+          const songName = parts.slice(1).join(' ');
+          const mId = link.match(/\/(\d+)\/?$/);
+          if (!mId) { await tgApi('sendMessage', { chat_id: chatId, text: t.invalid_link }); return new Response('OK', { status: 200 }); }
+          const msgId = parseInt(mId[1]);
+          const searchName = songName.toLowerCase();
+          const { results } = await env.MY_DB.prepare('SELECT rowid, title, artist FROM songs WHERE instr(lower(title), ?) > 0 OR instr(lower(artist), ?) > 0 LIMIT 1').bind(searchName, searchName).all();
+          if (results && results.length > 0) {
+            const matched = results[0];
+            await env.MY_DB.prepare('UPDATE songs SET channel_msg_id = ? WHERE rowid = ?').bind(msgId, matched.rowid).run();
+            await tgApi('sendMessage', { chat_id: chatId, text: t.link_added + '\n\n<b>#' + matched.rowid + '</b>\n' + escapeHtml(matched.artist) + ' - ' + escapeHtml(matched.title) + '\n' + buildChannelLink(msgId), parse_mode: 'HTML' });
+          } else { await tgApi('sendMessage', { chat_id: chatId, text: t.not_found_name + '"' + escapeHtml(songName) + '"' }); }
+          return new Response('OK', { status: 200 });
+        }
+
+        if (text === '/dbcheck' && isAdmin) {
+          try {
+            const schema = await env.MY_DB.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='songs'").all();
+            const count = await env.MY_DB.prepare('SELECT COUNT(*) as c, SUM(CASE WHEN channel_msg_id IS NOT NULL AND channel_msg_id > 0 THEN 1 ELSE 0 END) as with_link FROM songs').all();
+            const c = (count.results && count.results[0]) || {};
+            const schemaStr = schema.results && schema.results[0] ? schema.results[0].sql : 'no schema';
+            await tgApi('sendMessage', { chat_id: chatId, text: t.db_status + '\n\nTotal songs: <b>' + (c.c || 0) + '</b>\nWith channel link: <b>' + (c.with_link || 0) + '</b>\nMissing link: <b>' + ((c.c || 0) - (c.with_link || 0)) + '</b>\n\n<b>Schema:</b>\n<pre>' + escapeHtml(schemaStr) + '</pre>', parse_mode: 'HTML' });
+          } catch (e) { await tgApi('sendMessage', { chat_id: chatId, text: '\u274C ' + e.message }); }
+          return new Response('OK', { status: 200 });
+        }
+
+        if (text.startsWith('/dbcheck ') && isAdmin) {
+          const q = text.replace('/dbcheck', '').trim().toLowerCase();
+          const { results } = await env.MY_DB.prepare('SELECT rowid, title, artist, channel_msg_id FROM songs WHERE instr(lower(title), ?) > 0 OR instr(lower(artist), ?) > 0 LIMIT 15').bind(q, q).all();
+          if (!results || results.length === 0) { await tgApi('sendMessage', { chat_id: chatId, text: t.no_rows + '"' + escapeHtml(q) + '"' }); return new Response('OK', { status: 200 }); }
+          const lines = results.map(r => '#' + r.rowid + ' | ' + r.artist + ' - ' + r.title + '\n   msg_id: ' + (r.channel_msg_id || '\u274C NULL'));
+          await tgApi('sendMessage', { chat_id: chatId, text: '\uD83D\uDD0D <b>Rows for "' + escapeHtml(q) + '":</b>\n\n<pre>' + escapeHtml(lines.join('\n\n')) + '</pre>', parse_mode: 'HTML' });
+          return new Response('OK', { status: 200 });
+        }
+
+        if (text.startsWith('/setmsg') && isAdmin) {
+          const parts = text.replace('/setmsg', '').trim().split(/\s+/);
+          if (parts.length !== 2) { await tgApi('sendMessage', { chat_id: chatId, text: t.usage_setmsg, parse_mode: 'HTML' }); return new Response('OK', { status: 200 }); }
+          const rowid = parseInt(parts[0]);
+          const msgId = parseInt(parts[1]);
+          if (isNaN(rowid) || isNaN(msgId)) { await tgApi('sendMessage', { chat_id: chatId, text: t.must_be_numbers }); return new Response('OK', { status: 200 }); }
+          const row = await env.MY_DB.prepare('SELECT rowid, title, artist FROM songs WHERE rowid = ?').bind(rowid).first();
+          if (!row) { await tgApi('sendMessage', { chat_id: chatId, text: t.row_not_found + rowid }); return new Response('OK', { status: 200 }); }
+          await env.MY_DB.prepare('UPDATE songs SET channel_msg_id = ? WHERE rowid = ?').bind(msgId, rowid).run();
+          await tgApi('sendMessage', { chat_id: chatId, text: t.updated + '\n\n<b>#' + rowid + '</b>\n' + escapeHtml(row.artist) + ' - ' + escapeHtml(row.title) + '\nmsg_id = <code>' + msgId + '</code>\n\n' + buildChannelLink(msgId), parse_mode: 'HTML' });
+          return new Response('OK', { status: 200 });
+        }
+
+        if (text === '/dedupe' && isAdmin) {
+          await tgApi('sendMessage', { chat_id: chatId, text: t.dedupe_start });
+          const { results } = await env.MY_DB.prepare(
+            "SELECT lower(artist) as a, lower(title) as t, COUNT(*) as c, MAX(COALESCE(channel_msg_id,0)) as maxid, MIN(COALESCE(channel_msg_id,0)) as minid FROM songs GROUP BY lower(artist), lower(title) HAVING c > 1 AND maxid > 0 AND minid = 0"
+          ).all();
+          let fixed = 0;
+          if (results && results.length) {
+            for (const r of results) {
+              const r2 = await env.MY_DB.prepare('UPDATE songs SET channel_msg_id = ? WHERE lower(artist) = ? AND lower(title) = ? AND (channel_msg_id IS NULL OR channel_msg_id = 0)').bind(r.maxid, r.a, r.t).run();
+              fixed += (r2.meta && r2.meta.changes) || 0;
+            }
+          }
+          await tgApi('sendMessage', { chat_id: chatId, text: t.dedupe_done + '\n\u2705 Fixed: <b>' + fixed + '</b> row(s)', parse_mode: 'HTML' });
+          return new Response('OK', { status: 200 });
+        }
+
+        if (text.startsWith('/start')) {
+          const payload = text.split(' ')[1];
+          if (!isAdmin && !(await checkMembership(chatId))) {
+            if (payload && payload.startsWith('ver_')) await setState(chatId, 'pending', payload, env);
+            await sendForceJoin(chatId, env);
+            return new Response('OK', { status: 200 });
+          }
+          if (payload && payload.startsWith('ver_')) ctx.waitUntil(sendVersionsToUser(chatId, payload.replace('ver_', ''), env, await getUserLang(chatId, env)));
+          else {
+            const hasRow = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id = ?').bind(chatId).first();
+            if (!hasRow) await sendLanguageMenu(chatId);
+            else await tgApi('sendMessage', { chat_id: chatId, text: t.welcome + CHANNEL_ID, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: t.search_btn, callback_data: 'start_search', style: 'primary' }]] } });
+          }
+          return new Response('OK', { status: 200 });
+        }
+        if (text === '/import' && isAdmin) { await setState(chatId, 'import', '', env); await tgApi('sendMessage', { chat_id: chatId, text: t.import_prompt }); return new Response('OK', { status: 200 }); }
+        if (text === '/done' && isAdmin) {
+          const s = await getState(chatId, env);
+          if (s && s.state_type === 'import') { await clearState(chatId, env); await tgApi('sendMessage', { chat_id: chatId, text: t.import_done }); }
+          else if (s && s.state_type === 'version') { const sd = JSON.parse(s.payload); await clearState(chatId, env); await updateOriginalPost(chatId, sd, env); await tgApi('sendMessage', { chat_id: chatId, text: t.done }); }
+          else if (s && s.state_type === 'bulkfix') { await clearState(chatId, env); await tgApi('sendMessage', { chat_id: chatId, text: t.bulkfix_done }); }
+          return new Response('OK', { status: 200 });
+        }
+        if (!text.startsWith('/')) { await performSearch(chatId, text, env, t); return new Response('OK', { status: 200 }); }
+      }
+
+      if (m.audio) {
+        if (!ADMIN_IDS.includes(m.chat.id)) return new Response('OK', { status: 200 });
+        ctx.waitUntil(handleAudioMessage(m, url.origin, env));
+      }
+
+      if (m.video || m.animation) {
+        if (!ADMIN_IDS.includes(m.chat.id)) return new Response('OK', { status: 200 });
+        const s = await getState(m.chat.id, env);
+        if (!s || s.state_type === 'version' || s.state_type === 'import' || s.state_type === 'bulkfix') return new Response('OK', { status: 200 });
+
+        const mediaType = m.video ? 'video' : 'animation';
+        const fileId = m.video ? m.video.file_id : m.animation.file_id;
+        await setState(m.chat.id, 'awaiting_video_link', JSON.stringify({ fileId, mediaType }), env);
+        const t2 = T[await getUserLang(m.chat.id, env)];
+        await tgApi('sendMessage', { chat_id: m.chat.id, text: t2.video_received });
+        return new Response('OK', { status: 200 });
+      }
+
+      return new Response('OK', { status: 200 });
+    } catch (e) { return new Response('Error: ' + e.message, { status: 500 }); }
+  },
+
+  async scheduled(event, env, ctx) {
+    const now = Date.now();
+
+    try {
+      const lastBk = await env.MY_DB.prepare("SELECT value FROM settings WHERE key = 'last_backup'").first();
+      const lastTime = lastBk ? (parseInt(lastBk.value) || 0) : 0;
+      if (now - lastTime >= 24 * 60 * 60 * 1000) {
+        const songsR = await env.MY_DB.prepare('SELECT rowid, file_id, title, artist, channel_msg_id, album FROM songs ORDER BY rowid').all();
+        const versionsR = await env.MY_DB.prepare('SELECT * FROM versions ORDER BY rowid').all();
+        const backup = { date: new Date().toISOString(), songs_count: (songsR.results || []).length, songs: songsR.results || [], versions: versionsR.results || [] };
+        const json = JSON.stringify(backup, null, 2);
+        const dateStr = new Date().toISOString().slice(0, 10);
+        const form = new FormData();
+        form.append('chat_id', String(ADMIN_IDS[0]));
+        form.append('document', new Blob([json], { type: 'application/json' }), 'grove_backup_' + dateStr + '.json');
+        form.append('caption', '\uD83D\uDCBE Backup ' + dateStr + ' | ' + (songsR.results || []).length + ' songs');
+        const bkRes = await fetch('https://api.telegram.org/bot' + BOT_TOKEN + '/sendDocument', { method: 'POST', body: form });
+        if (bkRes.ok) {
+          await env.MY_DB.prepare("INSERT INTO settings (key, value) VALUES ('last_backup', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(now)).run();
+        }
+      }
+    } catch (e) { console.error('backup error:', e.message); }
+
+    const { results } = await env.MY_DB.prepare('SELECT * FROM schedules WHERE target_time <= ?').bind(now).all();
+    if (!results) return;
+    for (const row of results) {
+      try {
+        const d = JSON.parse(row.data);
+
+        if (d.mediaType === 'video' || d.mediaType === 'animation') {
+          const method = d.mediaType === 'video' ? 'sendVideo' : 'sendAnimation';
+          const paramName = d.mediaType === 'video' ? 'video' : 'animation';
+          const ap = { chat_id: CHANNEL_ID, [paramName]: d.fileId, caption: d.caption, parse_mode: 'HTML', reply_markup: d.inlineKeyboard };
+          if (d.targetMsgId) ap.reply_to_message_id = d.targetMsgId;
+          await tgApi(method, ap);
+        } else {
+          let channelKeyboard = JSON.parse(JSON.stringify(d.inlineKeyboard));
+          const { results: vRes } = await env.MY_DB.prepare('SELECT COUNT(*) as count FROM versions WHERE song_key = ?').bind(d.songKey).all();
+          const hasVersions = vRes && vRes.length > 0 && vRes[0].count > 0;
+          if (hasVersions) channelKeyboard.inline_keyboard.push([{ text: T.en.other_versions, url: 'https://t.me/' + BOT_USERNAME + '?start=ver_' + d.songKey, style: 'success' }]);
+
+          let pMsgId = null;
+          if (d.artworkUrl) { const p = await tgApi('sendPhoto', { chat_id: CHANNEL_ID, photo: d.artworkUrl, caption: d.caption1, parse_mode: 'HTML' }).catch(() => null); if (p) pMsgId = p.result.message_id; }
+          else { const txt = await tgApi('sendMessage', { chat_id: CHANNEL_ID, text: d.caption1, parse_mode: 'HTML' }).catch(() => null); if (txt) pMsgId = txt.result.message_id; }
+          const ap = { chat_id: CHANNEL_ID, audio: d.fileId, caption: d.caption2, parse_mode: 'HTML', reply_markup: channelKeyboard };
+          if (pMsgId) ap.reply_to_message_id = pMsgId;
+          const ar = await tgApi('sendAudio', ap);
+          await saveSongToIndex(d.fileId, d.title, d.artist, ar.result.message_id, env, d.album, d.genre);
+        }
+
+        await env.MY_DB.prepare('DELETE FROM schedules WHERE id = ?').bind(row.id).run();
+      } catch (e) {
+        try { await env.MY_DB.prepare('DELETE FROM schedules WHERE id = ?').bind(row.id).run(); } catch (_) {}
+      }
+    }
+  }
+};
