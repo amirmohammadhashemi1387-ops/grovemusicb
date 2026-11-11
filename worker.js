@@ -211,7 +211,7 @@ function buildWidgetHTML(lang) {
             songContainer.innerHTML = '<div class="empty">${w.no_songs}</div>';
             prevBtn.style.display = page > 0 ? 'block' : 'none'; nextBtn.style.display = 'none'; return;
           }
-          data.songs.forEach(song => { const div = document.createElement('div'); div.className = 'song-item'; div.textContent = song.title + ' - ' + song.artist; div.onclick = () => playSong(song.file_id); songContainer.appendChild(div); });
+          data.songs.forEach(song => { const div = document.createElement('div'); div.className = 'song-item'; div.textContent = song.title + ' - ' + song.artist; div.onclick = () => playSong(song.song_id); songContainer.appendChild(div); });
           prevBtn.style.display = page > 0 ? 'block' : 'none'; nextBtn.style.display = data.has_next ? 'block' : 'none';
           document.getElementById('pageIndicator').textContent = (page + 1) + ' / ' + (data.total_pages || 1);
         } catch(e) { showStatus('${w.error}'); }
@@ -219,9 +219,19 @@ function buildWidgetHTML(lang) {
     }
     prevBtn.onclick = () => loadSongsByGenre(currentGenre, currentPage - 1);
     nextBtn.onclick = () => loadSongsByGenre(currentGenre, currentPage + 1);
-    function playSong(fileId) {
+    function playSong(songId) {
       showStatus('${w.sending}');
-      TelegramWidget.request(JSON.stringify({ action: 'play', file_id: fileId })).then(() => { showStatus('${w.sent}'); setTimeout(clearStatus, 3000); }).catch(() => showStatus('${w.error}'));
+      try {
+        // TelegramWidget.request data is limited to 64 UTF-8 bytes; send a short row ID.
+        TelegramWidget.request(JSON.stringify({ action: 'play', id: songId })).then((answer) => {
+          let result = {};
+          try { result = JSON.parse((answer && answer.result) || '{}'); } catch (e) {}
+          if (result.ok) { showStatus('${w.sent}'); setTimeout(clearStatus, 3000); }
+          else showStatus(result.error || '${w.error}');
+        }).catch((err) => showStatus('${w.error} ' + (err && err.code ? err.code : '')));
+      } catch (err) {
+        showStatus('${w.error} ' + (err && err.message ? err.message : ''));
+      }
     }
   </script>
 </body>
@@ -1149,7 +1159,7 @@ export default {
           const totalPages = Math.ceil((countRes ? countRes.total : 0) / limit) || 1;
 
           // 2. Fetch songs for the current page.
-          const sql = "SELECT file_id, title, artist, channel_msg_id FROM songs WHERE 1=1" + condition + ' ORDER BY lower(title) ASC LIMIT ? OFFSET ?';
+          const sql = "SELECT rowid AS song_id, file_id, title, artist, channel_msg_id FROM songs WHERE 1=1" + condition + ' ORDER BY lower(title) ASC LIMIT ? OFFSET ?';
           params.push(limit + 1, offset);
 
           const { results } = await env.MY_DB.prepare(sql).bind(...params).all();
@@ -1158,7 +1168,7 @@ export default {
           if (results && results.length > 0) {
             if (results.length > limit) hasNext = true;
             for (let i = 0; i < Math.min(results.length, limit); i++) {
-              songs.push({ file_id: results[i].file_id, title: results[i].title, artist: results[i].artist });
+              songs.push({ song_id: results[i].song_id, title: results[i].title, artist: results[i].artist });
             }
           }
 
@@ -1170,22 +1180,36 @@ export default {
         }
 
         else if (reqData.action === 'play') {
-          const { results } = await env.MY_DB.prepare('SELECT * FROM songs WHERE file_id = ?').bind(reqData.file_id).all();
-          
-          try { await tgApi('answerWidgetQuery', { widget_query_id: widgetQuery.id, data: JSON.stringify({ ok: true }) }); } catch (e) {}
+          // TelegramWidget.request accepts at most 64 UTF-8 bytes, so use the compact database row ID.
+          const songId = Number(reqData.id);
+          if (!Number.isSafeInteger(songId) || songId <= 0) {
+            await tgApi('answerWidgetQuery', { widget_query_id: widgetQuery.id, data: JSON.stringify({ ok: false, error: 'Invalid song ID' }) });
+            return new Response('OK', { status: 200 });
+          }
 
-          if (results && results.length > 0) {
-            const song = results[0];
-            try {
-              // Test message before sending the audio.
-              await tgApi('sendMessage', { chat_id: chatId, text: '\u23f3 \u062f\u0631 \u062d\u0627\u0644 \u0627\u0631\u0633\u0627\u0644 \u0622\u0647\u0646\u06af: ' + song.title });
-              
-              // Send the audio file.
-              await tgApi('sendAudio', { chat_id: chatId, audio: song.file_id, title: song.title, performer: song.artist });
-              
-            } catch (err) {
-              await tgApi('sendMessage', { chat_id: chatId, text: '\u274c \u062e\u0637\u0627: ' + err.message });
-            }
+          const song = await env.MY_DB.prepare('SELECT file_id, title, artist, channel_msg_id FROM songs WHERE rowid = ?').bind(songId).first();
+          if (!song || !song.file_id) {
+            await tgApi('answerWidgetQuery', { widget_query_id: widgetQuery.id, data: JSON.stringify({ ok: false, error: 'Song not found' }) });
+            return new Response('OK', { status: 200 });
+          }
+
+          // Acknowledge the widget request first, then send the audio.
+          await tgApi('answerWidgetQuery', { widget_query_id: widgetQuery.id, data: JSON.stringify({ ok: true }) });
+          const audioParams = {
+            chat_id: chatId,
+            audio: song.file_id,
+            title: song.title,
+            performer: song.artist,
+            caption: '\uD83C\uDFB5 <b>' + escapeHtml(song.artist) + '</b> - ' + escapeHtml(song.title) + '\n\n\uD83D\uDDA4 @Grove_street_music',
+            parse_mode: 'HTML'
+          };
+          if (song.channel_msg_id && song.channel_msg_id > 0) {
+            audioParams.reply_markup = { inline_keyboard: [[{ text: '\uD83C\uDFB5 \u0645\u0634\u0627\u0647\u062F\u0647 \u062F\u0631 \u06A9\u0627\u0646\u0627\u0644', url: buildChannelLink(song.channel_msg_id), style: 'primary' }]] };
+          }
+          try {
+            await tgApi('sendAudio', audioParams);
+          } catch (err) {
+            try { await tgApi('sendMessage', { chat_id: chatId, text: '\u274c \u062e\u0637\u0627\u06cc \u0627\u0631\u0633\u0627\u0644 \u0622\u0647\u0646\u06af: ' + err.message }); } catch (notifyErr) {}
           }
           return new Response('OK', { status: 200 });
         }
