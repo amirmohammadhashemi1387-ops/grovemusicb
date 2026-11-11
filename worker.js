@@ -671,13 +671,25 @@ async function checkMembership(userId) {
 async function saveSongToIndex(fileId, title, artist, channelMsgId, env, album, genre) {
   const existing = await env.MY_DB.prepare('SELECT channel_msg_id, album, genre FROM songs WHERE file_id = ?').bind(fileId).first();
   const albumToSave = (album && String(album).trim()) ? String(album).trim() : (existing ? existing.album : '');
-  const genreToSave = (genre && String(genre).trim()) ? String(genre).trim() : (existing ? existing.genre : '');
+  let genreToSave = (genre && String(genre).trim()) ? String(genre).trim() : (existing ? existing.genre : '');
+
+  // Automatic keyword-based genre fallback when no genre is available.
+  if (!genreToSave || String(genreToSave).trim() === '' || genreToSave === 'Other') {
+    const checkStr = (String(artist || '') + ' ' + String(title || '')).toLowerCase();
+    if (checkStr.includes('phonk') || checkStr.includes('drift')) genreToSave = 'Phonk';
+    else if (checkStr.includes('funk') || checkStr.includes('mc ') || checkStr.includes('dj ') || checkStr.includes('baile')) genreToSave = 'Funk';
+    else if (checkStr.includes('pop')) genreToSave = 'Pop';
+    else if (checkStr.includes('rock')) genreToSave = 'Rock';
+    else if (checkStr.includes('rap') || checkStr.includes('hip') || checkStr.includes('trap')) genreToSave = 'Hip-Hop';
+    else if (checkStr.includes('remix') || checkStr.includes('edm') || checkStr.includes('electro') || checkStr.includes('house')) genreToSave = 'Electronic';
+    else genreToSave = 'Other';
+  }
 
   if (existing) {
     const newMsgId = (channelMsgId && channelMsgId > 0) ? channelMsgId : existing.channel_msg_id;
-    await env.MY_DB.prepare('UPDATE songs SET title = ?, artist = ?, channel_msg_id = ?, album = ?, genre = ? WHERE file_id = ?').bind(title, artist, newMsgId, albumToSave || '', genreToSave || '', fileId).run();
+    await env.MY_DB.prepare('UPDATE songs SET title = ?, artist = ?, channel_msg_id = ?, album = ?, genre = ? WHERE file_id = ?').bind(title, artist, newMsgId, albumToSave || '', genreToSave, fileId).run();
   } else {
-    await env.MY_DB.prepare('INSERT INTO songs (file_id, title, artist, channel_msg_id, album, genre) VALUES (?, ?, ?, ?, ?, ?)').bind(fileId, title, artist, channelMsgId || null, albumToSave || '', genreToSave || '').run();
+    await env.MY_DB.prepare('INSERT INTO songs (file_id, title, artist, channel_msg_id, album, genre) VALUES (?, ?, ?, ?, ?, ?)').bind(fileId, title, artist, channelMsgId || null, albumToSave || '', genreToSave).run();
   }
 }
 
@@ -1537,65 +1549,92 @@ export default {
 
         // 馃啎 丿爻鬲賵乇 禺賵丿讴丕乇 讴乇丿賳 跇丕賳乇賴丕 亘丕 賴賵卮 賲氐賳賵毓蹖 讴賱丕丿賮賱乇
         // Auto genre detection with AI model fallback
+        // Auto genre detection with a daily AI usage cap.
         if (text === '/autogenre' && isAdmin) {
+          const today = new Date().toISOString().slice(0, 10);
+          const settingKey = 'ai_calls_' + today;
+          const limitRow = await env.MY_DB.prepare("SELECT value FROM settings WHERE key = ?").bind(settingKey).first();
+          let currentCalls = limitRow ? (parseInt(limitRow.value, 10) || 0) : 0;
+          const dailyLimit = 400;
+
+          if (currentCalls >= dailyLimit) {
+            await tgApi('sendMessage', { chat_id: chatId, text: '\u26A0\uFE0F \u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u0631\u0648\u0632\u0627\u0646\u0647 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC \u0628\u0647 \u06F7\u06F0 \u062F\u0631\u0635\u062F \u0631\u0633\u06CC\u062F\u0647 \u0627\u0633\u062A. \u0644\u0637\u0641\u0627\u064B \u0641\u0631\u062F\u0627 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0645\u062A\u062D\u0627\u0646 \u06A9\u0646\u06CC\u062F.' });
+            return new Response('OK', { status: 200 });
+          }
+
           await tgApi('sendMessage', { chat_id: chatId, text: '\u23F3 \u062F\u0631 \u062D\u0627\u0644 \u067E\u06CC\u062F\u0627 \u06A9\u0631\u062F\u0646 \u0622\u0647\u0646\u06AF\u200C\u0647\u0627\u06CC \u0628\u062F\u0648\u0646 \u0698\u0627\u0646\u0631...' });
-          
-          const { results } = await env.MY_DB.prepare("SELECT rowid, title, artist FROM songs WHERE genre IS NULL OR genre = '' OR genre = 'Other' LIMIT 5").all();
-          
+
+          const { results } = await env.MY_DB.prepare(
+            "SELECT rowid, title, artist FROM songs WHERE genre IS NULL OR genre = '' OR genre = 'Other' LIMIT 5"
+          ).all();
+
           if (!results || results.length === 0) {
-            await tgApi('sendMessage', { chat_id: chatId, text: '\u2705 \u0647\u06CC\u0686 \u0622\u0647\u0646\u06AF\u06CC \u0628\u062F\u0648\u0646 \u0698\u0627\u0646\u0631 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F!' });
+            await tgApi('sendMessage', { chat_id: chatId, text: '\u2705 \u0647\u06CC\u0686 \u0622\u0647\u0646\u06AF\u06CC \u0628\u062F\u0648\u0646 \u0698\u0627\u0646\u0631 (\u06CC\u0627 \u0628\u0627 \u0698\u0627\u0646\u0631 Other) \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F!' });
             return new Response('OK', { status: 200 });
           }
 
           await tgApi('sendMessage', { chat_id: chatId, text: '\uD83D\uDD0D \u062F\u0631 \u062D\u0627\u0644 \u062A\u062D\u0644\u06CC\u0644 ' + results.length + ' \u0622\u0647\u0646\u06AF \u0628\u0627 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC...' });
-          
-          // Fallback models ordered by priority
-          const models = [
-            '@cf/meta/llama-3.1-8b-instruct',
-            '@cf/meta/llama-3.2-3b-instruct',
-            '@cf/qwen/qwen3-30b-a3b-fp8'
-          ];
-          
+
+          const models = ['@cf/meta/llama-3.1-8b-instruct', '@cf/meta/llama-3.2-3b-instruct', '@cf/qwen/qwen3-30b-a3b-fp8'];
           let updated = 0;
-          let errors = [];
-          
+          const errors = [];
+          let hitLimit = false;
+
           for (const song of results) {
+            if (hitLimit || currentCalls >= dailyLimit) break;
             let success = false;
             let lastError = '';
 
             for (const model of models) {
-              if (success) break;
+              if (success || hitLimit || currentCalls >= dailyLimit) break;
               try {
+                // Count each attempted AI request, including attempts that return an error.
+                currentCalls++;
                 const aiResponse = await env.AI.run(model, {
                   messages: [
-                    { role: 'system', content: 'You are a music genre expert. Reply ONLY with 1 or 2 music genres for the given artist and title. Example: Pop, Rock, Hip-Hop. Do not explain, just output the genre name.' },
+                    { role: 'system', content: 'You are a music genre expert. Reply ONLY with 1 or 2 music genres for the given artist and title. Example: Pop, Rock, Hip-Hop. Do not explain, just output the genre name. If you do not know, output "Unknown".' },
                     { role: 'user', content: `Artist: ${song.artist}, Title: ${song.title}` }
                   ],
                   temperature: 0.1,
                   max_tokens: 10
                 });
-                
+
                 if (aiResponse && aiResponse.response) {
-                  let newGenre = aiResponse.response.replace(/['"\n]/g, '').trim();
-                  if (newGenre.length > 0 && newGenre.length < 30) {
+                  const newGenre = String(aiResponse.response).replace(/[\'"\n]/g, '').trim();
+                  if (newGenre.toLowerCase() !== 'unknown' && newGenre.length > 0 && newGenre.length < 30) {
                     await env.MY_DB.prepare('UPDATE songs SET genre = ? WHERE rowid = ?').bind(newGenre, song.rowid).run();
                     updated++;
                     success = true;
+                  } else {
+                    success = true;
+                    errors.push(`\u2139\uFE0F ${song.title}: \u0646\u0627\u0645\u0634\u062E\u0635`);
                   }
                 }
-              } catch (e) { 
-                lastError = e.message; 
+              } catch (e) {
+                lastError = e && e.message ? e.message : String(e);
+                const normalizedError = lastError.toLowerCase();
+                if (normalizedError.includes('429') || normalizedError.includes('rate limit') || normalizedError.includes('capacity') || normalizedError.includes('quota') || normalizedError.includes('too many requests')) {
+                  hitLimit = true;
+                  errors.push('\uD83D\uDED1 \u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC: \u067E\u0627\u06CC\u0627\u0646 \u06CC\u0627\u0641\u062A');
+                }
               }
             }
 
-            if (!success) {
+            if (!success && !hitLimit && currentCalls < dailyLimit) {
               errors.push(`\u26A0\uFE0F ${song.title}: ${lastError || '\u067E\u0627\u0633\u062E \u062E\u0627\u0644\u06CC'}`);
             }
           }
-          
-          let reportMsg = `\u2705 \u062A\u0639\u062F\u0627\u062F ${updated} \u0622\u0647\u0646\u06AF \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u0698\u0627\u0646\u0631 \u067E\u06CC\u062F\u0627 \u06A9\u0631\u062F!\n\n`;
-          if (errors.length > 0) reportMsg += `\u0644\u06CC\u0633\u062A \u062E\u0637\u0627\u0647\u0627:\n${errors.join('\n')}\n\n`;
-          reportMsg += `(\u0627\u06AF\u0631 \u0622\u0647\u0646\u06AF \u0628\u06CC\u0634\u062A\u0631\u06CC \u062F\u0627\u0631\u06CC\u062F\u060C \u062F\u0648\u0628\u0627\u0631\u0647 /autogenre \u0631\u0627 \u0628\u0632\u0646\u06CC\u062F.)`;
+
+          if (currentCalls > 0) {
+            await env.MY_DB.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(settingKey, String(currentCalls)).run();
+          }
+
+          let reportMsg = `\u2705 \u062A\u0639\u062F\u0627\u062F ${updated} \u0622\u0647\u0646\u06AF \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u0698\u0627\u0646\u0631 \u067E\u06CC\u062F\u0627 \u06A9\u0631\u062F!\n`;
+          if (errors.length > 0) reportMsg += `\n\u06AF\u0632\u0627\u0631\u0634:\n${errors.join('\n')}\n`;
+          reportMsg += `\n(\u0645\u0635\u0631\u0641 \u0627\u0645\u0631\u0648\u0632 \u0647\u0648\u0634 \u0645\u0635\u0646\u0648\u0639\u06CC: ${currentCalls} \u0627\u0632 \u06F4\u06F0\u06F0)\n`;
+          if (hitLimit) reportMsg += '\u26A0\uFE0F \u0628\u0647 \u0639\u0644\u062A \u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u06A9\u0644\u0627\u0648\u062F\u0641\u0644\u0631\u060C \u067E\u0631\u062F\u0627\u0632\u0634 \u0645\u062A\u0648\u0642\u0641 \u0634\u062F.';
+          else if (currentCalls >= dailyLimit) reportMsg += '\u26A0\uFE0F \u0633\u0642\u0641 \u0631\u0648\u0632\u0627\u0646\u0647 400 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u067E\u0631 \u0634\u062F\u0647 \u0627\u0633\u062A. \u0627\u062F\u0627\u0645\u0647 \u06A9\u0627\u0631 \u0631\u0627 \u0641\u0631\u062F\u0627 \u0627\u0646\u062C\u0627\u0645 \u062F\u0647\u06CC\u062F.';
+          else reportMsg += '(\u0627\u06AF\u0631 \u0622\u0647\u0646\u06AF \u0628\u06CC\u0634\u062A\u0631\u06CC \u062F\u0627\u0631\u06CC\u062F\u060C \u062F\u0648\u0628\u0627\u0631\u0647 /autogenre \u0631\u0627 \u0628\u0632\u0646\u06CC\u062F.)';
 
           await tgApi('sendMessage', { chat_id: chatId, text: reportMsg });
           return new Response('OK', { status: 200 });
