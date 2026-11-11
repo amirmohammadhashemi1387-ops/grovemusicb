@@ -1535,6 +1535,43 @@ export default {
           return new Response('OK', { status: 200 });
         }
 
+        // 馃啎 丿爻鬲賵乇 禺賵丿讴丕乇 讴乇丿賳 跇丕賳乇賴丕 亘丕 賴賵卮 賲氐賳賵毓蹖 讴賱丕丿賮賱乇
+        if (text === '/autogenre' && isAdmin) {
+          await tgApi('sendMessage', { chat_id: chatId, text: '鈴� 丿乇 丨丕賱 倬蹖丿丕 讴乇丿賳 丌賴賳诏鈥屬囏й� 亘丿賵賳 跇丕賳乇...' });
+
+          const { results } = await env.MY_DB.prepare("SELECT rowid, title, artist FROM songs WHERE genre IS NULL OR genre = '' OR genre = 'Other' LIMIT 15").all();
+
+          if (!results || results.length === 0) {
+            await tgApi('sendMessage', { chat_id: chatId, text: '鉁� 賴蹖趩 丌賴賳诏蹖 亘丿賵賳 跇丕賳乇 倬蹖丿丕 賳卮丿!' });
+            return new Response('OK', { status: 200 });
+          }
+
+          await tgApi('sendMessage', { chat_id: chatId, text: `馃攳 丿乇 丨丕賱 鬲丨賱蹖賱 ${results.length} 丌賴賳诏 亘丕 賴賵卮 賲氐賳賵毓蹖...` });
+
+          let updated = 0;
+          for (const song of results) {
+            try {
+              const aiResponse = await env.AI.run('@cf/meta/llama-3-8b-instruct', {
+                messages: [
+                  { role: 'system', content: 'You are a music genre expert. Reply ONLY with 1 to 2 music genres (e.g., Pop, Rock, Hip-Hop, Electronic, Phonk, Funk, R&B) for the given artist and title. Do not output anything else, just the genre name.' },
+                  { role: 'user', content: `Artist: ${song.artist}, Title: ${song.title}` }
+                ],
+                temperature: 0.1,
+                max_tokens: 15
+              });
+
+              if (aiResponse && aiResponse.response) {
+                const newGenre = aiResponse.response.replace(/[\'\"]/g, '').trim();
+                await env.MY_DB.prepare('UPDATE songs SET genre = ? WHERE rowid = ?').bind(newGenre, song.rowid).run();
+                updated++;
+              }
+            } catch (e) { console.error('AI Error:', e.message); }
+          }
+
+          await tgApi('sendMessage', { chat_id: chatId, text: `鉁� 鬲毓丿丕丿 ${updated} 丌賴賳诏 亘丕 賲賵賮賯蹖鬲 跇丕賳乇 倬蹖丿丕 讴乇丿!\n\n(丕诏乇 丌賴賳诏 亘蹖卮鬲乇蹖 丿丕乇蹖丿貙 趩賳丿 亘丕乇 丿蹖诏乇 丿爻鬲賵乇 /autogenre 乇丕 亘夭賳蹖丿 鬲丕 亘賯蹖賴 賴賲 亘乇乇爻蹖 卮賵賳丿.)` });
+          return new Response('OK', { status: 200 });
+        }
+
         if (text === '/dbcheck' && isAdmin) {
           try {
             const schema = await env.MY_DB.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='songs'").all();
