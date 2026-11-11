@@ -115,9 +115,10 @@ function buildWidgetHTML(lang) {
   .tagline { color: rgba(235,220,255,.62); font-size: 11px; letter-spacing: .4px; }
   .total-badge { display: inline-flex; align-items: center; gap: 6px; margin-top: 5px; padding: 5px 11px; border: 1px solid rgba(176,38,255,.32); border-radius: 30px; background: rgba(176,38,255,.12); color: #e8c8ff; font-size: 11px; }
   .logo {
-    font-size: 40px;
-    filter: drop-shadow(0 0 15px rgba(214, 91, 255, 0.9));
-    animation: pulse 2s infinite;
+    font-size: 42px;
+    line-height: 1.15;
+    filter: saturate(1.55) brightness(1.28) drop-shadow(0 0 5px rgba(214, 91, 255, .95)) drop-shadow(0 0 13px rgba(176, 38, 255, .72));
+    animation: pulse 2.4s ease-in-out infinite;
   }
   @keyframes pulse {
     0% { transform: scale(1); }
@@ -136,9 +137,13 @@ function buildWidgetHTML(lang) {
   .btn:active { transform: scale(0.98); }
   .btn-primary { background: linear-gradient(100deg, #9d00ff, #c044ff); color: #fff; border: none; font-weight: 800; box-shadow: 0 7px 22px rgba(157,0,255,.24); }
   .btn-primary:hover { background: linear-gradient(100deg, #ad24ff, #d05dff); }
+  .btn-secondary { background: linear-gradient(100deg, rgba(176,38,255,.10), rgba(192,68,255,.07)); border: 1px solid rgba(190,90,255,.25); color: rgba(245,232,255,.92); font-weight: 600; }
+  .btn-secondary:hover { background: rgba(176,38,255,.18); }
   .song-list { display: flex; flex-direction: column; gap: 7px; margin-bottom: 12px; max-height: 280px; overflow-y: auto; padding-right: 2px; flex-shrink: 0; }
   .song-list::-webkit-scrollbar { width: 4px; }
   .song-list::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.25); border-radius: 2px; }
+  #songContainer { min-height: 230px; transition: opacity .12s ease; }
+  #songContainer.is-loading { opacity: .68; }
   #genreContainer { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; max-height: none; overflow: visible; margin-bottom: 12px; padding: 0; }
   #genreContainer .song-item { padding: 12px 9px; text-align: center; border: 1px solid rgba(190,130,255,.18); border-bottom: 2px solid rgba(176,38,255,.72); font-size: 13px; min-height: 54px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; white-space: normal; font-weight: 700; background: rgba(255,255,255,.055); }
   #genreContainer .song-item:last-child { grid-column: 1 / -1; min-height: 56px; font-weight: 800; font-size: 14px; background: linear-gradient(100deg, rgba(157,0,255,.22), rgba(192,68,255,.12)); border: 1px solid rgba(190,90,255,.38); }
@@ -159,8 +164,8 @@ function buildWidgetHTML(lang) {
   <div class="container">
     <div class="header"><div class="logo">&#127911;</div><div class="channel-name">Grove Music</div><div class="tagline">MUSIC LIBRARY</div><div class="total-badge">&#9835; <span id="totalSongs">...</span></div></div>
     <div id="menuView">
-      <button class="btn btn-primary" id="randomBtn">${w.random}</button>
-      <button class="btn" id="genreBtn">${w.by_genre}</button>
+      <button class="btn btn-primary" id="genreBtn">${w.by_genre}</button>
+      <button class="btn btn-secondary" id="randomBtn">${w.random}</button>
     </div>
     <div id="genreView" class="hidden">
       <h2>${w.select_genre}</h2>
@@ -220,20 +225,23 @@ function buildWidgetHTML(lang) {
     function loadSongsByGenre(genre, page) {
       currentGenre = genre; showView('listView');
       document.getElementById('listTitle').textContent = genre === 'All' ? '${w.all}' : '# ' + genre;
-      showStatus('${w.loading}'); songContainer.innerHTML = ''; currentPage = page;
+      showStatus('${w.loading}'); currentPage = page; songContainer.classList.add('is-loading');
       TelegramWidget.request(JSON.stringify({ action: 'list_by_genre', genre: genre, page: page })).then((res) => {
         clearStatus();
         try {
           const data = JSON.parse(res.result || '{}');
+          songContainer.innerHTML = '';
           if (!data.songs || data.songs.length === 0) {
             songContainer.innerHTML = '<div class="empty">${w.no_songs}</div>';
-            prevBtn.style.display = page > 0 ? 'block' : 'none'; nextBtn.style.display = 'none'; return;
+            prevBtn.style.display = page > 0 ? 'block' : 'none'; nextBtn.style.display = 'none';
+            songContainer.classList.remove('is-loading'); return;
           }
           data.songs.forEach(song => { const div = document.createElement('div'); div.className = 'song-item'; div.textContent = song.title + ' - ' + song.artist; div.onclick = () => playSong(song.song_id); songContainer.appendChild(div); });
           prevBtn.style.display = page > 0 ? 'block' : 'none'; nextBtn.style.display = data.has_next ? 'block' : 'none';
           document.getElementById('pageIndicator').textContent = 'Page ' + (page + 1) + ' / ' + (data.total_pages || 1);
-        } catch(e) { showStatus('${w.error}'); }
-      }).catch(() => showStatus('${w.error}'));
+          songContainer.classList.remove('is-loading');
+        } catch(e) { songContainer.classList.remove('is-loading'); showStatus('${w.error}'); }
+      }).catch(() => { songContainer.classList.remove('is-loading'); showStatus('${w.error}'); });
     }
     prevBtn.onclick = () => loadSongsByGenre(currentGenre, currentPage - 1);
     nextBtn.onclick = () => loadSongsByGenre(currentGenre, currentPage + 1);
@@ -1104,9 +1112,100 @@ async function handleCallbackQuery(q, env) {
   } catch (err) { try { await tgApi('answerCallbackQuery', { callback_query_id: cbId, text: '\u26A0\uFE0F ' + err.message, show_alert: true }); } catch (_) {} }
 }
 
+
+// Telegram Mini App helpers
+async function verifyMiniAppInitData(initData) {
+  if (!initData) return null;
+  const params = new URLSearchParams(initData);
+  const receivedHash = params.get('hash');
+  if (!receivedHash) return null;
+  params.delete('hash');
+  const pairs = [];
+  for (const [key, value] of params.entries()) pairs.push(key + '=' + value);
+  pairs.sort();
+  const checkString = pairs.join('\n');
+  const enc = new TextEncoder();
+  const importKey = async (raw) => crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const secretKey = await importKey(enc.encode('WebAppData'));
+  const secret = await crypto.subtle.sign('HMAC', secretKey, enc.encode(BOT_TOKEN));
+  const dataKey = await importKey(secret);
+  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', dataKey, enc.encode(checkString)));
+  const calculated = Array.from(signature, b => b.toString(16).padStart(2, '0')).join('');
+  if (calculated.length !== receivedHash.length) return null;
+  let diff = 0;
+  for (let i = 0; i < calculated.length; i++) diff |= calculated.charCodeAt(i) ^ receivedHash.toLowerCase().charCodeAt(i);
+  if (diff !== 0) return null;
+  const authDate = Number(params.get('auth_date') || 0);
+  if (!authDate || Math.abs(Date.now() / 1000 - authDate) > 86400) return null;
+  try {
+    const user = JSON.parse(params.get('user') || 'null');
+    return user && Number.isSafeInteger(Number(user.id)) ? user : null;
+  } catch (_) { return null; }
+}
+
+function buildMiniAppHTML() {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#160d25"><title>Grove Music</title><script src="https://telegram.org/js/telegram-web-app.js"></script><style>
+  :root{color-scheme:dark;--bg:#100b1c;--panel:#1d1230;--purple:#b026ff;--pink:#d65bff;--muted:#b9a9ca}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#382052 0,#160f25 48%,#0c0914 100%);color:#fff;font-family:system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh;padding:18px 14px 34px}.wrap{max-width:720px;margin:auto}.head{text-align:center;padding:16px 8px 20px}.logo{font-size:44px;filter:drop-shadow(0 0 12px #b026ff)}.brand{font-size:25px;font-weight:900;letter-spacing:1.5px;color:#d65bff;text-shadow:0 0 16px #9d00ff}.sub{font-size:11px;letter-spacing:3px;color:#b9a9ca;margin-top:4px}.stats{display:inline-flex;margin-top:14px;padding:8px 14px;border:1px solid #713a91;border-radius:30px;background:#28153b;color:#f0d7ff;font-size:13px}.search{width:100%;padding:14px 16px;border-radius:15px;border:1px solid #59336f;background:#1c1428;color:white;font-size:15px;outline:none;margin:4px 0 13px}.search:focus{border-color:#d65bff;box-shadow:0 0 0 3px #b026ff22}.filters{display:flex;gap:8px;overflow:auto;padding:2px 0 12px}.chip{border:1px solid #65417b;background:#241532;color:#eadcf4;padding:9px 13px;border-radius:22px;white-space:nowrap;font-size:13px}.chip.active{background:linear-gradient(100deg,#8f00dc,#c044ff);border-color:transparent;color:white;font-weight:800}.section{font-size:14px;color:#d9c7e8;margin:8px 2px 12px}.list{display:grid;gap:9px}.song{display:flex;align-items:center;gap:12px;padding:13px;border-radius:15px;border:1px solid #3d2850;background:linear-gradient(110deg,#241632,#191224)}.disc{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;flex-shrink:0;background:linear-gradient(135deg,#a000ef,#4d1c72);box-shadow:0 0 14px #9d00ff55}.meta{min-width:0;flex:1}.title{font-weight:750;font-size:14px;overflow-wrap:anywhere}.artist{font-size:12px;color:var(--muted);margin-top:3px}.play{border:0;border-radius:12px;background:#a500f3;color:white;font-weight:800;padding:10px 13px;min-width:62px}.play:disabled{opacity:.5}.pager{display:flex;align-items:center;justify-content:center;gap:14px;margin:17px 0}.pager button,.random{border:1px solid #70418b;background:#29163b;color:white;border-radius:12px;padding:11px 15px}.pager button:disabled{opacity:.35}.random{width:100%;background:linear-gradient(100deg,#9d00ff,#c044ff);border:0;font-weight:800;margin:4px 0 15px}.empty,.notice{text-align:center;color:var(--muted);padding:25px 8px}.foot{text-align:center;color:#806d91;font-size:11px;margin-top:24px}
+  </style></head><body><main class="wrap"><header class="head"><div class="logo">\U0001f3a7</div><div class="brand">GROVE MUSIC</div><div class="sub">YOUR MUSIC LIBRARY</div><div class="stats"><span id="total">Loading library\u2026</span></div></header><button class="random" id="randomBtn">\U0001f3b2 Random song</button><input class="search" id="search" placeholder="Search songs or artists\u2026" autocomplete="off"><nav class="filters" id="genres"><button class="chip active" data-genre="All">All</button></nav><div class="section" id="section">All songs</div><section class="list" id="list"><div class="empty">Loading songs\u2026</div></section><div class="pager"><button id="prev">\u2190 Previous</button><span id="page">1 / 1</span><button id="next">Next \u2192</button></div><div class="foot">Grove Street Music \xb7 Powered by Grove Music Bot</div></main><script>
+  const tg=window.Telegram?.WebApp; if(tg){tg.ready();tg.expand();try{tg.setHeaderColor('#160d25');tg.setBackgroundColor('#100b1c')}catch(e){}}
+  const $=id=>document.getElementById(id);let genre='All',page=0,totalPages=1,searchTimer=null,loading=false;
+  async function api(url,opts={}){const r=await fetch(url,{...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});if(!r.ok)throw new Error('Request failed ('+r.status+')');return r.json()}
+  function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+  async function loadGenres(){const d=await api('/api/app/genres');$('total').textContent=Number(d.total||0).toLocaleString()+' songs \xb7 '+Math.ceil((d.total||0)/15)+' pages';const box=$('genres');box.innerHTML='';['All',...(d.genres||[])].forEach(g=>{const b=document.createElement('button');b.className='chip'+(g===genre?' active':'');b.textContent=g;b.dataset.genre=g;b.onclick=()=>{genre=g;page=0;loadGenres().then(loadSongs)};box.appendChild(b)})}
+  async function loadSongs(){if(loading)return;loading=true;$('list').style.opacity='.55';try{const q=new URLSearchParams({genre,page:String(page)});const term=$('search').value.trim();if(term)q.set('q',term);const d=await api('/api/app/songs?'+q);totalPages=Math.max(1,Number(d.total_pages||1));page=Math.min(page,totalPages-1);$('section').textContent=(genre==='All'?'All songs':genre)+(term?' \xb7 Search results':'');$('list').innerHTML='';if(!d.songs?.length){$('list').innerHTML='<div class="empty">No songs found.</div>'}else d.songs.forEach(s=>{const row=document.createElement('article');row.className='song';row.innerHTML='<div class="disc">\u266b</div><div class="meta"><div class="title">'+esc(s.title)+'</div><div class="artist">'+esc(s.artist)+'</div></div><button class="play">Play</button>';const btn=row.querySelector('button');btn.onclick=()=>playSong(s.id,btn);$('list').appendChild(row)});$('page').textContent=(page+1)+' / '+totalPages;$('prev').disabled=page<=0;$('next').disabled=page>=totalPages-1}catch(e){$('list').innerHTML='<div class="notice">Could not load songs. Please try again.</div>'}finally{$('list').style.opacity='1';loading=false}}
+  async function playSong(id,btn){if(!tg?.initData){alert('Open Grove Music from inside Telegram to play songs.');return}btn.disabled=true;btn.textContent='\u2026';try{const d=await api('/api/app/play',{method:'POST',body:JSON.stringify({id,initData:tg.initData})});if(!d.ok)throw new Error(d.error||'Could not send song');tg.showPopup?tg.showPopup({title:'Grove Music',message:'The song was sent to your Telegram chat.',buttons:[{type:'ok'}]}):alert('Song sent to your chat.')}catch(e){alert(e.message)}finally{btn.disabled=false;btn.textContent='Play'}}
+  $('prev').onclick=()=>{if(page>0){page--;loadSongs()}};$('next').onclick=()=>{if(page<totalPages-1){page++;loadSongs()}};$('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{page=0;loadSongs()},300)});$('randomBtn').onclick=async()=>{try{const d=await api('/api/app/random');if(d.song){genre='All';$('search').value='';await loadGenres();const row=document.createElement('div');row.className='notice';row.textContent='Random pick: '+d.song.title+' \u2014 '+d.song.artist; $('list').prepend(row)}}catch(e){alert('Could not choose a random song')}};
+  loadGenres().then(loadSongs).catch(()=>{$('total').textContent='Grove Music';$('list').innerHTML='<div class="notice">Unable to connect to the library.</div>'});
+  </script></body></html>`;
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname === '/app' || url.pathname === '/app/') {
+      return new Response(buildMiniAppHTML(), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+    }
+    if (url.pathname === '/api/app/genres' && request.method === 'GET') {
+      try {
+        const totalRow = await env.MY_DB.prepare('SELECT COUNT(*) AS total FROM songs WHERE file_id IS NOT NULL').first();
+        const { results } = await env.MY_DB.prepare("SELECT DISTINCT TRIM(genre) AS genre FROM songs WHERE file_id IS NOT NULL AND genre IS NOT NULL AND TRIM(genre) <> '' AND lower(TRIM(genre)) <> 'other' ORDER BY lower(TRIM(genre)) ASC").all();
+        return Response.json({ total: Number(totalRow?.total || 0), genres: (results || []).map(r => r.genre).filter(Boolean) });
+      } catch (e) { return Response.json({ error: 'Database query failed' }, { status: 500 }); }
+    }
+    if (url.pathname === '/api/app/songs' && request.method === 'GET') {
+      try {
+        const genre = (url.searchParams.get('genre') || 'All').slice(0, 60);
+        const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
+        const page = Math.max(0, Math.min(100000, Number.parseInt(url.searchParams.get('page') || '0', 10) || 0));
+        const limit = 15, where = ['file_id IS NOT NULL'], binds = [];
+        if (genre !== 'All') { where.push('lower(TRIM(COALESCE(genre,\'\'))) = lower(?)'); binds.push(genre); }
+        if (q) { where.push('(lower(title) LIKE ? OR lower(artist) LIKE ?)'); binds.push('%' + q.toLowerCase() + '%', '%' + q.toLowerCase() + '%'); }
+        const clause = where.join(' AND ');
+        const count = await env.MY_DB.prepare('SELECT COUNT(*) AS total FROM songs WHERE ' + clause).bind(...binds).first();
+        const total = Number(count?.total || 0), pages = Math.max(1, Math.ceil(total / limit)), safePage = Math.min(page, pages - 1);
+        const { results } = await env.MY_DB.prepare('SELECT rowid AS id, title, artist FROM songs WHERE ' + clause + ' ORDER BY lower(title) ASC LIMIT ? OFFSET ?').bind(...binds, limit, safePage * limit).all();
+        return Response.json({ total, total_pages: pages, page: safePage, songs: results || [] }, { headers: { 'Cache-Control': 'no-store' } });
+      } catch (e) { return Response.json({ error: 'Database query failed' }, { status: 500 }); }
+    }
+    if (url.pathname === '/api/app/random' && request.method === 'GET') {
+      try {
+        const song = await env.MY_DB.prepare('SELECT title, artist FROM songs WHERE file_id IS NOT NULL ORDER BY RANDOM() LIMIT 1').first();
+        return Response.json({ song: song || null });
+      } catch (e) { return Response.json({ error: 'Database query failed' }, { status: 500 }); }
+    }
+    if (url.pathname === '/api/app/play' && request.method === 'POST') {
+      try {
+        const body = await request.json();
+        const user = await verifyMiniAppInitData(body.initData);
+        if (!user) return Response.json({ ok: false, error: 'Open this Mini App through Telegram and try again.' }, { status: 401 });
+        const id = Number(body.id);
+        if (!Number.isSafeInteger(id) || id <= 0) return Response.json({ ok: false, error: 'Invalid song.' }, { status: 400 });
+        const song = await env.MY_DB.prepare('SELECT file_id, title, artist, channel_msg_id FROM songs WHERE rowid = ?').bind(id).first();
+        if (!song?.file_id) return Response.json({ ok: false, error: 'Song not found.' }, { status: 404 });
+        await tgApi('sendAudio', { chat_id: user.id, audio: song.file_id, title: song.title, performer: song.artist, caption: '\U0001f3b5 <b>' + escapeHtml(song.artist) + '</b> - ' + escapeHtml(song.title) + '\n\n\U0001f5a4 @Grove_street_music', parse_mode: 'HTML' });
+        return Response.json({ ok: true });
+      } catch (e) { return Response.json({ ok: false, error: 'Could not send the song. Start the bot first, then retry.' }, { status: 500 }); }
+    }
     if (url.pathname.startsWith('/audio/')) {
       const fId = url.pathname.split('/')[2];
       if (!fId) return new Response('Missing', { status: 400 });
@@ -1450,7 +1549,7 @@ export default {
           return new Response('OK', { status: 200 });
         }
 
-        // 🆕 دستور جدید برای تنظیم دستی ژانر
+        // \x949\x8b5 \x811\x847\x811\x851\x811\x842\x811\x872\x811\x849 \x811\x844\x811\x847\x811\x944\x811\x847 \x811\x840\x811\x849\x811\x839\x811\x944 \x811\x842\x811\x870\x811\x856\x811\x944\x811\x869 \x811\x847\x811\x851\x811\x842\x811\x944 \x811\x8f2\x811\x839\x811\x870\x811\x849
         if ((text.startsWith('/setgener') || text.startsWith('/setgenre')) && isAdmin) {
           // /setgener <song name> | <genre>; exact selection: /setgener #<rowid> | <genre>
           const commandText = text.replace(/^\/(?:setgener|setgenre)(?:@\w+)?\s*/i, '').trim();
@@ -1514,7 +1613,7 @@ export default {
           return new Response('OK', { status: 200 });
         }
 
-        // 馃啎 丿爻鬲賵乇 禺賵丿讴丕乇 讴乇丿賳 跇丕賳乇賴丕 亘丕 賴賵卮 賲氐賳賵毓蹖 讴賱丕丿賮賱乇
+        // \xf0\x9f\x86\x95 \xd8\xaf\xd8\xb3\xd8\xaa\xd9\x88\xd8\xb1 \xd8\xae\xd9\x88\xd8\xaf\xda\xa9\xd8\xa7\xd8\xb1 \xda\xa9\xd8\xb1\xd8\xaf\xd9\x86 \xda\x98\xd8\xa7\xd9\x86\xd8\xb1\xd9\x87\xd8\xa7 \xd8\xa8\xd8\xa7 \xd9\x87\xd9\x88\xd8\xb4 \xd9\x85\xd8\xb5\xd9\x86\xd9\x88\xd8\xb9\xdb\x8c \xda\xa9\xd9\x84\xd8\xa7\xd8\xaf\xd9\x81\xd9\x84\xd8\xb1
         // Auto genre detection with AI model fallback
         // Auto genre detection: validated output, persistent job tracking, atomic daily quota.
         if (text === '/autogenre' && isAdmin) {
