@@ -1,0 +1,11 @@
+name = "grove-music-bot"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[ai]
+binding = "AI"
+
+[[d1_databases]]
+binding = "MY_DB"
+database_name = "grove-db"
+database_id = "آیدی-دیتابیس-خودت-از-کلادفلر"
