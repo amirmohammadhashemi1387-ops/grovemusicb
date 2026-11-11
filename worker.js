@@ -1550,11 +1550,13 @@ export default {
         // 馃啎 丿爻鬲賵乇 禺賵丿讴丕乇 讴乇丿賳 跇丕賳乇賴丕 亘丕 賴賵卮 賲氐賳賵毓蹖 讴賱丕丿賮賱乇
         // Auto genre detection with AI model fallback
         // Auto genre detection with a daily AI usage cap.
+        // Auto genre detection with daily AI usage cap and keyword fallback.
         if (text === '/autogenre' && isAdmin) {
           const today = new Date().toISOString().slice(0, 10);
           const settingKey = 'ai_calls_' + today;
+
           const limitRow = await env.MY_DB.prepare("SELECT value FROM settings WHERE key = ?").bind(settingKey).first();
-          let currentCalls = limitRow ? (parseInt(limitRow.value, 10) || 0) : 0;
+          let currentCalls = limitRow ? parseInt(limitRow.value, 10) || 0 : 0;
           const dailyLimit = 400;
 
           if (currentCalls >= dailyLimit) {
@@ -1588,27 +1590,48 @@ export default {
             for (const model of models) {
               if (success || hitLimit || currentCalls >= dailyLimit) break;
               try {
-                // Count each attempted AI request, including attempts that return an error.
+                // Count every attempted AI call so the hard daily cap cannot be exceeded.
                 currentCalls++;
                 const aiResponse = await env.AI.run(model, {
                   messages: [
-                    { role: 'system', content: 'You are a music genre expert. Reply ONLY with 1 or 2 music genres for the given artist and title. Example: Pop, Rock, Hip-Hop. Do not explain, just output the genre name. If you do not know, output "Unknown".' },
+                    { role: 'system', content: 'You are a music genre expert. Reply ONLY with 1 or 2 music genres for the given artist and title. Example: Pop, Rock, Hip-Hop, Rap, Electronic, Trap, Phonk, Funk. Do not explain, just output the genre name. You must always provide a genre. If you are not sure, guess based on the artist or title. NEVER output "Unknown".' },
                     { role: 'user', content: `Artist: ${song.artist}, Title: ${song.title}` }
                   ],
                   temperature: 0.1,
-                  max_tokens: 10
+                  max_tokens: 15
                 });
 
                 if (aiResponse && aiResponse.response) {
-                  const newGenre = String(aiResponse.response).replace(/[\'"\n]/g, '').trim();
+                  let newGenre = String(aiResponse.response).replace(/[\'"\n]/g, '').trim();
+
                   if (newGenre.toLowerCase() !== 'unknown' && newGenre.length > 0 && newGenre.length < 30) {
                     await env.MY_DB.prepare('UPDATE songs SET genre = ? WHERE rowid = ?').bind(newGenre, song.rowid).run();
                     updated++;
                     success = true;
                   } else {
+                    // If AI cannot identify the genre, make a keyword-based guess.
+                    const checkStr = (song.artist + ' ' + song.title).toLowerCase();
+                    if (checkStr.includes('phonk') || checkStr.includes('drift') || checkStr.includes('slowed')) newGenre = 'Phonk';
+                    else if (checkStr.includes('carti') || checkStr.includes('rap') || checkStr.includes('trap') || checkStr.includes('hip')) newGenre = 'Hip-Hop';
+                    else if (checkStr.includes('pop')) newGenre = 'Pop';
+                    else if (checkStr.includes('rock')) newGenre = 'Rock';
+                    else newGenre = 'Other';
+
+                    await env.MY_DB.prepare('UPDATE songs SET genre = ? WHERE rowid = ?').bind(newGenre, song.rowid).run();
+                    if (newGenre !== 'Other') updated++;
                     success = true;
-                    errors.push(`\u2139\uFE0F ${song.title}: \u0646\u0627\u0645\u0634\u062E\u0635`);
                   }
+                } else {
+                  // Empty AI response: use the same local keyword fallback.
+                  const checkStr = (song.artist + ' ' + song.title).toLowerCase();
+                  let newGenre = 'Other';
+                  if (checkStr.includes('phonk') || checkStr.includes('drift') || checkStr.includes('slowed')) newGenre = 'Phonk';
+                  else if (checkStr.includes('carti') || checkStr.includes('rap') || checkStr.includes('trap') || checkStr.includes('hip')) newGenre = 'Hip-Hop';
+                  else if (checkStr.includes('pop')) newGenre = 'Pop';
+                  else if (checkStr.includes('rock')) newGenre = 'Rock';
+                  await env.MY_DB.prepare('UPDATE songs SET genre = ? WHERE rowid = ?').bind(newGenre, song.rowid).run();
+                  if (newGenre !== 'Other') updated++;
+                  success = true;
                 }
               } catch (e) {
                 lastError = e && e.message ? e.message : String(e);
@@ -1620,7 +1643,7 @@ export default {
               }
             }
 
-            if (!success && !hitLimit && currentCalls < dailyLimit) {
+            if (!success && !hitLimit) {
               errors.push(`\u26A0\uFE0F ${song.title}: ${lastError || '\u067E\u0627\u0633\u062E \u062E\u0627\u0644\u06CC'}`);
             }
           }
