@@ -112,7 +112,11 @@ function buildWidgetHTML(lang) {
   .header { display: flex; flex-direction: column; align-items: center; justify-content: center; margin-bottom: 10px; gap: 5px; }
   .logo { font-size: 40px; filter: drop-shadow(0 0 15px rgba(29, 185, 84, 0.6)); animation: pulse 2s infinite; }
   @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.05); } 100% { transform: scale(1); } }
-  .channel-name { font-size: 18px; font-weight: 900; letter-spacing: 1px; background: linear-gradient(90deg, #1DB954, #1ed760); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .channel-name {
+    font-size: 18px; font-weight: 900; letter-spacing: 1px;
+    color: #1DB954;
+    text-shadow: 0 0 10px rgba(29, 185, 84, 0.4);
+  }
   h2 { font-size: 16px; margin-bottom: 8px; font-weight: 700; line-height: 1.3; }
   .btn { display: block; width: 100%; padding: 12px; margin-bottom: 8px; background: rgba(255, 255, 255, 0.1); color: white; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 12px; font-size: 14px; cursor: pointer; transition: background 0.2s; font-family: inherit; flex-shrink: 0; }
   .btn:hover { background: rgba(255, 255, 255, 0.2); }
@@ -1085,27 +1089,30 @@ export default {
         try { reqData = JSON.parse(widgetQuery.data); } catch (e) {}
 
         if (reqData.action === 'random') {
+          const { results } = await env.MY_DB.prepare('SELECT * FROM songs WHERE file_id IS NOT NULL ORDER BY RANDOM() LIMIT 1').all();
+          
           try {
             await tgApi('answerWidgetQuery', { widget_query_id: widgetQuery.id, data: JSON.stringify({ ok: true }) });
           } catch (e) {}
 
-          try {
-            const { results } = await env.MY_DB.prepare('SELECT * FROM songs WHERE file_id IS NOT NULL ORDER BY RANDOM() LIMIT 1').all();
-            if (results && results.length > 0) {
-              const song = results[0];
-              const btns = [];
-              if (song.channel_msg_id && song.channel_msg_id > 0) {
-                btns.push([{ text: '\uD83C\uDFB5 \u0645\u0634\u0627\u0647\u062F\u0647 \u062F\u0631 \u06A9\u0627\u0646\u0627\u0644', url: buildChannelLink(song.channel_msg_id), style: 'primary' }]);
-              }
-              const p = {
-                chat_id: chatId, audio: song.file_id, title: song.title, performer: song.artist,
-                caption: '\uD83C\uDFB5 <b>' + escapeHtml(song.artist) + '</b> - ' + escapeHtml(song.title) + '\n\n\uD83D\uDDA4 @Grove_street_music',
-                parse_mode: 'HTML'
-              };
-              if (btns.length > 0) p.reply_markup = { inline_keyboard: btns };
-              await tgApi('sendAudio', p);
+          if (results && results.length > 0) {
+            const song = results[0];
+            const btns = [];
+            if (song.channel_msg_id && song.channel_msg_id > 0) {
+              btns.push([{ text: '\uD83C\uDFB5 \u0645\u0634\u0627\u0647\u062F\u0647 \u062F\u0631 \u06A9\u0627\u0646\u0627\u0644', url: buildChannelLink(song.channel_msg_id), style: 'primary' }]);
             }
-          } catch (e) { console.error('random sendAudio:', e.message); }
+            const p = {
+              chat_id: chatId,
+              audio: song.file_id,
+              title: song.title,
+              performer: song.artist,
+              caption: '\uD83C\uDFB5 <b>' + escapeHtml(song.artist) + '</b> - ' + escapeHtml(song.title) + '\n\n\uD83D\uDDA4 @Grove_street_music',
+              parse_mode: 'HTML'
+            };
+            if (btns.length > 0) p.reply_markup = { inline_keyboard: btns };
+            
+            ctx.waitUntil(tgApi('sendAudio', p).catch(e => console.error('random send error:', e)));
+          }
           return new Response('OK', { status: 200 });
         }
 
@@ -1145,26 +1152,30 @@ export default {
         }
 
         else if (reqData.action === 'play') {
+          const { results } = await env.MY_DB.prepare('SELECT * FROM songs WHERE file_id = ?').bind(reqData.file_id).all();
+          
           try {
             await tgApi('answerWidgetQuery', { widget_query_id: widgetQuery.id, data: JSON.stringify({ ok: true }) });
           } catch (e) {}
-          try {
-            const { results } = await env.MY_DB.prepare('SELECT * FROM songs WHERE file_id = ?').bind(reqData.file_id).all();
-            if (results && results.length > 0) {
-              const song = results[0];
-              const btns = [];
-              if (song.channel_msg_id && song.channel_msg_id > 0) {
-                btns.push([{ text: '\uD83C\uDFB5 \u0645\u0634\u0627\u0647\u062F\u0647 \u062F\u0631 \u06A9\u0627\u0646\u0627\u0644', url: buildChannelLink(song.channel_msg_id), style: 'primary' }]);
-              }
-              const p = {
-                chat_id: chatId, audio: song.file_id, title: song.title, performer: song.artist,
-                caption: '\uD83C\uDFB5 <b>' + escapeHtml(song.artist) + '</b> - ' + escapeHtml(song.title) + '\n\n\uD83D\uDDA4 @Grove_street_music',
-                parse_mode: 'HTML'
-              };
-              if (btns.length > 0) p.reply_markup = { inline_keyboard: btns };
-              await tgApi('sendAudio', p);
+
+          if (results && results.length > 0) {
+            const song = results[0];
+            const btns = [];
+            if (song.channel_msg_id && song.channel_msg_id > 0) {
+              btns.push([{ text: '\uD83C\uDFB5 \u0645\u0634\u0627\u0647\u062F\u0647 \u062F\u0631 \u06A9\u0627\u0646\u0627\u0644', url: buildChannelLink(song.channel_msg_id), style: 'primary' }]);
             }
-          } catch (e) { console.error('play sendAudio:', e.message); }
+            const p = {
+              chat_id: chatId,
+              audio: song.file_id,
+              title: song.title,
+              performer: song.artist,
+              caption: '\uD83C\uDFB5 <b>' + escapeHtml(song.artist) + '</b> - ' + escapeHtml(song.title) + '\n\n\uD83D\uDDA4 @Grove_street_music',
+              parse_mode: 'HTML'
+            };
+            if (btns.length > 0) p.reply_markup = { inline_keyboard: btns };
+            
+            ctx.waitUntil(tgApi('sendAudio', p).catch(e => console.error('play send error:', e)));
+          }
           return new Response('OK', { status: 200 });
         }
 
