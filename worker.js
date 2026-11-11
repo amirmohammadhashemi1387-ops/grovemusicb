@@ -1118,8 +1118,12 @@ export default {
             };
             if (btns.length > 0) p.reply_markup = { inline_keyboard: btns };
             
-            // Wait for the audio send to finish after answering the widget query.
-            await tgApi('sendAudio', p).catch(e => console.error('random error:', e));
+            try {
+              await tgApi('sendAudio', p);
+            } catch (err) {
+              // Send the error directly to the admin.
+              await tgApi('sendMessage', { chat_id: ADMIN_IDS[0], text: '\u274c \u062e\u0637\u0627\u06cc \u0627\u0631\u0633\u0627\u0644 \u0622\u0647\u0646\u06af \u062a\u0635\u0627\u062f\u0641\u06cc:\n' + err.message });
+            }
           }
           return new Response('OK', { status: 200 });
         }
@@ -1185,7 +1189,12 @@ export default {
             };
             if (btns.length > 0) p.reply_markup = { inline_keyboard: btns };
             
-            await tgApi('sendAudio', p).catch(e => console.error('play error:', e));
+            try {
+              await tgApi('sendAudio', p);
+            } catch (err) {
+              // Send the error directly to the admin.
+              await tgApi('sendMessage', { chat_id: ADMIN_IDS[0], text: '\u274c \u062e\u0637\u0627\u06cc \u0627\u0631\u0633\u0627\u0644 \u0622\u0647\u0646\u06af \u0627\u0632 \u0648\u06cc\u062c\u062a:\n' + err.message });
+            }
           }
           return new Response('OK', { status: 200 });
         }
