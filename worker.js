@@ -1146,19 +1146,13 @@ async function verifyMiniAppInitData(initData) {
 function genreCaseSql(column = "genre") {
   const g = `lower(COALESCE(${column}, ''))`;
   return `CASE
-    WHEN ${g} LIKE '%phonk%' THEN 'Phonk'
-    WHEN ${g} LIKE '%funk%' THEN 'Funk'
-    WHEN ${g} LIKE '%rap%' OR ${g} LIKE '%hip-hop%' OR ${g} LIKE '%hip hop%' OR ${g} LIKE '%trap%' OR ${g} LIKE '%drill%' OR ${g} LIKE '%grime%' THEN 'Hip-Hop / Rap'
+    WHEN ${g} LIKE '%phonk%' OR ${g} LIKE '%funk%' THEN 'Phonk / Funk'
+    WHEN ${g} LIKE '%jazz%' OR ${g} LIKE '%classic%' OR ${g} LIKE '%orchestra%' THEN 'Jazz / Classical'
+    WHEN ${g} LIKE '%hip%' OR ${g} LIKE '%rap%' OR ${g} LIKE '%trap%' OR ${g} LIKE '%drill%' OR ${g} LIKE '%grime%' OR ${g} LIKE '%pop%' OR ${g} LIKE '%rock%' OR ${g} LIKE '%grunge%' OR ${g} LIKE '%punk%' OR ${g} LIKE '%emo%' OR ${g} LIKE '%alternative%' THEN 'Hip-Hop / Pop / Rock'
     WHEN ${g} LIKE '%electronic%' OR ${g} LIKE '%electronica%' OR ${g} LIKE '%edm%' OR ${g} LIKE '%house%' OR ${g} LIKE '%techno%' OR ${g} LIKE '%trance%' OR ${g} LIKE '%dubstep%' OR ${g} LIKE '%drum and bass%' OR ${g} LIKE '%dnb%' OR ${g} LIKE '%synthwave%' OR ${g} LIKE '%electro%' OR ${g} LIKE '%dance%' THEN 'Electronic'
     WHEN ${g} LIKE '%metal%' THEN 'Metal'
-    WHEN ${g} LIKE '%rock%' OR ${g} LIKE '%grunge%' OR ${g} LIKE '%punk%' OR ${g} LIKE '%emo%' OR ${g} LIKE '%indie rock%' OR ${g} LIKE '%alternative%' THEN 'Rock'
-    WHEN ${g} LIKE '%pop%' THEN 'Pop'
-    WHEN ${g} LIKE '%r&b%' OR ${g} LIKE '%rnb%' OR ${g} LIKE '%soul%' THEN 'R&B / Soul'
     WHEN ${g} LIKE '%country%' OR ${g} LIKE '%bluegrass%' THEN 'Country'
-    WHEN ${g} LIKE '%blues%' THEN 'Blues'
-    WHEN ${g} LIKE '%classical%' OR ${g} LIKE '%orchestra%' THEN 'Classical'
-    WHEN ${g} LIKE '%jazz%' THEN 'Jazz'
-    WHEN ${g} LIKE '%reggae%' OR ${g} LIKE '%dancehall%' THEN 'Reggae'
+    WHEN ${g} LIKE '%r&b%' OR ${g} LIKE '%rnb%' OR ${g} LIKE '%soul%' THEN 'R&B / Soul'
     ELSE 'Other'
   END`;
 }
@@ -1190,7 +1184,7 @@ export default {
         const totalRow = await env.MY_DB.prepare('SELECT COUNT(*) AS total FROM songs WHERE file_id IS NOT NULL').first();
         const genreExpr = genreCaseSql('genre');
         const { results } = await env.MY_DB.prepare(`SELECT ${genreExpr} AS genre, COUNT(*) AS count FROM songs WHERE file_id IS NOT NULL GROUP BY ${genreExpr} ORDER BY count DESC, genre ASC`).all();
-        const grouped = (results || []).filter(r => r.genre && r.genre !== 'Other').map(r => ({ name: r.genre, count: Number(r.count || 0) }));
+        const grouped = (results || []).filter(r => r.genre).map(r => ({ name: r.genre, count: Number(r.count || 0) }));
         return Response.json({ total: Number(totalRow?.total || 0), genres: grouped });
       } catch (e) { return Response.json({ error: 'Database query failed' }, { status: 500 }); }
     }
