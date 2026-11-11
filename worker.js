@@ -103,60 +103,34 @@ function buildWidgetHTML(lang) {
   }
   .container {
     background: rgba(255, 255, 255, 0.08); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
-    border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 22px; padding: 16px 16px 18px;
-    width: 100%; max-width: 340px; min-height: 280px; max-height: 90vh; overflow-y: auto;
+    border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 22px; padding: 20px 16px 18px;
+    width: 100%; max-width: 340px; min-height: 300px; max-height: 90vh; overflow-y: auto;
     box-shadow: 0 25px 45px rgba(0, 0, 0, 0.4); text-align: center; display: flex; flex-direction: column; gap: 12px;
   }
   .container::-webkit-scrollbar { width: 4px; }
   .container::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 2px; }
-
-  .search-bar { display: flex; gap: 8px; flex-shrink: 0; margin-bottom: 4px; }
-  .search-bar input {
-    flex: 1; padding: 10px 12px; background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.2);
-    border-radius: 10px; color: white; font-size: 13px; outline: none; font-family: inherit; min-width: 50px;
-  }
-  .search-bar input::placeholder { color: rgba(255, 255, 255, 0.6); }
-  .search-bar input:focus { border-color: #1DB954; background: rgba(255,255,255,0.15); }
-  .search-btn { padding: 10px 14px; background: #1DB954; border: none; border-radius: 10px; color: #000; font-size: 15px; cursor: pointer; font-weight: bold; flex-shrink: 0; }
-  .search-btn:hover { background: #1ed760; }
-
+  .header { display: flex; flex-direction: column; align-items: center; justify-content: center; margin-bottom: 10px; gap: 5px; }
+  .logo { font-size: 40px; filter: drop-shadow(0 0 15px rgba(29, 185, 84, 0.6)); animation: pulse 2s infinite; }
+  @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.05); } 100% { transform: scale(1); } }
+  .channel-name { font-size: 18px; font-weight: 900; letter-spacing: 1px; background: linear-gradient(90deg, #1DB954, #1ed760); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
   h2 { font-size: 16px; margin-bottom: 8px; font-weight: 700; line-height: 1.3; }
-  .btn {
-    display: block; width: 100%; padding: 12px; margin-bottom: 8px; background: rgba(255, 255, 255, 0.1);
-    color: white; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 12px; font-size: 14px;
-    cursor: pointer; transition: background 0.2s; font-family: inherit; flex-shrink: 0;
-  }
+  .btn { display: block; width: 100%; padding: 12px; margin-bottom: 8px; background: rgba(255, 255, 255, 0.1); color: white; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 12px; font-size: 14px; cursor: pointer; transition: background 0.2s; font-family: inherit; flex-shrink: 0; }
   .btn:hover { background: rgba(255, 255, 255, 0.2); }
   .btn:active { transform: scale(0.98); }
   .btn-primary { background: #1DB954; color: #000; border: none; font-weight: bold; }
   .btn-primary:hover { background: #1ed760; }
-
   .song-list { display: flex; flex-direction: column; gap: 7px; margin-bottom: 12px; max-height: 280px; overflow-y: auto; padding-right: 2px; flex-shrink: 0; }
   .song-list::-webkit-scrollbar { width: 4px; }
   .song-list::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.25); border-radius: 2px; }
-  
-  #genreContainer {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 6px; max-height: none; overflow-y: visible; margin-bottom: 14px; padding-right: 0;
-  }
-  #genreContainer .song-item {
-    padding: 10px 8px; text-align: center; border-left: none; border-bottom: 3px solid #1DB954; font-size: 12.5px;
-    overflow: hidden; text-overflow: ellipsis; min-height: 42px; display: flex; align-items: center; justify-content: center; white-space: nowrap; font-weight: 600;
-  }
-  #genreContainer .song-item:last-child {
-    grid-column: 1 / -1; min-height: 44px; font-weight: bold; font-size: 13px; background: rgba(29, 185, 84, 0.15); border-bottom-color: #1DB954;
-  }
-
-  .song-item {
-    padding: 11px 12px; background: rgba(255,255,255,0.06); border-radius: 10px; font-size: 13px; cursor: pointer;
-    text-align: left; border-left: 3px solid #1DB954; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background 0.15s; flex-shrink: 0;
-  }
+  #genreContainer { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; max-height: none; overflow-y: visible; margin-bottom: 14px; padding-right: 0; }
+  #genreContainer .song-item { padding: 10px 8px; text-align: center; border-left: none; border-bottom: 3px solid #1DB954; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; min-height: 42px; display: flex; align-items: center; justify-content: center; white-space: nowrap; font-weight: 600; }
+  #genreContainer .song-item:last-child { grid-column: 1 / -1; min-height: 44px; font-weight: bold; font-size: 13px; background: rgba(29, 185, 84, 0.15); border-bottom-color: #1DB954; }
+  .song-item { padding: 11px 12px; background: rgba(255,255,255,0.06); border-radius: 10px; font-size: 13px; cursor: pointer; text-align: left; border-left: 3px solid #1DB954; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background 0.15s; flex-shrink: 0; }
   .song-item:hover { background: rgba(255,255,255,0.15); }
   .song-item:active { background: rgba(29, 185, 84, 0.3); }
-
   .nav-btns { display: flex; gap: 8px; margin-bottom: 10px; flex-shrink: 0; }
   .nav-btn { flex: 1; padding: 10px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.15); color: white; border-radius: 10px; cursor: pointer; font-size: 13px; font-family: inherit; }
   .nav-btn:hover { background: rgba(255,255,255,0.2); }
-
   .status { font-size: 12px; color: rgba(255,255,255,0.7); margin-top: 4px; min-height: 16px; flex-shrink: 0; }
   .hidden { display: none !important; }
   .empty { font-size: 13px; color: rgba(255,255,255,0.6); padding: 20px 0; text-align: center; }
@@ -165,17 +139,11 @@ function buildWidgetHTML(lang) {
 </head>
 <body>
   <div class="container">
-    <div class="search-bar">
-      <input type="text" id="searchInput" placeholder="${w.search_ph}" />
-      <button class="search-btn" id="searchBtn">${w.search}</button>
-    </div>
-
+    <div class="header"><div class="logo">&#127911;</div><div class="channel-name">Grove Music</div></div>
     <div id="menuView">
-      <h2>${w.title}</h2>
       <button class="btn btn-primary" id="randomBtn">${w.random}</button>
       <button class="btn" id="genreBtn">${w.by_genre}</button>
     </div>
-
     <div id="genreView" class="hidden">
       <h2>${w.select_genre}</h2>
       <div class="song-list" id="genreContainer">
@@ -189,7 +157,6 @@ function buildWidgetHTML(lang) {
       </div>
       <button class="btn" id="backFromGenreBtn">${w.back}</button>
     </div>
-
     <div id="listView" class="hidden">
       <h2 id="listTitle"></h2>
       <div class="song-list" id="songContainer"></div>
@@ -199,120 +166,48 @@ function buildWidgetHTML(lang) {
       </div>
       <button class="btn" id="backFromListBtn">${w.back}</button>
     </div>
-
-    <div id="searchView" class="hidden">
-      <h2 id="searchTitle"></h2>
-      <div class="song-list" id="searchContainer"></div>
-      <button class="btn" id="backFromSearchBtn">${w.back}</button>
-    </div>
-
     <div id="statusText" class="status"></div>
   </div>
   <script>
     let currentPage = 0;
     let currentGenre = '';
-    
-    const views = ['menuView', 'genreView', 'listView', 'searchView'];
+    const views = ['menuView', 'genreView', 'listView'];
     const status = document.getElementById('statusText');
     const songContainer = document.getElementById('songContainer');
     const prevBtn = document.getElementById('prevBtn');
     const nextBtn = document.getElementById('nextBtn');
-    const navBtns = document.getElementById('navBtns');
-    const searchInput = document.getElementById('searchInput');
-
-    function showView(id) {
-      views.forEach(v => document.getElementById(v).classList.add('hidden'));
-      document.getElementById(id).classList.remove('hidden');
-    }
+    function showView(id) { views.forEach(v => document.getElementById(v).classList.add('hidden')); document.getElementById(id).classList.remove('hidden'); }
     function showStatus(msg) { status.textContent = msg; }
     function clearStatus() { status.textContent = ''; }
-
     document.getElementById('randomBtn').onclick = () => {
       showStatus('${w.sending}');
-      TelegramWidget.request(JSON.stringify({ action: 'random' })).then(() => {
-        showStatus('${w.sent}');
-        setTimeout(clearStatus, 3000);
-      }).catch(() => showStatus('${w.error}'));
+      TelegramWidget.request(JSON.stringify({ action: 'random' })).then(() => { showStatus('${w.sent}'); setTimeout(clearStatus, 3000); }).catch(() => showStatus('${w.error}'));
     };
-
     document.getElementById('genreBtn').onclick = () => showView('genreView');
     document.getElementById('backFromGenreBtn').onclick = () => showView('menuView');
     document.getElementById('backFromListBtn').onclick = () => showView('genreView');
-    document.getElementById('backFromSearchBtn').onclick = () => showView('menuView');
-
     function loadSongsByGenre(genre, page) {
-      currentGenre = genre;
-      showView('listView');
+      currentGenre = genre; showView('listView');
       document.getElementById('listTitle').textContent = genre === 'All' ? '${w.all}' : '# ' + genre;
-      showStatus('${w.loading}');
-      songContainer.innerHTML = '';
-      currentPage = page;
-
+      showStatus('${w.loading}'); songContainer.innerHTML = ''; currentPage = page;
       TelegramWidget.request(JSON.stringify({ action: 'list_by_genre', genre: genre, page: page })).then((res) => {
         clearStatus();
         try {
           const data = JSON.parse(res.result || '{}');
           if (!data.songs || data.songs.length === 0) {
             songContainer.innerHTML = '<div class="empty">${w.no_songs}</div>';
-            prevBtn.style.display = page > 0 ? 'block' : 'none';
-            nextBtn.style.display = 'none';
-            return;
+            prevBtn.style.display = page > 0 ? 'block' : 'none'; nextBtn.style.display = 'none'; return;
           }
-          data.songs.forEach(song => {
-            const div = document.createElement('div');
-            div.className = 'song-item';
-            div.textContent = song.title + ' - ' + song.artist;
-            div.onclick = () => playSong(song.file_id);
-            songContainer.appendChild(div);
-          });
-          prevBtn.style.display = page > 0 ? 'block' : 'none';
-          nextBtn.style.display = data.has_next ? 'block' : 'none';
+          data.songs.forEach(song => { const div = document.createElement('div'); div.className = 'song-item'; div.textContent = song.title + ' - ' + song.artist; div.onclick = () => playSong(song.file_id); songContainer.appendChild(div); });
+          prevBtn.style.display = page > 0 ? 'block' : 'none'; nextBtn.style.display = data.has_next ? 'block' : 'none';
         } catch(e) { showStatus('${w.error}'); }
       }).catch(() => showStatus('${w.error}'));
     }
-
     prevBtn.onclick = () => loadSongsByGenre(currentGenre, currentPage - 1);
     nextBtn.onclick = () => loadSongsByGenre(currentGenre, currentPage + 1);
-
-    function doSearch() {
-      const q = searchInput.value.trim();
-      if (!q) return;
-      
-      showView('searchView');
-      document.getElementById('searchTitle').textContent = '${w.search_results}: ' + q;
-      const c = document.getElementById('searchContainer');
-      c.innerHTML = '<div class="empty">${w.loading}</div>';
-
-      TelegramWidget.request(JSON.stringify({ action: 'search', q: q })).then((res) => {
-        try {
-          const data = JSON.parse(res.result || '{}');
-          if (!data.songs || data.songs.length === 0) {
-            c.innerHTML = '<div class="empty">${w.no_songs}</div>';
-            return;
-          }
-          c.innerHTML = '';
-          data.songs.forEach(song => {
-            const div = document.createElement('div');
-            div.className = 'song-item';
-            div.textContent = song.title + ' - ' + song.artist;
-            div.onclick = () => playSong(song.file_id);
-            c.appendChild(div);
-          });
-        } catch(e) { c.innerHTML = '<div class="empty">${w.error}</div>'; }
-      }).catch(() => { c.innerHTML = '<div class="empty">${w.error}</div>'; });
-    }
-
-    document.getElementById('searchBtn').onclick = doSearch;
-    searchInput.addEventListener('keypress', (e) => {
-      if (e.key === 'Enter') doSearch();
-    });
-
     function playSong(fileId) {
       showStatus('${w.sending}');
-      TelegramWidget.request(JSON.stringify({ action: 'play', file_id: fileId })).then(() => {
-        showStatus('${w.sent}');
-        setTimeout(clearStatus, 3000);
-      }).catch(() => showStatus('${w.error}'));
+      TelegramWidget.request(JSON.stringify({ action: 'play', file_id: fileId })).then(() => { showStatus('${w.sent}'); setTimeout(clearStatus, 3000); }).catch(() => showStatus('${w.error}'));
     }
   </script>
 </body>
@@ -1189,56 +1084,28 @@ export default {
         let reqData = {};
         try { reqData = JSON.parse(widgetQuery.data); } catch (e) {}
 
-        if (reqData.action === 'search') {
-          const q = (reqData.q || '').trim().toLowerCase().substring(0, 50);
-          let songs = [];
-          if (q) {
-            try {
-              const { results } = await env.MY_DB.prepare(
-                'SELECT file_id, title, artist FROM songs WHERE file_id IS NOT NULL AND (instr(lower(title), ?) > 0 OR instr(lower(artist), ?) > 0) ORDER BY lower(title) ASC LIMIT 20'
-              ).bind(q, q).all();
-              songs = (results || []).map(r => ({ file_id: r.file_id, title: r.title, artist: r.artist }));
-            } catch (e) { console.error('search error:', e.message); }
-          }
-          await tgApi('answerWidgetQuery', {
-            widget_query_id: widgetQuery.id,
-            data: JSON.stringify({ songs })
-          });
-          return new Response('OK', { status: 200 });
-        }
-
         if (reqData.action === 'random') {
           try {
-            await tgApi('answerWidgetQuery', {
-              widget_query_id: widgetQuery.id,
-              data: JSON.stringify({ ok: true })
-            });
-          } catch (e) { console.error('random answerWidgetQuery:', e.message); }
+            await tgApi('answerWidgetQuery', { widget_query_id: widgetQuery.id, data: JSON.stringify({ ok: true }) });
+          } catch (e) {}
 
-          ctx.waitUntil((async () => {
-            try {
-              const { results } = await env.MY_DB.prepare(
-                'SELECT * FROM songs WHERE file_id IS NOT NULL ORDER BY RANDOM() LIMIT 1'
-              ).all();
-              if (!results || results.length === 0) return;
+          try {
+            const { results } = await env.MY_DB.prepare('SELECT * FROM songs WHERE file_id IS NOT NULL ORDER BY RANDOM() LIMIT 1').all();
+            if (results && results.length > 0) {
               const song = results[0];
               const btns = [];
               if (song.channel_msg_id && song.channel_msg_id > 0) {
                 btns.push([{ text: '\uD83C\uDFB5 \u0645\u0634\u0627\u0647\u062F\u0647 \u062F\u0631 \u06A9\u0627\u0646\u0627\u0644', url: buildChannelLink(song.channel_msg_id), style: 'primary' }]);
               }
               const p = {
-                chat_id: chatId,
-                audio: song.file_id,
-                title: song.title,
-                performer: song.artist,
+                chat_id: chatId, audio: song.file_id, title: song.title, performer: song.artist,
                 caption: '\uD83C\uDFB5 <b>' + escapeHtml(song.artist) + '</b> - ' + escapeHtml(song.title) + '\n\n\uD83D\uDDA4 @Grove_street_music',
                 parse_mode: 'HTML'
               };
               if (btns.length > 0) p.reply_markup = { inline_keyboard: btns };
               await tgApi('sendAudio', p);
-            } catch (e) { console.error('random sendAudio:', e.message); }
-          })());
-
+            }
+          } catch (e) { console.error('random sendAudio:', e.message); }
           return new Response('OK', { status: 200 });
         }
 
@@ -1247,10 +1114,8 @@ export default {
           const limit = 5;
           const offset = page * limit;
           const genre = reqData.genre || 'All';
-
           let sql = 'SELECT file_id, title, artist, channel_msg_id FROM songs WHERE file_id IS NOT NULL';
           const params = [];
-
           if (genre === 'Phonk') {
             sql += " AND (lower(genre) LIKE '%phonk%' OR lower(title) LIKE '%phonk%' OR lower(title) LIKE '%drift%' OR lower(artist) LIKE '%phonk%')";
           } else if (genre === 'Funk') {
@@ -1264,63 +1129,42 @@ export default {
           } else if (genre === 'Electronic') {
             sql += " AND (lower(genre) LIKE '%electro%' OR lower(genre) LIKE '%edm%' OR lower(genre) LIKE '%house%')";
           }
-
           sql += ' ORDER BY lower(title) ASC LIMIT ? OFFSET ?';
           params.push(limit + 1, offset);
-
           const { results } = await env.MY_DB.prepare(sql).bind(...params).all();
-
           const songs = [];
           let hasNext = false;
           if (results && results.length > 0) {
             if (results.length > limit) hasNext = true;
             for (let i = 0; i < Math.min(results.length, limit); i++) {
-              songs.push({
-                file_id: results[i].file_id,
-                title: results[i].title,
-                artist: results[i].artist
-              });
+              songs.push({ file_id: results[i].file_id, title: results[i].title, artist: results[i].artist });
             }
           }
-
-          await tgApi('answerWidgetQuery', {
-            widget_query_id: widgetQuery.id,
-            data: JSON.stringify({ songs, has_next: hasNext })
-          });
-
+          await tgApi('answerWidgetQuery', { widget_query_id: widgetQuery.id, data: JSON.stringify({ songs, has_next: hasNext }) });
           return new Response('OK', { status: 200 });
         }
 
         else if (reqData.action === 'play') {
           try {
-            await tgApi('answerWidgetQuery', {
-              widget_query_id: widgetQuery.id,
-              data: JSON.stringify({ ok: true })
-            });
-          } catch (e) { console.error('play answerWidgetQuery:', e.message); }
-
-          ctx.waitUntil((async () => {
-            try {
-              const { results } = await env.MY_DB.prepare('SELECT * FROM songs WHERE file_id = ?').bind(reqData.file_id).all();
-              if (!results || results.length === 0) return;
+            await tgApi('answerWidgetQuery', { widget_query_id: widgetQuery.id, data: JSON.stringify({ ok: true }) });
+          } catch (e) {}
+          try {
+            const { results } = await env.MY_DB.prepare('SELECT * FROM songs WHERE file_id = ?').bind(reqData.file_id).all();
+            if (results && results.length > 0) {
               const song = results[0];
               const btns = [];
               if (song.channel_msg_id && song.channel_msg_id > 0) {
                 btns.push([{ text: '\uD83C\uDFB5 \u0645\u0634\u0627\u0647\u062F\u0647 \u062F\u0631 \u06A9\u0627\u0646\u0627\u0644', url: buildChannelLink(song.channel_msg_id), style: 'primary' }]);
               }
               const p = {
-                chat_id: chatId,
-                audio: song.file_id,
-                title: song.title,
-                performer: song.artist,
+                chat_id: chatId, audio: song.file_id, title: song.title, performer: song.artist,
                 caption: '\uD83C\uDFB5 <b>' + escapeHtml(song.artist) + '</b> - ' + escapeHtml(song.title) + '\n\n\uD83D\uDDA4 @Grove_street_music',
                 parse_mode: 'HTML'
               };
               if (btns.length > 0) p.reply_markup = { inline_keyboard: btns };
               await tgApi('sendAudio', p);
-            } catch (e) { console.error('play sendAudio:', e.message); }
-          })());
-
+            }
+          } catch (e) { console.error('play sendAudio:', e.message); }
           return new Response('OK', { status: 200 });
         }
 
