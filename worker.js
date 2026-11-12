@@ -822,9 +822,9 @@ async function handleAudioMessage(m, origin, env) {
     const caption1 = tCap.now_playing + '\n' + sep + '\n' + tCap.artist + ' ' + escapeHtml(artist) + '\n' + tCap.title + ' ' + escapeHtml(title) + albumLine + '\n' + tCap.released + ' ' + escapeHtml(releaseDate) + '\n' + sep + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
     const lyricBlock = lyrics.trim() ? '\n' + tCap.lyrics + '\n<blockquote expandable>' + escapeHtml(lyrics.slice(0, 900)) + '</blockquote>\n' : '';
     const validGenres = finalG.length ? finalG : ['Pop', 'Trend', 'Alternative'];
-    const genreBlock = '<blockquote>🎼 ' + escapeHtml(validGenres.join(', ')) + '</blockquote>\n';
-    const hashtagBlock = '<blockquote>' + escapeHtml(hashtags) + '</blockquote>\n';
-    const caption2 = lyricBlock + genreBlock + hashtagBlock + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
+    const genresAndTagsStr = tCap.genres + ' ¦ ' + hashtags;
+    const genreBlock = '<blockquote>🎼 ' + genresAndTagsStr + '</blockquote>\n';
+    const caption2 = lyricBlock + genreBlock + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
     const postData = { fileId, artist, title, album, releaseDate, genre: genreToSave, artworkUrl, caption1, caption2, origin };
     const pid = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     await env.MY_DB.prepare('INSERT INTO pending_posts(post_id,data) VALUES(?,?)').bind(pid, JSON.stringify(postData)).run();
@@ -1258,6 +1258,24 @@ async function handleBotRequest(req, env) {
       const m = update.message;
       if (m.audio) {
         await handleAudioMessage(m, origin, env);
+      } else if (m.video || m.video_note) {
+        const chatId = m.chat.id;
+        const lang = await getUserLang(chatId, env);
+        const t = T[lang] || T.fa;
+        await tgApi('sendMessage', {
+          chat_id: chatId,
+          text: t.video_received || '🎬 ویدیو دریافت شد. لطفاً فایل صوتی (موزیک) یا نام آهنگ را بفرستید.',
+          parse_mode: 'HTML'
+        }, env);
+      } else if (m.document) {
+        const chatId = m.chat.id;
+        const lang = await getUserLang(chatId, env);
+        const t = T[lang] || T.fa;
+        await tgApi('sendMessage', {
+          chat_id: chatId,
+          text: '📥 سند/فایل دریافت شد. در صورت امکان فایل صوتی موزیک (MP3) بفرستید.',
+          parse_mode: 'HTML'
+        }, env);
       } else if (m.text) {
         await handleTextCommand(m, origin, env);
       }
