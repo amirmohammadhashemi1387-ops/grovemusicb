@@ -871,6 +871,17 @@ async function handleAudioMessage(m, origin, env) {
 }
 
 async function publishPending(postData, env) {
+  if (postData.isVideo) {
+    const { fileId, caption, origin } = postData;
+    await tgApi('sendVideo', {
+      chat_id: CHANNEL_ID,
+      video: fileId,
+      caption: caption,
+      parse_mode: 'HTML',
+      reply_markup: channelKeyboard(APP_URL(origin), null, false)
+    }, env);
+    return;
+  }
   const { fileId, artist, title, album, releaseDate, genre, artworkUrl, caption1, caption2, origin } = postData;
   const songKey = getSongKey(artist, title);
   const rV = await env.MY_DB.prepare('SELECT COUNT(*) AS c FROM versions WHERE song_key=?').bind(songKey).first();
@@ -892,6 +903,56 @@ async function publishPending(postData, env) {
 // ---------------------------------------------------------------- commands
 async function handleTextCommand(m, origin, env) {
   const chatId = m.chat.id, text = (m.text || '').trim();
+
+  const st = await getState(chatId, env);
+  if (st && st.state_type === 'waiting_for_song_for_video') {
+    let payloadData = { fileId: '' };
+    try { payloadData = JSON.parse(st.payload); } catch(e) { payloadData.fileId = st.payload; }
+    const fileId = payloadData.fileId;
+    
+    let song = null;
+    if (text.includes('t.me/') || text.length < 3) {
+      song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs ORDER BY rowid DESC LIMIT 1').first();
+    } else {
+      song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs WHERE lower(title) LIKE ? OR lower(artist) LIKE ? LIMIT 1').bind('%' + text.toLowerCase() + '%', '%' + text.toLowerCase() + '%').first();
+      if (!song) {
+        song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs ORDER BY rowid DESC LIMIT 1').first();
+      }
+    }
+
+    if (!song) {
+      song = { artist: 'Various Artists', title: 'Music Edit' };
+    }
+
+    await clearState(chatId, env);
+
+    const videoCaption = '<blockquote>#edit</blockquote>\n🎵 <b>Music | ' + escapeHtml(song.artist) + ' - ' + escapeHtml(song.title) + '</b>\n\n🖤 @' + CHANNEL_USERNAME;
+    const postData = { isVideo: true, fileId, artist: song.artist, title: song.title, caption: videoCaption, origin };
+    const pid = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    await env.MY_DB.prepare('INSERT INTO pending_posts(post_id,data) VALUES(?,?)').bind(pid, JSON.stringify(postData)).run();
+
+    const pubKb = [
+      [btn(t.send_now, { callback_data: 'pub_' + pid + '_0' }, 'primary')],
+      [btn(t.m15, { callback_data: 'pub_' + pid + '_15' }, 'primary'), btn(t.m30, { callback_data: 'pub_' + pid + '_30' }, 'primary')],
+      [btn(t.h1, { callback_data: 'pub_' + pid + '_60' }, 'primary'), btn(t.h2, { callback_data: 'pub_' + pid + '_120' }, 'primary')]
+    ];
+
+    await tgApi('sendVideo', {
+      chat_id: chatId,
+      video: fileId,
+      caption: videoCaption,
+      parse_mode: 'HTML',
+      reply_markup: sanitizeKeyboard({ inline_keyboard: pubKb }, false)
+    }, env);
+
+    return;
+  }
+
+
+  
+
+
+  
   const l = await getUserLang(chatId, env);
   const t = T[l] || T.fa;
   const send = (txt, kb) => tgApi('sendMessage', { chat_id: chatId, text: txt, parse_mode: 'HTML', reply_markup: kb }, env);
@@ -1294,11 +1355,11 @@ async function handleBotRequest(req, env) {
         await handleAudioMessage(m, origin, env);
       } else if (m.video || m.video_note) {
         const chatId = m.chat.id;
-        const lang = await getUserLang(chatId, env);
-        const t = T[lang] || T.fa;
+        const fileId = m.video ? m.video.file_id : m.video_note.file_id;
+        await setState(chatId, 'waiting_for_song_for_video', JSON.stringify({ fileId }), env);
         await tgApi('sendMessage', {
           chat_id: chatId,
-          text: t.video_received || '🎬 ویدیو دریافت شد. لطفاً فایل صوتی (موزیک) یا نام آهنگ را بفرستید.',
+          text: '🎬 ویدیو دریافت شد. لطفاً نام خواننده و آهنگ (یا لینک) را بفرستید تا ویدیو با کپشن اختصاصی و دکمه‌های ارسال آماده شود.',
           parse_mode: 'HTML'
         }, env);
       } else if (m.document) {
