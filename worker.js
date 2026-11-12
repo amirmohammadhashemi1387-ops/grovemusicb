@@ -820,7 +820,10 @@ async function handleAudioMessage(m, origin, env) {
     const sep = '━━━━━━━━━━━━━━━━━━━━';
     const albumLine = album ? '\n' + tCap.album_label + ' ' + escapeHtml(album) : '';
     const caption1 = tCap.now_playing + '\n' + sep + '\n' + tCap.artist + ' ' + escapeHtml(artist) + '\n' + tCap.title + ' ' + escapeHtml(title) + albumLine + '\n' + tCap.released + ' ' + escapeHtml(releaseDate) + '\n' + sep + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
-    const lyricBlock = lyrics.trim() ? '\n' + tCap.lyrics + '\n<blockquote expandable>' + escapeHtml(lyrics.slice(0, 900)) + '</blockquote>\n' : '';
+    // Telegram media captions are limited to 1024 characters after entity parsing.
+    // Keep the lyrics preview deliberately short so HTML escaping cannot overflow the limit.
+    const lyricPreview = Array.from(String(lyrics || '').trim()).slice(0, 160).join('');
+    const lyricBlock = lyricPreview ? '\n' + tCap.lyrics + '\n<blockquote expandable>' + escapeHtml(lyricPreview) + '</blockquote>\n' : '';
     const caption2 = lyricBlock + (finalG.length ? tCap.genres + ' ' + escapeHtml(finalG.join(', ')) + '\n' : '') + hashtags + '\n\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
     const postData = { fileId, artist, title, album, releaseDate, genre: genreToSave, artworkUrl, caption1, caption2, origin };
     const pid = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
