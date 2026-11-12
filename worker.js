@@ -443,11 +443,31 @@ function ensureSchema(env) {
         "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT)",
         "CREATE TABLE IF NOT EXISTS autogenre_jobs(song_rowid INTEGER PRIMARY KEY,status TEXT DEFAULT 'done',attempts INTEGER DEFAULT 0,last_error TEXT,updated_at TEXT)"
       ];
-      for (const s of q) {
-        try { await env.MY_DB.prepare(s).run(); } catch (e) {}
+
+      // Create missing tables first. Existing tables and their data are preserved.
+      for (const statement of q) {
+        await env.MY_DB.prepare(statement).run();
       }
-      try { await env.MY_DB.prepare('ALTER TABLE songs ADD COLUMN artwork_url TEXT').run(); } catch (e) {}
-    })();
+
+      // Migrate older databases safely: only add artwork_url if it is absent.
+      const tableInfo = await env.MY_DB.prepare("PRAGMA table_info(songs)").all();
+      const columns = (tableInfo && tableInfo.results) || [];
+      const hasArtworkUrl = columns.some(column => column.name === 'artwork_url');
+
+      if (!hasArtworkUrl) {
+        try {
+          await env.MY_DB.prepare('ALTER TABLE songs ADD COLUMN artwork_url TEXT').run();
+        } catch (error) {
+          // Another Worker isolate may have completed this migration concurrently.
+          const message = String(error && error.message || error);
+          if (!/duplicate column name:\\s*artwork_url/i.test(message)) throw error;
+        }
+      }
+    })().catch(error => {
+      // Allow a later request to retry schema setup after a transient D1 failure.
+      schemaPromise = null;
+      throw error;
+    });
   }
   return schemaPromise;
 }
