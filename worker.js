@@ -668,6 +668,34 @@ async function updateOriginalPost(chatId, st, env) {
 
 async function handleAudioMessage(m, origin, env) {
   const chatId = m.chat.id, fileId = m.audio.file_id, t = T[await getUserLang(chatId, env)], tCap = T.en;
+
+  // If an admin selected "Add Version", the next audio must be stored as an
+  // alternate version of the selected song, not processed as a new post.
+  const activeState = await getState(chatId, env);
+  if (activeState && activeState.state_type === 'version') {
+    let versionState = {};
+    try { versionState = JSON.parse(activeState.payload || '{}'); } catch (e) {}
+    const songKey = String(versionState.key || '');
+    if (!songKey) {
+      await clearState(chatId, env);
+      return tgApi('sendMessage', { chat_id: chatId, text: t.rec_error + ' Invalid version target.' }, env);
+    }
+
+    const label = [m.audio.performer, m.audio.title].filter(Boolean).join(' - ') ||
+      (m.audio.file_name || 'Alternate version').replace(/\.(mp3|m4a|ogg|wav|flac|aac)$/i, '');
+    const versionId = 'v_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9);
+    await env.MY_DB.prepare('INSERT INTO versions(version_id,song_key,label,file_id) VALUES(?,?,?,?)')
+      .bind(versionId, songKey, label, fileId).run();
+    await clearState(chatId, env);
+
+    await updateOriginalPost(chatId, {
+      key: songKey,
+      origAudioMsgId: versionState.origAudioMsgId,
+      origKeyboard: versionState.origKeyboard
+    }, env);
+    return tgApi('sendMessage', { chat_id: chatId, text: t.ver_recv }, env);
+  }
+
   try {
     let artist = m.audio.performer || 'Unknown Artist', title = m.audio.title || 'Unknown Title', album = m.audio.album || '', releaseDate = '', lyrics = '', artworkUrl = null, rawGenres = [], song = null, tF = false, aF = false;
     if (m.audio.file_name) {
