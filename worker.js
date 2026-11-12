@@ -1308,6 +1308,18 @@ async function handleBotRequest(req, env) {
 
     if (update.message) {
       const m = update.message;
+      // Remove any chat-specific custom menu button (for example, '♫ Grove').
+      // The Mini App remains available from the first reply-keyboard button.
+      if (m.chat && m.chat.type === 'private') {
+        try {
+          await tgApi('setChatMenuButton', {
+            chat_id: m.chat.id,
+            menu_button: { type: 'default' }
+          }, env);
+        } catch (e) {
+          console.error('setChatMenuButton per-chat reset error:', e);
+        }
+      }
       if (m.audio) {
         await handleAudioMessage(m, origin, env);
       } else if (m.video || m.video_note) {
