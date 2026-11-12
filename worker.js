@@ -1351,7 +1351,7 @@ function buildMiniAppHTML() {
     .song-artist { font-size: 12px; color: var(--text-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
     .song-actions { display: flex; align-items: center; gap: 4px; margin-inline-start: 8px; }
     .action-sub-btn {
-      width: 32px; height: 32px; border-radius: 50%; display: flex;
+      width: 34px; height: 34px; border-radius: 50%; display: flex;
       align-items: center; justify-content: center; background: transparent; border: none;
       color: var(--text-muted); cursor: pointer;
     }
@@ -1382,7 +1382,7 @@ function buildMiniAppHTML() {
     }
     .mini-cover {
       width: 44px; height: 44px; border-radius: 10px; overflow: hidden;
-      margin-inline-end: 12px; flex-shrink: 0; background: #251b3d;
+      margin-inline-end: 12px; flex-shrink: 0; background: #251b3d; cursor: pointer;
     }
     .mini-cover img { width: 100%; height: 100%; object-fit: cover; }
     .mini-meta { flex: 1; min-width: 0; cursor: pointer; }
@@ -1390,7 +1390,7 @@ function buildMiniAppHTML() {
     .mini-artist { font-size: 11px; color: var(--text-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
     .mini-controls { display: flex; align-items: center; gap: 8px; }
     .play-circle {
-      width: 40px; height: 40px; border-radius: 50%;
+      width: 42px; height: 42px; border-radius: 50%;
       background: var(--accent); color: #fff; border: none;
       display: flex; align-items: center; justify-content: center;
       cursor: pointer; box-shadow: 0 2px 12px var(--accent-glow);
@@ -1499,6 +1499,7 @@ function buildMiniAppHTML() {
     }
     .ctrl-btn { background: none; border: none; color: var(--text); cursor: pointer; display: flex; align-items: center; justify-content: center; }
     .ctrl-btn svg { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 2; }
+    .ctrl-btn.active { color: var(--accent); }
     .ctrl-play {
       width: 64px; height: 64px; border-radius: 50%; background: var(--accent);
       color: #fff; box-shadow: 0 4px 20px var(--accent-glow);
@@ -1635,6 +1636,16 @@ function buildMiniAppHTML() {
       display: flex; align-items: center; justify-content: center; cursor: pointer;
     }
     .game-lane-btn:active { background: var(--accent); transform: scale(0.94); }
+
+    /* Playlist & Details Sheet Styles */
+    .sheet-item {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 14px; border-radius: 14px; background: rgba(255,255,255,0.03);
+      margin-bottom: 8px; cursor: pointer; border: 1px solid transparent;
+    }
+    .sheet-item:active { background: rgba(255,255,255,0.08); }
+    .sheet-item-title { font-size: 14px; font-weight: 700; }
+    .sheet-item-count { font-size: 12px; color: var(--text-muted); }
   </style>
 </head>
 <body>
@@ -1675,6 +1686,9 @@ function buildMiniAppHTML() {
       <div id="loadingIndicator" style="display: none;">
         <div class="skeleton-row"><div class="sk-box" style="width:48px;height:48px;"></div><div style="flex:1;margin-inline-start:12px;"><div class="sk-box" style="width:60%;height:14px;margin-bottom:6px;"></div><div class="sk-box" style="width:40%;height:12px;"></div></div></div>
         <div class="skeleton-row"><div class="sk-box" style="width:48px;height:48px;"></div><div style="flex:1;margin-inline-start:12px;"><div class="sk-box" style="width:50%;height:14px;margin-bottom:6px;"></div><div class="sk-box" style="width:30%;height:12px;"></div></div></div>
+      </div>
+      <div id="emptyView" style="display:none; text-align:center; padding: 40px 20px; color: var(--text-muted);">
+        آهنگی در این بخش یافت نشد
       </div>
     </main>
 
@@ -1734,6 +1748,9 @@ function buildMiniAppHTML() {
             <div class="vinyl-center">
               <img id="npCoverImg" src="" alt="" />
             </div>
+          </div>
+          <div class="orb-visual" id="orbVisual" style="display: none;">
+            <div class="orb-core"></div>
           </div>
         </div>
 
@@ -1839,7 +1856,38 @@ function buildMiniAppHTML() {
           <button class="sheet-tab-item" data-settab="visual">🎛 پلیر</button>
           <button class="sheet-tab-item" data-settab="options">⚙️ گزینه‌ها</button>
         </div>
-        <div id="setTabContent" style="padding: 10px 0;"></div>
+        <div id="setTabContent" style="padding: 10px 0; max-height: 50vh; overflow-y: auto;"></div>
+      </div>
+    </div>
+
+    <!-- Playlists Sheet -->
+    <div class="sheet-overlay" id="plOverlay">
+      <div class="sheet-panel" id="plPanel">
+        <button class="sheet-close-x" id="plCloseX">
+          <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+        <div class="np-grip"></div>
+        <h3 style="font-size:16px; margin: 12px 0 8px;">پلی‌لیست‌ها</h3>
+        <div style="display:flex; gap:8px; margin-bottom:12px;">
+          <input type="text" id="newPlInput" placeholder="نام پلی‌لیست جدید..." style="flex:1; padding:8px 12px; border-radius:12px; background:rgba(255,255,255,0.06); border:1px solid var(--border); color:#fff; font-family:inherit;" />
+          <button id="addPlBtn" style="padding:8px 14px; border-radius:12px; background:var(--accent); color:#fff; border:none; font-weight:700; cursor:pointer;">ساخت</button>
+        </div>
+        <div id="plList" style="max-height: 50vh; overflow-y: auto;"></div>
+      </div>
+    </div>
+
+    <!-- Queue / Up Next Sheet -->
+    <div class="sheet-overlay" id="queueOverlay">
+      <div class="sheet-panel" id="queuePanel">
+        <button class="sheet-close-x" id="queueCloseX">
+          <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+        <div class="np-grip"></div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin: 12px 0 8px;">
+          <h3 style="font-size:16px;">صف پخش (Up Next)</h3>
+          <button id="clearQueueBtn" style="font-size:12px; color:var(--danger); background:none; border:none; cursor:pointer;">پاک کردن صف</button>
+        </div>
+        <div id="queueList" style="max-height: 50vh; overflow-y: auto;"></div>
       </div>
     </div>
 
@@ -1860,30 +1908,44 @@ function buildMiniAppHTML() {
   </div>
 
   <script>
-    // --- State & Telegram Setup ---
+    // Safe storage helper to avoid Storage SecurityError in WebViews
+    function getStorage(k, def) {
+      try { return JSON.parse(localStorage.getItem(k) || JSON.stringify(def)); } catch(e) { return def; }
+    }
+    function setStorage(k, v) {
+      try { localStorage.setItem(k, JSON.stringify(v)); } catch(e) {}
+    }
+
     const TG = window.Telegram?.WebApp;
     if (TG) {
-      TG.ready();
-      TG.expand();
-      TG.enableClosingConfirmation();
+      try { TG.ready(); } catch(e){}
+      try { TG.expand(); } catch(e){}
+      try { TG.enableClosingConfirmation?.(); } catch(e){}
       const applyTGInsets = () => {
         const topInset = TG.contentSafeAreaInset?.top || TG.safeAreaInset?.top || 0;
         if (topInset > 0) document.documentElement.style.setProperty('--sat', topInset + 'px');
       };
       applyTGInsets();
-      TG.onEvent?.('safeAreaChanged', applyTGInsets);
-      TG.onEvent?.('viewportChanged', applyTGInsets);
+      try { TG.onEvent?.('safeAreaChanged', applyTGInsets); } catch(e){}
+      try { TG.onEvent?.('viewportChanged', applyTGInsets); } catch(e){}
     }
 
     const S = {
+      activeTab: 'library',
       page: 0, limit: 20, genre: 'All', query: '', loading: false, hasMore: true,
       songs: [], currentSong: null, isPlaying: false, queue: [], queueIdx: -1,
-      favs: JSON.parse(localStorage.getItem('grove_favs') || '[]'),
-      playlists: JSON.parse(localStorage.getItem('grove_pls') || '[]'),
-      theme: localStorage.getItem('grove_theme') || 'violet',
-      playerVisual: localStorage.getItem('grove_pvis') || 'vinyl',
-      lyrics: [], activeLyricIdx: -1, isLyricsSynced: false
+      isShuffle: false, isLoop: false,
+      favs: getStorage('grove_favs', []),
+      playlists: getStorage('grove_pls', []),
+      theme: getStorage('grove_theme', 'violet'),
+      playerVisual: getStorage('grove_pvis', 'vinyl'),
+      lyrics: [], activeLyricIdx: -1, isLyricsSynced: false,
+      confirmCallback: null
     };
+
+    if (S.theme && S.theme !== 'violet') {
+      document.documentElement.setAttribute('data-theme', S.theme);
+    }
 
     const audio = new Audio();
     let audioCtx = null, analyser = null, dataArray = null;
@@ -1898,7 +1960,7 @@ function buildMiniAppHTML() {
           const src = audioCtx.createMediaElementSource(audio);
           src.connect(analyser);
           analyser.connect(audioCtx.destination);
-        } catch (e) {}
+        } catch(e) {}
       }
       if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
     }
@@ -1908,12 +1970,12 @@ function buildMiniAppHTML() {
       t.textContent = msg;
       t.classList.add('show');
       let startX = 0, curX = 0;
-      const onTouchStart = e => { startX = e.touches[0].clientX; };
-      const onTouchMove = e => {
+      t.ontouchstart = e => { startX = e.touches[0].clientX; };
+      t.ontouchmove = e => {
         curX = e.touches[0].clientX - startX;
         t.style.transform = 'translate(' + curX + 'px, 0)';
       };
-      const onTouchEnd = () => {
+      t.ontouchend = () => {
         if (Math.abs(curX) > 35) {
           t.style.transform = 'translate(' + (curX > 0 ? '120%' : '-120%') + ', 0)';
           setTimeout(() => { t.classList.remove('show'); t.style.transform = ''; }, 200);
@@ -1921,30 +1983,38 @@ function buildMiniAppHTML() {
           t.style.transform = 'translate(0, 0)';
         }
       };
-      t.ontouchstart = onTouchStart;
-      t.ontouchmove = onTouchMove;
-      t.ontouchend = onTouchEnd;
       setTimeout(() => { t.classList.remove('show'); }, 3000);
     }
 
     // --- Loading & Rendering Songs ---
+    let fetchAbortController = null;
     async function fetchSongs(reset = false) {
       if (S.loading || (!S.hasMore && !reset)) return;
       S.loading = true;
       document.getElementById('loadingIndicator').style.display = 'block';
-      if (reset) { S.page = 0; S.hasMore = true; S.songs = []; document.getElementById('songList').innerHTML = ''; }
+      if (reset) {
+        S.page = 0; S.hasMore = true; S.songs = [];
+        document.getElementById('songList').innerHTML = '';
+        document.getElementById('emptyView').style.display = 'none';
+      }
+
+      if (fetchAbortController) fetchAbortController.abort();
+      fetchAbortController = new AbortController();
 
       try {
         const u = '/api/app/songs?page=' + S.page + '&limit=' + S.limit + '&genre=' + encodeURIComponent(S.genre) + '&q=' + encodeURIComponent(S.query);
-        const r = await fetch(u);
+        const r = await fetch(u, { signal: fetchAbortController.signal });
         const d = await r.json();
         const incoming = d.songs || [];
         if (incoming.length < S.limit) S.hasMore = false;
         S.songs.push(...incoming);
         renderAppendedSongs(incoming);
         S.page++;
+        if (S.songs.length === 0) {
+          document.getElementById('emptyView').style.display = 'block';
+        }
       } catch (e) {
-        showToast('خطا در دریافت آهنگ‌ها');
+        if (e.name !== 'AbortError') showToast('خطا در دریافت آهنگ‌ها');
       } finally {
         S.loading = false;
         document.getElementById('loadingIndicator').style.display = 'none';
@@ -1977,6 +2047,7 @@ function buildMiniAppHTML() {
     document.getElementById('songList').addEventListener('click', e => {
       const favBtn = e.target.closest('.fav-btn');
       if (favBtn) {
+        e.stopPropagation();
         const fid = favBtn.dataset.fav;
         if (S.favs.includes(fid)) {
           S.favs = S.favs.filter(x => x !== fid);
@@ -1987,7 +2058,8 @@ function buildMiniAppHTML() {
           favBtn.classList.add('liked');
           showToast('به علاقه‌مندی‌ها اضافه شد');
         }
-        localStorage.setItem('grove_favs', JSON.stringify(S.favs));
+        setStorage('grove_favs', S.favs);
+        if (S.activeTab === 'favorites') renderFavoritesTab();
         return;
       }
       const row = e.target.closest('.song-row');
@@ -2000,7 +2072,7 @@ function buildMiniAppHTML() {
 
     const mainScroll = document.getElementById('mainContent');
     mainScroll.addEventListener('scroll', () => {
-      if (mainScroll.scrollTop + mainScroll.clientHeight >= mainScroll.scrollHeight - 750) {
+      if (S.activeTab === 'library' && mainScroll.scrollTop + mainScroll.clientHeight >= mainScroll.scrollHeight - 750) {
         fetchSongs();
       }
     });
@@ -2009,11 +2081,19 @@ function buildMiniAppHTML() {
     function playSong(song) {
       initAudioContext();
       S.currentSong = song;
+      // Preserve existing upcoming queue or append
+      if (!S.queue.some(x => x.file_id === song.file_id)) {
+        if (S.queueIdx >= 0) S.queue.splice(S.queueIdx + 1, 0, song);
+        else S.queue.push(song);
+      }
+      S.queueIdx = S.queue.findIndex(x => x.file_id === song.file_id);
+
       audio.src = '/audio/' + encodeURIComponent(song.file_id);
       audio.play().catch(() => {});
       S.isPlaying = true;
       updatePlayerUI();
       loadLyrics(song);
+      highlightPlayingRow();
     }
 
     function togglePlay() {
@@ -2027,6 +2107,30 @@ function buildMiniAppHTML() {
         S.isPlaying = false;
       }
       updatePlayIcons();
+    }
+
+    function playNext() {
+      if (!S.queue.length) return;
+      if (S.isShuffle) {
+        const nextIdx = Math.floor(Math.random() * S.queue.length);
+        playSong(S.queue[nextIdx]);
+      } else {
+        const nextIdx = (S.queueIdx + 1) % S.queue.length;
+        playSong(S.queue[nextIdx]);
+      }
+    }
+
+    function playPrev() {
+      if (!S.queue.length) return;
+      const prevIdx = (S.queueIdx - 1 + S.queue.length) % S.queue.length;
+      playSong(S.queue[prevIdx]);
+    }
+
+    function highlightPlayingRow() {
+      document.querySelectorAll('.song-row').forEach(r => {
+        if (S.currentSong && r.dataset.id === S.currentSong.file_id) r.classList.add('playing');
+        else r.classList.remove('playing');
+      });
     }
 
     function updatePlayerUI() {
@@ -2046,6 +2150,8 @@ function buildMiniAppHTML() {
         document.getElementById('miniCover').innerHTML = '<div class="fallback-cover">🎵</div>';
       }
       updatePlayIcons();
+      updateFavIcon();
+      updateVisualMode();
     }
 
     function updatePlayIcons() {
@@ -2061,8 +2167,31 @@ function buildMiniAppHTML() {
       }
     }
 
+    function updateFavIcon() {
+      const isLiked = S.currentSong && S.favs.includes(S.currentSong.file_id);
+      const b = document.getElementById('npFavBtn');
+      if (isLiked) b.classList.add('active');
+      else b.classList.remove('active');
+    }
+
+    function updateVisualMode() {
+      const disc = document.getElementById('vinylDisc');
+      const orb = document.getElementById('orbVisual');
+      if (S.playerVisual === 'orb') {
+        disc.style.display = 'none';
+        orb.style.display = 'flex';
+      } else {
+        disc.style.display = 'flex';
+        orb.style.display = 'none';
+      }
+    }
+
     audio.addEventListener('play', () => { S.isPlaying = true; updatePlayIcons(); });
     audio.addEventListener('pause', () => { S.isPlaying = false; updatePlayIcons(); });
+    audio.addEventListener('ended', () => {
+      if (S.isLoop) { audio.currentTime = 0; audio.play().catch(()=>{}); }
+      else { playNext(); }
+    });
     audio.addEventListener('timeupdate', () => {
       if (!audio.duration) return;
       const cur = audio.currentTime, dur = audio.duration;
@@ -2077,30 +2206,339 @@ function buildMiniAppHTML() {
       return m + ':' + (s < 10 ? '0' : '') + s;
     }
 
-    document.getElementById('miniPlayBtn').onclick = togglePlay;
+    document.getElementById('miniPlayBtn').onclick = e => { e.stopPropagation(); togglePlay(); };
     document.getElementById('npPlayBtn').onclick = togglePlay;
+    document.getElementById('npNextBtn').onclick = playNext;
+    document.getElementById('npPrevBtn').onclick = playPrev;
+    document.getElementById('npShuffleBtn').onclick = () => {
+      S.isShuffle = !S.isShuffle;
+      document.getElementById('npShuffleBtn').classList.toggle('active', S.isShuffle);
+      showToast(S.isShuffle ? 'پخش تصادفی فعال شد' : 'پخش تصادفی غیرفعال شد');
+    };
+    document.getElementById('npLoopBtn').onclick = () => {
+      S.isLoop = !S.isLoop;
+      document.getElementById('npLoopBtn').classList.toggle('active', S.isLoop);
+      showToast(S.isLoop ? 'تکرار قطعه فعال شد' : 'تکرار غیرفعال شد');
+    };
     document.getElementById('npSeekSlider').oninput = e => {
       if (audio.duration) audio.currentTime = (e.target.value / 100) * audio.duration;
     };
 
     // --- Interactive Drag for Now Playing ---
     const np = document.getElementById('np');
-    const mini = document.getElementById('miniMeta');
-    mini.onclick = () => { np.classList.add('open'); };
+    const player = document.getElementById('player');
+    player.onclick = () => { np.classList.add('open'); };
     document.getElementById('npDownBtn').onclick = () => { np.classList.remove('open'); };
 
     let npStartY = 0, npCurY = 0;
-    np.addEventListener('touchstart', e => { npStartY = e.touches[0].clientY; });
+    np.addEventListener('touchstart', e => { npStartY = e.touches[0].clientY; }, { passive: true });
     np.addEventListener('touchmove', e => {
       npCurY = e.touches[0].clientY - npStartY;
       if (npCurY > 0) np.style.transform = 'translateY(' + npCurY + 'px)';
-    });
+    }, { passive: true });
     np.addEventListener('touchend', () => {
-      if (npCurY > 90) {
-        np.classList.remove('open');
-      }
+      if (npCurY > 90) np.classList.remove('open');
       np.style.transform = '';
       npCurY = 0;
+    });
+
+    // --- Bottom Tabs Management ---
+    document.getElementById('bottomTabs').addEventListener('click', e => {
+      const btn = e.target.closest('.tab-btn');
+      if (!btn) return;
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const tab = btn.dataset.tab;
+      S.activeTab = tab;
+
+      if (tab === 'library') {
+        document.getElementById('searchWrap').style.display = 'block';
+        document.getElementById('chips').style.display = 'flex';
+        fetchSongs(true);
+      } else if (tab === 'favorites') {
+        document.getElementById('searchWrap').style.display = 'none';
+        document.getElementById('chips').style.display = 'none';
+        renderFavoritesTab();
+      } else if (tab === 'playlists') {
+        openPlaylistsSheet();
+      } else if (tab === 'queue') {
+        openQueueSheet();
+      }
+    });
+
+    function renderFavoritesTab() {
+      const box = document.getElementById('songList');
+      box.innerHTML = '';
+      const favSongs = S.songs.filter(s => S.favs.includes(s.file_id));
+      if (!favSongs.length) {
+        document.getElementById('emptyView').style.display = 'block';
+        document.getElementById('emptyView').textContent = 'هیچ آهنگی در علاقه‌مندی‌ها نیست';
+      } else {
+        document.getElementById('emptyView').style.display = 'none';
+        renderAppendedSongs(favSongs);
+      }
+    }
+
+    // --- Queue / Up Next Sheet ---
+    function openQueueSheet() {
+      const panel = document.getElementById('queueOverlay');
+      panel.classList.add('active');
+      renderQueueList();
+    }
+    document.getElementById('queueCloseX').onclick = () => { document.getElementById('queueOverlay').classList.remove('active'); };
+    document.getElementById('npQueueBtn').onclick = openQueueSheet;
+
+    function renderQueueList() {
+      const qBox = document.getElementById('queueList');
+      if (!S.queue.length) {
+        qBox.innerHTML = '<div style="text-align:center; padding:20px; color:var(--text-muted);">صف پخش خالی است</div>';
+        return;
+      }
+      qBox.innerHTML = S.queue.map((s, idx) => {
+        const isCurrent = S.queueIdx === idx;
+        return '<div class="sheet-item ' + (isCurrent ? 'playing' : '') + '" data-qidx="' + idx + '">' +
+          '<div style="flex:1; min-width:0;">' +
+            '<div class="sheet-item-title">' + (s.title || 'Unknown') + '</div>' +
+            '<div class="sheet-item-count">' + (s.artist || 'Unknown') + '</div>' +
+          '</div>' +
+          '<div style="display:flex; gap:6px;">' +
+            (idx > 0 ? '<button class="icon-btn q-up" data-qidx="' + idx + '" style="width:28px;height:28px;">▲</button>' : '') +
+            (idx < S.queue.length - 1 ? '<button class="icon-btn q-down" data-qidx="' + idx + '" style="width:28px;height:28px;">▼</button>' : '') +
+            '<button class="icon-btn q-del" data-qidx="' + idx + '" style="width:28px;height:28px;color:var(--danger);">✕</button>' +
+          '</div>' +
+        '</div>';
+      }).join('');
+    }
+
+    document.getElementById('queueList').addEventListener('click', e => {
+      const up = e.target.closest('.q-up');
+      const down = e.target.closest('.q-down');
+      const del = e.target.closest('.q-del');
+      const item = e.target.closest('.sheet-item');
+
+      if (up) {
+        e.stopPropagation();
+        const i = parseInt(up.dataset.qidx);
+        if (i > 0) {
+          const tmp = S.queue[i]; S.queue[i] = S.queue[i - 1]; S.queue[i - 1] = tmp;
+          if (S.queueIdx === i) S.queueIdx = i - 1;
+          else if (S.queueIdx === i - 1) S.queueIdx = i;
+          renderQueueList();
+        }
+        return;
+      }
+      if (down) {
+        e.stopPropagation();
+        const i = parseInt(down.dataset.qidx);
+        if (i < S.queue.length - 1) {
+          const tmp = S.queue[i]; S.queue[i] = S.queue[i + 1]; S.queue[i + 1] = tmp;
+          if (S.queueIdx === i) S.queueIdx = i + 1;
+          else if (S.queueIdx === i + 1) S.queueIdx = i;
+          renderQueueList();
+        }
+        return;
+      }
+      if (del) {
+        e.stopPropagation();
+        const i = parseInt(del.dataset.qidx);
+        S.queue.splice(i, 1);
+        if (S.queueIdx >= i) S.queueIdx = Math.max(-1, S.queueIdx - 1);
+        renderQueueList();
+        return;
+      }
+      if (item) {
+        const i = parseInt(item.dataset.qidx);
+        if (S.queue[i]) playSong(S.queue[i]);
+      }
+    });
+
+    document.getElementById('clearQueueBtn').onclick = () => {
+      S.queue = S.currentSong ? [S.currentSong] : [];
+      S.queueIdx = S.queue.length ? 0 : -1;
+      renderQueueList();
+      showToast('صف پخش پاک شد');
+    };
+
+    // --- Playlists Management ---
+    function openPlaylistsSheet() {
+      document.getElementById('plOverlay').classList.add('active');
+      renderPlaylists();
+    }
+    document.getElementById('plCloseX').onclick = () => { document.getElementById('plOverlay').classList.remove('active'); };
+    document.getElementById('npAddPlBtn').onclick = () => {
+      if (!S.currentSong) return;
+      openPlaylistsSheet();
+    };
+
+    document.getElementById('addPlBtn').onclick = () => {
+      const inp = document.getElementById('newPlInput');
+      const name = inp.value.trim();
+      if (!name) return;
+      const newPl = { id: 'pl_' + Date.now(), name, songs: [] };
+      S.playlists.push(newPl);
+      setStorage('grove_pls', S.playlists);
+      inp.value = '';
+      renderPlaylists();
+      showToast('پلی‌لیست ساخته شد');
+    };
+
+    function renderPlaylists() {
+      const box = document.getElementById('plList');
+      if (!S.playlists.length) {
+        box.innerHTML = '<div style="text-align:center; padding:20px; color:var(--text-muted);">پلی‌لیستی وجود ندارد</div>';
+        return;
+      }
+      box.innerHTML = S.playlists.map(pl => {
+        const inPl = S.currentSong && pl.songs.includes(S.currentSong.file_id);
+        const badge = inPl ? '<span class="pl-badge">✓ در این لیست</span>' : '';
+        return '<div class="sheet-item" data-plid="' + pl.id + '">' +
+          '<div style="flex:1;">' +
+            '<div style="display:flex; align-items:center; gap:8px;">' +
+              '<span class="sheet-item-title">' + pl.name + '</span>' + badge +
+            '</div>' +
+            '<div class="sheet-item-count">' + pl.songs.length + ' آهنگ</div>' +
+          '</div>' +
+          '<button class="icon-btn pl-del-btn" data-plid="' + pl.id + '" style="color:var(--danger);width:32px;height:32px;">' +
+            '<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
+          '</button>' +
+        '</div>';
+      }).join('');
+    }
+
+    document.getElementById('plList').addEventListener('click', e => {
+      const delBtn = e.target.closest('.pl-del-btn');
+      const item = e.target.closest('.sheet-item');
+      if (delBtn) {
+        e.stopPropagation();
+        const plid = delBtn.dataset.plid;
+        const pl = S.playlists.find(x => x.id === plid);
+        openConfirm('حذف پلی‌لیست', 'آیا از حذف پلی‌لیست «' + (pl?.name || '') + '» مطمئن هستید؟', () => {
+          S.playlists = S.playlists.filter(x => x.id !== plid);
+          setStorage('grove_pls', S.playlists);
+          renderPlaylists();
+          showToast('پلی‌لیست حذف شد');
+        });
+        return;
+      }
+      if (item && S.currentSong) {
+        const plid = item.dataset.plid;
+        const pl = S.playlists.find(x => x.id === plid);
+        if (!pl) return;
+        if (pl.songs.includes(S.currentSong.file_id)) {
+          openConfirm('حذف از پلی‌لیست', 'آهنگ از پلی‌لیست «' + pl.name + '» حذف شود؟', () => {
+            pl.songs = pl.songs.filter(x => x !== S.currentSong.file_id);
+            setStorage('grove_pls', S.playlists);
+            renderPlaylists();
+            showToast('از پلی‌لیست حذف شد');
+          });
+        } else {
+          pl.songs.push(S.currentSong.file_id);
+          setStorage('grove_pls', S.playlists);
+          renderPlaylists();
+          showToast('به پلی‌لیست اضافه شد');
+        }
+      }
+    });
+
+    // --- Confirmation Modal ---
+    function openConfirm(title, desc, onOk) {
+      document.getElementById('confirmTitle').textContent = title;
+      document.getElementById('confirmDesc').textContent = desc;
+      S.confirmCallback = onOk;
+      document.getElementById('confirmOverlay').classList.add('active');
+    }
+    document.getElementById('confirmCancelBtn').onclick = () => {
+      document.getElementById('confirmOverlay').classList.remove('active');
+      S.confirmCallback = null;
+    };
+    document.getElementById('confirmOkBtn').onclick = () => {
+      if (S.confirmCallback) S.confirmCallback();
+      document.getElementById('confirmOverlay').classList.remove('active');
+      S.confirmCallback = null;
+    };
+
+    // --- Settings Sheet ---
+    document.getElementById('setBtn').onclick = () => {
+      document.getElementById('setOverlay').classList.add('active');
+      renderSettingsTab('themes');
+    };
+    document.getElementById('setCloseX').onclick = () => { document.getElementById('setOverlay').classList.remove('active'); };
+
+    document.querySelectorAll('.sheet-tab-item').forEach(b => {
+      b.onclick = () => {
+        document.querySelectorAll('.sheet-tab-item').forEach(x => x.classList.remove('active'));
+        b.classList.add('active');
+        renderSettingsTab(b.dataset.settab);
+      };
+    });
+
+    function renderSettingsTab(tab) {
+      const box = document.getElementById('setTabContent');
+      if (tab === 'themes') {
+        const themes = [
+          { id: 'violet', name: 'Violet Noir (پیش‌فرض)' },
+          { id: 'rose', name: 'Rose Noir' },
+          { id: 'ocean', name: 'Deep Ocean' },
+          { id: 'forest', name: 'Forest Noir' },
+          { id: 'amber', name: 'Amber Gold' },
+          { id: 'slate', name: 'Mono Slate' }
+        ];
+        box.innerHTML = themes.map(t =>
+          '<div class="sheet-item theme-item" data-themeid="' + t.id + '">' +
+            '<span class="sheet-item-title">' + t.name + '</span>' +
+            (S.theme === t.id ? '<span style="color:var(--accent);font-weight:700;">✓ فعال</span>' : '') +
+          '</div>'
+        ).join('');
+      } else if (tab === 'visual') {
+        box.innerHTML =
+          '<div class="sheet-item vis-item" data-vis="vinyl">' +
+            '<span class="sheet-item-title">💿 دیسک گرامافون (چرخشی)</span>' +
+            (S.playerVisual === 'vinyl' ? '<span style="color:var(--accent);font-weight:700;">✓ فعال</span>' : '') +
+          '</div>' +
+          '<div class="sheet-item vis-item" data-vis="orb">' +
+            '<span class="sheet-item-title">🔮 گوی ارگانیک (نبض بیس Bass)</span>' +
+            (S.playerVisual === 'orb' ? '<span style="color:var(--accent);font-weight:700;">✓ فعال</span>' : '') +
+          '</div>';
+      } else if (tab === 'options') {
+        box.innerHTML =
+          '<div class="sheet-item" id="clearCacheBtn">' +
+            '<span class="sheet-item-title" style="color:var(--danger);">🗑 پاک کردن کش محلی</span>' +
+          '</div>' +
+          '<div style="padding:16px; font-size:12px; color:var(--text-muted); text-align:center;">' +
+            'Grove Music Bot v5.5 Ultra Engine<br/>مبتنی بر Cloudflare Workers & Telegram WebApp' +
+          '</div>';
+      }
+    }
+
+    document.getElementById('setTabContent').addEventListener('click', e => {
+      const th = e.target.closest('.theme-item');
+      const vi = e.target.closest('.vis-item');
+      const cc = e.target.closest('#clearCacheBtn');
+      if (th) {
+        const tid = th.dataset.themeid;
+        S.theme = tid;
+        setStorage('grove_theme', tid);
+        if (tid === 'violet') document.documentElement.removeAttribute('data-theme');
+        else document.documentElement.setAttribute('data-theme', tid);
+        renderSettingsTab('themes');
+        showToast('تم تغییر کرد');
+      }
+      if (vi) {
+        const vid = vi.dataset.vis;
+        S.playerVisual = vid;
+        setStorage('grove_pvis', vid);
+        updateVisualMode();
+        renderSettingsTab('visual');
+        showToast('مدل ویژوال تغییر کرد');
+      }
+      if (cc) {
+        openConfirm('پاک کردن حافظه', 'آیا می‌خواهید تمام علاقه‌مندی‌ها و پلی‌لیست‌های محلی پاک شوند؟', () => {
+          try { localStorage.clear(); } catch(e){}
+          S.favs = []; S.playlists = [];
+          showToast('کش پاک شد');
+          renderSettingsTab('options');
+        });
+      }
     });
 
     // --- Synced Lyrics System ---
@@ -2124,7 +2562,8 @@ function buildMiniAppHTML() {
           renderLyricsHTML();
         } else {
           S.isLyricsSynced = false;
-          box.innerHTML = d.lyrics.split('\n').map(l => '<div class="lyric-line">' + (l || '&nbsp;') + '</div>').join('');
+          const clean = d.lyrics.split('\\n').map(l => '<div class="lyric-line">' + (l || '&nbsp;') + '</div>').join('');
+          box.innerHTML = clean;
         }
       } catch (e) {
         box.innerHTML = '<div class="lyrics-empty">متنی پیدا نشد</div>';
@@ -2132,9 +2571,9 @@ function buildMiniAppHTML() {
     }
 
     function parseLRC(lrc) {
-      const lines = lrc.split('\n');
+      const lines = lrc.split('\\n');
       const out = [];
-      const timeRegex = /\[(\d{2}):(\d{2})(?:\.(\d{2,3}))?\]/;
+      const timeRegex = /\\\[(\\d{2}):(\\d{2})(?:\\.(\\d{2,3}))?\\\]/;
       for (const line of lines) {
         const m = timeRegex.exec(line);
         if (m) {
@@ -2199,9 +2638,9 @@ function buildMiniAppHTML() {
     }
 
     function resizeGameCanvas() {
-      canvas.width = canvas.clientWidth * window.devicePixelRatio;
-      canvas.height = canvas.clientHeight * window.devicePixelRatio;
-      ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+      canvas.width = canvas.clientWidth * (window.devicePixelRatio || 1);
+      canvas.height = canvas.clientHeight * (window.devicePixelRatio || 1);
+      ctx.scale(window.devicePixelRatio || 1, window.devicePixelRatio || 1);
     }
 
     function gameLoop() {
@@ -2230,7 +2669,7 @@ function buildMiniAppHTML() {
       // Real-time Bass Detection
       if (analyser && dataArray) {
         analyser.getByteFrequencyData(dataArray);
-        const bassVal = dataArray[2] || 0; // Low frequency bass kick
+        const bassVal = dataArray[2] || 0;
         if (bassVal > 195 && Math.random() < 0.28) {
           const lane = Math.floor(Math.random() * 4);
           if (!gameNotes.some(n => n.lane === lane && n.y < 80)) {
@@ -2248,7 +2687,8 @@ function buildMiniAppHTML() {
         ctx.shadowColor = '#a855f7';
         ctx.shadowBlur = 12;
         ctx.beginPath();
-        ctx.roundRect(nx, n.y, 48, 18, 8);
+        if (ctx.roundRect) ctx.roundRect(nx, n.y, 48, 18, 8);
+        else ctx.rect(nx, n.y, 48, 18);
         ctx.fill();
         ctx.shadowBlur = 0;
 
@@ -2299,6 +2739,13 @@ function buildMiniAppHTML() {
       cancelAnimationFrame(gameLoopId);
       document.getElementById('gameScreen').classList.remove('open');
     };
+    document.getElementById('pauseGameBtn').onclick = () => {
+      cancelAnimationFrame(gameLoopId);
+      audio.pause();
+      openConfirm('توقف بازی', 'آیا می‌خواهید از بازی خارج شوید؟', () => {
+        document.getElementById('gameScreen').classList.remove('open');
+      });
+    };
 
     // --- Search & Genre Chips Events ---
     document.getElementById('chips').onclick = e => {
@@ -2327,7 +2774,6 @@ function buildMiniAppHTML() {
 </html>`;
 }
 
-// ---------------------------------------------------------------- export default worker
 export default {
   async fetch(req, env) {
     await ensureSchema(env);
