@@ -227,8 +227,7 @@ const T = {
     all_del: '🗑 Всё удалено',
     del_prefix: '❌ ',
     ver_recv: '✅ Версия получена.',
-    send_files: '📥 Отправьте другие версии.
-Для завершения отправьте /done.',
+    send_files: '📥 Отправьте другие версии.\nДля завершения отправьте /done.',
     now_playing: '🎶 Now Playing',
     artist: '👤 Artist:',
     title: '🎵 Title:',
