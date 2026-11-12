@@ -12,7 +12,6 @@ const json = (d, s = 200) => new Response(JSON.stringify(d), {
   headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' }
 });
 
-// تابع محلی برای ارتباط با تلگرام در مینی‌اپ
 async function tgApiLocal(m, p, env) {
   const r = await fetch('https://api.telegram.org/bot' + env.BOT_TOKEN + '/' + m, {
     method: 'POST',
@@ -100,17 +99,25 @@ export async function handleMiniApp(req, env) {
     sql += ' ORDER BY rowid DESC LIMIT ? OFFSET ?';
     params.push(limit, offset);
 
-    let { results } = await env.MY_DB.prepare(sql).bind(...params).all();
-    return json({ page, limit, songs: results || [] });
+    try {
+      let { results } = await env.MY_DB.prepare(sql).bind(...params).all();
+      return json({ page, limit, songs: results || [] });
+    } catch (e) {
+      return json({ page, limit, songs: [], error: e.message });
+    }
   }
 
   if (p === '/api/app/genres') {
-    const { results } = await env.MY_DB.prepare('SELECT genre FROM songs WHERE genre IS NOT NULL AND genre != ""').all();
-    const set = new Set();
-    for (const r of (results || [])) {
-      String(r.genre).split(/[,/]/).map(s => s.trim()).filter(Boolean).forEach(g => set.add(g));
+    try {
+      const { results } = await env.MY_DB.prepare('SELECT genre FROM songs WHERE genre IS NOT NULL AND genre != ""').all();
+      const set = new Set();
+      for (const r of (results || [])) {
+        String(r.genre).split(/[,/]/).map(s => s.trim()).filter(Boolean).forEach(g => set.add(g));
+      }
+      return json({ genres: Array.from(set).slice(0, 30) });
+    } catch (e) {
+      return json({ genres: [] });
     }
-    return json({ genres: Array.from(set).slice(0, 30) });
   }
 
   if (p === '/api/app/lyrics') {
@@ -173,29 +180,35 @@ export async function handleMiniApp(req, env) {
     const userId = url.searchParams.get('userId');
     let lang = 'fa';
     if (userId) {
-      const r = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id=?').bind(userId).first();
-      if (r && r.lang) lang = r.lang;
+      try {
+        const r = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id=?').bind(userId).first();
+        if (r && r.lang) lang = r.lang;
+      } catch(e) {}
     }
     return json({ lang });
   }
 
   if (p === '/api/app/send') {
-    const b = await req.json();
-    const chatId = b.chatId || b.userId;
-    const fileId = b.fileId;
-    if (!chatId || !fileId) return json({ ok: false, error: 'Missing params' }, 400);
-    const s = await env.MY_DB.prepare('SELECT * FROM songs WHERE file_id=?').bind(fileId).first();
-    if (!s) return json({ ok: false, error: 'Song not found' }, 404);
-    const kb = [];
-    if (s.channel_msg_id) kb.push([btn('🎵 View in Channel', { url: buildChannelLink(s.channel_msg_id) }, 'primary')]);
-    await tgApiLocal('sendAudio', {
-      chat_id: chatId,
-      audio: fileId,
-      caption: '🎵 <b>' + escapeHtml(s.artist) + ' - ' + escapeHtml(s.title) + '</b>\n\n🖤 <a href="https://t.me/Grove_street_music">@Grove_street_music</a>',
-      parse_mode: 'HTML',
-      reply_markup: sanitizeKeyboard({ inline_keyboard: kb }, false)
-    }, env);
-    return json({ ok: true });
+    try {
+      const b = await req.json();
+      const chatId = b.chatId || b.userId;
+      const fileId = b.fileId;
+      if (!chatId || !fileId) return json({ ok: false, error: 'Missing params' }, 400);
+      const s = await env.MY_DB.prepare('SELECT * FROM songs WHERE file_id=?').bind(fileId).first();
+      if (!s) return json({ ok: false, error: 'Song not found' }, 404);
+      const kb = [];
+      if (s.channel_msg_id) kb.push([btn('🎵 View in Channel', { url: buildChannelLink(s.channel_msg_id) }, 'primary')]);
+      await tgApiLocal('sendAudio', {
+        chat_id: chatId,
+        audio: fileId,
+        caption: '🎵 <b>' + escapeHtml(s.artist) + ' - ' + escapeHtml(s.title) + '</b>\n\n🖤 <a href="https://t.me/Grove_street_music">@Grove_street_music</a>',
+        parse_mode: 'HTML',
+        reply_markup: sanitizeKeyboard({ inline_keyboard: kb }, false)
+      }, env);
+      return json({ ok: true });
+    } catch(e) {
+      return json({ ok: false, error: e.message }, 500);
+    }
   }
 
   return new Response('Not found', { status: 404 });
@@ -651,6 +664,16 @@ export function buildMiniAppHTML() {
 
   <script>
     (function() {
+      // ✅ توابع امن برای جلوگیری از کرش کردن در صورت مسدود بودن localStorage
+      const safeStore = {
+        get: (k, def) => { try { return localStorage.getItem(k) || def; } catch (e) { return def; } },
+        set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }
+      };
+      function safeParse(str, fallback) {
+        if (!str) return fallback;
+        try { return JSON.parse(str) || fallback; } catch (e) { return fallback; }
+      }
+
       const I18N = {
         fa: { navLib: 'کتابخانه', navFav: 'علاقه‌ها', navPl: 'پلی‌لیست', navQueue: 'صف پخش', chipAll: 'همه', chipRap: 'رپ', chipTrend: 'ترند 🔥', chipPop: 'پاپ', chipRemix: 'ریمیکس', chipBass: 'بیس‌دار', favTitle: 'آهنگ‌های مورد علاقه ❤️', plTitle: 'پلی‌لیست‌ها', plPlaceholder: 'نام پلی‌لیست جدید...', plCreate: 'ساخت', queueTitle: 'صف پخش جاری 📋', clearQueue: 'پاکسازی صف', selectAll: 'انتخاب همه', addToQueue: 'افزودن به صف', cancel: 'انصراف', noTrack: 'آهنگی انتخاب نشده', nowPlaying: 'در حال پخش', lyrics: 'متن ترانه', rhythmGame: 'بازی ریتمیک', fav: 'علاقه‌مندی', sendTg: 'تلگرام', loading: 'در حال بارگذاری...', loadingLyrics: 'در حال بارگذاری متن...', gamePaused: 'بازی متوقف شد', resumeGame: '▶ ادامه بازی', restartGame: '🔄 شروع مجدد', exitGame: '✕ خروج', songOptions: 'گزینه‌های آهنگ', playNow: 'پخش اکنون', playNext: 'پخش به عنوان بعدی', addToPlaylist: 'افزودن به پلی‌لیست...', viewInChannel: 'مشاهده در کانال تلگرام', sendToChat: 'ارسال در پی‌وی تلگرام', settings: 'تنظیمات', tabTheme: 'ظاهر 🎨', tabPlayer: 'پلیر 🎛', tabOptions: 'گزینه‌ها ⚙️', tabLang: 'زبان 🌐', areYouSure: 'آیا مطمئن هستید؟', confirmDeleteDesc: 'این مورد برای همیشه حذف خواهد شد.', delete: 'حذف', addToFav: 'افزودن به علاقه‌مندی‌ها', enabled: 'فعال ✓' },
         en: { navLib: 'Library', navFav: 'Favorites', navPl: 'Playlists', navQueue: 'Queue', chipAll: 'All', chipRap: 'Rap & Hip-Hop', chipTrend: 'Trend 🔥', chipPop: 'Pop', chipRemix: 'Remix', chipBass: 'Bass', favTitle: 'Favorite Songs ❤️', plTitle: 'Playlists', plPlaceholder: 'New playlist name...', plCreate: 'Create', queueTitle: 'Current Queue 📋', clearQueue: 'Clear Queue', selectAll: 'Select All', addToQueue: 'Add to Queue', cancel: 'Cancel', noTrack: 'No track selected', nowPlaying: 'Now Playing', lyrics: 'Lyrics', rhythmGame: 'Rhythm Game', fav: 'Favorite', sendTg: 'Telegram', loading: 'Loading...', loadingLyrics: 'Loading lyrics...', gamePaused: 'Game Paused', resumeGame: '▶ Resume Game', restartGame: '🔄 Restart', exitGame: '✕ Exit', songOptions: 'Song Options', playNow: 'Play Now', playNext: 'Play Next', addToPlaylist: 'Add to Playlist...', viewInChannel: 'View in Telegram Channel', sendToChat: 'Send in Telegram PV', settings: 'Settings', tabTheme: 'Theme 🎨', tabPlayer: 'Player 🎛', tabOptions: 'Options ⚙️', tabLang: 'Language 🌐', areYouSure: 'Are you sure?', confirmDeleteDesc: 'This item will be permanently deleted.', delete: 'Delete', addToFav: 'Add to Favorites', enabled: 'Enabled ✓' },
@@ -658,7 +681,7 @@ export function buildMiniAppHTML() {
         ar: { navLib: 'المكتبة', navFav: 'المفضلة', navPl: 'قوائم التشغيل', navQueue: 'قائمة الانتظار', chipAll: 'الكل', chipRap: 'راب', chipTrend: 'ترند 🔥', chipPop: 'بوب', chipRemix: 'ريمكس', chipBass: 'باس', favTitle: 'الأغاني المفضلة ❤️', plTitle: 'قوائم التشغيل', plPlaceholder: 'اسم القائمة...', plCreate: 'إنشاء', queueTitle: 'قائمة الانتظار 📋', clearQueue: 'مسح القائمة', selectAll: 'تحديد الكل', addToQueue: 'إضافة للانتظار', cancel: 'إلغاء', noTrack: 'لم يتم اختيار أغنية', nowPlaying: 'قيد التشغيل', lyrics: 'الكلمات', rhythmGame: 'لعبة الإيقاع', fav: 'المفضلة', sendTg: 'تيليغرام', loading: 'جارٍ التحميل...', loadingLyrics: 'جارٍ تحميل الكلمات...', gamePaused: 'اللعبة متوقفة', resumeGame: '▶ متابعة', restartGame: '🔄 إعادة', exitGame: '✕ خروج', songOptions: 'خيارات الأغنية', playNow: 'تشغيل الآن', playNext: 'تشغيل تالياً', addToPlaylist: 'إضافة إلى قائمة...', viewInChannel: 'عرض في القناة', sendToChat: 'إرسال في الخاص', settings: 'الإعدادات', tabTheme: 'السمة 🎨', tabPlayer: 'المشغل 🎛', tabOptions: 'خيارات ⚙️', tabLang: 'اللغة 🌐', areYouSure: 'هل أنت متأكد؟', confirmDeleteDesc: 'سيتم حذف هذا العنصر نهائياً.', delete: 'حذف', addToFav: 'إلى المفضلة', enabled: 'مفعل ✓' }
       };
 
-      let currentLang = localStorage.getItem('gm_lang') || 'fa';
+      let currentLang = safeStore.get('gm_lang', 'fa');
       let langData = I18N[currentLang] || I18N.fa;
 
       function applyLangToUI() {
@@ -674,10 +697,10 @@ export function buildMiniAppHTML() {
 
       const state = {
         songs: [], page: 0, limit: 20, hasMore: true, loading: false, genre: 'all', query: '',
-        currentSong: null, isPlaying: false, favorites: JSON.parse(localStorage.getItem('gm_favorites') || '[]'),
-        playlists: JSON.parse(localStorage.getItem('gm_playlists') || '[]'), queue: JSON.parse(localStorage.getItem('gm_queue') || '[]'),
-        queueIndex: -1, shuffle: false, repeat: false, theme: localStorage.getItem('gm_theme') || 'violet',
-        playerMode: localStorage.getItem('gm_player_mode') || 'orb', haptics: localStorage.getItem('gm_haptics') !== 'false',
+        currentSong: null, isPlaying: false, favorites: safeParse(safeStore.get('gm_favorites'), []),
+        playlists: safeParse(safeStore.get('gm_playlists'), []), queue: safeParse(safeStore.get('gm_queue'), []),
+        queueIndex: -1, shuffle: false, repeat: false, theme: safeStore.get('gm_theme', 'violet'),
+        playerMode: safeStore.get('gm_player_mode', 'orb'), haptics: safeStore.get('gm_haptics', 'true') !== 'false',
         activeTab: 'tabLibrary', lyrics: [], lyricsActiveIndex: -1, lyricsLoadedForSongId: null,
         selectedSongs: new Set(), selectMode: false, sheetTargetSong: null, dialogCallback: null
       };
@@ -722,11 +745,18 @@ export function buildMiniAppHTML() {
           let url = '/api/app/songs?page=' + state.page + '&limit=' + state.limit;
           if (state.query.trim()) url += '&q=' + encodeURIComponent(state.query.trim());
           if (state.genre !== 'all') url += '&genre=' + encodeURIComponent(state.genre);
-          const res = await fetch(url); const data = await res.json(); const items = data.songs || [];
+          const res = await fetch(url); 
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json(); const items = data.songs || [];
           if (items.length < state.limit) state.hasMore = false;
           state.songs = state.songs.concat(items); state.page++; renderSongList(items, reset);
-        } catch (e) { showToast('Error loading songs', '⚠️'); }
-        finally { state.loading = false; document.getElementById('loadingIndicator').style.display = state.hasMore ? 'block' : 'none'; }
+        } catch (e) { 
+          showToast('Error loading songs', '⚠️'); 
+          state.hasMore = false;
+        } finally { 
+          state.loading = false; 
+          document.getElementById('loadingIndicator').style.display = state.hasMore ? 'block' : 'none'; 
+        }
       }
 
       function createSongElement(song) {
@@ -779,7 +809,7 @@ export function buildMiniAppHTML() {
       document.getElementById('msSelectAll').addEventListener('click', () => { state.songs.forEach(s => state.selectedSongs.add(s.id)); updateSelectModeUI(); });
       document.getElementById('msAddToQueue').addEventListener('click', () => {
         const toAdd = state.songs.filter(s => state.selectedSongs.has(s.id));
-        state.queue.push(...toAdd); localStorage.setItem('gm_queue', JSON.stringify(state.queue));
+        state.queue.push(...toAdd); safeStore.set('gm_queue', JSON.stringify(state.queue));
         showToast(toAdd.length + ' added to queue', '➕'); exitSelectMode(); renderQueueTab();
       });
 
@@ -788,7 +818,7 @@ export function buildMiniAppHTML() {
         state.currentSong = song; state.isPlaying = true;
         const existingIdx = state.queue.findIndex(s => s.id === song.id);
         if (existingIdx !== -1) { state.queueIndex = existingIdx; }
-        else { state.queue.unshift(song); state.queueIndex = 0; localStorage.setItem('gm_queue', JSON.stringify(state.queue)); }
+        else { state.queue.unshift(song); state.queueIndex = 0; safeStore.set('gm_queue', JSON.stringify(state.queue)); }
         const streamUrl = song.stream_url || '/audio/' + song.file_id;
         audio.src = streamUrl; audio.play().catch(e => console.warn('Play interrupted', e));
         updatePlayerUI(song); loadLyricsForSong(song);
@@ -1030,7 +1060,7 @@ export function buildMiniAppHTML() {
       startBassOrbAnimation();
 
       function applyPlayerMode(mode) {
-        state.playerMode = mode; localStorage.setItem('gm_player_mode', mode);
+        state.playerMode = mode; safeStore.set('gm_player_mode', mode);
         document.getElementById('bassOrbWrapper').style.display = mode === 'orb' ? 'flex' : 'none';
         document.getElementById('vinylWrapper').style.display = mode === 'vinyl' ? 'flex' : 'none';
         document.getElementById('coverArtWrapper').style.display = mode === 'cover' ? 'block' : 'none';
@@ -1041,7 +1071,7 @@ export function buildMiniAppHTML() {
       plCreateBtn.addEventListener('click', () => {
         const name = plNewInput.value.trim(); if (!name) return;
         state.playlists.push({ id: 'pl_' + Date.now(), name, songs: [] });
-        localStorage.setItem('gm_playlists', JSON.stringify(state.playlists));
+        safeStore.set('gm_playlists', JSON.stringify(state.playlists));
         plNewInput.value = ''; plCreateBtn.classList.remove('active'); showToast('Playlist created', '📑'); renderPlaylistsTab();
       });
 
@@ -1051,8 +1081,8 @@ export function buildMiniAppHTML() {
         state.playlists.forEach(pl => {
           const card = document.createElement('div'); card.className = 'pl-item-card';
           card.innerHTML = '<div class="pl-item-info"><div class="pl-item-icon">📑</div><div><div style="font-weight: 800; font-size: 14px;">' + pl.name + '</div><div style="font-size: 12px; color: var(--text-dim);">' + pl.songs.length + ' songs</div></div></div><div style="display: flex; gap: 8px;"><button class="pl-play-btn icon-btn">▶</button><button class="pl-del-btn icon-btn" style="color: #ef4444;">🗑</button></div>';
-          card.querySelector('.pl-play-btn').addEventListener('click', (e) => { e.stopPropagation(); if (pl.songs.length === 0) { showToast('Playlist is empty', '⚠️'); return; } state.queue = [...pl.songs]; localStorage.setItem('gm_queue', JSON.stringify(state.queue)); playSong(pl.songs[0]); showToast('Playing ' + pl.name, '▶'); });
-          card.querySelector('.pl-del-btn').addEventListener('click', (e) => { e.stopPropagation(); showConfirmDialog('Delete Playlist', 'Are you sure?', () => { state.playlists = state.playlists.filter(p => p.id !== pl.id); localStorage.setItem('gm_playlists', JSON.stringify(state.playlists)); showToast('Playlist deleted', '🗑'); renderPlaylistsTab(); }); });
+          card.querySelector('.pl-play-btn').addEventListener('click', (e) => { e.stopPropagation(); if (pl.songs.length === 0) { showToast('Playlist is empty', '⚠️'); return; } state.queue = [...pl.songs]; safeStore.set('gm_queue', JSON.stringify(state.queue)); playSong(pl.songs[0]); showToast('Playing ' + pl.name, '▶'); });
+          card.querySelector('.pl-del-btn').addEventListener('click', (e) => { e.stopPropagation(); showConfirmDialog('Delete Playlist', 'Are you sure?', () => { state.playlists = state.playlists.filter(p => p.id !== pl.id); safeStore.set('gm_playlists', JSON.stringify(state.playlists)); showToast('Playlist deleted', '🗑'); renderPlaylistsTab(); }); });
           c.appendChild(card);
         });
       }
@@ -1062,7 +1092,7 @@ export function buildMiniAppHTML() {
         if (state.queue.length === 0) { c.innerHTML = '<div style="text-align: center; color: var(--text-dim); padding: 40px 0; font-size: 14px;">Queue is empty</div>'; return; }
         state.queue.forEach(s => c.appendChild(createSongElement(s)));
       }
-      document.getElementById('clearQueueBtn').addEventListener('click', () => { showConfirmDialog('Clear Queue', 'Remove all songs?', () => { state.queue = []; localStorage.setItem('gm_queue', '[]'); renderQueueTab(); showToast('Queue cleared', '🗑'); }); });
+      document.getElementById('clearQueueBtn').addEventListener('click', () => { showConfirmDialog('Clear Queue', 'Remove all songs?', () => { state.queue = []; safeStore.set('gm_queue', '[]'); renderQueueTab(); showToast('Queue cleared', '🗑'); }); });
 
       function renderFavoritesTab() {
         const c = document.getElementById('favSongList'); c.innerHTML = '';
@@ -1074,7 +1104,7 @@ export function buildMiniAppHTML() {
         const exists = state.favorites.some(f => f.id === song.id);
         if (exists) { state.favorites = state.favorites.filter(f => f.id !== song.id); showToast('Removed from favorites', '🤍'); }
         else { state.favorites.push(song); showToast('Added to favorites', '❤️'); }
-        localStorage.setItem('gm_favorites', JSON.stringify(state.favorites));
+        safeStore.set('gm_favorites', JSON.stringify(state.favorites));
         document.getElementById('playerFavToggle').classList.toggle('active', !exists); renderFavoritesTab();
       }
       document.getElementById('playerFavToggle').addEventListener('click', () => { if (state.currentSong) toggleFavorite(state.currentSong); });
@@ -1088,10 +1118,10 @@ export function buildMiniAppHTML() {
 
       document.getElementById('sheetCloseBtn').addEventListener('click', () => document.getElementById('dwSheet').classList.remove('open'));
       document.getElementById('actionPlayNow').addEventListener('click', () => { if (state.sheetTargetSong) playSong(state.sheetTargetSong); document.getElementById('dwSheet').classList.remove('open'); });
-      document.getElementById('actionPlayNext').addEventListener('click', () => { if (state.sheetTargetSong) { state.queue.splice(state.queueIndex + 1, 0, state.sheetTargetSong); localStorage.setItem('gm_queue', JSON.stringify(state.queue)); showToast('Will play next', '⏭'); } document.getElementById('dwSheet').classList.remove('open'); });
-      document.getElementById('actionAddToQueue').addEventListener('click', () => { if (state.sheetTargetSong) { state.queue.push(state.sheetTargetSong); localStorage.setItem('gm_queue', JSON.stringify(state.queue)); showToast('Added to queue', '➕'); renderQueueTab(); } document.getElementById('dwSheet').classList.remove('open'); });
+      document.getElementById('actionPlayNext').addEventListener('click', () => { if (state.sheetTargetSong) { state.queue.splice(state.queueIndex + 1, 0, state.sheetTargetSong); safeStore.set('gm_queue', JSON.stringify(state.queue)); showToast('Will play next', '⏭'); } document.getElementById('dwSheet').classList.remove('open'); });
+      document.getElementById('actionAddToQueue').addEventListener('click', () => { if (state.sheetTargetSong) { state.queue.push(state.sheetTargetSong); safeStore.set('gm_queue', JSON.stringify(state.queue)); showToast('Added to queue', '➕'); renderQueueTab(); } document.getElementById('dwSheet').classList.remove('open'); });
       document.getElementById('actionToggleFav').addEventListener('click', () => { if (state.sheetTargetSong) toggleFavorite(state.sheetTargetSong); document.getElementById('dwSheet').classList.remove('open'); });
-      document.getElementById('actionAddToPlaylist').addEventListener('click', () => { if (state.playlists.length === 0) showToast('Create a playlist first', '⚠️'); else { state.playlists[0].songs.push(state.sheetTargetSong); localStorage.setItem('gm_playlists', JSON.stringify(state.playlists)); showToast('Added to ' + state.playlists[0].name, '📑'); } document.getElementById('dwSheet').classList.remove('open'); });
+      document.getElementById('actionAddToPlaylist').addEventListener('click', () => { if (state.playlists.length === 0) showToast('Create a playlist first', '⚠️'); else { state.playlists[0].songs.push(state.sheetTargetSong); safeStore.set('gm_playlists', JSON.stringify(state.playlists)); showToast('Added to ' + state.playlists[0].name, '📑'); } document.getElementById('dwSheet').classList.remove('open'); });
       document.getElementById('actionViewInChannel').addEventListener('click', () => { if (state.sheetTargetSong && state.sheetTargetSong.channel_msg_id) TG?.openTelegramLink?.('https://t.me/Grove_street_music/' + state.sheetTargetSong.channel_msg_id); else TG?.openTelegramLink?.('https://t.me/Grove_street_music'); document.getElementById('dwSheet').classList.remove('open'); });
       document.getElementById('actionSendToChat').addEventListener('click', async () => {
         if (!state.sheetTargetSong) return;
@@ -1110,19 +1140,19 @@ export function buildMiniAppHTML() {
       });
 
       document.querySelectorAll('#paneThemes .settings-row-card').forEach(row => {
-        row.addEventListener('click', () => { const t = row.dataset.theme; state.theme = t; localStorage.setItem('gm_theme', t); document.body.setAttribute('data-theme', t); showToast('Theme changed', '🎨'); });
+        row.addEventListener('click', () => { const t = row.dataset.theme; state.theme = t; safeStore.set('gm_theme', t); document.body.setAttribute('data-theme', t); showToast('Theme changed', '🎨'); });
       });
       document.querySelectorAll('#panePlayer .settings-row-card').forEach(row => {
         row.addEventListener('click', () => { applyPlayerMode(row.dataset.playerMode); showToast('Player style changed', '🎛'); });
       });
       document.querySelectorAll('#paneLanguage .settings-row-card').forEach(row => {
         row.addEventListener('click', async () => {
-          const langCode = row.dataset.lang; currentLang = langCode; localStorage.setItem('gm_lang', langCode); applyLangToUI(); showToast('Language changed', '🌐');
+          const langCode = row.dataset.lang; currentLang = langCode; safeStore.set('gm_lang', langCode); applyLangToUI(); showToast('Language changed', '🌐');
           if (currentUserId) { try { await fetch('/api/app/lang?userId=' + currentUserId + '&lang=' + langCode); } catch (e) {} }
         });
       });
 
-      document.getElementById('optHaptics').addEventListener('click', () => { state.haptics = !state.haptics; localStorage.setItem('gm_haptics', state.haptics); document.getElementById('hapticsStatus').innerText = state.haptics ? langData.enabled : 'Off'; });
+      document.getElementById('optHaptics').addEventListener('click', () => { state.haptics = !state.haptics; safeStore.set('gm_haptics', state.haptics); document.getElementById('hapticsStatus').innerText = state.haptics ? langData.enabled : 'Off'; });
 
       function showConfirmDialog(title, desc, onConfirm) {
         document.getElementById('confirmTitle').innerText = title; document.getElementById('confirmDesc').innerText = desc;
