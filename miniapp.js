@@ -79,31 +79,38 @@ export async function handleMiniApp(req, env) {
     }
   }
 
-  if (p === '/api/app/songs') {
-    const page = parseInt(url.searchParams.get('page') || '0');
-    const limit = Math.min(50, Math.max(1, parseInt(url.searchParams.get('limit') || '20')));
-    const genre = url.searchParams.get('genre') || '';
-    const q = url.searchParams.get('q') || '';
+  if (p === '/api/app/songs' && req.method === 'GET') {
+    const page = Math.max(0, parseInt(url.searchParams.get('page') || '0', 10) || 0);
+    const limit = Math.min(50, Math.max(1, parseInt(url.searchParams.get('limit') || '20', 10) || 20));
+    const genre = (url.searchParams.get('genre') || '').trim();
+    const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
     const offset = page * limit;
-
-    let sql = 'SELECT rowid AS id, file_id, title, artist, album, genre, channel_msg_id, artwork_url FROM songs WHERE 1=1';
     const params = [];
-    if (genre && genre !== 'All') {
-      sql += ' AND lower(genre) LIKE ?';
+    let where = ' WHERE file_id IS NOT NULL';
+    if (genre && genre.toLowerCase() !== 'all') {
+      where += ' AND lower(COALESCE(genre, "")) LIKE ?';
       params.push('%' + genre.toLowerCase() + '%');
     }
     if (q) {
-      sql += ' AND (lower(title) LIKE ? OR lower(artist) LIKE ?)';
+      where += ' AND (lower(COALESCE(title, "")) LIKE ? OR lower(COALESCE(artist, "")) LIKE ?)';
       params.push('%' + q.toLowerCase() + '%', '%' + q.toLowerCase() + '%');
     }
-    sql += ' ORDER BY rowid DESC LIMIT ? OFFSET ?';
-    params.push(limit, offset);
 
     try {
-      let { results } = await env.MY_DB.prepare(sql).bind(...params).all();
-      return json({ page, limit, songs: results || [] });
+      // artwork_url was added after the original songs table in some deployments.
+      // Try the extended schema first, then fall back for older D1 databases.
+      let result;
+      try {
+        const sql = 'SELECT rowid AS id, file_id, title, artist, album, genre, channel_msg_id, artwork_url FROM songs' + where + ' ORDER BY rowid DESC LIMIT ? OFFSET ?';
+        result = await env.MY_DB.prepare(sql).bind(...params, limit, offset).all();
+      } catch (columnError) {
+        const sql = 'SELECT rowid AS id, file_id, title, artist, album, genre, channel_msg_id, NULL AS artwork_url FROM songs' + where + ' ORDER BY rowid DESC LIMIT ? OFFSET ?';
+        result = await env.MY_DB.prepare(sql).bind(...params, limit, offset).all();
+      }
+      return json({ ok: true, page, limit, songs: result.results || [] });
     } catch (e) {
-      return json({ page, limit, songs: [], error: e.message });
+      console.error('Mini App songs API error:', e && e.message ? e.message : e);
+      return json({ ok: false, page, limit, songs: [], error: 'Database query failed' }, 500);
     }
   }
 
@@ -745,17 +752,31 @@ export function buildMiniAppHTML() {
           let url = '/api/app/songs?page=' + state.page + '&limit=' + state.limit;
           if (state.query.trim()) url += '&q=' + encodeURIComponent(state.query.trim());
           if (state.genre !== 'all') url += '&genre=' + encodeURIComponent(state.genre);
-          const res = await fetch(url); 
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          const data = await res.json(); const items = data.songs || [];
+          const res = await fetch(url, { method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(12000) });
+          if (!res.ok) throw new Error('Songs API HTTP ' + res.status);
+          const data = await res.json();
+          if (!data || data.ok === false || !Array.isArray(data.songs)) {
+            throw new Error((data && data.error) || 'Invalid songs response');
+          }
+          const items = data.songs;
           if (items.length < state.limit) state.hasMore = false;
-          state.songs = state.songs.concat(items); state.page++; renderSongList(items, reset);
-        } catch (e) { 
-          showToast('Error loading songs', '⚠️'); 
+          state.songs = state.songs.concat(items);
+          state.page++;
+          renderSongList(items, reset);
+          const empty = document.getElementById('songList');
+          if (reset && items.length === 0) {
+            empty.innerHTML = '<div class="empty-state" style="text-align:center;padding:28px 16px;color:var(--text-dim)">No songs found</div>';
+          }
+        } catch (e) {
+          console.error('Grove Mini App load error:', e);
           state.hasMore = false;
-        } finally { 
-          state.loading = false; 
-          document.getElementById('loadingIndicator').style.display = state.hasMore ? 'block' : 'none'; 
+          if (reset) {
+            document.getElementById('songList').innerHTML = '<div class="empty-state" style="text-align:center;padding:28px 16px;color:var(--text-dim)">Could not load songs. Tap refresh to try again.</div>';
+          }
+          showToast('Could not load songs. Please refresh.', '⚠️');
+        } finally {
+          state.loading = false;
+          document.getElementById('loadingIndicator').style.display = 'none';
         }
       }
 
