@@ -8,16 +8,8 @@ const CHANNEL_ID = '@Grove_street_music';
 const CHANNEL_USERNAME = 'Grove_street_music';
 const BOT_USERNAME = 'grovemusicbot';
 const ADMIN_IDS = [1113439693, 8480671643];
-const APIFY_ACTOR = 'dev00~shazam-song-recognition-api';
-const MINI_LINK = 'https://t.me/' + BOT_USERNAME + '/app';
+const isAdminUser = id => ADMIN_IDS.includes(Number(id));
 
-const cfg = e => ({
-  BOT_TOKEN: e.BOT_TOKEN,
-  LASTFM: e.LASTFM_API_KEY,
-  SP_ID: e.SPOTIFY_CLIENT_ID,
-  SP_SEC: e.SPOTIFY_CLIENT_SECRET,
-  APIFY: String(e.APIFY_TOKENS || '').split(',').map(s => s.trim()).filter(Boolean)
-});
 
 const T = {
   fa: {
@@ -936,7 +928,41 @@ async function publishPending(postData, env) {
 }
 
 async function handleTextCommand(m, origin, env) {
-  const chatId = m.chat.id, text = (m.text || '').trim();
+  const chatId = m.chat.id;
+  let text = (m.text || '').trim();
+  const senderId = Number(m.from && m.from.id || chatId);
+  const isAdmin = isAdminUser(senderId);
+
+  // Members get only the public music features. This gate runs before state
+  // handling so an old admin workflow state cannot be used by a regular member.
+  if (!isAdmin) {
+    const l = await getUserLang(chatId, env);
+    const t = T[l] || T.fa;
+    const labels = welcomeMenuTexts(l);
+    // Admin-only commands are silently ignored for regular members.
+
+    if (text === '/start') {
+      const hasLangRow = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id=?').bind(chatId).first();
+      if (!hasLangRow || !hasLangRow.lang) return sendLanguageMenu(chatId, env);
+      return sendWelcome(chatId, env, origin);
+    }
+    if (text.startsWith('/start ')) return;
+    if (text === t.search_btn) return tgApi('sendMessage', { chat_id: chatId, text: t.search_prompt }, env);
+    if (text === labels.random || text === '/random') text = '/random';
+    else if (text === labels.language) return sendLanguageMenu(chatId, env);
+    else if (text === '/player') {
+      if (m.chat.type !== 'private') return tgApi('sendMessage', { chat_id: chatId, text: t.only_private }, env);
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: '🎧 <b>Grove Music Player</b>\n\n' + (t.player_prompt || '🎧 برای اجرای پلیر، روی دکمه زیر بزنید:'),
+        parse_mode: 'HTML',
+        reply_markup: sanitizeKeyboard({
+          inline_keyboard: [[btn(t.app_btn, { web_app: { url: origin + '/app' } }, 'primary')]]
+        }, false)
+      }, env);
+    } else if (text.startsWith('/')) return;
+    else return performSearch(chatId, text, env, t);
+  }
 
   const st = await getState(chatId, env);
   if (st && st.state_type === 'waiting_for_song_for_video') {
@@ -1105,22 +1131,22 @@ async function handleTextCommand(m, origin, env) {
     }, env);
   }
 
-  if (text === '/bulkfix' && ADMIN_IDS.includes(chatId)) {
+  if (text === '/bulkfix' && isAdmin) {
     await setState(chatId, 'bulkfix', '', env);
     return send(t.bulkfix);
   }
 
-  if (text === '/import' && ADMIN_IDS.includes(chatId)) {
+  if (text === '/import' && isAdmin) {
     await setState(chatId, 'import', '', env);
     return send(t.import_prompt);
   }
 
-  if (text === '/done' && ADMIN_IDS.includes(chatId)) {
+  if (text === '/done' && isAdmin) {
     await clearState(chatId, env);
     return send(t.done);
   }
 
-  if (text.startsWith('/addlink ') && ADMIN_IDS.includes(chatId)) {
+  if (text.startsWith('/addlink ') && isAdmin) {
     const parts = text.slice(9).trim().split(/\s+/);
     if (parts.length < 2) return send(t.usage_addlink);
     const link = parts[0];
@@ -1134,7 +1160,7 @@ async function handleTextCommand(m, origin, env) {
     return send(`✅ <b>${r.artist} - ${r.title}</b> linked to ${msgId}`);
   }
 
-  if (text.startsWith('/setgenre ') && ADMIN_IDS.includes(chatId)) {
+  if (text.startsWith('/setgenre ') && isAdmin) {
     const raw = text.slice(10).trim();
     const parts = raw.split('|').map(s => s.trim());
     if (parts.length < 2) return send(t.usage_setgenre);
@@ -1154,10 +1180,17 @@ async function handleTextCommand(m, origin, env) {
 async function handleCallbackQuery(cq, origin, env) {
   const id = cq.id, chatId = cq.message.chat.id, data = cq.data || '', msgId = cq.message.message_id;
   const actorId = cq.from.id;
-  const isAdminActor = ADMIN_IDS.includes(actorId);
+  const isAdminActor = isAdminUser(actorId);
   const l = await getUserLang(chatId, env);
   const t = T[l] || T.fa;
   const ack = (txt, alert = false) => tgApi('answerCallbackQuery', { callback_query_id: id, text: txt, show_alert: alert }, env);
+
+  // Only these callback actions are public. Every other callback (publishing,
+  // importing, version management, database tools, etc.) is admin-only.
+  const publicCallback = data.startsWith('setlang_') ||
+    data === 'check_join' || data === 'welcome_lang' || data === 'start_search' ||
+    data === 'welcome_random' || data.startsWith('find-');
+  if (!isAdminActor && !publicCallback) return ack();
 
   if (data.startsWith('setlang_')) {
     const n = data.slice(8);
@@ -1221,8 +1254,6 @@ async function handleCallbackQuery(cq, origin, env) {
       reply_markup: sanitizeKeyboard({ inline_keyboard: kb }, false)
     }, env);
   }
-
-  if (!isAdminActor && !data.startsWith('get-')) return ack();
 
   const dashIdx = data.indexOf('-');
   const action = dashIdx >= 0 ? data.slice(0, dashIdx) : data;
@@ -1320,9 +1351,11 @@ async function handleBotRequest(req, env) {
           console.error('setChatMenuButton per-chat reset error:', e);
         }
       }
+      const senderIsAdmin = isAdminUser(m.from && m.from.id);
       if (m.audio) {
-        await handleAudioMessage(m, origin, env);
+        if (senderIsAdmin) await handleAudioMessage(m, origin, env);
       } else if (m.video || m.video_note) {
+        if (!senderIsAdmin) return new Response('OK', { status: 200 });
         const chatId = m.chat.id;
         const lang = await getUserLang(chatId, env);
         const t = T[lang] || T.fa;
@@ -1334,6 +1367,7 @@ async function handleBotRequest(req, env) {
           parse_mode: 'HTML'
         }, env);
       } else if (m.document) {
+        if (!senderIsAdmin) return new Response('OK', { status: 200 });
         const chatId = m.chat.id;
         const lang = await getUserLang(chatId, env);
         const t = T[lang] || T.fa;
