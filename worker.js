@@ -575,7 +575,10 @@ function welcomeKeyboard(lang, origin) {
       [{ text: labels.language }]
     ],
     resize_keyboard: true,
-    is_persistent: true,
+    // Keep the custom keyboard available behind Telegram's keyboard-toggle icon.
+    // Let users collapse it while retaining the four-square button to reopen it.
+    one_time_keyboard: true,
+    is_persistent: false,
     input_field_placeholder: t.search_prompt
   };
 }
