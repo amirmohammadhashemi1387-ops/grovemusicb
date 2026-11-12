@@ -544,18 +544,26 @@ async function sendCoverPhoto(chatId, a, t, artUrl, caption, env, replyTo) {
   }
 }
 
+function welcomeMenuTexts(lang) {
+  return {
+    random: '🎲 ' + (lang === 'fa' ? 'تصادفی' : lang === 'ru' ? 'Случайный' : lang === 'ar' ? 'عشوائي' : 'Random'),
+    language: '🌐 ' + (lang === 'fa' ? 'زبان' : lang === 'ru' ? 'Язык' : lang === 'ar' ? 'اللغة' : 'Language')
+  };
+}
+
 function welcomeKeyboard(lang, origin) {
   const t = T[lang] || T.fa;
-  return sanitizeKeyboard({
-    inline_keyboard: [
-      [
-        btn(t.search_btn, { callback_data: 'start_search' }, 'primary'),
-        btn('🎲 ' + (lang === 'fa' ? 'تصادفی' : lang === 'ru' ? 'Случайный' : lang === 'ar' ? 'عشوائي' : 'Random'), { callback_data: 'welcome_random' }, 'success')
-      ],
-      [btn(t.app_btn, { web_app: { url: origin + '/app' } }, 'primary')],
-      [btn('🌐 ' + (lang === 'fa' ? 'زبان' : lang === 'ru' ? 'Язык' : lang === 'ar' ? 'اللغة' : 'Language'), { callback_data: 'welcome_lang' }, 'primary')]
-    ]
-  }, false);
+  const labels = welcomeMenuTexts(lang);
+  return {
+    keyboard: [
+      [{ text: t.search_btn }, { text: labels.random }],
+      [{ text: t.app_btn, web_app: { url: origin + '/app' } }],
+      [{ text: labels.language }]
+    ],
+    resize_keyboard: true,
+    is_persistent: true,
+    input_field_placeholder: t.search_prompt
+  };
 }
 
 async function sendWelcome(chatId, env, origin) {
@@ -1029,6 +1037,18 @@ async function handleTextCommand(m, origin, env) {
       return sendLanguageMenu(chatId, env);
     }
     return sendWelcome(chatId, env, origin);
+  }
+
+  // Main menu buttons are ReplyKeyboard messages, so route their text here.
+  const menuLabels = welcomeMenuTexts(l);
+  if (text === t.search_btn) {
+    return send(t.search_prompt);
+  }
+  if (text === menuLabels.random) {
+    return handleTextCommand({ ...m, text: '/random' }, origin, env);
+  }
+  if (text === menuLabels.language) {
+    return sendLanguageMenu(chatId, env);
   }
 
   if (text === '/player') {
