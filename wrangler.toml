@@ -10,6 +10,9 @@ binding = "MY_DB"
 database_name = "grove-db"
 database_id = "c8480fe1-1b5c-43b4-bde6-9fb6f08a4a4d"
 
+[triggers]
+crons = ["*/5 * * * *"]
+
 [observability]
 enabled = true
 head_sampling_rate = 1
