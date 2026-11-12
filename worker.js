@@ -143,8 +143,7 @@ const T = {
     all_del: '🗑 All deleted',
     del_prefix: '❌ ',
     ver_recv: '✅ Version received. Next file:',
-    send_files: '📥 Send the other versions.
-When finished, send /done.',
+    send_files: '📥 Send the other versions.\nWhen finished, send /done.',
     now_playing: '🎶 Now Playing',
     artist: '👤 Artist:',
     title: '🎵 Title:',
