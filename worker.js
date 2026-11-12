@@ -311,8 +311,7 @@ const T = {
     all_del: '🗑 تم حذف جميع النسخ',
     del_prefix: '❌ ',
     ver_recv: '✅ تم استلام النسخة.',
-    send_files: '📥 أرسل النسخ الأخرى.
-للانتهاء أرسل /done.',
+    send_files: '📥 أرسل النسخ الأخرى.\nللانتهاء أرسل /done.',
     now_playing: '🎶 Now Playing',
     artist: '👤 Artist:',
     title: '🎵 Title:',
