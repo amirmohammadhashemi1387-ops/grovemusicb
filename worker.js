@@ -571,6 +571,7 @@ function welcomeKeyboard(lang, origin) {
   return {
     keyboard: [
       [{ text: t.search_btn }, { text: labels.random }],
+      [{ text: t.app_btn, web_app: { url: origin + '/app' } }],
       [{ text: labels.language }]
     ],
     resize_keyboard: true,
