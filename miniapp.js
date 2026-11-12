@@ -1577,8 +1577,12 @@ export async function handleMiniApp(req, env) {
 
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
 
+  // esbuild (wrangler, keepNames) injects __name() calls inside function bodies.
+  // The helper lives OUTSIDE frontendApp, so toString() alone would throw
+  // "__name is not defined" in the browser. Ship a shim with the extracted source.
   if (p === '/app/app.js') {
-    return new Response('(' + frontendApp.toString() + '\n)();', {
+    const helpers = 'function __name(f){return f;}var __name2=__name,__name3=__name,__name4=__name;';
+    return new Response(helpers + '\n(' + frontendApp.toString() + '\n)();', {
       headers: { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' }
     });
   }
