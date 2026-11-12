@@ -905,7 +905,21 @@ async function handleTextCommand(m, origin, env) {
       if (latestSong) {
         await env.MY_DB.prepare('UPDATE songs SET channel_msg_id=? WHERE file_id=?').bind(msgId, latestSong.file_id).run();
         await clearState(chatId, env);
-        return send('✅ لینک پست کانال با موفقیت به آهنگ <b>' + escapeHtml(latestSong.artist) + ' - ' + escapeHtml(latestSong.title) + '</b> متصل شد! (مسیج آیدی: ' + msgId + ')');
+        
+        // Also update caption of the channel message to match user screenshot format
+        try {
+          const customCaption = '<blockquote>#edit</blockquote>\n🎵 <b>Music | ' + escapeHtml(latestSong.artist) + ' - ' + escapeHtml(latestSong.title) + '</b>\n\n🖤 @' + CHANNEL_USERNAME;
+          await tgApi('editMessageCaption', {
+            chat_id: CHANNEL_ID,
+            message_id: msgId,
+            caption: customCaption,
+            parse_mode: 'HTML'
+          }, env);
+        } catch (e) {
+          console.error('Edit caption error:', e);
+        }
+
+        return send('✅ ویدیو / پست کانال با موفقیت به آهنگ <b>' + escapeHtml(latestSong.artist) + ' - ' + escapeHtml(latestSong.title) + '</b> متصل شد و کپشن آن تنظیم گردید! (مسیج آیدی: ' + msgId + ')');
       }
     }
   }
@@ -1066,7 +1080,9 @@ async function handleCallbackQuery(cq, origin, env) {
   }
 
   if (data.startsWith('pub_')) {
-    const [_, pid, delayMinStr] = data.split('_');
+    const parts = data.split('_');
+    const delayMinStr = parts.pop();
+    const pid = parts.slice(1).join('_');
     const delayMin = parseInt(delayMinStr);
     const pRow = await env.MY_DB.prepare('SELECT data FROM pending_posts WHERE post_id=?').bind(pid).first();
     if (!pRow) return ack('Post not found.', true);
