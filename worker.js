@@ -364,6 +364,20 @@ function escapeHtml(s) {
 
 const buildChannelLink = id => 'https://t.me/' + CHANNEL_USERNAME + '/' + id;
 
+let groveMenuButtonConfigured = false;
+
+async function ensureGroveMenuButton(env, origin) {
+  if (groveMenuButtonConfigured) return;
+  await tgApi('setChatMenuButton', {
+    menu_button: {
+      type: 'web_app',
+      text: '🎵 Grove',
+      web_app: { url: origin + '/app' }
+    }
+  }, env);
+  groveMenuButtonConfigured = true;
+}
+
 async function tgApi(m, p, env) {
   const r = await fetch('https://api.telegram.org/bot' + cfg(env).BOT_TOKEN + '/' + m, {
     method: 'POST',
@@ -1340,6 +1354,11 @@ export default {
     }
 
     if (req.method === 'POST') {
+      try {
+        await ensureGroveMenuButton(env, url.origin);
+      } catch (e) {
+        console.error('setChatMenuButton error:', e);
+      }
       const expectedSecret = env.TELEGRAM_WEBHOOK_SECRET;
       const receivedSecret = req.headers.get('X-Telegram-Bot-Api-Secret-Token');
       if (expectedSecret && receivedSecret !== expectedSecret) {
