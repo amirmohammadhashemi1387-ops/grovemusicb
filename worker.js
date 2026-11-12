@@ -656,14 +656,14 @@ async function performSearch(chatId, q, env, t) {
 
 async function sendVersionsToUser(chatId, key, env, lang) {
   const t = T[lang] || T.fa;
-  const { results } = await env.MY_DB.prepare('SELECT rowid AS id,* FROM versions WHERE song_key=?').bind(key).all();
+  const { results } = await env.MY_DB.prepare('SELECT version_id,label FROM versions WHERE song_key=? ORDER BY rowid ASC').bind(key).all();
   if (results && results.length) {
     await tgApi('sendMessage', {
       chat_id: chatId,
       text: t.select_version,
       parse_mode: 'HTML',
       reply_markup: sanitizeKeyboard({
-        inline_keyboard: results.map(v => [btn('🎵 ' + v.label, { callback_data: 'get-' + v.id }, 'primary')])
+        inline_keyboard: results.map(v => [btn('🎵 ' + v.label, { callback_data: 'get-' + v.version_id }, 'primary')])
       }, false)
     }, env);
   } else {
@@ -1343,6 +1343,50 @@ async function handleCallbackQuery(cq, origin, env) {
     }, env);
   }
 
+  // Open version manager on the original admin message. Keep its original
+  // keyboard in state so it can be restored after management is finished.
+  if (action === 'manver') {
+    const versions = await env.MY_DB.prepare('SELECT version_id,label FROM versions WHERE song_key=? ORDER BY rowid ASC').bind(uid).all();
+    await ack();
+    if (!versions.results || !versions.results.length) {
+      return tgApi('sendMessage', { chat_id: chatId, text: t.no_versions }, env);
+    }
+    await setState(actorId, 'version_manage', JSON.stringify({ key: uid, origAudioMsgId: msgId, origKeyboard: cq.message.reply_markup }), env);
+    const rows = versions.results.map(v => [btn('🗑 ' + (v.label || 'Version'), { callback_data: 'delver-' + v.version_id }, 'danger')]);
+    rows.push([btn(t.close || '🔙 Back', { callback_data: 'manback-' + uid }, 'primary')]);
+    return tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: sanitizeKeyboard({ inline_keyboard: rows }, false) }, env);
+  }
+
+  if (action === 'delver') {
+    const version = await env.MY_DB.prepare('SELECT song_key FROM versions WHERE version_id=?').bind(uid).first();
+    await ack();
+    if (!version) return tgApi('sendMessage', { chat_id: chatId, text: t.no_versions }, env);
+    await env.MY_DB.prepare('DELETE FROM versions WHERE version_id=?').bind(uid).run();
+    const stRow = await getState(actorId, env);
+    let st = {};
+    try { st = stRow && stRow.state_type === 'version_manage' ? JSON.parse(stRow.payload || '{}') : {}; } catch (_) {}
+    if (!st.key) st = { key: version.song_key, origAudioMsgId: msgId, origKeyboard: cq.message.reply_markup };
+    const remaining = await env.MY_DB.prepare('SELECT version_id,label FROM versions WHERE song_key=? ORDER BY rowid ASC').bind(version.song_key).all();
+    if (!remaining.results || !remaining.results.length) {
+      await updateOriginalPost(chatId, st, env);
+      await clearState(actorId, env);
+      return tgApi('sendMessage', { chat_id: chatId, text: t.all_del || '✅ All versions deleted.' }, env);
+    }
+    const rows = remaining.results.map(v => [btn('🗑 ' + (v.label || 'Version'), { callback_data: 'delver-' + v.version_id }, 'danger')]);
+    rows.push([btn(t.close || '🔙 Back', { callback_data: 'manback-' + version.song_key }, 'primary')]);
+    return tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: sanitizeKeyboard({ inline_keyboard: rows }, false) }, env);
+  }
+
+  if (action === 'manback') {
+    const stRow = await getState(actorId, env);
+    let st = {};
+    try { st = stRow && stRow.state_type === 'version_manage' ? JSON.parse(stRow.payload || '{}') : {}; } catch (_) {}
+    if (!st.key) st = { key: uid, origAudioMsgId: msgId, origKeyboard: cq.message.reply_markup };
+    await clearState(actorId, env);
+    await ack();
+    return updateOriginalPost(chatId, st, env);
+  }
+
   if (action === 'addver') {
     await setState(actorId, 'version', JSON.stringify({ key: uid, origAudioMsgId: msgId, origKeyboard: cq.message.reply_markup }), env);
     await tgApi('sendMessage', { chat_id: actorId, text: t.send_files }, env);
@@ -1455,11 +1499,19 @@ async function handleBotRequest(req, env) {
         const chatId = m.chat.id;
         const lang = await getUserLang(chatId, env);
         const t = T[lang] || T.fa;
-        await tgApi('sendMessage', {
-          chat_id: chatId,
-          text: t.document_received,
-          parse_mode: 'HTML'
-        }, env);
+        const docName = m.document.file_name || '';
+        const isAudioDocument = /^audio\//i.test(m.document.mime_type || '') || /\.(mp3|m4a|ogg|wav|flac|aac)$/i.test(docName);
+        const currentState = await getState(chatId, env);
+        if (currentState && currentState.state_type === 'version' && isAudioDocument) {
+          // Telegram may deliver an MP3 sent as a document instead of m.audio.
+          await handleAudioMessage({ chat: m.chat, audio: m.document, from: m.from }, origin, env);
+        } else {
+          await tgApi('sendMessage', {
+            chat_id: chatId,
+            text: t.document_received,
+            parse_mode: 'HTML'
+          }, env);
+        }
       } else if (m.text) {
         await handleTextCommand(m, origin, env);
       }
