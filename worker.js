@@ -819,9 +819,9 @@ async function handleAudioMessage(m, origin, env) {
     const hashtags = [...new Set(['#trend', ...tags])].slice(0, 6).join(' ¦ ');
     const sep = '━━━━━━━━━━━━━━━━━━━━';
     const albumLine = album ? '\n' + tCap.album_label + ' ' + escapeHtml(album) : '';
-    const caption1 = tCap.now_playing + '\n' + sep + '\n' + tCap.artist + ' ' + escapeHtml(artist) + '\n' + tCap.title + ' ' + escapeHtml(title) + albumLine + '\n' + tCap.released + ' ' + escapeHtml(releaseDate) + '\n' + sep + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">' + CHANNEL_ID + '</a>';
+    const caption1 = tCap.now_playing + '\n' + sep + '\n' + tCap.artist + ' ' + escapeHtml(artist) + '\n' + tCap.title + ' ' + escapeHtml(title) + albumLine + '\n' + tCap.released + ' ' + escapeHtml(releaseDate) + '\n' + sep + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
     const lyricBlock = lyrics.trim() ? '\n' + tCap.lyrics + '\n<blockquote expandable>' + escapeHtml(lyrics.slice(0, 900)) + '</blockquote>\n' : '';
-    const caption2 = lyricBlock + (finalG.length ? tCap.genres + ' ' + escapeHtml(finalG.join(', ')) + '\n' : '') + hashtags + '\n\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">' + CHANNEL_ID + '</a>';
+    const caption2 = lyricBlock + (finalG.length ? tCap.genres + ' ' + escapeHtml(finalG.join(', ')) + '\n' : '') + hashtags + '\n\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
     const postData = { fileId, artist, title, album, releaseDate, genre: genreToSave, artworkUrl, caption1, caption2, origin };
     const pid = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     await env.MY_DB.prepare('INSERT INTO pending_posts(post_id,data) VALUES(?,?)').bind(pid, JSON.stringify(postData)).run();
@@ -1234,8 +1234,6 @@ async function handleMiniApp(req, env) {
   return new Response('Not found', { status: 404 });
 }
 
-
-
 function buildMiniAppHTML(env) {
   return `<!DOCTYPE html>
 <html lang="fa" dir="rtl">
@@ -1324,7 +1322,6 @@ function buildMiniAppHTML(env) {
       transition: background-color 0.3s ease;
     }
 
-    /* Common Button Reset - NEVER SHOW WHITE OUTLINE OR RING */
     button, input, select {
       font-family: inherit;
       border: none;
@@ -1836,7 +1833,7 @@ function buildMiniAppHTML(env) {
       text-transform: uppercase;
     }
 
-    /* Visualizer Area (Vinyl / Orb / Cover) */
+    /* Visualizer Area */
     .visualizer-area {
       flex: 1;
       display: flex;
@@ -1961,7 +1958,7 @@ function buildMiniAppHTML(env) {
       text-overflow: ellipsis;
     }
 
-    /* Player Action Buttons (Lyrics, Game, Favorite) */
+    /* Player Action Buttons */
     .player-quick-actions {
       display: flex;
       align-items: center;
@@ -2272,7 +2269,7 @@ function buildMiniAppHTML(env) {
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
     }
 
-    /* IN-APP 4-LANE RHYTHM GAME (Touch pads only, no arrow buttons) */
+    /* IN-APP 4-LANE RHYTHM GAME */
     .game-view {
       position: fixed;
       inset: 0;
@@ -2451,7 +2448,7 @@ function buildMiniAppHTML(env) {
       border-color: var(--primary);
     }
 
-    /* PLAYLISTS TAB VIEW (Screenshot 3 Matching) */
+    /* PLAYLISTS TAB VIEW */
     .pl-create-card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -2484,9 +2481,8 @@ function buildMiniAppHTML(env) {
       transition: border-color 0.2s;
     }
     .pl-input:focus {
-      border-color: #f59e0b; /* matches screenshot gold border */
+      border-color: #f59e0b;
     }
-    /* Dimmed Create button when input empty */
     .pl-create-btn {
       height: 44px;
       padding: 0 20px;
@@ -2532,7 +2528,7 @@ function buildMiniAppHTML(env) {
       font-size: 20px;
     }
 
-    /* MODAL SHEETS & BOTTOM SHEETS */
+    /* MODAL SHEETS */
     .sheet-overlay {
       position: fixed;
       inset: 0;
@@ -2610,7 +2606,7 @@ function buildMiniAppHTML(env) {
       color: var(--primary);
     }
 
-    /* SETTINGS MODAL & TABS (Fixed Tab switching bug) */
+    /* SETTINGS MODAL & TABS */
     .settings-nav-tabs {
       display: flex;
       background: var(--surface);
@@ -2689,11 +2685,10 @@ function buildMiniAppHTML(env) {
       color: var(--text-dim);
       margin-bottom: 20px;
     }
-    /* Strictly Red on RIGHT (in RTL, first child is on the right) */
     .confirm-actions {
       display: flex;
       gap: 10px;
-      flex-direction: row; /* In dir="rtl", first element appears on RIGHT */
+      flex-direction: row;
     }
     .confirm-btn-danger {
       flex: 1;
@@ -2716,7 +2711,7 @@ function buildMiniAppHTML(env) {
       cursor: pointer;
     }
 
-    /* TOAST CONTAINER & DIRECTIONAL SWIPE DISMISS */
+    /* TOAST CONTAINER & DIRECTIONAL SWIPE */
     .toast-container {
       position: fixed;
       top: calc(var(--safe-top) + 64px);
@@ -2768,7 +2763,7 @@ function buildMiniAppHTML(env) {
     </div>
   </header>
 
-  <!-- Chips Category Filters (Library Tab Only) -->
+  <!-- Chips Category Filters -->
   <div id="chipsBar" class="chips-row">
     <div class="chip active" data-genre="all">همه</div>
     <div class="chip" data-genre="rap">رپ و هیپ‌هاپ</div>
@@ -2790,7 +2785,7 @@ function buildMiniAppHTML(env) {
     <div id="favSongList"></div>
   </section>
 
-  <!-- TAB 3: PLAYLISTS (Matches Screenshot 3) -->
+  <!-- TAB 3: PLAYLISTS -->
   <section id="tabPlaylists" class="tab-view">
     <div class="pl-create-card">
       <div class="pl-card-title">
@@ -2804,7 +2799,7 @@ function buildMiniAppHTML(env) {
     <div id="playlistsContainer"></div>
   </section>
 
-  <!-- TAB 4: QUEUE (UP NEXT) -->
+  <!-- TAB 4: QUEUE -->
   <section id="tabQueue" class="tab-view">
     <div style="display: flex; justify-content: space-between; align-items: center; margin: 8px 0 16px;">
       <span style="font-size: 16px; font-weight: 800;">صف پخش جاری 📋</span>
@@ -2865,21 +2860,18 @@ function buildMiniAppHTML(env) {
       <button id="playerMenuBtn" class="player-close-btn" title="گزینه‌ها">⋮</button>
     </div>
 
-    <!-- Dynamic Center Visualizer Area -->
+    <!-- Center Visualizer Area -->
     <div class="visualizer-area">
-      <!-- 1. Organic Bass Orb -->
       <div id="bassOrbWrapper" class="bass-orb-wrapper" style="display: none;">
         <div class="orb-glow-ring"></div>
         <div id="bassOrb" class="bass-orb"></div>
       </div>
-      <!-- 2. Vinyl Disc -->
       <div id="vinylWrapper" class="vinyl-wrapper" style="display: none;">
         <div id="vinylDisc" class="vinyl-disc">
           <img id="vinylCenterArt" class="vinyl-center-art" src="" alt="Vinyl">
           <div class="vinyl-center-hole"></div>
         </div>
       </div>
-      <!-- 3. Standard Cover Art View -->
       <div id="coverArtWrapper" class="cover-art-view">
         <img id="playerCoverImg" src="" alt="Cover Art">
       </div>
@@ -3046,7 +3038,7 @@ function buildMiniAppHTML(env) {
     </div>
   </div>
 
-  <!-- SETTINGS MODAL (With Fixed Tab Routing & Language Sync) -->
+  <!-- SETTINGS MODAL -->
   <div id="settingsModal" class="sheet-overlay">
     <div class="sheet-body">
       <div class="sheet-handle"></div>
@@ -3083,7 +3075,7 @@ function buildMiniAppHTML(env) {
         </div>
       </div>
 
-      <!-- Pane 2: Player Visual Style (Fixed: Never shows theme) -->
+      <!-- Pane 2: Player Visual Style -->
       <div id="panePlayer" class="settings-pane">
         <div class="settings-row-card" data-player-mode="orb">
           <span>🔮 گوی ارگانیک (نبض بیس Bass)</span>
@@ -3113,7 +3105,7 @@ function buildMiniAppHTML(env) {
         </div>
       </div>
 
-      <!-- Pane 4: Language (Syncs with Bot Database) -->
+      <!-- Pane 4: Language -->
       <div id="paneLanguage" class="settings-pane">
         <div class="settings-row-card" data-lang="fa">
           <span>🇮🇷 فارسی (Persian)</span>
@@ -3132,13 +3124,12 @@ function buildMiniAppHTML(env) {
     </div>
   </div>
 
-  <!-- DELETE CONFIRMATION DIALOG (Red delete button STRICTLY on RIGHT) -->
+  <!-- DELETE CONFIRMATION DIALOG (Red on RIGHT) -->
   <div id="confirmDialog" class="confirm-dialog">
     <div class="confirm-box">
       <div id="confirmTitle" class="confirm-title">آیا مطمئن هستید؟</div>
       <div id="confirmDesc" class="confirm-desc">این مورد برای همیشه حذف خواهد شد.</div>
       <div class="confirm-actions">
-        <!-- In dir="rtl", first element appears on RIGHT -->
         <button id="confirmBtnYes" class="confirm-btn-danger">حذف</button>
         <button id="confirmBtnCancel" class="confirm-btn-cancel">انصراف</button>
       </div>
@@ -3151,10 +3142,9 @@ function buildMiniAppHTML(env) {
   <!-- Hidden Audio Engine -->
   <audio id="audioEngine" preload="metadata"></audio>
 
-  <!-- CLIENT SCRIPT (Verified without syntax errors) -->
+  <!-- CLIENT SCRIPT -->
   <script>
     (function() {
-      // --- SAFE TELEGRAM INITIALIZATION ---
       const TG = window.Telegram?.WebApp;
       try {
         TG?.ready?.();
@@ -3164,12 +3154,11 @@ function buildMiniAppHTML(env) {
         console.warn('TG init fallback', e);
       }
 
-      // Safe local storage
       function getStorage(key, fallback) {
         try {
           const val = localStorage.getItem(key);
           return val ? JSON.parse(val) : fallback;
-        } catch {
+        } catch (e) {
           return fallback;
         }
       }
@@ -3179,7 +3168,6 @@ function buildMiniAppHTML(env) {
         } catch (e) {}
       }
 
-      // --- STATE STORE ---
       const state = {
         songs: [],
         page: 0,
@@ -3195,7 +3183,7 @@ function buildMiniAppHTML(env) {
         queue: getStorage('gm_queue', []),
         queueIndex: -1,
         shuffle: false,
-        repeat: false, // false, true, 'one'
+        repeat: false,
         theme: getStorage('gm_theme', 'violet'),
         playerMode: getStorage('gm_player_mode', 'orb'),
         lang: getStorage('gm_lang', 'fa'),
@@ -3210,14 +3198,11 @@ function buildMiniAppHTML(env) {
         dialogCallback: null
       };
 
-      // Set user language from Telegram if available
       const tgUser = TG?.initDataUnsafe?.user;
       const currentUserId = tgUser?.id || 'guest';
 
-      // Apply saved theme
       document.body.setAttribute('data-theme', state.theme);
 
-      // --- AUDIO INSTANCE & ANALYSER ---
       const audio = document.getElementById('audioEngine');
       let audioCtx = null;
       let analyser = null;
@@ -3235,7 +3220,7 @@ function buildMiniAppHTML(env) {
             analyser.connect(audioCtx.destination);
             dataArray = new Uint8Array(analyser.frequencyBinCount);
           } catch (e) {
-            console.log('WebAudio not allowed or blocked', e);
+            console.log('WebAudio blocked', e);
           }
         }
         if (audioCtx && audioCtx.state === 'suspended') {
@@ -3243,25 +3228,13 @@ function buildMiniAppHTML(env) {
         }
       }
 
-      // --- TOAST NOTIFICATION WITH DIRECTIONAL SWIPE ---
-      function showToast(text, icon = 'ℹ️') {
+      function showToast(text, icon) {
+        icon = icon || 'ℹ️';
         const c = document.getElementById('toastContainer');
         const card = document.createElement('div');
         card.className = 'toast-card';
-                  card.innerHTML =
-            '<div class="pl-item-info">' +
-              '<div class="pl-item-icon">📑</div>' +
-              '<div>' +
-                '<div style="font-weight: 800; font-size: 14px;">' + pl.name + '</div>' +
-                '<div style="font-size: 12px; color: var(--text-dim);">' + pl.songs.length + ' آهنگ</div>' +
-              '</div>' +
-            '</div>' +
-            '<div style="display: flex; gap: 8px;">' +
-              '<button class="pl-play-btn icon-btn" title="پخش">▶</button>' +
-              '<button class="pl-del-btn icon-btn" style="color: #ef4444;" title="حذف">🗑</button>' +
-            '</div>';'<span>' + icon + '</span><span>' + text + '</span>';
+        card.innerHTML = '<span>' + icon + '</span><span>' + text + '</span>';
 
-        // Touch swipe handling: swipe left -> goes left; swipe right -> goes right
         let startX = 0;
         let deltaX = 0;
         let isTouching = false;
@@ -3281,17 +3254,14 @@ function buildMiniAppHTML(env) {
         card.addEventListener('touchend', () => {
           isTouching = false;
           if (deltaX < -50) {
-            // Dismiss smoothly to the left
             card.style.transform = 'translateX(-150%)';
             card.style.opacity = '0';
             setTimeout(() => card.remove(), 200);
           } else if (deltaX > 50) {
-            // Dismiss smoothly to the right
             card.style.transform = 'translateX(150%)';
             card.style.opacity = '0';
             setTimeout(() => card.remove(), 200);
           } else {
-            // Snap back
             card.style.transform = 'translateX(0)';
             card.style.opacity = '1';
           }
@@ -3306,8 +3276,7 @@ function buildMiniAppHTML(env) {
         }, 3200);
       }
 
-      // --- FETCH SONGS API ---
-      async function fetchSongs(reset = false) {
+      async function fetchSongs(reset) {
         if (state.loading) return;
         if (reset) {
           state.page = 0;
@@ -3342,15 +3311,14 @@ function buildMiniAppHTML(env) {
         }
       }
 
-      // --- RENDER SONG ITEM ---
       function createSongElement(song) {
         const div = document.createElement('div');
-        div.className = 'song-item' + (state.currentSong?.id === song.id ? ' playing' : '');
+        div.className = 'song-item' + (state.currentSong && state.currentSong.id === song.id ? ' playing' : '');
         div.dataset.id = song.id;
 
         const coverUrl = song.cover_url || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=120&q=80';
 
-                div.innerHTML =
+        div.innerHTML =
           '<div class="song-checkbox" data-check="true">✓</div>' +
           '<div class="song-cover">' +
             '<img src="' + coverUrl + '" alt="Cover" loading="lazy">' +
@@ -3368,7 +3336,6 @@ function buildMiniAppHTML(env) {
             '<div class="song-dots-btn" title="گزینه‌ها">⋮</div>' +
           '</div>';
 
-        // Long press handling (500ms) for multi-selection mode
         let pressTimer = null;
         let isLongPress = false;
 
@@ -3388,7 +3355,6 @@ function buildMiniAppHTML(env) {
         div.addEventListener('mouseup', cancelPress);
         div.addEventListener('mouseleave', cancelPress);
 
-        // Click handler
         div.addEventListener('click', (e) => {
           if (isLongPress) return;
           if (e.target.closest('.song-dots-btn')) {
@@ -3406,7 +3372,7 @@ function buildMiniAppHTML(env) {
         return div;
       }
 
-      function renderSongList(songs, clear = false) {
+      function renderSongList(songs, clear) {
         const c = document.getElementById('songList');
         if (clear) c.innerHTML = '';
         const fragment = document.createDocumentFragment();
@@ -3414,7 +3380,6 @@ function buildMiniAppHTML(env) {
         c.appendChild(fragment);
       }
 
-      // --- MULTI-SELECT MODE ---
       function enterSelectMode(initialSong) {
         state.selectMode = true;
         document.body.classList.add('select-mode');
@@ -3434,10 +3399,12 @@ function buildMiniAppHTML(env) {
       function toggleSongSelection(song, rowElement) {
         if (state.selectedSongs.has(song.id)) {
           state.selectedSongs.delete(song.id);
-          rowElement.querySelector('.song-checkbox')?.classList.remove('checked');
+          const chk = rowElement.querySelector('.song-checkbox');
+          if (chk) chk.classList.remove('checked');
         } else {
           state.selectedSongs.add(song.id);
-          rowElement.querySelector('.song-checkbox')?.classList.add('checked');
+          const chk = rowElement.querySelector('.song-checkbox');
+          if (chk) chk.classList.add('checked');
         }
         if (state.selectedSongs.size === 0) {
           exitSelectMode();
@@ -3451,8 +3418,11 @@ function buildMiniAppHTML(env) {
         document.querySelectorAll('.song-item').forEach(item => {
           const id = item.dataset.id;
           const chk = item.querySelector('.song-checkbox');
-          if (state.selectedSongs.has(id)) chk?.classList.add('checked');
-          else chk?.classList.remove('checked');
+          if (state.selectedSongs.has(id)) {
+            if (chk) chk.classList.add('checked');
+          } else {
+            if (chk) chk.classList.remove('checked');
+          }
         });
       }
 
@@ -3470,14 +3440,12 @@ function buildMiniAppHTML(env) {
         renderQueueTab();
       });
 
-      // --- PLAYBACK ENGINE ---
       async function playSong(song) {
         if (!song) return;
         initAudioContext();
         state.currentSong = song;
         state.isPlaying = true;
 
-        // Ensure in queue
         const existingIdx = state.queue.findIndex(s => s.id === song.id);
         if (existingIdx !== -1) {
           state.queueIndex = existingIdx;
@@ -3487,7 +3455,6 @@ function buildMiniAppHTML(env) {
           setStorage('gm_queue', state.queue);
         }
 
-        // Stream URL or file URL
         const streamUrl = song.stream_url || '/api/app/stream?id=' + song.id;
         audio.src = streamUrl;
         audio.play().catch(e => console.warn('Play interrupted', e));
@@ -3495,7 +3462,6 @@ function buildMiniAppHTML(env) {
         updatePlayerUI(song);
         loadLyricsForSong(song);
 
-        // Update active class on items
         document.querySelectorAll('.song-item').forEach(el => {
           el.classList.toggle('playing', el.dataset.id === song.id);
         });
@@ -3504,31 +3470,26 @@ function buildMiniAppHTML(env) {
       function updatePlayerUI(song) {
         const coverUrl = song.cover_url || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&q=80';
 
-        // Mini player
         document.getElementById('miniTitle').innerText = song.title;
         document.getElementById('miniArtist').innerText = song.artist || 'Grove Music';
         document.getElementById('miniCover').src = coverUrl;
         document.getElementById('miniPlayer').classList.add('active');
         document.getElementById('miniPlayBtn').innerText = '❚❚';
 
-        // Full player
         document.getElementById('playerTitle').innerText = song.title;
         document.getElementById('playerArtist').innerText = song.artist || 'Grove Music';
         document.getElementById('playerCoverImg').src = coverUrl;
         document.getElementById('vinylCenterArt').src = coverUrl;
         document.getElementById('ctrlPlay').innerText = '❚❚';
 
-        // Lyrics header
         document.getElementById('lyricsTrackTitle').innerText = song.title;
         document.getElementById('lyricsTrackArtist').innerText = song.artist || 'Grove Music';
         document.getElementById('lyricsThumb').src = coverUrl;
         document.getElementById('lyrPlayBtn').innerText = '❚❚';
 
-        // Favorite icon toggle
         const isFav = state.favorites.some(f => f.id === song.id);
         document.getElementById('playerFavToggle').classList.toggle('active', isFav);
 
-        // Apply visualizer mode
         applyPlayerMode(state.playerMode);
       }
 
@@ -3574,7 +3535,6 @@ function buildMiniAppHTML(env) {
         playSong(state.queue[state.queueIndex]);
       }
 
-      // Audio Event Listeners
       audio.addEventListener('play', () => {
         state.isPlaying = true;
         document.getElementById('ctrlPlay').innerText = '❚❚';
@@ -3602,12 +3562,10 @@ function buildMiniAppHTML(env) {
         const dur = audio.duration || 0;
         const percent = dur > 0 ? (cur / dur) * 100 : 0;
 
-        // Update seek sliders
         document.getElementById('miniProgressFill').style.width = percent + '%';
         document.getElementById('seekSlider').value = percent;
         document.getElementById('lyrSeekSlider').value = percent;
 
-        // Times
         document.getElementById('currentTimeLabel').innerText = formatTime(cur);
         document.getElementById('lyrCurTime').innerText = formatTime(cur);
 
@@ -3615,7 +3573,6 @@ function buildMiniAppHTML(env) {
         document.getElementById('durationLabel').innerText = '-' + formatTime(rem);
         document.getElementById('lyrRemTime').innerText = '-' + formatTime(rem);
 
-        // Sync lyrics
         syncLyricsTime(cur);
       });
 
@@ -3625,7 +3582,6 @@ function buildMiniAppHTML(env) {
         return m + ':' + (s < 10 ? '0' : '') + s;
       }
 
-      // Seek Slider input
       const seekSlider = document.getElementById('seekSlider');
       seekSlider.addEventListener('input', () => {
         if (audio.duration) {
@@ -3639,7 +3595,6 @@ function buildMiniAppHTML(env) {
         }
       });
 
-      // Controls Binding
       document.getElementById('ctrlPlay').addEventListener('click', togglePlayPause);
       document.getElementById('miniPlayBtn').addEventListener('click', (e) => {
         e.stopPropagation();
@@ -3673,7 +3628,6 @@ function buildMiniAppHTML(env) {
         }
       });
 
-      // Open / Close Full Player
       document.getElementById('miniPlayer').addEventListener('click', () => {
         document.getElementById('fullPlayer').classList.add('open');
       });
@@ -3681,7 +3635,7 @@ function buildMiniAppHTML(env) {
         document.getElementById('fullPlayer').classList.remove('open');
       });
 
-      // --- SPOTIFY-STYLE SYNCHRONIZED LYRICS ENGINE ---
+      // SPOTIFY-STYLE SYNCHRONIZED LYRICS ENGINE
       async function loadLyricsForSong(song) {
         if (!song) return;
         if (state.lyricsLoadedForSongId === song.id) return;
@@ -3713,9 +3667,9 @@ function buildMiniAppHTML(env) {
       }
 
       function parseLRC(lrcText) {
-        const lines = lrcText.split('\\n');
+        const lines = lrcText.split('\n');
         const list = [];
-        const timeRegex = /\\[(\\d{2}):(\\d{2})(?:\\.(\\d{2,3}))?\\]/g;
+        const timeRegex = /\[(\d{2}):(\d{2})(?:\.(\d{2,3}))?\]/g;
 
         lines.forEach(l => {
           let match;
@@ -3742,7 +3696,7 @@ function buildMiniAppHTML(env) {
           return;
         }
 
-        const rtlRegex = /[\\u0600-\\u06FF\\u0750-\\u077F\\uFB50-\\uFDFF\\uFE70-\\uFEFF]/;
+        const rtlRegex = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
 
         lines.forEach((item, index) => {
           const div = document.createElement('div');
@@ -3763,8 +3717,8 @@ function buildMiniAppHTML(env) {
       function renderPlainLyrics(plain) {
         const c = document.getElementById('lyricsContent');
         c.innerHTML = '';
-        const lines = plain.split('\\n');
-        const rtlRegex = /[\\u0600-\\u06FF\\u0750-\\u077F\\uFB50-\\uFDFF\\uFE70-\\uFEFF]/;
+        const lines = plain.split('\n');
+        const rtlRegex = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
 
         lines.forEach(lineText => {
           if (!lineText.trim()) return;
@@ -3779,7 +3733,6 @@ function buildMiniAppHTML(env) {
       function syncLyricsTime(currentTime) {
         if (!state.lyrics || state.lyrics.length === 0) return;
 
-        // Find active line
         let activeIdx = -1;
         for (let i = 0; i < state.lyrics.length; i++) {
           if (currentTime >= state.lyrics[i].time) {
@@ -3797,7 +3750,6 @@ function buildMiniAppHTML(env) {
           allLines.forEach((el, idx) => {
             if (idx === activeIdx) {
               el.classList.add('active');
-              // Smooth auto-scroll to center
               el.scrollIntoView({ behavior: 'smooth', block: 'center' });
             } else {
               el.classList.remove('active');
@@ -3806,7 +3758,6 @@ function buildMiniAppHTML(env) {
         }
       }
 
-      // Open / Close Lyrics View
       document.getElementById('openLyricsBtn').addEventListener('click', () => {
         document.getElementById('lyricsView').classList.add('open');
       });
@@ -3818,7 +3769,7 @@ function buildMiniAppHTML(env) {
         document.getElementById('lyricsView').classList.remove('open');
       });
 
-      // --- IN-APP 4-LANE RHYTHM GAME ENGINE ---
+      // IN-APP 4-LANE RHYTHM GAME ENGINE
       const game = {
         active: false,
         paused: false,
@@ -3827,9 +3778,10 @@ function buildMiniAppHTML(env) {
         notes: [],
         animFrame: null,
         lastSpawn: 0,
-        speed: 340 // pixels per second
+        speed: 340
       };
 
+      let lastGameTime = 0;
       function startRhythmGame() {
         if (!state.currentSong) {
           showToast('ابتدا یک آهنگ برای بازی انتخاب کنید', '⚠️');
@@ -3843,13 +3795,12 @@ function buildMiniAppHTML(env) {
         game.notes = [];
         updateGameHeader();
 
-        // Clear existing notes from DOM
         document.querySelectorAll('.game-falling-note').forEach(n => n.remove());
 
         if (audio.paused) audio.play();
 
-        lastTime = performance.now();
-        gameLoop(lastTime);
+        lastGameTime = performance.now();
+        gameLoop(lastGameTime);
       }
 
       function pauseRhythmGame() {
@@ -3862,8 +3813,8 @@ function buildMiniAppHTML(env) {
         game.paused = false;
         document.getElementById('gamePauseModal').classList.remove('open');
         audio.play();
-        lastTime = performance.now();
-        gameLoop(lastTime);
+        lastGameTime = performance.now();
+        gameLoop(lastGameTime);
       }
 
       function exitRhythmGame() {
@@ -3875,20 +3826,17 @@ function buildMiniAppHTML(env) {
         document.querySelectorAll('.game-falling-note').forEach(n => n.remove());
       }
 
-      let lastTime = 0;
       function gameLoop(now) {
         if (!game.active || game.paused) return;
 
-        const dt = (now - lastTime) / 1000;
-        lastTime = now;
+        const dt = (now - lastGameTime) / 1000;
+        lastGameTime = now;
 
-        // Spawn note based on analyser beat simulation
         if (now - game.lastSpawn > 480) {
           spawnGameNote();
           game.lastSpawn = now;
         }
 
-        // Update note positions
         const lanesContainer = document.getElementById('gameLanesContainer');
         const containerHeight = lanesContainer.clientHeight;
         const hitLineY = containerHeight - 84;
@@ -3898,7 +3846,6 @@ function buildMiniAppHTML(env) {
           n.y += game.speed * dt;
           n.el.style.top = n.y + 'px';
 
-          // Check if missed
           if (n.y > hitLineY + 60) {
             triggerHitFeedback('MISS', '#ef4444');
             game.combo = 0;
@@ -3922,7 +3869,7 @@ function buildMiniAppHTML(env) {
         laneEl.appendChild(noteEl);
 
         game.notes.push({
-          lane,
+          lane: lane,
           y: 0,
           el: noteEl
         });
@@ -3931,7 +3878,6 @@ function buildMiniAppHTML(env) {
       function handleLaneTap(laneIndex) {
         if (!game.active || game.paused) return;
 
-        // Provide haptic feedback
         if (state.haptics && TG?.HapticFeedback) {
           try { TG.HapticFeedback.impactOccurred('light'); } catch (e) {}
         }
@@ -3940,7 +3886,6 @@ function buildMiniAppHTML(env) {
         const containerHeight = lanesContainer.clientHeight;
         const hitLineY = containerHeight - 84;
 
-        // Find closest note in this lane
         let hitIdx = -1;
         let minDist = 9999;
 
@@ -3985,7 +3930,6 @@ function buildMiniAppHTML(env) {
         document.getElementById('gameComboLabel').innerText = 'COMBO x' + game.combo;
       }
 
-      // Game tap bindings (touch pads and lane bodies)
       document.querySelectorAll('.game-pad').forEach(pad => {
         const lane = parseInt(pad.dataset.lane, 10);
         const tap = (e) => {
@@ -4002,7 +3946,6 @@ function buildMiniAppHTML(env) {
         laneEl.addEventListener('click', () => handleLaneTap(lane));
       });
 
-      // Pause bindings
       document.getElementById('openGameBtn').addEventListener('click', startRhythmGame);
       document.getElementById('gamePauseBtn').addEventListener('click', pauseRhythmGame);
       document.getElementById('gameResumeBtn').addEventListener('click', resumeRhythmGame);
@@ -4012,8 +3955,7 @@ function buildMiniAppHTML(env) {
       });
       document.getElementById('gameExitBtn').addEventListener('click', exitRhythmGame);
 
-      // --- ANIMATED ORGANIC BASS ORB (requestAnimationFrame) ---
-      let orbAnimFrame = null;
+      // ANIMATED ORGANIC BASS ORB
       function startBassOrbAnimation() {
         const orb = document.getElementById('bassOrb');
         let t = 0;
@@ -4024,7 +3966,6 @@ function buildMiniAppHTML(env) {
 
           if (analyser && dataArray && state.isPlaying) {
             analyser.getByteFrequencyData(dataArray);
-            // Low bass frequencies in bins 1..4
             const bassAvg = (dataArray[1] + dataArray[2] + dataArray[3]) / 3;
             scale = 1.0 + (bassAvg / 255) * 0.22;
           } else if (state.isPlaying) {
@@ -4036,7 +3977,7 @@ function buildMiniAppHTML(env) {
           if (orb) {
             orb.style.transform = 'scale(' + scale + ')';
           }
-          orbAnimFrame = requestAnimationFrame(animateOrb);
+          requestAnimationFrame(animateOrb);
         }
         animateOrb();
       }
@@ -4051,7 +3992,7 @@ function buildMiniAppHTML(env) {
         document.getElementById('coverArtWrapper').style.display = mode === 'cover' ? 'block' : 'none';
       }
 
-      // --- PLAYLISTS TAB (Matches Screenshot 3) ---
+      // PLAYLISTS TAB
       const plNewInput = document.getElementById('plNewInput');
       const plCreateBtn = document.getElementById('plCreateBtn');
 
@@ -4065,7 +4006,7 @@ function buildMiniAppHTML(env) {
         if (!name) return;
         const newPl = {
           id: 'pl_' + Date.now(),
-          name,
+          name: name,
           songs: []
         };
         state.playlists.push(newPl);
@@ -4092,7 +4033,7 @@ function buildMiniAppHTML(env) {
             '<div class="pl-item-info">' +
               '<div class="pl-item-icon">📑</div>' +
               '<div>' +
-                '<div style="font-weight: 800; font-size: 14px;">' + (pl.name || '') + '</div>' +
+                '<div style="font-weight: 800; font-size: 14px;">' + pl.name + '</div>' +
                 '<div style="font-size: 12px; color: var(--text-dim);">' + pl.songs.length + ' آهنگ</div>' +
               '</div>' +
             '</div>' +
@@ -4127,7 +4068,7 @@ function buildMiniAppHTML(env) {
         });
       }
 
-      // --- QUEUE TAB ---
+      // QUEUE TAB
       function renderQueueTab() {
         const c = document.getElementById('queueList');
         c.innerHTML = '';
@@ -4137,9 +4078,8 @@ function buildMiniAppHTML(env) {
           return;
         }
 
-        state.queue.forEach((s, idx) => {
-          const item = createSongElement(s);
-          c.appendChild(item);
+        state.queue.forEach(s => {
+          c.appendChild(createSongElement(s));
         });
       }
 
@@ -4152,7 +4092,7 @@ function buildMiniAppHTML(env) {
         });
       });
 
-      // --- FAVORITES TAB ---
+      // FAVORITES TAB
       function renderFavoritesTab() {
         const c = document.getElementById('favSongList');
         c.innerHTML = '';
@@ -4185,7 +4125,7 @@ function buildMiniAppHTML(env) {
         if (state.currentSong) toggleFavorite(state.currentSong);
       });
 
-      // --- SONG ACTION SHEET ---
+      // SONG ACTION SHEET
       function openSongActionsSheet(song) {
         state.sheetTargetSong = song;
         document.getElementById('sheetTrackTitle').innerText = song.title;
@@ -4226,7 +4166,6 @@ function buildMiniAppHTML(env) {
         if (state.playlists.length === 0) {
           showToast('ابتدا یک پلی‌لیست در تب پلی‌لیست‌ها بسازید', '⚠️');
         } else {
-          // Add to first playlist for now
           state.playlists[0].songs.push(state.sheetTargetSong);
           setStorage('gm_playlists', state.playlists);
           showToast('به پلی‌لیست «' + state.playlists[0].name + '» اضافه شد', '📑');
@@ -4234,7 +4173,7 @@ function buildMiniAppHTML(env) {
         document.getElementById('dwSheet').classList.remove('open');
       });
       document.getElementById('actionViewInChannel').addEventListener('click', () => {
-        if (state.sheetTargetSong?.channel_msg_id) {
+        if (state.sheetTargetSong && state.sheetTargetSong.channel_msg_id) {
           TG?.openTelegramLink?.('https://t.me/Grove_street_music/' + state.sheetTargetSong.channel_msg_id);
         } else {
           TG?.openTelegramLink?.('https://t.me/Grove_street_music');
@@ -4257,12 +4196,12 @@ function buildMiniAppHTML(env) {
           const d = await res.json();
           if (d.ok) showToast('آهنگ با موفقیت به پی‌وی شما ارسال شد', '✅');
           else showToast('خطا در ارسال آهنگ', '⚠️');
-        } catch {
+        } catch (e) {
           showToast('خطا در اتصال به سرور', '⚠️');
         }
       });
 
-      // --- SETTINGS MODAL & FIXED TAB ROUTING ---
+      // SETTINGS MODAL & FIXED TAB ROUTING
       document.getElementById('settingsBtn').addEventListener('click', () => {
         document.getElementById('settingsModal').classList.add('open');
       });
@@ -4270,7 +4209,6 @@ function buildMiniAppHTML(env) {
         document.getElementById('settingsModal').classList.remove('open');
       });
 
-      // Clean Tab Switcher (Fixes bug where selecting player showed theme)
       document.querySelectorAll('.settings-tab-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           document.querySelectorAll('.settings-tab-btn').forEach(b => b.classList.remove('active'));
@@ -4278,11 +4216,11 @@ function buildMiniAppHTML(env) {
 
           const targetPaneId = btn.dataset.pane;
           document.querySelectorAll('.settings-pane').forEach(p => p.classList.remove('active'));
-          document.getElementById(targetPaneId)?.classList.add('active');
+          const p = document.getElementById(targetPaneId);
+          if (p) p.classList.add('active');
         });
       });
 
-      // Theme Selection
       document.querySelectorAll('#paneThemes .settings-row-card').forEach(row => {
         row.addEventListener('click', () => {
           const t = row.dataset.theme;
@@ -4293,7 +4231,6 @@ function buildMiniAppHTML(env) {
         });
       });
 
-      // Player Mode Selection
       document.querySelectorAll('#panePlayer .settings-row-card').forEach(row => {
         row.addEventListener('click', () => {
           const m = row.dataset.playerMode;
@@ -4302,7 +4239,6 @@ function buildMiniAppHTML(env) {
         });
       });
 
-      // Language Selection (Syncs with Bot Database)
       document.querySelectorAll('#paneLanguage .settings-row-card').forEach(row => {
         row.addEventListener('click', async () => {
           const langCode = row.dataset.lang;
@@ -4310,7 +4246,6 @@ function buildMiniAppHTML(env) {
           setStorage('gm_lang', langCode);
           showToast('زبان به ' + langCode + ' تغییر یافت', '🌐');
 
-          // Sync with worker backend
           if (currentUserId) {
             try {
               await fetch('/api/app/lang?userId=' + currentUserId + '&lang=' + langCode);
@@ -4319,14 +4254,13 @@ function buildMiniAppHTML(env) {
         });
       });
 
-      // Options
       document.getElementById('optHaptics').addEventListener('click', () => {
         state.haptics = !state.haptics;
         setStorage('gm_haptics', state.haptics);
         document.getElementById('hapticsStatus').innerText = state.haptics ? 'فعال ✓' : 'غیرفعال';
       });
 
-      // --- DELETE CONFIRMATION DIALOG (Red on RIGHT) ---
+      // CONFIRM DIALOG (Red on RIGHT)
       function showConfirmDialog(title, desc, onConfirm) {
         document.getElementById('confirmTitle').innerText = title;
         document.getElementById('confirmDesc').innerText = desc;
@@ -4344,7 +4278,7 @@ function buildMiniAppHTML(env) {
         state.dialogCallback = null;
       });
 
-      // --- BOTTOM NAVIGATION ROUTING ---
+      // BOTTOM NAVIGATION ROUTING
       document.querySelectorAll('.nav-item').forEach(nav => {
         nav.addEventListener('click', () => {
           document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
@@ -4353,9 +4287,9 @@ function buildMiniAppHTML(env) {
           const tabId = nav.dataset.tab;
           state.activeTab = tabId;
           document.querySelectorAll('.tab-view').forEach(v => v.classList.remove('active'));
-          document.getElementById(tabId)?.classList.add('active');
+          const target = document.getElementById(tabId);
+          if (target) target.classList.add('active');
 
-          // Toggle category chips only on library tab
           document.getElementById('chipsBar').style.display = tabId === 'tabLibrary' ? 'flex' : 'none';
 
           if (tabId === 'tabFavorites') renderFavoritesTab();
@@ -4364,7 +4298,7 @@ function buildMiniAppHTML(env) {
         });
       });
 
-      // --- SEARCH & GENRE CHIPS ---
+      // SEARCH & GENRE CHIPS
       const searchInput = document.getElementById('searchInput');
       const searchClear = document.getElementById('searchClear');
       let searchTimeout = null;
@@ -4399,7 +4333,6 @@ function buildMiniAppHTML(env) {
         fetchSongs(true);
       });
 
-      // Infinite Scroll on Library Tab
       window.addEventListener('scroll', () => {
         if (state.activeTab !== 'tabLibrary' || state.loading || !state.hasMore) return;
         if (window.innerHeight + window.scrollY >= document.body.offsetHeight - 700) {
@@ -4407,7 +4340,6 @@ function buildMiniAppHTML(env) {
         }
       });
 
-      // Initial Fetch
       fetchSongs(true);
     })();
   </script>
@@ -4416,6 +4348,48 @@ function buildMiniAppHTML(env) {
 }
 
 
+// ---------------------------------------------------------------- Telegram webhook dispatcher
+async function handleBotRequest(req, env) {
+  if (req.method === 'GET') return json({ ok: true, service: 'Grove Music Bot' });
+  if (req.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
+
+  try {
+    await ensureSchema(env);
+    const update = await req.json();
+    const origin = new URL(req.url).origin;
+
+    if (update.callback_query) {
+      await handleCallbackQuery(update.callback_query, origin, env);
+      return json({ ok: true });
+    }
+
+    const message = update.message || update.edited_message;
+    if (!message || !message.chat) return json({ ok: true, ignored: true });
+
+    const chatId = message.chat.id;
+    const fromId = message.from && message.from.id;
+    if (!chatId) return json({ ok: true, ignored: true });
+
+    // Commands and regular text messages
+    if (typeof message.text === 'string') {
+      await handleTextCommand(message, origin, env);
+      return json({ ok: true });
+    }
+
+    // Audio uploads are handled by the existing audio-processing pipeline.
+    if (message.audio) {
+      await handleAudioMessage(message, origin, env);
+      return json({ ok: true });
+    }
+
+    // Keep unsupported update types harmless rather than crashing the webhook.
+    return json({ ok: true, ignored: true });
+  } catch (err) {
+    console.error('Telegram webhook error:', err && err.stack ? err.stack : err);
+    // Return 200 to Telegram to avoid an endless retry storm for a bad update.
+    return json({ ok: false, error: 'Webhook processing failed' });
+  }
+}
 
 export default {
   async fetch(req, env, ctx) {
