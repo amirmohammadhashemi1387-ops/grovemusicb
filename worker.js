@@ -1,5 +1,5 @@
 // ============================================================================
-// Grove Music Bot — v6.5 "Violet Ultra" (Complete Worker.js)
+// Grove Music Bot — v6.2 "Violet Ultra" (Full Features + Fixes)
 // ============================================================================
 
 import { handleMiniApp } from './miniapp.js';
@@ -63,7 +63,7 @@ const T = {
     artist: '👤 Artist:',
     title: '🎵 Title:',
     released: '📅 Released:',
-    lyrics: '📜 Lyrics',
+    lyrics: '📜 Lyrics:',
     genres: '🎼 Genres:',
     album_label: '💿 Album:',
     join_us: 'عضویت',
@@ -147,7 +147,7 @@ const T = {
     artist: '👤 Artist:',
     title: '🎵 Title:',
     released: '📅 Released:',
-    lyrics: '📜 Lyrics',
+    lyrics: '📜 Lyrics:',
     genres: '🎼 Genres:',
     album_label: '💿 Album:',
     join_us: 'Join',
@@ -231,7 +231,7 @@ const T = {
     artist: '👤 Artist:',
     title: '🎵 Title:',
     released: '📅 Released:',
-    lyrics: '📜 Lyrics',
+    lyrics: '📜 Lyrics:',
     genres: '🎼 Genres:',
     album_label: '💿 Album:',
     join_us: 'Подписаться',
@@ -315,7 +315,7 @@ const T = {
     artist: '👤 Artist:',
     title: '🎵 Title:',
     released: '📅 Released:',
-    lyrics: '📜 Lyrics',
+    lyrics: '📜 Lyrics:',
     genres: '🎼 Genres:',
     album_label: '💿 Album:',
     join_us: 'انضمام',
@@ -817,13 +817,18 @@ async function handleAudioMessage(m, origin, env) {
     const sep = '━━━━━━━━━━━━━━━━━━━━';
     const albumLine = album ? '\n' + tCap.album_label + ' ' + escapeHtml(album) : '';
 
-    // ✅ 1. کپشن کاور: @Grove_street_music
-    const caption1 = `${tCap.now_playing}\n${sep}\n${tCap.artist} ${escapeHtml(artist)}\n${tCap.title} <b><u>${escapeHtml(title)}</u></b>${albumLine}\n${tCap.released} ${escapeHtml(releaseDate)}\n${sep}\n🖤 @${CHANNEL_USERNAME}`;
-
-    // ✅ 2. کپشن فایل صوتی: لیریکس، فاصله، ژانرها، فاصله، لینک Share us
-    const lyricBlock = lyrics.trim() ? `📜 Lyrics\n<blockquote expandable>${escapeHtml(lyrics.slice(0, 350))}...</blockquote>\n\n` : '';
-    const genreBlock = hashtags ? `🎼 Genres:\n<blockquote>${hashtags}</blockquote>\n\n` : '';
-    let caption2 = lyricBlock + genreBlock + `🖤 <a href="https://t.me/${CHANNEL_USERNAME}">Share us with your friends</a>`;
+    // کپشن کاور آهنگ (caption1): لینک کانال در پایین
+    const caption1 = tCap.now_playing + '\n' + sep + '\n' + tCap.artist + ' ' + escapeHtml(artist) + '\n' + tCap.title + ' <b><u>' + escapeHtml(title) + '</u></b>' + albumLine + '\n' + tCap.released + ' ' + escapeHtml(releaseDate) + '\n' + sep + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">@' + CHANNEL_USERNAME + '</a>';
+    
+    // کپشن فایل آهنگ (caption2): فاصله بین لیریکس و ژانر + لینک Share us
+    const lyricBlock = lyrics.trim() ? '\n📜 Lyrics\n<blockquote expandable>' + escapeHtml(lyrics.slice(0, 350)) + '</blockquote>\n\n' : '';
+    const genreBlock = '<blockquote>🎼 Genres: ' + hashtags + '</blockquote>\n';
+    let caption2 = lyricBlock + genreBlock + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
+    
+    if (caption2.length > 1000) {
+      const shortLy = lyrics.trim() ? '\n📜 Lyrics\n<blockquote expandable>' + escapeHtml(lyrics.slice(0, 250)) + '</blockquote>\n\n' : '';
+      caption2 = shortLy + genreBlock + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
+    }
 
     const postData = { fileId, artist, title, album, releaseDate, genre: genreToSave, artworkUrl, caption1, caption2, origin };
     const pid = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
@@ -832,9 +837,9 @@ async function handleAudioMessage(m, origin, env) {
     const songKey = getSongKey(artist, title);
     const rV = await env.MY_DB.prepare('SELECT COUNT(*) AS c FROM versions WHERE song_key=?').bind(songKey).first();
     const hasV = rV && rV.c > 0;
-
+    
     const coverMsgId = await sendCoverPhoto(chatId, artist, title, artworkUrl, caption1, env);
-
+    
     const pubKb = [
       [btn(t.send_now, { callback_data: 'pub_' + pid + '_0' }, 'primary')],
       [
@@ -890,9 +895,9 @@ async function publishPending(postData, env) {
   const songKey = getSongKey(artist, title);
   const rV = await env.MY_DB.prepare('SELECT COUNT(*) AS c FROM versions WHERE song_key=?').bind(songKey).first();
   const hasV = rV && rV.c > 0;
-
+  
   const coverMsgId = await sendCoverPhoto(CHANNEL_ID, artist, title, artworkUrl, caption1, env, targetMsgId);
-
+  
   const ap = {
     chat_id: CHANNEL_ID,
     audio: fileId,
@@ -902,7 +907,7 @@ async function publishPending(postData, env) {
   };
   if (coverMsgId) ap.reply_to_message_id = coverMsgId;
   else if (targetMsgId) ap.reply_to_message_id = targetMsgId;
-
+  
   const ar = await tgApi('sendAudio', ap, env);
   if (ar.result && ar.result.message_id) {
     await saveSongToIndex(fileId, title, artist, ar.result.message_id, env, album, genre, artworkUrl);
@@ -917,11 +922,11 @@ async function handleTextCommand(m, origin, env) {
     let payloadData = { fileId: '' };
     try { payloadData = JSON.parse(st.payload); } catch(e) { payloadData.fileId = st.payload; }
     const fileId = payloadData.fileId;
-
+    
     let song = null;
     let targetMsgId = null;
     let postLink = 'https://t.me/' + CHANNEL_USERNAME;
-
+    
     if (text.includes('t.me/')) {
       const mMatch = text.match(/\/(\d+)\/?$/);
       if (mMatch) targetMsgId = parseInt(mMatch[1]);
@@ -978,12 +983,12 @@ async function handleTextCommand(m, origin, env) {
       if (latestSong) {
         await env.MY_DB.prepare('UPDATE songs SET channel_msg_id=? WHERE file_id=?').bind(msgId, latestSong.file_id).run();
         await clearState(chatId, env);
-
+        
         const pendingRow = await env.MY_DB.prepare('SELECT post_id, data FROM pending_posts ORDER BY rowid DESC LIMIT 1').first();
         if (pendingRow) {
           const pData = JSON.parse(pendingRow.data);
           pData.targetMsgId = msgId;
-
+          
           const postLink = text.trim();
           if (pData.isVideo) {
              pData.caption = `<blockquote>#edit</blockquote>\n🎵 <a href="${postLink}"><b>Music | ${escapeHtml(latestSong.artist)} - ${escapeHtml(latestSong.title)}</b></a>\n\n🖤 @${CHANNEL_USERNAME}`;
@@ -993,7 +998,7 @@ async function handleTextCommand(m, origin, env) {
                 pData.caption1 = pData.caption1.replace(titleRegex, `$1<a href="${postLink}"><b><u>$2</u></b></a>`);
              }
           }
-
+          
           await env.MY_DB.prepare('UPDATE pending_posts SET data=? WHERE post_id=?').bind(JSON.stringify(pData), pendingRow.post_id).run();
         }
 
@@ -1006,7 +1011,7 @@ async function handleTextCommand(m, origin, env) {
             parse_mode: 'HTML'
           }, env);
         } catch (e) {}
-
+        
         return send(t.video_success.replace('{song}', escapeHtml(latestSong.artist) + ' - ' + escapeHtml(latestSong.title)));
       }
     }
@@ -1018,7 +1023,7 @@ async function handleTextCommand(m, origin, env) {
       const key = p.slice(4);
       return sendVersionsToUser(chatId, key, env, l);
     }
-
+    
     const hasLangRow = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id=?').bind(chatId).first();
     if (!hasLangRow || !hasLangRow.lang) {
       return sendLanguageMenu(chatId, env);
@@ -1115,6 +1120,8 @@ async function handleTextCommand(m, origin, env) {
 
 async function handleCallbackQuery(cq, origin, env) {
   const id = cq.id, chatId = cq.message.chat.id, data = cq.data || '', msgId = cq.message.message_id;
+  const actorId = cq.from.id;
+  const isAdminActor = ADMIN_IDS.includes(actorId);
   const l = await getUserLang(chatId, env);
   const t = T[l] || T.fa;
   const ack = (txt, alert = false) => tgApi('answerCallbackQuery', { callback_query_id: id, text: txt, show_alert: alert }, env);
@@ -1182,6 +1189,46 @@ async function handleCallbackQuery(cq, origin, env) {
     }, env);
   }
 
+  if (!isAdminActor && !data.startsWith('get-')) return ack();
+
+  const dashIdx = data.indexOf('-');
+  const action = dashIdx >= 0 ? data.slice(0, dashIdx) : data;
+  const uid = dashIdx >= 0 ? data.slice(dashIdx + 1) : '';
+
+  if (action === 'addver') {
+    await setState(actorId, 'version', JSON.stringify({ key: uid, origAudioMsgId: msgId, origKeyboard: cq.message.reply_markup }), env);
+    await tgApi('sendMessage', { chat_id: actorId, text: t.send_files }, env);
+    return ack();
+  }
+
+  if (action === 'pnow') {
+    const row = await env.MY_DB.prepare('SELECT data FROM pending_posts WHERE post_id=?').bind(uid).first();
+    if (!row) return ack('Expired', true);
+    const pData = JSON.parse(row.data);
+    await publishPending(pData, env);
+    await env.MY_DB.prepare('DELETE FROM pending_posts WHERE post_id=?').bind(uid).run();
+    return tgApi('editMessageText', { chat_id: chatId, message_id: msgId, text: t.sent }, env);
+  }
+  
+  if (action === 'scancel') {
+    try { await tgApi('deleteMessage', { chat_id: chatId, message_id: msgId }); } catch (e) {}
+    await env.MY_DB.prepare('DELETE FROM pending_posts WHERE post_id=?').bind(uid).run();
+    return ack(t.cancel);
+  }
+
+  if (/^s\d+$/.test(action)) {
+    const min = parseInt(action.substring(1));
+    if (!isNaN(min)) {
+      const row = await env.MY_DB.prepare('SELECT data FROM pending_posts WHERE post_id=?').bind(uid).first();
+      if (row) {
+        await env.MY_DB.prepare('INSERT INTO schedules(post_id,target_time,data) VALUES(?,?,?)').bind(uid, Date.now() + min * 60000, row.data).run();
+        await env.MY_DB.prepare('DELETE FROM pending_posts WHERE post_id=?').bind(uid).run();
+        await tgApi('editMessageText', { chat_id: chatId, message_id: msgId, text: '✅ ' + min + ' min' }, env);
+      }
+    }
+    return ack();
+  }
+  
   if (data.startsWith('pub_')) {
     const parts = data.split('_');
     const delayMinStr = parts.pop();
@@ -1216,27 +1263,13 @@ async function handleBotRequest(req, env) {
   try {
     const update = await req.json();
     const origin = new URL(req.url).origin;
-
-    // ✅ 3. ذخیره خودکار هر آهنگ جدیدی که در کانال پست می‌شود
-    if (update.channel_post && update.channel_post.audio) {
+    
+    // ✅ ذخیره خودکار پست‌های کانال (اگر ادمین مستقیماً فایل صوتی در کانال بفرستد)
+    if (update.channel_post) {
       const cp = update.channel_post;
-      const fileId = cp.audio.file_id;
-      const title = cp.audio.title || 'Unknown Title';
-      const artist = cp.audio.performer || 'Unknown Artist';
-      const album = cp.audio.album || '';
-      const msgId = cp.message_id;
-      
-      // متادیتا (کاور) معمولاً در پیام اول (کاور) است و در آهنگ شاید نباشد. 
-      // اگر کاور در thumb باشد از آن استفاده میکنیم، در غیر این صورت خالی میگذاریم.
-      let artworkUrl = '';
-      if (cp.audio.thumbnail && cp.audio.thumbnail.file_id) {
-         try {
-            const g = await tgApi('getFile', { file_id: cp.audio.thumbnail.file_id }, env);
-            artworkUrl = 'https://api.telegram.org/file/bot' + cfg(env).BOT_TOKEN + '/' + g.result.file_path;
-         } catch(e) {}
+      if (cp.audio && (cp.chat.username === CHANNEL_USERNAME || String(cp.chat.id) === String(CHANNEL_ID))) {
+        await saveSongToIndex(cp.audio.file_id, cp.audio.title || 'Unknown Title', cp.audio.performer || 'Unknown Artist', cp.message_id, env, cp.audio.album || '', '', null);
       }
-      
-      await saveSongToIndex(fileId, title, artist, msgId, env, album, '', artworkUrl);
       return new Response('OK', { status: 200 });
     }
 
@@ -1278,11 +1311,10 @@ async function handleBotRequest(req, env) {
 
 export default {
   async fetch(req, env, ctx) {
-    // ✅ حتماً این خط برای ساخت جداول باشد
     await ensureSchema(env);
-
+    
     const url = new URL(req.url);
-
+    
     if (url.pathname.startsWith('/app') || url.pathname.startsWith('/api/app') || url.pathname.startsWith('/audio/')) {
       return handleMiniApp(req, env);
     }
@@ -1301,7 +1333,7 @@ export default {
   async scheduled(event, env, ctx) {
     await ensureSchema(env);
     const now = Math.floor(Date.now() / 1000);
-
+    
     const { results } = await env.MY_DB.prepare('SELECT * FROM schedules WHERE target_time<=? ORDER BY target_time ASC LIMIT 10').bind(now).all();
     for (const row of results || []) {
       try { await publishPending(JSON.parse(row.data), env); } catch (e) {}
