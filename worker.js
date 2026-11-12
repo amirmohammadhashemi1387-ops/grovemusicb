@@ -59,7 +59,8 @@ const T = {
     all_del: '🗑 همه نسخه‌ها حذف شدند',
     del_prefix: '❌ ',
     ver_recv: '✅ نسخه دریافت شد. فایل بعدی:',
-    send_files: '📥 فایل‌های دیگر را بفرستید.',
+    send_files: '📥 ورژن‌های دیگر را بفرستید.
+برای پایان، دستور /done را بزنید.',
     now_playing: '🎶 Now Playing',
     artist: '👤 Artist:',
     title: '🎵 Title:',
@@ -143,7 +144,8 @@ const T = {
     all_del: '🗑 All deleted',
     del_prefix: '❌ ',
     ver_recv: '✅ Version received. Next file:',
-    send_files: '📥 Send more files.',
+    send_files: '📥 Send the other versions.
+When finished, send /done.',
     now_playing: '🎶 Now Playing',
     artist: '👤 Artist:',
     title: '🎵 Title:',
@@ -227,7 +229,8 @@ const T = {
     all_del: '🗑 Всё удалено',
     del_prefix: '❌ ',
     ver_recv: '✅ Версия получена.',
-    send_files: '📥 Файлы:',
+    send_files: '📥 Отправьте другие версии.
+Для завершения отправьте /done.',
     now_playing: '🎶 Now Playing',
     artist: '👤 Artist:',
     title: '🎵 Title:',
@@ -311,7 +314,8 @@ const T = {
     all_del: '🗑 تم حذف جميع النسخ',
     del_prefix: '❌ ',
     ver_recv: '✅ تم استلام النسخة.',
-    send_files: '📥 أرسل المزيد:',
+    send_files: '📥 أرسل النسخ الأخرى.
+للانتهاء أرسل /done.',
     now_playing: '🎶 Now Playing',
     artist: '👤 Artist:',
     title: '🎵 Title:',
@@ -669,31 +673,29 @@ async function updateOriginalPost(chatId, st, env) {
 async function handleAudioMessage(m, origin, env) {
   const chatId = m.chat.id, fileId = m.audio.file_id, t = T[await getUserLang(chatId, env)], tCap = T.en;
 
-  // If an admin selected "Add Version", the next audio must be stored as an
-  // alternate version of the selected song, not processed as a new post.
-  const activeState = await getState(chatId, env);
-  if (activeState && activeState.state_type === 'version') {
-    let versionState = {};
-    try { versionState = JSON.parse(activeState.payload || '{}'); } catch (e) {}
-    const songKey = String(versionState.key || '');
-    if (!songKey) {
+  // While Add Version mode is active, every incoming audio is saved as a
+  // version of the selected song; it must not enter the normal caption flow.
+  const currentState = await getState(chatId, env);
+  if (currentState && currentState.state_type === 'version') {
+    let versionState;
+    try { versionState = JSON.parse(currentState.payload || '{}'); } catch (_) { versionState = {}; }
+    if (!versionState.key) {
       await clearState(chatId, env);
-      return tgApi('sendMessage', { chat_id: chatId, text: t.rec_error + ' Invalid version target.' }, env);
+      await tgApi('sendMessage', { chat_id: chatId, text: t.rec_error }, env);
+      return;
     }
-
     const label = [m.audio.performer, m.audio.title].filter(Boolean).join(' - ') ||
-      (m.audio.file_name || 'Alternate version').replace(/\.(mp3|m4a|ogg|wav|flac|aac)$/i, '');
-    const versionId = 'v_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9);
+      (m.audio.file_name || 'Alternative version').replace(/\.(mp3|m4a|ogg|wav|flac|aac)$/i, '');
+    const versionId = 'v_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
     await env.MY_DB.prepare('INSERT INTO versions(version_id,song_key,label,file_id) VALUES(?,?,?,?)')
-      .bind(versionId, songKey, label, fileId).run();
-    await clearState(chatId, env);
-
-    await updateOriginalPost(chatId, {
-      key: songKey,
-      origAudioMsgId: versionState.origAudioMsgId,
-      origKeyboard: versionState.origKeyboard
+      .bind(versionId, versionState.key, label.slice(0, 180), fileId).run();
+    await updateOriginalPost(chatId, versionState, env);
+    await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: '✅ ورژن اضافه شد: <b>' + escapeHtml(label) + '</b>\nمی‌توانید ورژن بعدی را هم بفرستید یا /done را بزنید.',
+      parse_mode: 'HTML'
     }, env);
-    return tgApi('sendMessage', { chat_id: chatId, text: t.ver_recv }, env);
+    return;
   }
 
   try {
@@ -1193,7 +1195,10 @@ async function handleTextCommand(m, origin, env) {
   }
 
   if (text === '/done' && isAdmin) {
+    const activeState = await getState(chatId, env);
+    const wasAddingVersions = activeState && activeState.state_type === 'version';
     await clearState(chatId, env);
+    if (wasAddingVersions) return send('✅ حالت افزودن ورژن پایان یافت.');
     return send(t.done);
   }
 
@@ -1240,7 +1245,7 @@ async function handleCallbackQuery(cq, origin, env) {
   // importing, version management, database tools, etc.) is admin-only.
   const publicCallback = data.startsWith('setlang_') ||
     data === 'check_join' || data === 'welcome_lang' || data === 'start_search' ||
-    data === 'welcome_random' || data.startsWith('find-');
+    data === 'welcome_random' || data.startsWith('find-') || data.startsWith('get-');
   if (!isAdminActor && !publicCallback) return ack();
 
   if (data.startsWith('setlang_')) {
@@ -1309,6 +1314,18 @@ async function handleCallbackQuery(cq, origin, env) {
   const dashIdx = data.indexOf('-');
   const action = dashIdx >= 0 ? data.slice(0, dashIdx) : data;
   const uid = dashIdx >= 0 ? data.slice(dashIdx + 1) : '';
+
+  if (action === 'get') {
+    const version = await env.MY_DB.prepare('SELECT label,file_id FROM versions WHERE version_id=?').bind(uid).first();
+    await ack();
+    if (!version) return tgApi('sendMessage', { chat_id: chatId, text: t.no_versions }, env);
+    return tgApi('sendAudio', {
+      chat_id: chatId,
+      audio: version.file_id,
+      caption: '🎵 <b>' + escapeHtml(version.label || 'Alternative version') + '</b>',
+      parse_mode: 'HTML'
+    }, env);
+  }
 
   if (action === 'addver') {
     await setState(actorId, 'version', JSON.stringify({ key: uid, origAudioMsgId: msgId, origKeyboard: cq.message.reply_markup }), env);
