@@ -364,18 +364,14 @@ function escapeHtml(s) {
 
 const buildChannelLink = id => 'https://t.me/' + CHANNEL_USERNAME + '/' + id;
 
-let groveMenuButtonConfigured = false;
+let groveMenuButtonReset = false;
 
-async function ensureGroveMenuButton(env, origin) {
-  if (groveMenuButtonConfigured) return;
-  await tgApi('setChatMenuButton', {
-    menu_button: {
-      type: 'web_app',
-      text: '🎵 Grove',
-      web_app: { url: origin + '/app' }
-    }
-  }, env);
-  groveMenuButtonConfigured = true;
+// Remove the extra Web App menu button beside the message input.
+// The Mini App remains available as the first button in the welcome keyboard.
+async function resetGroveMenuButton(env) {
+  if (groveMenuButtonReset) return;
+  await tgApi('setChatMenuButton', { menu_button: { type: 'default' } }, env);
+  groveMenuButtonReset = true;
 }
 
 async function tgApi(m, p, env) {
@@ -570,8 +566,8 @@ function welcomeKeyboard(lang, origin) {
   const labels = welcomeMenuTexts(lang);
   return {
     keyboard: [
-      [{ text: t.search_btn }, { text: labels.random }],
       [{ text: t.app_btn, web_app: { url: origin + '/app' } }],
+      [{ text: t.search_btn }, { text: labels.random }],
       [{ text: labels.language }]
     ],
     resize_keyboard: true,
@@ -1358,7 +1354,7 @@ export default {
 
     if (req.method === 'POST') {
       try {
-        await ensureGroveMenuButton(env, url.origin);
+        await resetGroveMenuButton(env);
       } catch (e) {
         console.error('setChatMenuButton error:', e);
       }
