@@ -9,7 +9,16 @@ const CHANNEL_USERNAME = 'Grove_street_music';
 const BOT_USERNAME = 'grovemusicbot';
 const ADMIN_IDS = [1113439693, 8480671643];
 const isAdminUser = id => ADMIN_IDS.includes(Number(id));
+const APIFY_ACTOR = 'dev00~shazam-song-recognition-api';
+const MINI_LINK = 'https://t.me/' + BOT_USERNAME + '/app';
 
+const cfg = e => ({
+  BOT_TOKEN: e.BOT_TOKEN,
+  LASTFM: e.LASTFM_API_KEY,
+  SP_ID: e.SPOTIFY_CLIENT_ID,
+  SP_SEC: e.SPOTIFY_CLIENT_SECRET,
+  APIFY: String(e.APIFY_TOKENS || '').split(',').map(s => s.trim()).filter(Boolean)
+});
 
 const T = {
   fa: {
@@ -373,7 +382,7 @@ async function tgApi(m, p, env) {
     body: JSON.stringify(p)
   });
   const d = await r.json();
-  if (!d.ok) throw new Error(d.description || m + ' failed');
+  if (!d.ok) throw new Error('Telegram API ' + m + ' failed (' + r.status + '): ' + (d.description || 'unknown error'));
   return d;
 }
 
@@ -948,7 +957,21 @@ async function handleTextCommand(m, origin, env) {
     }
     if (text.startsWith('/start ')) return;
     if (text === t.search_btn) return tgApi('sendMessage', { chat_id: chatId, text: t.search_prompt }, env);
-    if (text === labels.random || text === '/random') text = '/random';
+    if (text === labels.random || text === '/random') {
+      const song = await env.MY_DB.prepare('SELECT * FROM songs WHERE channel_msg_id IS NOT NULL ORDER BY RANDOM() LIMIT 1').first();
+      if (!song) return tgApi('sendMessage', { chat_id: chatId, text: t.random_empty }, env);
+      const songLink = buildChannelLink(song.channel_msg_id);
+      const titleText = `🎵 <a href="${songLink}"><b>${escapeHtml(song.artist)} - ${escapeHtml(song.title)}</b></a>`;
+      return tgApi('sendAudio', {
+        chat_id: chatId, audio: song.file_id,
+        caption: titleText + '\n\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">' + CHANNEL_ID + '</a>',
+        parse_mode: 'HTML',
+        reply_markup: sanitizeKeyboard({ inline_keyboard: [
+          [btn(t.link_btn, { url: songLink }, 'primary')],
+          [btn('🎲 ' + (l === 'fa' ? 'یکی دیگه' : 'Next'), { callback_data: 'welcome_random' }, 'success')]
+        ] }, false)
+      }, env);
+    }
     else if (text === labels.language) return sendLanguageMenu(chatId, env);
     else if (text === '/player') {
       if (m.chat.type !== 'private') return tgApi('sendMessage', { chat_id: chatId, text: t.only_private }, env);
