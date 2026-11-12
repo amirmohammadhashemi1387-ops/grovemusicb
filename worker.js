@@ -820,11 +820,15 @@ async function handleAudioMessage(m, origin, env) {
     const sep = '━━━━━━━━━━━━━━━━━━━━';
     const albumLine = album ? '\n' + tCap.album_label + ' ' + escapeHtml(album) : '';
     const caption1 = tCap.now_playing + '\n' + sep + '\n' + tCap.artist + ' ' + escapeHtml(artist) + '\n' + tCap.title + ' ' + escapeHtml(title) + albumLine + '\n' + tCap.released + ' ' + escapeHtml(releaseDate) + '\n' + sep + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
-    const lyricBlock = lyrics.trim() ? '\n' + tCap.lyrics + '\n<blockquote expandable>' + escapeHtml(lyrics.slice(0, 900)) + '</blockquote>\n' : '';
+    const lyricBlock = lyrics.trim() ? '\n' + tCap.lyrics + '\n<blockquote expandable>' + escapeHtml(lyrics.slice(0, 350)) + '</blockquote>\n' : '';
     const validGenres = finalG.length ? finalG : ['Pop', 'Trend', 'Alternative'];
     const genresAndTagsStr = tCap.genres + ' ¦ ' + hashtags;
     const genreBlock = '<blockquote>🎼 ' + genresAndTagsStr + '</blockquote>\n';
-    const caption2 = lyricBlock + genreBlock + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
+    let caption2 = lyricBlock + genreBlock + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
+    if (caption2.length > 1000) {
+      const shortLy = lyrics.trim() ? '\n' + tCap.lyrics + '\n<blockquote expandable>' + escapeHtml(lyrics.slice(0, 250)) + '</blockquote>\n' : '';
+      caption2 = shortLy + genreBlock + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
+    }
     const postData = { fileId, artist, title, album, releaseDate, genre: genreToSave, artworkUrl, caption1, caption2, origin };
     const pid = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     await env.MY_DB.prepare('INSERT INTO pending_posts(post_id,data) VALUES(?,?)').bind(pid, JSON.stringify(postData)).run();
@@ -891,6 +895,20 @@ async function handleTextCommand(m, origin, env) {
   const l = await getUserLang(chatId, env);
   const t = T[l] || T.fa;
   const send = (txt, kb) => tgApi('sendMessage', { chat_id: chatId, text: txt, parse_mode: 'HTML', reply_markup: kb }, env);
+
+  // If user sends a Telegram post link (e.g. after sending video), automatically link to latest song
+  if (text.includes('t.me/') && text.match(/\/(\d+)$/)) {
+    const mMatch = text.match(/\/(\d+)$/);
+    if (mMatch) {
+      const msgId = parseInt(mMatch[1]);
+      const latestSong = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs ORDER BY rowid DESC LIMIT 1').first();
+      if (latestSong) {
+        await env.MY_DB.prepare('UPDATE songs SET channel_msg_id=? WHERE file_id=?').bind(msgId, latestSong.file_id).run();
+        await clearState(chatId, env);
+        return send('✅ لینک پست کانال با موفقیت به آهنگ <b>' + escapeHtml(latestSong.artist) + ' - ' + escapeHtml(latestSong.title) + '</b> متصل شد! (مسیج آیدی: ' + msgId + ')');
+      }
+    }
+  }
 
   if (text === '/start' || text.startsWith('/start ')) {
     const p = text.split(' ')[1] || '';
