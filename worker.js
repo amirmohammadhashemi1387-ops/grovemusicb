@@ -10,7 +10,9 @@ const BOT_USERNAME = 'grovemusicbot';
 const ADMIN_IDS = [1113439693, 8480671643];
 const isAdminUser = id => ADMIN_IDS.includes(Number(id));
 const APIFY_ACTOR = 'dev00~shazam-song-recognition-api';
-const MINI_LINK = 'https://t.me/' + BOT_USERNAME + '/app';
+// Channel posts cannot launch a Telegram Web App directly. Deep-link to the bot;
+// after the user starts the bot, it sends a private message with a real web_app button.
+const MINI_LINK = 'https://t.me/' + BOT_USERNAME + '?start=open_app';
 
 const cfg = e => ({
   BOT_TOKEN: e.BOT_TOKEN,
@@ -987,6 +989,21 @@ async function handleTextCommand(m, origin, env) {
   let text = (m.text || '').trim();
   const senderId = Number(m.from && m.from.id || chatId);
   const isAdmin = isAdminUser(senderId);
+
+  // A channel deep-link cannot launch a Web App itself. Once the user opens
+  // the bot and presses Start, send a private message with a valid Web App button.
+  if (text === '/start open_app') {
+    const l = await getUserLang(chatId, env);
+    const t = T[l] || T.fa;
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: t.player_prompt || '🎧 برای باز کردن Grove Music Player روی دکمه زیر بزنید:',
+      parse_mode: 'HTML',
+      reply_markup: sanitizeKeyboard({
+        inline_keyboard: [[btn(t.app_btn || '🟣 Open Mini App', { web_app: { url: origin + '/app' } }, 'primary')]]
+      }, false)
+    }, env);
+  }
 
   // Members get only the public music features. This gate runs before state
   // handling so an old admin workflow state cannot be used by a regular member.
