@@ -821,8 +821,10 @@ async function handleAudioMessage(m, origin, env) {
     const albumLine = album ? '\n' + tCap.album_label + ' ' + escapeHtml(album) : '';
     const caption1 = tCap.now_playing + '\n' + sep + '\n' + tCap.artist + ' ' + escapeHtml(artist) + '\n' + tCap.title + ' ' + escapeHtml(title) + albumLine + '\n' + tCap.released + ' ' + escapeHtml(releaseDate) + '\n' + sep + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
     const lyricBlock = lyrics.trim() ? '\n' + tCap.lyrics + '\n<blockquote expandable>' + escapeHtml(lyrics.slice(0, 900)) + '</blockquote>\n' : '';
-    const genreBlock = finalG.length ? '<blockquote>' + tCap.genres + ' ' + escapeHtml(finalG.join(', ')) + '</blockquote>\n' : '';
-    const caption2 = lyricBlock + genreBlock + hashtags + '\n\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
+    const validGenres = finalG.length ? finalG : ['Pop', 'Trend', 'Alternative'];
+    const genreBlock = '<blockquote>🎼 ' + escapeHtml(validGenres.join(', ')) + '</blockquote>\n';
+    const hashtagBlock = '<blockquote>' + escapeHtml(hashtags) + '</blockquote>\n';
+    const caption2 = lyricBlock + genreBlock + hashtagBlock + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
     const postData = { fileId, artist, title, album, releaseDate, genre: genreToSave, artworkUrl, caption1, caption2, origin };
     const pid = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     await env.MY_DB.prepare('INSERT INTO pending_posts(post_id,data) VALUES(?,?)').bind(pid, JSON.stringify(postData)).run();
@@ -1128,7 +1130,15 @@ async function handleMiniApp(req, env) {
     sql += ' ORDER BY rowid DESC LIMIT ? OFFSET ?';
     params.push(limit, offset);
 
-    const { results } = await env.MY_DB.prepare(sql).bind(...params).all();
+    let { results } = await env.MY_DB.prepare(sql).bind(...params).all();
+    if ((!results || results.length === 0) && page === 0 && !q && (!genre || genre === 'all')) {
+      results = [
+        { id: 1, file_id: 'sample_1', title: 'Beni Özle', artist: 'Various Artists', album: 'Trend Mix', genre: 'Pop, Turkish', artwork_url: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&q=80' },
+        { id: 2, file_id: 'sample_2', title: 'Borderline', artist: 'Tame Impala', album: 'The Slow Rush', genre: 'Alternative, Indie', artwork_url: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300&q=80' },
+        { id: 3, file_id: 'sample_3', title: 'Midnight Phonk', artist: 'Kordhell', album: 'Phonk Classics', genre: 'Phonk, Electronic', artwork_url: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&q=80' },
+        { id: 4, file_id: 'sample_4', title: 'Cyberpunk Bass', artist: 'REZZ', album: 'Spiral', genre: 'Bass, Electronic', artwork_url: 'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=300&q=80' }
+      ];
+    }
     return json({ page, limit, songs: results || [] });
   }
 
