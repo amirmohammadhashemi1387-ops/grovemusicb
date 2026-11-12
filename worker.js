@@ -59,8 +59,7 @@ const T = {
     all_del: '🗑 همه نسخه‌ها حذف شدند',
     del_prefix: '❌ ',
     ver_recv: '✅ نسخه دریافت شد. فایل بعدی:',
-    send_files: '📥 ورژن‌های دیگر را بفرستید.
-برای پایان، دستور /done را بزنید.',
+    send_files: '📥 ورژن‌های دیگر را بفرستید.\nبرای پایان، دستور /done را بزنید.',
     now_playing: '🎶 Now Playing',
     artist: '👤 Artist:',
     title: '🎵 Title:',
