@@ -1538,6 +1538,65 @@ async function handleTextCommand(m, origin, env) {
     return send(`✅ Genre updated to: ${g}`);
   }
 
+  if (text === '/purge' && isAdmin) {
+    const { results } = await env.MY_DB.prepare('SELECT file_id, title, artist, channel_msg_id FROM songs').all();
+    if (!results || results.length === 0) return send('❌ هیچ آهنگی در دیتابیس نیست.');
+    const groups = {};
+    for (const s of results) {
+      const key = (String(s.artist || '').trim() + ' - ' + String(s.title || '').trim()).toLowerCase();
+      if (!groups[key]) groups[key] = [];
+      groups[key].push(s);
+    }
+    let deletedCount = 0;
+    for (const [key, list] of Object.entries(groups)) {
+      if (list.length <= 1) continue;
+      list.sort((a, b) => {
+        const aHasLink = Number(a.channel_msg_id) > 0 ? 1 : 0;
+        const bHasLink = Number(b.channel_msg_id) > 0 ? 1 : 0;
+        if (aHasLink !== bHasLink) return bHasLink - aHasLink;
+        return 0;
+      });
+      for (let i = 1; i < list.length; i++) {
+        const item = list[i];
+        const itemHasLink = Number(item.channel_msg_id) > 0;
+        if (!itemHasLink) {
+          await env.MY_DB.prepare('DELETE FROM songs WHERE file_id=?').bind(item.file_id).run();
+          const sk = getSongKey(item.artist, item.title);
+          await env.MY_DB.prepare('DELETE FROM versions WHERE song_key=?').bind(sk).run();
+          deletedCount++;
+        }
+      }
+    }
+    return send(`✅ پاکسازی آهنگ‌های تکراری فاقد لینک انجام شد.\nتعداد <b>${deletedCount}</b> آهنگ تکراری پاک شدند.`);
+  }
+
+  if (text === '/delete' && isAdmin) {
+    const reply = m.reply_to_message;
+    if (!reply) return send('⚠️ لطفاً این دستور را روی پیام آهنگ یا ربات ریپلای کنید.');
+    let songToDelete = null;
+    if (reply.audio && reply.audio.file_id) {
+      songToDelete = await env.MY_DB.prepare('SELECT * FROM songs WHERE file_id=?').bind(reply.audio.file_id).first();
+    }
+    if (!songToDelete && reply.message_id) {
+      songToDelete = await env.MY_DB.prepare('SELECT * FROM songs WHERE channel_msg_id=?').bind(reply.message_id).first();
+    }
+    if (!songToDelete && (reply.text || reply.caption)) {
+      const txt = (reply.text || reply.caption || '').toLowerCase();
+      const allS = await env.MY_DB.prepare('SELECT * FROM songs').all();
+      songToDelete = (allS.results || []).find(s => txt.includes(s.title.toLowerCase()) || txt.includes(s.artist.toLowerCase()));
+    }
+    if (!songToDelete) {
+      return send('❌ آهنگ مربوط به پیام ریپلای‌شده در دیتابیس پیدا نشد.');
+    }
+    await env.MY_DB.prepare('DELETE FROM songs WHERE file_id=?').bind(songToDelete.file_id).run();
+    const sk = getSongKey(songToDelete.artist, songToDelete.title);
+    await env.MY_DB.prepare('DELETE FROM versions WHERE song_key=?').bind(sk).run();
+    try {
+      await tgApi('deleteMessage', { chat_id: chatId, message_id: reply.message_id }, env);
+    } catch (e) {}
+    return send(`✅ آهنگ <b>${escapeHtml(songToDelete.artist)} - ${escapeHtml(songToDelete.title)}</b> با موفقیت کامل از دیتابیس حذف شد.`);
+  }
+
   return performSearch(chatId, text, env, t, l, origin);
 }
 
