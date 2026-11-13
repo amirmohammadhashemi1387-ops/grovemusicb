@@ -103,17 +103,17 @@ const T = {
     video_success: '✅ ویدیو / پست کانال با موفقیت به آهنگ <b>{song}</b> متصل شد و کپشن آن تنظیم گردید!',
     song_not_found_db: '❌ آهنگ در دیتابیس پیدا نشد.',
     invalid_link_format: '❌ فرمت لینک اشتباه است.',
-    app_btn: '🟣 ورود به مینی‌اپ و پلیر',
+    app_btn: '🟣 مینی پلیر',
     only_private: '⚠️ این دستور فقط در چت خصوصی ربات کار می‌کند.',
     player_prompt: '🎧 برای پخش آنلاین آهنگ‌ها، اجرای بازی ریتمیک و مشاهده متن ترانه‌ها روی دکمه زیر بزنید:',
     my_files: '📁 فایل‌های من',
     support: '✉️ پشتیبانی',
     upload_url: '📤 آپلود از لینک',
     help: '❓ راهنما',
-    help_text: '❓ راهنمای ربات Grove Music:\n\n🎧 از طریق دکمه «ورود به مینی‌اپ» می‌توانید به کتابخانه کامل موزیک‌ها، پلیر پیشرفته، متن ترانه‌ها و بازی ریتمیک نئونی دسترسی داشته باشید.\n\n🔍 همچنین می‌توانید نام خواننده یا آهنگ را مستقیماً در چت بفرستید تا جستجو شود.',
+    help_text: '❓ راهنمای ربات Grove Music:\n\n🎧 از طریق دکمه «مینی پلیر» می‌توانید به کتابخانه کامل موزیک‌ها، پلیر پیشرفته، متن ترانه‌ها و بازی ریتمیک نئونی دسترسی داشته باشید.\n\n🔍 همچنین می‌توانید نام خواننده یا آهنگ را مستقیماً در چت بفرستید تا جستجو شود.',
     support_text: '💬 پشتیبانی و کانال رسمی:\n\nhttps://t.me/Grove_street_music',
     upload_instructions: '📥 برای ارسال و ذخیره موزیک در ربات، کافی است فایل صوتی (MP3) یا لینک مستقیم آن را بفرستید.',
-    my_files_text: '📁 بخش فایل‌ها و موزیک‌های شما:\n\nبرای دسترسی به کتابخانه کامل، پلی‌لیست‌ها و علاقه‌مندی‌ها، روی دکمه ورود به مینی‌اپ کلیک کنید.'
+    my_files_text: '📁 بخش فایل‌ها و موزیک‌های شما:\n\nبرای دسترسی به کتابخانه کامل، پلی‌لیست‌ها و علاقه‌مندی‌ها، روی دکمه مینی پلیر کلیک کنید.'
   },
   en: {
     welcome: '👋 Welcome to Grove Music Bot!\n\n🎧 ',
@@ -195,17 +195,17 @@ const T = {
     video_success: '✅ Video / Channel post successfully linked to <b>{song}</b> and caption updated!',
     song_not_found_db: '❌ Song not found in DB.',
     invalid_link_format: '❌ Invalid link format.',
-    app_btn: '🟣 Open Mini App',
+    app_btn: '🟣 Mini Player',
     only_private: '⚠️ Private chat only.',
-    player_prompt: '🎧 Tap below to launch the Mini App player, rhythm game, and synced lyrics:',
+    player_prompt: '🎧 Tap below to launch the Mini Player, rhythm game, and synced lyrics:',
     my_files: '📁 My files',
     support: '✉️ Support',
     upload_url: '📤 Upload from URL',
     help: '❓ Help',
-    help_text: '❓ Grove Music Help:\n\n🎧 Tap "Open Mini App" to access the full library, advanced player, synced lyrics, and rhythm arcade.\n\n🔍 You can also send any song title or artist name here to search.',
+    help_text: '❓ Grove Music Help:\n\n🎧 Tap "Mini Player" to access the full library, advanced player, synced lyrics, and rhythm arcade.\n\n🔍 You can also send any song title or artist name here to search.',
     support_text: '💬 Support & Official Channel:\n\nhttps://t.me/Grove_street_music',
     upload_instructions: '📥 To upload music, simply send an audio file (MP3) or direct media link.',
-    my_files_text: '📁 Your Music Library:\n\nOpen the Mini App to access your playlists, favorites, and downloaded tracks.'
+    my_files_text: '📁 Your Music Library:\n\nOpen the Mini Player to access your playlists, favorites, and downloaded tracks.'
   },
   ru: {
     welcome: '👋 Добро пожаловать в Grove Music Bot!\n\n🎧 ',
@@ -287,7 +287,7 @@ const T = {
     video_success: '✅ Видео успешно привязано к <b>{song}</b> и подпись обновлена!',
     song_not_found_db: '❌ Трек не найден в БД.',
     invalid_link_format: '❌ Неверный формат.',
-    app_btn: '🟣 Открыть мини-апп',
+    app_btn: '🟣 Мини-плеер',
     only_private: '⚠️ Только личный чат.',
     player_prompt: '🎧 Нажмите ниже, чтобы открыть плеер, тексты и игру:'
   },
@@ -371,7 +371,7 @@ const T = {
     video_success: '✅ تم ربط الفيديو / المنشور بنجاح بـ <b>{song}</b> وتم تحديث الكابشن!',
     song_not_found_db: '❌ الأغنية غير موجودة في القاعدة.',
     invalid_link_format: '❌ تنسيق الرابط غير صالح.',
-    app_btn: '🟣 فتح التطبيق المصغر',
+    app_btn: '🟣 ميني بلاير',
     only_private: '⚠️ المحادثات الخاصة فقط.',
     player_prompt: '🎧 اضغط أدناه لفتح المشغل ولعبة الإيقاع وكلمات الأغاني:'
   }
@@ -439,7 +439,7 @@ function sanitizeKeyboard(kb, isChannel) {
 
 function channelKeyboard(appUrl, songKey, hasVersions) {
   const kb = [
-    [btn('📢 Join', { url: 'https://t.me/' + CHANNEL_USERNAME }, 'success'), btn('🟣 Mini App', { url: MINI_LINK }, 'primary')]
+    [btn('📢 Join', { url: 'https://t.me/' + CHANNEL_USERNAME }, 'success'), btn('🟣 Mini Player', { url: MINI_LINK }, 'primary')]
   ];
   if (hasVersions && songKey) {
     kb.push([btn(T.en.other_versions, { url: 'https://t.me/' + BOT_USERNAME + '?start=ver_' + songKey }, 'success')]);
@@ -477,7 +477,7 @@ function ensureSchema(env) {
         } catch (error) {
           // Another Worker isolate may have completed this migration concurrently.
           const message = String(error && error.message || error);
-          if (!/duplicate column name:\\s*artwork_url/i.test(message)) throw error;
+          if (!/duplicate column name:\s*artwork_url/i.test(message)) throw error;
         }
       }
     })().catch(error => {
@@ -675,18 +675,20 @@ async function buildReplyWelcomeKeyboard(lang, origin, userId, env) {
   const labels = welcomeMenuTexts(lang);
   const appUrl = await buildMiniAppUrl(origin, lang, userId, env);
 
-  // Telegram inline keyboards support a compact 1 / 2 / 1 layout.
-  // Keep all four actions directly on the welcome message.
-  return sanitizeKeyboard({
-    inline_keyboard: [
-      [btn(t.app_btn || '🟣 Open Mini App', { web_app: { url: appUrl } }, 'primary')],
+  return {
+    keyboard: [
+      [{ text: t.app_btn || '🟣 Mini Player', web_app: { url: appUrl } }],
       [
-        btn(t.search_btn || '🔍 Search Songs', { callback_data: 'start_search' }, 'primary'),
-        btn(labels.random, { callback_data: 'welcome_random' }, 'success')
+        { text: t.search_btn || '🔍 Search Songs' },
+        { text: labels.random }
       ],
-      [btn(labels.language, { callback_data: 'welcome_lang' }, 'primary')]
-    ]
-  }, false);
+      [{ text: labels.language }]
+    ],
+    resize_keyboard: true,
+    is_persistent: true,
+    one_time_keyboard: false,
+    input_field_placeholder: String(t.search_prompt || '').replace(/^🔍\s*/, '')
+  };
 }
 
 async function cleanupForceJoinMsg(chatId, env, extraMsgId) {
@@ -758,13 +760,25 @@ const sendLanguageMenu = async (id, env) => tgApi('sendMessage', {
   }, false)
 }, env);
 
-async function performSearch(chatId, q, env, t) {
+async function performSearch(chatId, q, env, t, lang = 'fa', origin = '') {
   const s = String(q || '').slice(0, 50).toLowerCase().trim();
-  if (!s) return tgApi('sendMessage', { chat_id: chatId, text: t.no_results }, env);
+  if (!s) {
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: t.no_results,
+      reply_markup: origin ? await welcomeKeyboard(lang, origin, chatId, env) : undefined
+    }, env);
+  }
   const { results } = await env.MY_DB.prepare(
     'SELECT rowid AS id,* FROM songs WHERE instr(lower(title),?)>0 OR instr(lower(artist),?)>0 LIMIT 10'
   ).bind(s, s).all();
-  if (!results || !results.length) return tgApi('sendMessage', { chat_id: chatId, text: t.no_results }, env);
+  if (!results || !results.length) {
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: t.no_results,
+      reply_markup: origin ? await welcomeKeyboard(lang, origin, chatId, env) : undefined
+    }, env);
+  }
   return tgApi('sendMessage', {
     chat_id: chatId,
     text: t.results,
@@ -775,7 +789,7 @@ async function performSearch(chatId, q, env, t) {
   }, env);
 }
 
-async function sendVersionsToUser(chatId, key, env, lang) {
+async function sendVersionsToUser(chatId, key, env, lang, origin = '') {
   const t = T[lang] || T.fa;
   const { results } = await env.MY_DB.prepare('SELECT version_id,label FROM versions WHERE song_key=? ORDER BY rowid ASC').bind(key).all();
   if (results && results.length) {
@@ -788,7 +802,11 @@ async function sendVersionsToUser(chatId, key, env, lang) {
       }, false)
     }, env);
   } else {
-    await tgApi('sendMessage', { chat_id: chatId, text: t.no_versions }, env);
+    await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: t.no_versions,
+      reply_markup: origin ? await welcomeKeyboard(lang, origin, chatId, env) : undefined
+    }, env);
   }
 }
 
@@ -1115,7 +1133,7 @@ async function handleTextCommand(m, origin, env) {
       text: t.player_prompt || '🎧 برای باز کردن Grove Music Player روی دکمه زیر بزنید:',
       parse_mode: 'HTML',
       reply_markup: sanitizeKeyboard({
-        inline_keyboard: [[btn(t.app_btn || '🟣 Open Mini App', { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env) } }, 'primary')]]
+        inline_keyboard: [[btn(t.app_btn || '🟣 Mini Player', { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env) } }, 'primary')]]
       }, false)
     }, env);
   }
@@ -1145,7 +1163,7 @@ async function handleTextCommand(m, origin, env) {
     if (text.startsWith('/start ')) {
       const p = text.split(' ')[1] || '';
       if (p.startsWith('ver_')) {
-        return sendVersionsToUser(chatId, p.slice(4), env, l);
+        return sendVersionsToUser(chatId, p.slice(4), env, l, origin);
       }
       return sendWelcome(chatId, env, origin);
     }
@@ -1170,18 +1188,18 @@ async function handleTextCommand(m, origin, env) {
       }, env);
     }
     if (text === t.support || text === '✉️ پشتیبانی' || text === '✉️ Support' || text === '✉️ Поддержка' || text === '✉️ الدعم') {
-      return tgApi('sendMessage', { chat_id: chatId, text: t.support_text, parse_mode: 'HTML' }, env);
+      return tgApi('sendMessage', { chat_id: chatId, text: t.support_text, parse_mode: 'HTML', reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
     }
     if (text === t.upload_url || text === '📤 آپلود از لینک' || text === '📤 Upload from URL' || text === '📤 Загрузить по ссылке' || text === '📤 رفع من الرابط') {
-      return tgApi('sendMessage', { chat_id: chatId, text: t.upload_instructions, parse_mode: 'HTML' }, env);
+      return tgApi('sendMessage', { chat_id: chatId, text: t.upload_instructions, parse_mode: 'HTML', reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
     }
     if (text === t.help || text === '❓ راهنما' || text === '❓ Help' || text === '❓ Помощь' || text === '❓ المساعدة') {
-      return tgApi('sendMessage', { chat_id: chatId, text: t.help_text, parse_mode: 'HTML' }, env);
+      return tgApi('sendMessage', { chat_id: chatId, text: t.help_text, parse_mode: 'HTML', reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
     }
-    if (text === t.search_btn) return tgApi('sendMessage', { chat_id: chatId, text: t.search_prompt }, env);
+    if (text === t.search_btn) return tgApi('sendMessage', { chat_id: chatId, text: t.search_prompt, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
     if (text === labels.random || text === '/random') {
       const song = await env.MY_DB.prepare('SELECT * FROM songs WHERE channel_msg_id IS NOT NULL ORDER BY RANDOM() LIMIT 1').first();
-      if (!song) return tgApi('sendMessage', { chat_id: chatId, text: t.random_empty }, env);
+      if (!song) return tgApi('sendMessage', { chat_id: chatId, text: t.random_empty, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
       const songLink = buildChannelLink(song.channel_msg_id);
       const titleText = `🎵 <a href="${songLink}"><b>${escapeHtml(song.artist)} - ${escapeHtml(song.title)}</b></a>`;
       return tgApi('sendAudio', {
@@ -1205,7 +1223,7 @@ async function handleTextCommand(m, origin, env) {
         }, false)
       }, env);
     } else if (text.startsWith('/')) return;
-    else return performSearch(chatId, text, env, t);
+    else return performSearch(chatId, text, env, t, l, origin);
   }
 
   const st = await getState(chatId, env);
@@ -1264,7 +1282,12 @@ async function handleTextCommand(m, origin, env) {
 
   const l = await getUserLang(chatId, env);
   const t = T[l] || T.fa;
-  const send = (txt, kb) => tgApi('sendMessage', { chat_id: chatId, text: txt, parse_mode: 'HTML', reply_markup: kb }, env);
+  const send = async (txt, kb) => tgApi('sendMessage', {
+    chat_id: chatId,
+    text: txt,
+    parse_mode: 'HTML',
+    reply_markup: kb || (m.chat.type === 'private' ? await welcomeKeyboard(l, origin, chatId, env) : undefined)
+  }, env);
 
   if (text.includes('t.me/') && text.match(/\/(\d+)$/)) {
     const mMatch = text.match(/\/(\d+)$/);
@@ -1312,7 +1335,7 @@ async function handleTextCommand(m, origin, env) {
     const p = text.split(' ')[1] || '';
     if (p.startsWith('ver_')) {
       const key = p.slice(4);
-      return sendVersionsToUser(chatId, key, env, l);
+      return sendVersionsToUser(chatId, key, env, l, origin);
     }
     
     const hasLangRow = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id=?').bind(chatId).first();
@@ -1431,7 +1454,7 @@ async function handleTextCommand(m, origin, env) {
     return send(`✅ Genre updated to: ${g}`);
   }
 
-  return performSearch(chatId, text, env, t);
+  return performSearch(chatId, text, env, t, l, origin);
 }
 
 async function handleCallbackQuery(cq, origin, env) {
@@ -1487,13 +1510,13 @@ async function handleCallbackQuery(cq, origin, env) {
 
   if (data === 'start_search') {
     await ack();
-    return tgApi('sendMessage', { chat_id: chatId, text: t.search_prompt }, env);
+    return tgApi('sendMessage', { chat_id: chatId, text: t.search_prompt, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
   }
 
   if (data === 'welcome_random') {
     await ack();
     const s = await env.MY_DB.prepare('SELECT * FROM songs WHERE channel_msg_id IS NOT NULL ORDER BY RANDOM() LIMIT 1').first();
-    if (!s) return tgApi('sendMessage', { chat_id: chatId, text: t.random_empty }, env);
+    if (!s) return tgApi('sendMessage', { chat_id: chatId, text: t.random_empty, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
     const songLink = s.channel_msg_id ? buildChannelLink(s.channel_msg_id) : 'https://t.me/' + CHANNEL_USERNAME;
     const titleText = `🎵 <a href="${songLink}"><b>${escapeHtml(s.artist)} - ${escapeHtml(s.title)}</b></a>`;
     return tgApi('sendAudio', {
@@ -1514,7 +1537,7 @@ async function handleCallbackQuery(cq, origin, env) {
     const rowid = parseInt(data.slice(5));
     const s = await env.MY_DB.prepare('SELECT * FROM songs WHERE rowid=?').bind(rowid).first();
     await ack();
-    if (!s) return tgApi('sendMessage', { chat_id: chatId, text: t.no_results }, env);
+    if (!s) return tgApi('sendMessage', { chat_id: chatId, text: t.no_results, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
     const kb = [];
     if (s.channel_msg_id) kb.push([btn(t.link_btn, { url: buildChannelLink(s.channel_msg_id) }, 'primary')]);
     kb.push([btn(t.app_btn, { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env) } }, 'primary')]);
