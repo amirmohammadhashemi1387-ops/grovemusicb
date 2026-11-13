@@ -674,18 +674,19 @@ async function buildReplyWelcomeKeyboard(lang, origin, userId, env) {
   const t = T[lang] || T.fa;
   const labels = welcomeMenuTexts(lang);
   const appUrl = await buildMiniAppUrl(origin, lang, userId, env);
-  return {
-    keyboard: [
-      [{ text: t.app_btn, web_app: { url: appUrl } }],
-      [{ text: t.my_files || '📁 My files' }, { text: t.support || '✉️ Support' }],
-      [{ text: t.upload_url || '📤 Upload from URL' }, { text: labels.language }],
-      [{ text: t.help || '❓ Help' }]
-    ],
-    resize_keyboard: true,
-    one_time_keyboard: false,
-    is_persistent: true,
-    input_field_placeholder: t.search_prompt
-  };
+
+  // Telegram inline keyboards support a compact 1 / 2 / 1 layout.
+  // Keep all four actions directly on the welcome message.
+  return sanitizeKeyboard({
+    inline_keyboard: [
+      [btn(t.app_btn || '🟣 Open Mini App', { web_app: { url: appUrl } }, 'primary')],
+      [
+        btn(t.search_btn || '🔍 Search Songs', { callback_data: 'start_search' }, 'primary'),
+        btn(labels.random, { callback_data: 'welcome_random' }, 'success')
+      ],
+      [btn(labels.language, { callback_data: 'welcome_lang' }, 'primary')]
+    ]
+  }, false);
 }
 
 async function cleanupForceJoinMsg(chatId, env, extraMsgId) {
