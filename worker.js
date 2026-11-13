@@ -508,9 +508,38 @@ const checkMembership = async (id, env) => {
   }
 };
 
-function buildMiniAppUrl(origin, lang) {
+async function signMiniAppUid(uid, botToken) {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid || !botToken || botToken === 'mock-token') return '';
+  try {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(String(botToken)),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode('gm_uid:' + cleanUid));
+    return Array.from(new Uint8Array(sigBuf))
+      .map(b => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch (e) {
+    return '';
+  }
+}
+
+async function buildMiniAppUrl(origin, lang, userId, env) {
   const safeLang = ['fa', 'en', 'ru', 'ar'].includes(String(lang || '')) ? lang : 'fa';
-  return origin + '/app?lang=' + encodeURIComponent(safeLang);
+  let url = origin + '/app?lang=' + encodeURIComponent(safeLang);
+  const cleanUid = userId != null ? String(userId).trim() : '';
+  if (cleanUid && cleanUid !== 'guest') {
+    url += '&uid=' + encodeURIComponent(cleanUid);
+    const token = env && env.BOT_TOKEN ? String(env.BOT_TOKEN) : '';
+    const sig = await signMiniAppUid(cleanUid, token);
+    if (sig) url += '&sig=' + sig;
+  }
+  return url;
 }
 
 const UNCLASSIFIED_GENRE_TOKENS = new Set(['', 'other', 'trend', 'remix', 'bass', 'dance', 'all', 'music', 'audio']);
@@ -621,38 +650,76 @@ function welcomeMenuTexts(lang) {
   };
 }
 
-function welcomeKeyboard(lang, origin) {
+async function welcomeKeyboard(lang, origin, userId, env) {
   const t = T[lang] || T.fa;
   const labels = welcomeMenuTexts(lang);
-  return {
-    keyboard: [
-      [{ text: t.app_btn, web_app: { url: buildMiniAppUrl(origin, lang) } }],
-      [{ text: t.search_btn }, { text: labels.random }],
-      [{ text: labels.language }]
-    ],
-    resize_keyboard: true,
-    // Keep the custom keyboard available behind Telegram's keyboard-toggle icon.
-    // Let users collapse it while retaining the four-square button to reopen it.
-    one_time_keyboard: true,
-    is_persistent: false,
-    input_field_placeholder: t.search_prompt
-  };
+  const appUrl = await buildMiniAppUrl(origin, lang, userId, env);
+  return sanitizeKeyboard({
+    inline_keyboard: [
+      [btn(t.app_btn, { web_app: { url: appUrl } }, 'primary')],
+      [btn(t.search_btn, { callback_data: 'start_search' }, 'primary'), btn(labels.random, { callback_data: 'welcome_random' }, 'success')],
+      [btn(labels.language, { callback_data: 'welcome_lang' }, 'primary')]
+    ]
+  }, false);
+}
+
+async function clearCachedReplyKeyboard(chatId, env) {
+  const key = 'kb_cleaned_' + String(chatId);
+  try {
+    const row = await env.MY_DB.prepare('SELECT value FROM settings WHERE key=?').bind(key).first();
+    if (row && row.value === '1') return;
+    const res = await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: '🎧',
+      reply_markup: { remove_keyboard: true }
+    }, env);
+    if (res && res.result && res.result.message_id) {
+      await tgApi('deleteMessage', { chat_id: chatId, message_id: res.result.message_id }, env).catch(() => {});
+    }
+    await env.MY_DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(key, '1').run();
+  } catch (e) {}
+}
+
+async function cleanupForceJoinMsg(chatId, env, extraMsgId) {
+  const key = 'fj_msg_' + String(chatId);
+  const ids = new Set();
+  if (extraMsgId) ids.add(Number(extraMsgId));
+  try {
+    const row = await env.MY_DB.prepare('SELECT value FROM settings WHERE key=?').bind(key).first();
+    if (row && row.value) {
+      for (const part of String(row.value).split(',')) {
+        const n = Number(part.trim());
+        if (Number.isFinite(n) && n > 0) ids.add(n);
+      }
+    }
+  } catch (e) {}
+  for (const mid of ids) {
+    if (!Number.isFinite(mid) || mid <= 0) continue;
+    try {
+      await tgApi('deleteMessage', { chat_id: chatId, message_id: mid }, env);
+    } catch (e) {}
+  }
+  try {
+    await env.MY_DB.prepare('DELETE FROM settings WHERE key=?').bind(key).run();
+  } catch (e) {}
 }
 
 async function sendWelcome(chatId, env, origin) {
   const l = await getUserLang(chatId, env);
   const t = T[l] || T.fa;
+  await clearCachedReplyKeyboard(chatId, env);
   await tgApi('sendMessage', {
     chat_id: chatId,
     text: t.welcome + t.welcome_sub + '\n\n🎧 ' + CHANNEL_ID,
     parse_mode: 'HTML',
-    reply_markup: welcomeKeyboard(l, origin)
+    reply_markup: await welcomeKeyboard(l, origin, chatId, env)
   }, env);
 }
 
 const sendForceJoin = async (id, env) => {
+  await cleanupForceJoinMsg(id, env);
   const t = T[await getUserLang(id, env)];
-  await tgApi('sendMessage', {
+  const sent = await tgApi('sendMessage', {
     chat_id: id,
     text: t.join_req,
     parse_mode: 'HTML',
@@ -663,6 +730,13 @@ const sendForceJoin = async (id, env) => {
       ]
     }, false)
   }, env);
+  if (sent && sent.result && sent.result.message_id) {
+    try {
+      await env.MY_DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+        .bind('fj_msg_' + String(id), String(sent.result.message_id))
+        .run();
+    } catch (e) {}
+  }
 };
 
 const sendLanguageMenu = async (id, env) => tgApi('sendMessage', {
@@ -1026,13 +1100,14 @@ async function handleTextCommand(m, origin, env) {
     if (!isAdmin) {
       const isMember = await checkMembership(senderId, env);
       if (!isMember) return sendForceJoin(chatId, env);
+      await cleanupForceJoinMsg(chatId, env);
     }
     return tgApi('sendMessage', {
       chat_id: chatId,
       text: t.player_prompt || '🎧 برای باز کردن Grove Music Player روی دکمه زیر بزنید:',
       parse_mode: 'HTML',
       reply_markup: sanitizeKeyboard({
-        inline_keyboard: [[btn(t.app_btn || '🟣 Open Mini App', { web_app: { url: buildMiniAppUrl(origin, l) } }, 'primary')]]
+        inline_keyboard: [[btn(t.app_btn || '🟣 Open Mini App', { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env) } }, 'primary')]]
       }, false)
     }, env);
   }
@@ -1051,11 +1126,13 @@ async function handleTextCommand(m, origin, env) {
       if (!hasLangRow || !hasLangRow.lang) return sendLanguageMenu(chatId, env);
       const isMember = await checkMembership(senderId, env);
       if (!isMember) return sendForceJoin(chatId, env);
+      await cleanupForceJoinMsg(chatId, env);
       return sendWelcome(chatId, env, origin);
     }
 
     const isMember = await checkMembership(senderId, env);
     if (!isMember) return sendForceJoin(chatId, env);
+    await cleanupForceJoinMsg(chatId, env);
 
     if (text.startsWith('/start ')) {
       const p = text.split(' ')[1] || '';
@@ -1087,7 +1164,7 @@ async function handleTextCommand(m, origin, env) {
         text: '🎧 <b>Grove Music Player</b>\n\n' + (t.player_prompt || '🎧 برای اجرای پلیر، روی دکمه زیر بزنید:'),
         parse_mode: 'HTML',
         reply_markup: sanitizeKeyboard({
-          inline_keyboard: [[btn(t.app_btn, { web_app: { url: buildMiniAppUrl(origin, l) } }, 'primary')]]
+          inline_keyboard: [[btn(t.app_btn, { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env) } }, 'primary')]]
         }, false)
       }, env);
     } else if (text.startsWith('/')) return;
@@ -1228,7 +1305,7 @@ async function handleTextCommand(m, origin, env) {
       parse_mode: 'HTML',
       reply_markup: sanitizeKeyboard({
         inline_keyboard: [
-          [btn(t.app_btn, { web_app: { url: buildMiniAppUrl(origin, l) } }, 'primary')]
+          [btn(t.app_btn, { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env) } }, 'primary')]
         ]
       }, false)
     }, env);
@@ -1332,6 +1409,7 @@ async function handleCallbackQuery(cq, origin, env) {
     if (!isAdminActor) {
       const isM = await checkMembership(actorId, env);
       if (!isM) return sendForceJoin(chatId, env);
+      await cleanupForceJoinMsg(chatId, env);
     }
     return sendWelcome(chatId, env, origin);
   }
@@ -1340,6 +1418,7 @@ async function handleCallbackQuery(cq, origin, env) {
     const isM = await checkMembership(actorId, env);
     if (isM) {
       await ack(t.joined);
+      await cleanupForceJoinMsg(chatId, env, msgId);
       return sendWelcome(chatId, env, origin);
     }
     return ack(t.not_joined, true);
@@ -1356,6 +1435,7 @@ async function handleCallbackQuery(cq, origin, env) {
       await ack(t.not_joined, true);
       return sendForceJoin(chatId, env);
     }
+    await cleanupForceJoinMsg(chatId, env);
   }
 
   if (data === 'start_search') {
@@ -1390,7 +1470,7 @@ async function handleCallbackQuery(cq, origin, env) {
     if (!s) return tgApi('sendMessage', { chat_id: chatId, text: t.no_results }, env);
     const kb = [];
     if (s.channel_msg_id) kb.push([btn(t.link_btn, { url: buildChannelLink(s.channel_msg_id) }, 'primary')]);
-    kb.push([btn(t.app_btn, { web_app: { url: buildMiniAppUrl(origin, l) } }, 'primary')]);
+    kb.push([btn(t.app_btn, { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env) } }, 'primary')]);
     return tgApi('sendAudio', {
       chat_id: chatId,
       audio: s.file_id,
@@ -1590,6 +1670,14 @@ async function handleBotRequest(req, env) {
       }
     } else if (update.callback_query) {
       await handleCallbackQuery(update.callback_query, origin, env);
+    } else if (update.chat_member) {
+      const cm = update.chat_member;
+      const cmUser = cm && cm.new_chat_member && cm.new_chat_member.user;
+      const cmStatus = cm && cm.new_chat_member && cm.new_chat_member.status;
+      const chatUser = String((cm && cm.chat && cm.chat.username) || '').toLowerCase();
+      if (cmUser && cmUser.id && ['member', 'administrator', 'creator'].includes(cmStatus) && (!chatUser || chatUser === CHANNEL_USERNAME.toLowerCase())) {
+        await cleanupForceJoinMsg(cmUser.id, env);
+      }
     }
   } catch (e) {
     console.error('handleBotRequest error:', e);
