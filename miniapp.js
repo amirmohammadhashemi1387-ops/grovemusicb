@@ -126,6 +126,32 @@ async function verifyTelegramInitData(initData, botToken) {
   }
 }
 
+async function verifySignedUid(uid, sig, botToken) {
+  const cleanUid = String(uid || '').trim();
+  const cleanSig = String(sig || '').trim().toLowerCase();
+  if (!cleanUid || !cleanSig || !botToken || botToken === 'mock-token') return false;
+  try {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(String(botToken)),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode('gm_uid:' + cleanUid));
+    const expected = Array.from(new Uint8Array(sigBuf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    if (expected.length !== cleanSig.length) return false;
+    let diff = 0;
+    for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ cleanSig.charCodeAt(i);
+    return diff === 0;
+  } catch (e) {
+    return false;
+  }
+}
+
 async function resolveAuthenticatedUserId(req, bodyObj, urlObj, env) {
   const initData =
     (bodyObj && bodyObj.initData) ||
@@ -138,11 +164,21 @@ async function resolveAuthenticatedUserId(req, bodyObj, urlObj, env) {
     if (verifiedId) return verifiedId;
   }
   const claimedId = String(
-    (bodyObj && bodyObj.userId) ||
-      (urlObj && urlObj.searchParams.get('userId')) ||
+    (bodyObj && (bodyObj.uid || bodyObj.userId)) ||
+      (urlObj && (urlObj.searchParams.get('uid') || urlObj.searchParams.get('userId'))) ||
+      req.headers.get('x-gm-uid') ||
       extractUserIdFromInitData(initData) ||
       ''
   ).trim();
+  const sig = String(
+    (bodyObj && bodyObj.sig) ||
+      (urlObj && urlObj.searchParams.get('sig')) ||
+      req.headers.get('x-gm-sig') ||
+      ''
+  ).trim();
+  if (claimedId && claimedId !== 'guest' && sig && (await verifySignedUid(claimedId, sig, botToken))) {
+    return claimedId;
+  }
   if (env && env.ALLOW_PREVIEW_ADMIN && claimedId && claimedId !== 'guest') {
     return claimedId;
   }
@@ -397,6 +433,7 @@ export async function handleMiniApp(req, env) {
   if (p === '/api/app/lyrics') {
     const rawArtist = url.searchParams.get('artist') || '';
     const rawTitle = url.searchParams.get('title') || '';
+    const targetDuration = Number(url.searchParams.get('duration')) || 0;
     if (!rawArtist && !rawTitle) return json({ notFound: true, message: 'Lyrics not found' });
 
     const normText = (s) =>
@@ -474,24 +511,48 @@ export async function handleMiniApp(req, env) {
       } catch (e) {}
     }
 
-    const pickBestLrclib = (list) => {
+    const pickBestLrclib = (list, desiredDuration) => {
       if (!Array.isArray(list)) return null;
-      const synced = list.find((item) => item && item.syncedLyrics);
-      if (synced) return { synced: true, lyrics: synced.syncedLyrics };
-      const plain = list.find((item) => item && item.plainLyrics);
-      if (plain) return { synced: false, lyrics: plain.plainLyrics };
+      const syncedList = list.filter((item) => item && item.syncedLyrics);
+      if (syncedList.length > 0) {
+        if (desiredDuration > 0) {
+          syncedList.sort((a, b) => {
+            const da = typeof a.duration === 'number' && a.duration > 0 ? Math.abs(a.duration - desiredDuration) : 9999;
+            const db = typeof b.duration === 'number' && b.duration > 0 ? Math.abs(b.duration - desiredDuration) : 9999;
+            return da - db;
+          });
+        }
+        return { synced: true, lyrics: syncedList[0].syncedLyrics, duration: syncedList[0].duration || 0 };
+      }
+      const plainList = list.filter((item) => item && item.plainLyrics);
+      if (plainList.length > 0) {
+        if (desiredDuration > 0) {
+          plainList.sort((a, b) => {
+            const da = typeof a.duration === 'number' && a.duration > 0 ? Math.abs(a.duration - desiredDuration) : 9999;
+            const db = typeof b.duration === 'number' && b.duration > 0 ? Math.abs(b.duration - desiredDuration) : 9999;
+            return da - db;
+          });
+        }
+        return { synced: false, lyrics: plainList[0].plainLyrics, duration: plainList[0].duration || 0 };
+      }
       return null;
     };
 
     for (const pair of pairs) {
+      let fallbackExact = null;
       if (pair.artist && pair.title) {
         try {
-          const u = 'https://lrclib.net/api/get?artist_name=' + encodeURIComponent(pair.artist) + '&track_name=' + encodeURIComponent(pair.title);
+          let u = 'https://lrclib.net/api/get?artist_name=' + encodeURIComponent(pair.artist) + '&track_name=' + encodeURIComponent(pair.title);
+          if (targetDuration > 0) u += '&duration=' + encodeURIComponent(String(Math.round(targetDuration)));
           const r = await fetch(u, { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'GroveMusicBot/7.0' } });
           if (r.ok) {
             const d = await r.json();
             if (d && (d.syncedLyrics || d.plainLyrics)) {
-              return json({ ok: true, synced: !!d.syncedLyrics, lyrics: d.syncedLyrics || d.plainLyrics });
+              const durDiff = targetDuration > 0 && d.duration ? Math.abs(Number(d.duration) - targetDuration) : 0;
+              if (d.syncedLyrics && (targetDuration <= 0 || durDiff <= 8)) {
+                return json({ ok: true, synced: true, lyrics: d.syncedLyrics });
+              }
+              fallbackExact = { synced: !!d.syncedLyrics, lyrics: d.syncedLyrics || d.plainLyrics, duration: Number(d.duration) || 0 };
             }
           }
         } catch (e) {}
@@ -502,14 +563,35 @@ export async function handleMiniApp(req, env) {
       if (pair.title && pair.title.length >= 2) {
         searchQueries.push('https://lrclib.net/api/search?track_name=' + encodeURIComponent(pair.title));
       }
+      let bestSearch = null;
       for (const u of searchQueries) {
         try {
           const r = await fetch(u, { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'GroveMusicBot/7.0' } });
           if (r.ok) {
-            const best = pickBestLrclib(await r.json());
-            if (best) return json({ ok: true, synced: best.synced, lyrics: best.lyrics });
+            const best = pickBestLrclib(await r.json(), targetDuration);
+            if (best) {
+              if (!bestSearch) bestSearch = best;
+              else if (best.synced && !bestSearch.synced) bestSearch = best;
+              else if (best.synced === bestSearch.synced && targetDuration > 0) {
+                const diffBest = best.duration > 0 ? Math.abs(best.duration - targetDuration) : 9999;
+                const diffPrev = bestSearch.duration > 0 ? Math.abs(bestSearch.duration - targetDuration) : 9999;
+                if (diffBest < diffPrev) bestSearch = best;
+              }
+              if (bestSearch.synced && (targetDuration <= 0 || (bestSearch.duration > 0 && Math.abs(bestSearch.duration - targetDuration) <= 5))) {
+                return json({ ok: true, synced: true, lyrics: bestSearch.lyrics });
+              }
+            }
           }
         } catch (e) {}
+      }
+      if (bestSearch && bestSearch.synced) {
+        return json({ ok: true, synced: true, lyrics: bestSearch.lyrics });
+      }
+      if (fallbackExact) {
+        return json({ ok: true, synced: fallbackExact.synced, lyrics: fallbackExact.lyrics });
+      }
+      if (bestSearch) {
+        return json({ ok: true, synced: bestSearch.synced, lyrics: bestSearch.lyrics });
       }
     }
 
@@ -638,7 +720,7 @@ export async function handleMiniApp(req, env) {
       const b = await req.json();
       const verifiedId = await resolveAuthenticatedUserId(req, b, url, env);
       const fromInit = extractUserIdFromInitData(b.initData || req.headers.get('x-telegram-init-data') || '');
-      const rawCandidate = [verifiedId, fromInit, b.chatId, b.userId]
+      const rawCandidate = [verifiedId, fromInit, b.chatId, b.uid, b.userId]
         .map((v) => String(v || '').trim())
         .find((v) => v && v !== 'guest' && v !== 'null' && v !== 'undefined');
       const chatId = rawCandidate ? (/^-?\d+$/.test(rawCandidate) ? Number(rawCandidate) : rawCandidate) : '';
@@ -788,8 +870,8 @@ export function buildMiniAppHTML() {
     .sort-wrap { position: relative; }
     .sort-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border-light); font-size: 12px; font-weight: 700; color: var(--text); cursor: pointer; transition: transform 0.14s, border-color 0.18s; }
     .sort-btn:active { transform: scale(0.95); }
-    .sort-popup { position: absolute; top: calc(100% + 6px); inset-inline-end: 0; min-width: 170px; background: rgba(22, 16, 36, 0.94); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-light); border-radius: 16px; padding: 6px; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65); z-index: 60; opacity: 0; pointer-events: none; transform: scale(0.88); transform-origin: top right; transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.15s ease; }
-    [dir="rtl"] .sort-popup { transform-origin: top left; }
+    .sort-popup { position: absolute; top: calc(100% + 6px); inset-inline-start: 0; min-width: 170px; max-width: calc(100vw - 32px); background: rgba(22, 16, 36, 0.94); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-light); border-radius: 16px; padding: 6px; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65); z-index: 60; opacity: 0; pointer-events: none; transform: scale(0.88); transform-origin: top left; transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.15s ease; }
+    [dir="rtl"] .sort-popup { transform-origin: top right; }
     .sort-popup.open { opacity: 1; pointer-events: auto; transform: scale(1); }
     .sort-option { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--text-dim); cursor: pointer; transition: background 0.15s, color 0.15s; text-align: start; }
     .sort-option:hover, .sort-option:active { background: rgba(255, 255, 255, 0.06); }
@@ -915,15 +997,16 @@ export function buildMiniAppHTML() {
     .player-title { font-size: 20px; font-weight: 800; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .player-artist { font-size: 14px; color: rgba(255, 255, 255, 0.72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .player-quick-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; }
-    .p-action-btn { flex: 1; height: 42px; border-radius: var(--radius-md); background: rgba(255, 255, 255, 0.09); border: 1px solid rgba(255, 255, 255, 0.14); display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; font-weight: 700; color: #fff; cursor: pointer; transition: background 0.15s, transform 0.1s; backdrop-filter: blur(10px); }
+    .p-action-btn { flex: 1; height: 42px; border-radius: var(--radius-md); background: rgba(255, 255, 255, 0.09); border: 1px solid rgba(255, 255, 255, 0.14); display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; font-weight: 700; color: #fff; cursor: pointer; transition: background 0.15s, transform 0.1s; backdrop-filter: blur(10px); touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; position: relative; z-index: 3; }
+    .p-action-btn > * { pointer-events: none; }
     .p-action-btn.icon-only { flex: 0 0 46px; padding: 0; }
     .p-action-btn:active { transform: scale(0.95); background: rgba(255, 255, 255, 0.16); }
     .p-action-btn.active { background: rgba(168, 85, 247, 0.28); border-color: var(--primary); color: #fff; }
 
     .player-seeker { margin-bottom: 16px; }
-    .wavy-seeker { position: relative; width: 100%; height: 22px; display: flex; align-items: center; }
+    .wavy-seeker { position: relative; width: 100%; height: 24px; display: flex; align-items: center; }
     .wavy-svg { width: 100%; height: 100%; display: block; overflow: visible; }
-    .wavy-thumb { position: absolute; width: 13px; height: 13px; border-radius: 50%; background: #ffffff; box-shadow: 0 0 0 2.5px rgba(255, 255, 255, 0.3), 0 0 12px rgba(255, 255, 255, 0.72); left: 0%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; z-index: 2; }
+    .wavy-thumb { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: #ffffff; box-shadow: 0 0 0 2.5px rgba(255, 255, 255, 0.28), 0 0 10px rgba(255, 255, 255, 0.65); left: 0%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; z-index: 2; }
     .wavy-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; margin: 0; z-index: 3; }
     .seek-time-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: rgba(255, 255, 255, 0.7); margin-top: 4px; font-variant-numeric: tabular-nums; direction: ltr; }
     .duration-toggle-btn { padding: 2px 6px; border-radius: 8px; cursor: pointer; transition: transform 0.12s, background 0.15s; font-variant-numeric: tabular-nums; }
@@ -950,12 +1033,13 @@ export function buildMiniAppHTML() {
     .lyrics-track-title { font-size: 15px; font-weight: 800; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .lyrics-track-artist { font-size: 13px; color: rgba(255, 255, 255, 0.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .lyrics-round-btn { width: 36px; height: 36px; border-radius: var(--radius-full); background: rgba(255, 255, 255, 0.14); display: flex; align-items: center; justify-content: center; color: #fff; font-size: 15px; cursor: pointer; border: 1px solid rgba(255, 255, 255, 0.12); flex-shrink: 0; }
-    .lyrics-content { flex: 1; overflow-y: auto; overflow-x: hidden; touch-action: pan-y; padding: 28px 26px 64px; display: flex; flex-direction: column; gap: 22px; -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 5%, #000 95%, transparent 100%); mask-image: linear-gradient(180deg, transparent 0%, #000 5%, #000 95%, transparent 100%); }
+    .lyrics-content { flex: 1; overflow-y: auto; overflow-x: hidden; touch-action: pan-y; padding: 34vh 26px 40vh; display: flex; flex-direction: column; gap: 22px; -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 10%, #000 90%, transparent 100%); mask-image: linear-gradient(180deg, transparent 0%, #000 10%, #000 90%, transparent 100%); }
     .lyrics-content::-webkit-scrollbar { display: none; }
-    .lyrics-line { font-size: 22px; font-weight: 700; line-height: 1.48; color: rgba(255, 255, 255, 0.42); transition: color 0.18s ease, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1); cursor: pointer; will-change: transform; }
+    .lyrics-line { font-size: 22px; font-weight: 700; line-height: 1.48; color: rgba(255, 255, 255, 0.38); opacity: 0.72; transform: scale(0.985); transition: color 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.34s ease, transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), text-shadow 0.34s ease; cursor: pointer; will-change: transform, opacity; }
+    .lyrics-line.near { color: rgba(255, 255, 255, 0.62); opacity: 0.9; transform: scale(1); }
     .lyrics-line.rtl { direction: rtl !important; text-align: right !important; transform-origin: right center; padding-left: 14px; }
     .lyrics-line.ltr { direction: ltr !important; text-align: left !important; transform-origin: left center; padding-right: 14px; }
-    .lyrics-line.active { color: #ffffff !important; font-weight: 800; transform: scale(1.06); text-shadow: 0 0 18px rgba(255, 255, 255, 0.36); }
+    .lyrics-line.active { color: #ffffff !important; opacity: 1; font-weight: 700; transform: scale(1.06); text-shadow: 0 0 22px rgba(255, 255, 255, 0.42); }
     .lyrics-empty-state { margin: auto; text-align: center; color: rgba(255, 255, 255, 0.6); font-size: 15px; line-height: 1.7; padding: 20px; }
     .lyrics-bottom-bar { flex-shrink: 0; background: rgba(12, 9, 20, 0.72); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); padding: 10px 20px 16px; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid rgba(255, 255, 255, 0.09); }
     .lyrics-controls-row { display: flex; align-items: center; justify-content: center; gap: 32px; direction: ltr; }
@@ -1010,7 +1094,7 @@ export function buildMiniAppHTML() {
     .pl-card-name { font-size: 14px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .pl-card-count { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
 
-    .playlist-detail-view { position: fixed; inset: 0; z-index: 108; background: var(--bg); display: flex; flex-direction: column; overflow-y: auto; transform: translateX(100%); transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1); padding-bottom: calc(var(--safe-bottom) + 115px); }
+    .playlist-detail-view { position: fixed; inset: 0; z-index: 80; background: var(--bg); display: flex; flex-direction: column; overflow-y: auto; transform: translateX(100%); transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1); padding-bottom: calc(var(--safe-bottom) + 115px); }
     [dir="rtl"] .playlist-detail-view { transform: translateX(-100%); }
     .playlist-detail-view.open { transform: translateX(0); }
     .pl-detail-header { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 12px; padding: calc(var(--safe-top) + 12px) 16px 12px; background: rgba(14, 10, 24, 0.84); backdrop-filter: blur(18px); border-bottom: 1px solid var(--border); direction: ltr; }
@@ -1087,7 +1171,11 @@ export function buildMiniAppHTML() {
     .confirm-btn-danger:active { background: linear-gradient(135deg, #b91c1c, #ef4444); transform: scale(0.97); }
 
     .toast-container { position: fixed; top: calc(var(--safe-top) + 64px); left: 16px; right: 16px; z-index: 500; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
-    .toast-card { background: rgba(24, 18, 42, 0.96); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid var(--border-light); border-radius: var(--radius-md); padding: 11px 14px; color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: space-between; gap: 10px; pointer-events: auto; touch-action: none; transition: transform 0.2s ease-out, opacity 0.2s ease-out; }
+    @keyframes toastEnter {
+      0% { opacity: 0; transform: translateY(-18px) scale(0.92); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .toast-card { background: rgba(24, 18, 42, 0.96); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid var(--border-light); border-radius: var(--radius-md); padding: 11px 14px; color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: space-between; gap: 10px; pointer-events: auto; touch-action: none; animation: toastEnter 0.34s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s ease-out; }
     .toast-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
     .toast-undo-btn { padding: 5px 10px; border-radius: 10px; background: rgba(168, 85, 247, 0.26); border: 1px solid var(--primary); color: #fff; font-size: 12px; font-weight: 800; cursor: pointer; flex-shrink: 0; }
 
@@ -1731,6 +1819,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var initialLang = urlLangParam || storedLang || (I18N[tgUserLang.slice(0, 2)] ? tgUserLang.slice(0, 2) : 'fa');
   if (!I18N[initialLang]) initialLang = 'fa';
   var currentLang = initialLang;
+  var currentUserSig = String(urlParamsInit.get('sig') || safeStore.get('gm_sig', '') || '').trim();
   function resolveClientUserId() {
     var uid = (TG && TG.initDataUnsafe && TG.initDataUnsafe.user && TG.initDataUnsafe.user.id) ? String(TG.initDataUnsafe.user.id) : '';
     if (!uid && TG && typeof TG.initData === 'string' && TG.initData) {
@@ -1743,10 +1832,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
       } catch (err) {}
     }
-    if (!uid) {
-      var qUid = String(urlParamsInit.get('uid') || '').trim();
-      if (qUid && qUid !== 'guest') uid = qUid;
+    var qUid = String(urlParamsInit.get('uid') || '').trim();
+    var qSig = String(urlParamsInit.get('sig') || '').trim();
+    if (qUid && qUid !== 'guest') {
+      safeStore.set('gm_uid', qUid);
+      if (qSig) {
+        currentUserSig = qSig;
+        safeStore.set('gm_sig', qSig);
+      }
+      if (!uid) uid = qUid;
     }
+    if (!uid) {
+      var storedUid = String(safeStore.get('gm_uid', '') || '').trim();
+      if (storedUid && storedUid !== 'guest') uid = storedUid;
+    }
+    if (uid && uid !== 'guest') safeStore.set('gm_uid', uid);
     return uid || 'guest';
   }
   var currentUserId = resolveClientUserId();
@@ -1758,6 +1858,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     favorites: safeParse(safeStore.get('gm_favorites'), []),
     playlists: safeParse(safeStore.get('gm_playlists'), []),
     queue: safeParse(safeStore.get('gm_queue'), []),
+    unshuffledQueue: [],
     queueIndex: -1, shuffle: false, repeat: false,
     theme: safeStore.get('gm_theme', 'violet'),
     playerMode: safeStore.get('gm_player_mode', 'orb'),
@@ -1765,7 +1866,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     hqAudio: safeStore.get('gm_hq', 'true') !== 'false',
     autoPlay: safeStore.get('gm_autoplay', 'true') !== 'false',
     activeTab: 'tabLibrary', openPlaylistId: null,
-    lyrics: [], lyricsRawPlain: '', lyricsActiveIndex: -1, lyricsLoadedForSongId: null, lyricsUserScrollUntil: 0, lyricsSeekLockUntil: 0,
+    lyrics: [], lyricsRawPlain: '', lyricsActiveIndex: -1, lyricsLoadedForSongId: null, lyricsLoadedDuration: 0, lyricsUserScrollUntil: 0, lyricsSeekLockUntil: 0,
     selectedSongs: new Set(), selectMode: false, selectedPlaylists: new Set(), plSelectMode: false,
     sheetTargetSong: null, sheetSourcePlaylistId: null,
     dialogCallback: null, promptCallback: null, playerOpen: false, lastLyricsState: 'empty'
@@ -1877,10 +1978,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var initStr = (TG && typeof TG.initData === 'string') ? TG.initData : '';
     if ((!currentUserId || currentUserId === 'guest') && !initStr) return;
     try {
-      var res = await fetch(
-        '/api/app/lang?userId=' + encodeURIComponent(currentUserId) + (initStr ? ('&initData=' + encodeURIComponent(initStr)) : ''),
-        { cache: 'no-store' }
-      );
+      var q = '/api/app/lang?userId=' + encodeURIComponent(currentUserId) +
+        (currentUserSig ? ('&sig=' + encodeURIComponent(currentUserSig)) : '') +
+        (initStr ? ('&initData=' + encodeURIComponent(initStr)) : '');
+      var res = await fetch(q, { cache: 'no-store' });
       if (!res.ok) return;
       var data = await res.json();
       if (data && data.exists && data.lang && I18N[data.lang] && data.lang !== currentLang) {
@@ -1898,6 +1999,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId: currentUserId,
+          uid: currentUserId,
+          sig: currentUserSig,
           initData: (TG && TG.initData) || '',
           lang: langCode
         })
@@ -2067,6 +2170,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function showToast(text, icon, undoCallback) {
     icon = icon || 'ℹ️';
     var container = document.getElementById('toastContainer');
+    while (container.children.length >= 3) {
+      container.removeChild(container.firstChild);
+    }
     var card = document.createElement('div');
     card.className = 'toast-card';
     var main = document.createElement('div');
@@ -2079,10 +2185,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (dismissed) return;
       dismissed = true;
       void card.offsetWidth;
-      card.style.transition = 'transform 0.2s ease-out, opacity 0.2s ease-out';
-      card.style.transform = dir ? ('translateX(' + (dir < 0 ? '-150%' : '150%') + ')') : 'translateY(-8px)';
+      card.style.transition = 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease-out';
+      card.style.transform = dir ? ('translateX(' + (dir < 0 ? '-150%' : '150%') + ')') : 'translateY(-14px) scale(0.94)';
       card.style.opacity = '0';
-      setTimeout(function () { if (card.parentNode) card.remove(); }, 210);
+      setTimeout(function () { if (card.parentNode) card.remove(); }, 290);
     }
 
     if (typeof undoCallback === 'function') {
@@ -2119,7 +2225,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (!lockedHorizontal) {
         if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 6) {
           canceled = true;
-          card.style.transition = 'transform 0.18s ease-out, opacity 0.18s ease-out';
+          card.style.transition = 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease-out';
           card.style.transform = 'translateX(0)';
           card.style.opacity = '1';
           return;
@@ -2140,7 +2246,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       else if (dX > 50) removeCard(1);
       else {
         void card.offsetWidth;
-        card.style.transition = 'transform 0.2s ease-out, opacity 0.2s ease-out';
+        card.style.transition = 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease-out';
         card.style.transform = 'translateX(0)';
         card.style.opacity = '1';
       }
@@ -2198,7 +2304,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       glow.setAttribute('width', '120%');
       glow.setAttribute('height', '260%');
       var blur = document.createElementNS(SVG_NS, 'feGaussianBlur');
-      blur.setAttribute('stdDeviation', '1.8');
+      blur.setAttribute('stdDeviation', '0.65');
       blur.setAttribute('result', 'blurOut');
       var merge = document.createElementNS(SVG_NS, 'feMerge');
       var m1 = document.createElementNS(SVG_NS, 'feMergeNode');
@@ -2220,7 +2326,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     bgLine.setAttribute('x2', '300');
     bgLine.setAttribute('y2', String(midY));
     bgLine.setAttribute('stroke', isStraight ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.22)');
-    bgLine.setAttribute('stroke-width', String(isStraight ? strokeWidth : Math.max(2.4, strokeWidth - 0.6)));
+    bgLine.setAttribute('stroke-width', String(isStraight ? strokeWidth : Math.max(2.2, strokeWidth - 0.5)));
     bgLine.setAttribute('stroke-linecap', 'round');
     svg.appendChild(bgLine);
 
@@ -2264,7 +2370,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         return;
       }
 
-      if (isStraight) {
+      if (isStraight || effAmp < 0.03) {
         wavePath.setAttribute('d', 'M 0 ' + midY + ' L ' + endX.toFixed(1) + ' ' + midY);
         if (thumb) {
           thumb.style.left = clamped.toFixed(2) + '%';
@@ -2273,8 +2379,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         return;
       }
 
-      var step = 3.5;
-      var freq = 0.125;
+      var step = 2.5;
+      var freq = 0.092;
       var startY = midY + Math.sin(-phase) * effAmp;
       var d = 'M 0 ' + startY.toFixed(2);
       var lastY = startY;
@@ -2294,8 +2400,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     };
   }
 
-  var renderPlayerWave = buildWavyWidget(document.getElementById('playerWavyHost'), { gradId: 'waveGradPlayer', height: 22, amp: 2.3, strokeWidth: 3.3, showThumb: true });
-  var renderLyricsWave = buildWavyWidget(document.getElementById('lyricsWavyHost'), { gradId: 'waveGradLyrics', height: 22, amp: 2.0, strokeWidth: 3.1, showThumb: true });
+  var renderPlayerWave = buildWavyWidget(document.getElementById('playerWavyHost'), { gradId: 'waveGradPlayer', height: 24, amp: 3.6, strokeWidth: 2.7, showThumb: true });
+  var renderLyricsWave = buildWavyWidget(document.getElementById('lyricsWavyHost'), { gradId: 'waveGradLyrics', height: 24, amp: 3.2, strokeWidth: 2.6, showThumb: true });
   function renderMiniWave(percent) {
     var fill = document.getElementById('miniProgressFill');
     if (!fill) return;
@@ -2305,7 +2411,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   var currentProgressPercent = 0;
   var wavePhase = 0;
-  var waveAmpScale = 0.2;
+  var waveAmpScale = 0;
 
   /* Cover Palette Extraction + /api/app/art CORS proxy fallback (Req #8b) */
   function setLiquidColors(c1, c2, c3) {
@@ -2523,8 +2629,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
   }
 
-  function isSongFav(songId) {
-    return state.favorites.some(function (f) { return String(f.id) === String(songId); });
+  function isSameSong(a, b) {
+    if (!a || !b) return false;
+    if (a.id != null && b.id != null && String(a.id) === String(b.id)) return true;
+    if (a.file_id && b.file_id && String(a.file_id) === String(b.file_id)) return true;
+    return false;
+  }
+
+  function isSongFav(songOrId) {
+    if (songOrId && typeof songOrId === 'object') {
+      return state.favorites.some(function (f) { return isSameSong(f, songOrId); });
+    }
+    return state.favorites.some(function (f) { return String(f.id) === String(songOrId); });
   }
 
   function heartSvg(filled) {
@@ -2657,7 +2773,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var c = document.getElementById('songList');
     if (clear) c.innerHTML = '';
     var fragment = document.createDocumentFragment();
-    songs.forEach(function (s) { fragment.appendChild(createSongElement(s)); });
+    songs.forEach(function (s) {
+      fragment.appendChild(createSongElement(s, {
+        onPlay: function (track) { playSong(track, state.songs); }
+      }));
+    });
     c.appendChild(fragment);
   }
 
@@ -2781,7 +2901,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (!AudioContext) return;
         audioCtx = new AudioContext();
         analyser = audioCtx.createAnalyser();
-        analyser.fftSize = 64;
+        analyser.fftSize = 512;
+        analyser.smoothingTimeConstant = 0.25;
         var source = audioCtx.createMediaElementSource(audio);
         source.connect(analyser);
         analyser.connect(audioCtx.destination);
@@ -2865,7 +2986,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function updateFavoriteButtonsForSong(song) {
-    var isFav = song && isSongFav(song.id);
+    var isFav = song && isSongFav(song);
     var pBtn = document.getElementById('playerFavToggle');
     var pIcon = document.getElementById('playerFavIcon');
     if (pBtn) pBtn.classList.toggle('active', Boolean(isFav));
@@ -2911,17 +3032,61 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     syncTimeLabels();
   }
 
-  async function playSong(song) {
+  function fisherYatesShuffle(arr) {
+    var copy = Array.isArray(arr) ? arr.slice() : [];
+    for (var i = copy.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var tmp = copy[i];
+      copy[i] = copy[j];
+      copy[j] = tmp;
+    }
+    return copy;
+  }
+
+  async function playSong(song, contextList) {
     if (!song) return;
     initAudioContext();
     state.currentSong = song;
-    var existingIdx = state.queue.findIndex(function (s) { return String(s.id) === String(song.id); });
-    if (existingIdx !== -1) {
-      state.queueIndex = existingIdx;
-    } else {
-      state.queue.unshift(song);
-      state.queueIndex = 0;
+    if (Array.isArray(contextList) && contextList.length > 0) {
+      var cleanCtx = contextList.slice();
+      if (!cleanCtx.some(function (s) { return isSameSong(s, song); })) cleanCtx.unshift(song);
+      state.unshuffledQueue = cleanCtx.slice();
+      if (state.shuffle) {
+        var others = cleanCtx.filter(function (s) { return !isSameSong(s, song); });
+        state.queue = [song].concat(fisherYatesShuffle(others));
+        state.queueIndex = 0;
+      } else {
+        state.queue = cleanCtx;
+        state.queueIndex = cleanCtx.findIndex(function (s) { return isSameSong(s, song); });
+        if (state.queueIndex < 0) state.queueIndex = 0;
+      }
       safeStore.set('gm_queue', JSON.stringify(state.queue));
+      renderQueueTab();
+    } else {
+      var existingIdx = state.queue.findIndex(function (s) { return isSameSong(s, song); });
+      if (existingIdx !== -1) {
+        state.queueIndex = existingIdx;
+      } else {
+        if (state.queue.length === 0 && state.songs.length > 1) {
+          var libCtx = state.songs.slice();
+          if (!libCtx.some(function (s) { return isSameSong(s, song); })) libCtx.unshift(song);
+          state.unshuffledQueue = libCtx.slice();
+          if (state.shuffle) {
+            var rest = libCtx.filter(function (s) { return !isSameSong(s, song); });
+            state.queue = [song].concat(fisherYatesShuffle(rest));
+            state.queueIndex = 0;
+          } else {
+            state.queue = libCtx;
+            state.queueIndex = libCtx.findIndex(function (s) { return isSameSong(s, song); });
+          }
+        } else {
+          state.queue.unshift(song);
+          state.queueIndex = 0;
+          if (!state.shuffle) state.unshuffledQueue = state.queue.slice();
+        }
+        safeStore.set('gm_queue', JSON.stringify(state.queue));
+        renderQueueTab();
+      }
     }
     var streamUrl = song.stream_url || ('/audio/' + encodeURIComponent(song.file_id));
     audio.src = streamUrl;
@@ -2936,7 +3101,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   function togglePlayPause() {
     if (!state.currentSong) {
-      if (state.songs.length > 0) playSong(state.songs[0]);
+      if (state.songs.length > 0) playSong(state.songs[0], state.songs);
       return;
     }
     initAudioContext();
@@ -2950,10 +3115,46 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function playNextSong() {
-    if (state.queue.length === 0) return;
-    if (state.shuffle) state.queueIndex = Math.floor(Math.random() * state.queue.length);
-    else state.queueIndex = (state.queueIndex + 1) % state.queue.length;
-    playSong(state.queue[state.queueIndex]);
+    if (state.queue.length === 0) {
+      if (state.songs.length > 0) playSong(state.songs[0], state.songs);
+      return;
+    }
+    if (state.queue.length === 1 && state.songs.length > 1) {
+      var cur = state.currentSong || state.queue[0];
+      var rest = state.songs.filter(function (s) { return !isSameSong(s, cur); });
+      state.unshuffledQueue = state.songs.slice();
+      state.queue = state.shuffle ? [cur].concat(fisherYatesShuffle(rest)) : state.songs.slice();
+      state.queueIndex = state.queue.findIndex(function (s) { return isSameSong(s, cur); });
+      if (state.queueIndex < 0) state.queueIndex = 0;
+      safeStore.set('gm_queue', JSON.stringify(state.queue));
+      renderQueueTab();
+    }
+    if (state.queue.length === 1) {
+      playSong(state.queue[0]);
+      return;
+    }
+    if (state.shuffle) {
+      var nextIdx = state.queueIndex + 1;
+      if (nextIdx >= state.queue.length) {
+        var curTrack = state.currentSong;
+        var reShuffled = fisherYatesShuffle(state.queue);
+        if (curTrack && reShuffled.length > 1 && isSameSong(reShuffled[0], curTrack)) {
+          var swapIdx = 1 + Math.floor(Math.random() * (reShuffled.length - 1));
+          var tmp = reShuffled[0];
+          reShuffled[0] = reShuffled[swapIdx];
+          reShuffled[swapIdx] = tmp;
+        }
+        state.queue = reShuffled;
+        safeStore.set('gm_queue', JSON.stringify(state.queue));
+        renderQueueTab();
+        nextIdx = 0;
+      }
+      state.queueIndex = nextIdx;
+      playSong(state.queue[state.queueIndex]);
+    } else {
+      state.queueIndex = (state.queueIndex + 1) % state.queue.length;
+      playSong(state.queue[state.queueIndex]);
+    }
   }
   function playPrevSong() {
     if (state.queue.length === 0) return;
@@ -2976,15 +3177,26 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   });
   audio.addEventListener('timeupdate', function () {
     syncTimeLabels();
-    syncLyricsTime(audio.currentTime || 0);
+    syncLyricsTime((audio.currentTime || 0) + 0.12);
   });
-  audio.addEventListener('loadedmetadata', syncTimeLabels);
+  audio.addEventListener('loadedmetadata', function () {
+    syncTimeLabels();
+    if (state.currentSong && Number.isFinite(audio.duration) && audio.duration > 0 && state.lyricsLoadedDuration === 0) {
+      loadLyricsForSong(state.currentSong, true);
+    }
+  });
 
   document.getElementById('seekSlider').addEventListener('input', function (e) {
-    if (audio.duration) audio.currentTime = (Number(e.target.value) / 100) * audio.duration;
+    if (audio.duration) {
+      audio.currentTime = (Number(e.target.value) / 100) * audio.duration;
+      syncLyricsTime(audio.currentTime || 0);
+    }
   });
   document.getElementById('lyrSeekSlider').addEventListener('input', function (e) {
-    if (audio.duration) audio.currentTime = (Number(e.target.value) / 100) * audio.duration;
+    if (audio.duration) {
+      audio.currentTime = (Number(e.target.value) / 100) * audio.duration;
+      syncLyricsTime(audio.currentTime || 0);
+    }
   });
 
   document.getElementById('ctrlPlay').addEventListener('click', togglePlayPause);
@@ -2997,6 +3209,38 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   document.getElementById('ctrlShuffle').addEventListener('click', function () {
     state.shuffle = !state.shuffle;
     this.classList.toggle('active', state.shuffle);
+    haptic('light');
+    if (state.shuffle) {
+      if (state.queue.length <= 1) {
+        var sourceList = state.songs.length > 1 ? state.songs : state.favorites;
+        if (sourceList && sourceList.length > 1) {
+          var seed = sourceList.slice();
+          if (state.currentSong && !seed.some(function (s) { return isSameSong(s, state.currentSong); })) {
+            seed.unshift(state.currentSong);
+          }
+          state.queue = seed;
+        }
+      }
+      if (!state.unshuffledQueue || state.unshuffledQueue.length <= 1) {
+        state.unshuffledQueue = state.queue.slice();
+      }
+      if (state.currentSong && state.queue.length > 1) {
+        var rest = state.queue.filter(function (s) { return !isSameSong(s, state.currentSong); });
+        state.queue = [state.currentSong].concat(fisherYatesShuffle(rest));
+        state.queueIndex = 0;
+      } else if (state.queue.length > 1) {
+        state.queue = fisherYatesShuffle(state.queue);
+        state.queueIndex = 0;
+      }
+    } else if (state.unshuffledQueue && state.unshuffledQueue.length > 0) {
+      state.queue = state.unshuffledQueue.slice();
+      if (state.currentSong) {
+        state.queueIndex = state.queue.findIndex(function (s) { return isSameSong(s, state.currentSong); });
+        if (state.queueIndex < 0) state.queueIndex = 0;
+      }
+    }
+    safeStore.set('gm_queue', JSON.stringify(state.queue));
+    renderQueueTab();
   });
   document.getElementById('ctrlRepeat').addEventListener('click', function () {
     if (!state.repeat) state.repeat = true;
@@ -3198,11 +3442,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
       if (state.isPlaying) {
         wavePhase += 0.042;
-        waveAmpScale += (1.0 - waveAmpScale) * 0.09;
+        waveAmpScale += (1.0 - waveAmpScale) * 0.11;
       } else {
-        waveAmpScale += (0.2 - waveAmpScale) * 0.07;
+        waveAmpScale += (0 - waveAmpScale) * 0.11;
+        if (waveAmpScale < 0.004) waveAmpScale = 0;
       }
-      if (state.playerOpen || document.getElementById('lyricsView').classList.contains('open')) {
+      var lyricsOpen = document.getElementById('lyricsView').classList.contains('open');
+      if (lyricsOpen && state.isPlaying && !audio.paused) {
+        syncLyricsTime((audio.currentTime || 0) + 0.12);
+      }
+      if (state.playerOpen || lyricsOpen) {
         renderPlayerWave(currentProgressPercent, wavePhase, waveAmpScale);
         renderLyricsWave(currentProgressPercent, wavePhase, waveAmpScale);
       }
@@ -3215,44 +3464,82 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   /* Lyrics Engine + Click-to-Seek Single-Jump Fix (Req #9 & #10) */
   var lyricsContentEl = document.getElementById('lyricsContent');
   var isProgrammaticLyricScroll = false;
+  var lyricScrollAnimId = 0;
+  function cancelLyricScrollAnim() {
+    if (lyricScrollAnimId) {
+      cancelAnimationFrame(lyricScrollAnimId);
+      lyricScrollAnimId = 0;
+    }
+    isProgrammaticLyricScroll = false;
+  }
+  ['wheel', 'touchstart', 'pointerdown'].forEach(function (evtName) {
+    lyricsContentEl.addEventListener(evtName, function () {
+      cancelLyricScrollAnim();
+      state.lyricsUserScrollUntil = performance.now() + 2600;
+    }, { passive: true });
+  });
   lyricsContentEl.addEventListener('scroll', function () {
     if (!isProgrammaticLyricScroll) state.lyricsUserScrollUntil = performance.now() + 2600;
   }, { passive: true });
 
-  async function loadLyricsForSong(song) {
-    if (!song || state.lyricsLoadedForSongId === song.id) return;
+  async function loadLyricsForSong(song, forceWithDuration) {
+    if (!song) return;
+    var dur = (Number.isFinite(audio.duration) && audio.duration > 0) ? Math.round(audio.duration) : 0;
+    if (!forceWithDuration && state.lyricsLoadedForSongId === song.id) return;
+    if (forceWithDuration && state.lyricsLoadedForSongId === song.id && state.lyricsLoadedDuration > 0) return;
+    var isSameReload = forceWithDuration && state.lyricsLoadedForSongId === song.id;
     state.lyricsLoadedForSongId = song.id;
-    state.lyrics = [];
-    state.lyricsRawPlain = '';
-    state.lyricsActiveIndex = -1;
-    state.lastLyricsState = 'loading';
-    lyricsContentEl.innerHTML = '<div class="lyrics-empty-state">' + t('loadingLyrics') + '</div>';
+    state.lyricsLoadedDuration = dur;
+    if (!isSameReload) {
+      state.lyrics = [];
+      state.lyricsRawPlain = '';
+      state.lyricsActiveIndex = -1;
+      state.lastLyricsState = 'loading';
+      lyricsContentEl.innerHTML = '<div class="lyrics-empty-state">' + t('loadingLyrics') + '</div>';
+    }
     try {
-      var res = await fetch('/api/app/lyrics?artist=' + encodeURIComponent(song.artist || '') + '&title=' + encodeURIComponent(song.title || ''));
+      var lUrl = '/api/app/lyrics?artist=' + encodeURIComponent(song.artist || '') + '&title=' + encodeURIComponent(song.title || '');
+      if (dur > 0) lUrl += '&duration=' + encodeURIComponent(String(dur));
+      var res = await fetch(lUrl);
       var data = await res.json();
+      if (!state.currentSong || String(state.currentSong.id) !== String(song.id)) return;
       if (data && data.lyrics && data.synced) {
         state.lastLyricsState = 'synced';
         state.lyrics = parseLRC(data.lyrics);
+        state.lyricsActiveIndex = -1;
         renderLyrics(state.lyrics);
+        syncLyricsTime((audio.currentTime || 0) + 0.12, true);
       } else if (data && (data.lyrics || data.plain)) {
-        state.lastLyricsState = 'plain';
-        state.lyricsRawPlain = data.lyrics || data.plain;
-        renderPlainLyrics(state.lyricsRawPlain);
-      } else {
+        if (!isSameReload || state.lyrics.length === 0) {
+          state.lastLyricsState = 'plain';
+          state.lyricsRawPlain = data.lyrics || data.plain;
+          renderPlainLyrics(state.lyricsRawPlain);
+        }
+      } else if (!isSameReload) {
         state.lastLyricsState = 'notFound';
         lyricsContentEl.innerHTML = '<div class="lyrics-empty-state">' + t('lyricsNotFound') + '</div>';
       }
     } catch (e) {
-      state.lastLyricsState = 'error';
-      lyricsContentEl.innerHTML = '<div class="lyrics-empty-state">' + t('lyricsError') + '</div>';
+      if (!isSameReload) {
+        state.lastLyricsState = 'error';
+        lyricsContentEl.innerHTML = '<div class="lyrics-empty-state">' + t('lyricsError') + '</div>';
+      }
     }
   }
 
   function parseLRC(lrcText) {
     var lines = String(lrcText || '').split(/\r?\n/);
     var list = [];
-    var timeRegex = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g;
+    var offsetSec = 0;
+    var offsetRegex = /\[offset:\s*([+-]?\d+)\s*\]/i;
     lines.forEach(function (l) {
+      var om = l.match(offsetRegex);
+      if (om) offsetSec = parseInt(om[1], 10) / 1000;
+    });
+    var timeRegex = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+    var metaTagRegex = /^\[[a-zA-Z]+:[^\]]*\]$/;
+    lines.forEach(function (l) {
+      if (metaTagRegex.test(l.trim())) return;
       var text = l.replace(timeRegex, '').trim();
       if (!text) return;
       timeRegex.lastIndex = 0;
@@ -3261,19 +3548,43 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var min = parseInt(match[1], 10);
         var sec = parseInt(match[2], 10);
         var ms = match[3] ? parseInt((match[3] + '000').slice(0, 3), 10) : 0;
-        list.push({ time: min * 60 + sec + ms / 1000, text: text });
+        var tVal = Math.max(0, min * 60 + sec + ms / 1000 - offsetSec);
+        list.push({ time: tVal, text: text });
       }
     });
     return list.sort(function (a, b) { return a.time - b.time; });
   }
 
-  function scrollLyricToCenter(el) {
-    if (!el) return;
+  function scrollLyricToCenter(el, instant) {
+    if (!el || !lyricsContentEl) return;
+    cancelLyricScrollAnim();
+    var targetTop = Math.max(
+      0,
+      el.offsetTop - (lyricsContentEl.clientHeight / 2) + (el.offsetHeight / 2)
+    );
+    if (instant || Math.abs(targetTop - lyricsContentEl.scrollTop) < 2) {
+      isProgrammaticLyricScroll = true;
+      lyricsContentEl.scrollTop = targetTop;
+      requestAnimationFrame(function () { isProgrammaticLyricScroll = false; });
+      return;
+    }
+    var startTop = lyricsContentEl.scrollTop;
+    var diff = targetTop - startTop;
+    var startTime = performance.now();
+    var duration = 420;
     isProgrammaticLyricScroll = true;
-    requestAnimationFrame(function () {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      setTimeout(function () { isProgrammaticLyricScroll = false; }, 380);
-    });
+    function stepScroll(now) {
+      var progress = Math.min(1, (now - startTime) / duration);
+      var ease = 1 - Math.pow(1 - progress, 3);
+      lyricsContentEl.scrollTop = startTop + diff * ease;
+      if (progress < 1) {
+        lyricScrollAnimId = requestAnimationFrame(stepScroll);
+      } else {
+        lyricScrollAnimId = 0;
+        isProgrammaticLyricScroll = false;
+      }
+    }
+    lyricScrollAnimId = requestAnimationFrame(stepScroll);
   }
 
   function renderLyrics(lines) {
@@ -3295,6 +3606,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         state.lyricsActiveIndex = index;
         lyricsContentEl.querySelectorAll('.lyrics-line').forEach(function (lineEl, i) {
           lineEl.classList.toggle('active', i === index);
+          lineEl.classList.toggle('near', Math.abs(i - index) === 1);
         });
         audio.currentTime = Math.max(0, item.time + 0.04);
         if (audio.paused) audio.play().catch(function () {});
@@ -3317,25 +3629,26 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
   }
 
-  function syncLyricsTime(currentTime) {
+  function syncLyricsTime(currentTime, forceCenter) {
     if (!state.lyrics || state.lyrics.length === 0) return;
-    if (audio.seeking || performance.now() < state.lyricsSeekLockUntil) return;
+    if (audio.seeking || (!forceCenter && performance.now() < state.lyricsSeekLockUntil)) return;
     var activeIdx = -1;
     for (var i = 0; i < state.lyrics.length; i++) {
       if (currentTime >= state.lyrics[i].time) activeIdx = i;
       else break;
     }
-    if (activeIdx !== state.lyricsActiveIndex) {
+    if (activeIdx !== state.lyricsActiveIndex || forceCenter) {
       state.lyricsActiveIndex = activeIdx;
       var allLines = lyricsContentEl.querySelectorAll('.lyrics-line');
       var targetEl = null;
       allLines.forEach(function (el, idx) {
         var act = idx === activeIdx;
         el.classList.toggle('active', act);
+        el.classList.toggle('near', activeIdx >= 0 && Math.abs(idx - activeIdx) === 1);
         if (act) targetEl = el;
       });
-      if (targetEl && performance.now() > state.lyricsUserScrollUntil) {
-        scrollLyricToCenter(targetEl);
+      if (targetEl && (forceCenter || performance.now() > state.lyricsUserScrollUntil)) {
+        scrollLyricToCenter(targetEl, Boolean(forceCenter));
       }
     }
   }
@@ -3343,8 +3656,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function openLyricsView() {
     document.getElementById('lyricsView').classList.add('open');
     pushOverlay('lyricsView', closeLyricsView);
+    state.lyricsUserScrollUntil = 0;
+    requestAnimationFrame(function () {
+      syncLyricsTime((audio.currentTime || 0) + 0.12, true);
+    });
   }
   function closeLyricsView() {
+    cancelLyricScrollAnim();
     document.getElementById('lyricsView').classList.remove('open');
     popOverlay('lyricsView');
   }
@@ -3365,8 +3683,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var game = {
     active: false, paused: false, score: 0, notes: [], rings: [],
     laneFlashes: [0, 0, 0, 0], receptorPulse: [0, 0, 0, 0],
-    animFrame: null, lastSpawn: 0, baseSpeed: 500, startedAt: 0,
-    prevBass: 0.25, width: 390, height: 640, dpr: 1, ctx: null
+    animFrame: null, lastSpawn: 0, lastChordAt: 0, lastSpawnLane: -1,
+    baseSpeed: 285, startedAt: 0,
+    prevSpectrum: [], fluxHistory: [],
+    width: 390, height: 640, dpr: 1, ctx: null
   };
   var lastGameTime = 0;
   var scorePopTimer = null;
@@ -3447,9 +3767,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     game.laneFlashes = [0, 0, 0, 0];
     game.receptorPulse = [0, 0, 0, 0];
     for (var i = 0; i < PARTICLE_POOL_SIZE; i++) particlePool[i].active = false;
-    game.lastSpawn = performance.now() - 180;
+    game.lastSpawn = performance.now() - 200;
+    game.lastChordAt = performance.now();
+    game.lastSpawnLane = -1;
     game.startedAt = performance.now();
-    game.prevBass = 0.25;
+    game.prevSpectrum = new Array(16).fill(0);
+    game.fluxHistory = [];
     updateGameHeader(false);
     if (fromRestart) audio.currentTime = 0;
     if (audio.paused) audio.play().catch(function () {});
@@ -3492,20 +3815,51 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     popOverlay('rhythmGameView');
   }
 
-  function getGameBassFactor(now) {
+  function analyzeGameBeat(now) {
+    var elapsedSinceSpawn = now - game.lastSpawn;
     if (analyser && dataArray && !audio.paused) {
       analyser.getByteFrequencyData(dataArray);
-      var sum = dataArray[0] + dataArray[1] + dataArray[2] + dataArray[3];
-      if (sum > 0) return Math.min(1, sum / (4 * 255));
+      var binCount = Math.min(16, dataArray.length);
+      var energySum = 0;
+      var bassSum = 0;
+      var flux = 0;
+      for (var b = 0; b < binCount; b++) {
+        var norm = dataArray[b] / 255;
+        energySum += norm;
+        if (b < 4) bassSum += norm;
+        var prev = game.prevSpectrum[b] || 0;
+        var delta = norm - prev;
+        if (delta > 0) {
+          var weight = b < 4 ? 1.65 : (b < 11 ? 1.0 : 0.45);
+          flux += delta * weight;
+        }
+        game.prevSpectrum[b] = norm;
+      }
+      if (energySum > 0.02) {
+        var bass = Math.min(1, bassSum / 4);
+        var avgFlux = 0;
+        for (var fi = 0; fi < game.fluxHistory.length; fi++) avgFlux += game.fluxHistory[fi];
+        avgFlux = game.fluxHistory.length > 0 ? avgFlux / game.fluxHistory.length : flux;
+        game.fluxHistory.push(flux);
+        if (game.fluxHistory.length > 36) game.fluxHistory.shift();
+        var threshold = Math.max(0.14, avgFlux * 1.48 + 0.08);
+        var isOnset = (flux > threshold && elapsedSinceSpawn >= 320) ||
+          (flux > threshold * 1.75 && elapsedSinceSpawn >= 240);
+        var isBridgeFallback = elapsedSinceSpawn >= 940 && bass > 0.08;
+        var isHeavy = flux > threshold * 1.85 && (now - game.lastChordAt) > 1200;
+        return { bass: bass, beat: isOnset || isBridgeFallback, heavy: isHeavy };
+      }
     }
-    var beatPos = ((now * 0.0022) % 1);
+    var beatPos = (now * 0.00193) % 1;
     var kickEnv = Math.pow(Math.max(0, 1 - beatPos * 2.5), 2.1);
-    return Math.min(1, 0.2 + kickEnv * 0.65 + 0.1 * Math.sin(now * 0.0045));
+    var synthBass = Math.min(1, 0.2 + kickEnv * 0.65);
+    var synthBeat = elapsedSinceSpawn >= 518;
+    return { bass: synthBass, beat: synthBeat, heavy: false };
   }
 
   function canSpawnInLane(lane) {
     for (var i = 0; i < game.notes.length; i++) {
-      if (game.notes[i].lane === lane && game.notes[i].y < 96) return false;
+      if (game.notes[i].lane === lane && game.notes[i].y < 110) return false;
     }
     return true;
   }
@@ -3513,12 +3867,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function spawnGameNote(allowChord) {
     var candidateLanes = [0, 1, 2, 3].filter(canSpawnInLane);
     if (candidateLanes.length === 0) return;
-    var lane = candidateLanes[Math.floor(Math.random() * candidateLanes.length)];
+    var nonRepeat = candidateLanes.filter(function (l) { return l !== game.lastSpawnLane; });
+    var pool = nonRepeat.length > 0 ? nonRepeat : candidateLanes;
+    var lane = pool[Math.floor(Math.random() * pool.length)];
+    game.lastSpawnLane = lane;
     game.notes.push({ lane: lane, y: -32 });
-    if (allowChord && candidateLanes.length > 1 && Math.random() < 0.26) {
+    if (allowChord && candidateLanes.length > 1) {
       var otherLanes = candidateLanes.filter(function (l) { return l !== lane; });
       var secondLane = otherLanes[Math.floor(Math.random() * otherLanes.length)];
       game.notes.push({ lane: secondLane, y: -32 });
+      game.lastChordAt = performance.now();
     }
   }
 
@@ -3666,15 +4024,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var dt = Math.min(0.05, Math.max(0.001, (now - lastGameTime) / 1000));
     lastGameTime = now;
     var elapsedSec = (now - game.startedAt) / 1000;
-    var bass = getGameBassFactor(now);
-    var bassJump = bass - game.prevBass;
-    game.prevBass = bass;
+    var analysis = analyzeGameBeat(now);
+    var bass = analysis.bass;
 
-    var dynamicInterval = Math.max(175, 370 - Math.min(115, elapsedSec * 1.8) - bass * 135);
-    var dynamicSpeed = game.baseSpeed + Math.min(260, elapsedSec * 3.8) + bass * 170;
+    var dynamicSpeed = game.baseSpeed + Math.min(55, elapsedSec * 0.9);
 
-    if (now - game.lastSpawn > dynamicInterval || (bassJump > 0.14 && now - game.lastSpawn > 155)) {
-      spawnGameNote(bass > 0.6);
+    if (analysis.beat) {
+      spawnGameNote(analysis.heavy);
       game.lastSpawn = now;
     }
 
@@ -3759,15 +4115,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   /* Favorites + Undo (Req #4) */
   function toggleFavorite(song) {
     if (!song) return;
-    var songIdStr = String(song.id);
-    var existingIdx = state.favorites.findIndex(function (f) { return String(f.id) === songIdStr; });
+    var existingIdx = state.favorites.findIndex(function (f) { return isSameSong(f, song); });
     haptic('light');
     if (existingIdx !== -1) {
       var removed = state.favorites[existingIdx];
       state.favorites.splice(existingIdx, 1);
       safeStore.set('gm_favorites', JSON.stringify(state.favorites));
       showToast(t('removedFav'), '🤍', function () {
-        if (!isSongFav(removed.id)) {
+        if (!isSongFav(removed)) {
           state.favorites.splice(Math.min(existingIdx, state.favorites.length), 0, removed);
           safeStore.set('gm_favorites', JSON.stringify(state.favorites));
           updateFavoriteButtonsForSong(state.currentSong);
@@ -3784,9 +4139,31 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     renderFavoritesTab();
     if (state.openPlaylistId) renderPlaylistDetail();
   }
-  document.getElementById('playerFavToggle').addEventListener('click', function () {
-    if (state.currentSong) toggleFavorite(state.currentSong);
-  });
+  (function bindPlayerFavButton() {
+    var favBtn = document.getElementById('playerFavToggle');
+    var lastFavTrigger = 0;
+    var pDownX = 0, pDownY = 0, pActive = false;
+    function fireFavToggle() {
+      var now = performance.now();
+      if (now - lastFavTrigger < 220) return;
+      lastFavTrigger = now;
+      if (state.currentSong) toggleFavorite(state.currentSong);
+    }
+    favBtn.addEventListener('pointerdown', function (e) {
+      pDownX = e.clientX;
+      pDownY = e.clientY;
+      pActive = true;
+    });
+    favBtn.addEventListener('pointerup', function (e) {
+      if (!pActive) return;
+      pActive = false;
+      if (Math.hypot(e.clientX - pDownX, e.clientY - pDownY) < 16) {
+        fireFavToggle();
+      }
+    });
+    favBtn.addEventListener('pointercancel', function () { pActive = false; });
+    favBtn.addEventListener('click', fireFavToggle);
+  })();
 
   function renderFavoritesTab() {
     var c = document.getElementById('favSongList');
@@ -3800,7 +4177,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       c.innerHTML = '<div style="text-align:center;color:var(--text-dim);padding:44px 16px;font-size:14px;">' + t('noSongs') + '</div>';
       return;
     }
-    list.forEach(function (s) { c.appendChild(createSongElement(s)); });
+    list.forEach(function (s) {
+      c.appendChild(createSongElement(s, {
+        onPlay: function (track) { playSong(track, list); }
+      }));
+    });
   }
 
   /* Playlists Grid + Long-Press Multi-Select + Full-Page Detail View + Picker Sheet */
@@ -4049,6 +4430,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         trackIndex: idx,
         reorderable: !hasQ,
         playlistId: pl.id,
+        onPlay: function (track) { playSong(track, pl.songs); },
         onReorder: function (fromIdx, toIdx) {
           var moved = pl.songs.splice(fromIdx, 1)[0];
           pl.songs.splice(toIdx, 0, moved);
@@ -4064,27 +4446,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!pl || pl.songs.length === 0) { showToast(t('plEmptyWarn'), '⚠️'); return; }
     state.shuffle = false;
     document.getElementById('ctrlShuffle').classList.remove('active');
-    state.queue = pl.songs.slice();
-    safeStore.set('gm_queue', JSON.stringify(state.queue));
-    playSong(pl.songs[0]);
-    renderQueueTab();
+    playSong(pl.songs[0], pl.songs);
   });
   document.getElementById('plDetailShuffleBtn').addEventListener('click', function () {
     var pl = state.playlists.find(function (p) { return p.id === state.openPlaylistId; });
     if (!pl || pl.songs.length === 0) { showToast(t('plEmptyWarn'), '⚠️'); return; }
-    var shuffled = pl.songs.slice();
-    for (var i = shuffled.length - 1; i > 0; i--) {
-      var j = Math.floor(Math.random() * (i + 1));
-      var tmp = shuffled[i];
-      shuffled[i] = shuffled[j];
-      shuffled[j] = tmp;
-    }
+    var first = pl.songs[Math.floor(Math.random() * pl.songs.length)];
     state.shuffle = true;
     document.getElementById('ctrlShuffle').classList.add('active');
-    state.queue = shuffled;
-    safeStore.set('gm_queue', JSON.stringify(state.queue));
-    playSong(shuffled[0]);
-    renderQueueTab();
+    playSong(first, pl.songs);
     showToast(t('shuffle'), '🔀');
   });
   document.getElementById('plDetailSettingsBtn').addEventListener('click', function () { openSheet('plSettingsSheet'); });
@@ -4309,7 +4679,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var res = await fetch('/api/app/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: currentUserId, initData: initStr, fileId: song.file_id })
+        body: JSON.stringify({ userId: currentUserId, uid: currentUserId, sig: currentUserSig, initData: initStr, fileId: song.file_id })
       });
       var d = await res.json();
       if (d && d.ok) showToast(t('sentTg'), '✅');
