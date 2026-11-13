@@ -1732,6 +1732,7 @@ export function buildMiniAppHTML() {
         <div class="settings-row-card" id="optHighQuality"><span data-i18n="optHq">HQ Audio</span><span id="hqStatus"></span></div>
         <div class="settings-row-card" id="optAutoPlay"><span data-i18n="optAutoPlay">Auto Play Next</span><span id="autoPlayStatus"></span></div>
         <div class="settings-row-card" id="optOfflineCache" role="button" tabindex="0"><span data-i18n="optOfflineCache">Smart Audio Cache</span><span id="offlineCacheStatus"></span></div>
+        <div class="settings-row-card" id="optCacheLimit" role="button" tabindex="0"><span data-i18n="optCacheLimit">Max Cache Limit</span><span id="cacheLimitStatus" class="settings-status-val">250 MB</span></div>
         <div class="settings-row-card" id="optClearAudioCache" role="button" tabindex="0"><span data-i18n="optClearCache">Cached Audio Storage</span><span id="audioCacheStats" class="settings-status-val">0 MB</span></div>
       </div>
       <div id="paneLanguage" class="settings-pane">
@@ -1968,6 +1969,7 @@ export function buildMiniAppJS() {
 
 const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   'use strict';
+  var __name = function (target, value) { return target; };
 
   var searchStr = String(window.location.search || '');
   var TG = window.Telegram && window.Telegram.WebApp;
@@ -2049,7 +2051,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       tabTheme: 'ظاهر 🎨', tabPlayer: 'پلیر 🎛', tabOptions: 'گزینه‌ها ⚙️', tabLang: 'زبان 🌐',
       themeViolet: '🟣 بنفش نئون (پیش‌فرض)', themeMidnight: '🔵 آبی نیمه‌شب', themeNeon: '🟢 سایبرپانک نئون', themeRose: '🌸 رز گلد', themeSunset: '🟠 غروب طلایی',
       modeOrb: 'گوی بیس‌محور', modeOrbSub: 'حباب نوری واکنش‌گرا به بیس', modeVinyl: 'صفحه گرامافون', modeVinylSub: 'صفحه وینیل چرخان با سوزن', modeCover: 'کاور شیشه‌ای', modeCoverSub: 'قاب شیشه‌ای کاور آهنگ',
-      optHaptics: 'لرزش لمسی', optHq: 'صدای باکیفیت', optAutoPlay: 'پخش خودکار بعدی', optOfflineCache: 'ذخیره خودکار آهنگ‌ها (کش آفلاین)', optClearCache: 'حافظه کش آهنگ‌ها', cacheCleared: 'کش آهنگ‌ها پاک شد', cacheEmpty: 'کش آهنگ‌ها خالی است', clearCacheConfirm: 'همه آهنگ‌های کش‌شده از حافظه دستگاه پاک شوند؟', savedOfflineTitle: 'ذخیره در حافظه (بدون مصرف اینترنت)', enabled: 'فعال ✓', disabled: 'غیرفعال',
+      optHaptics: 'لرزش لمسی', optHq: 'صدای باکیفیت', optAutoPlay: 'پخش خودکار بعدی', optOfflineCache: 'ذخیره خودکار آهنگ‌ها (کش آفلاین)', optCacheLimit: 'سقف حجم کش آهنگ', optClearCache: 'حافظه کش آهنگ‌ها', cacheCleared: 'کش آهنگ‌ها پاک شد', cacheLimitChanged: 'سقف حجم کش به {size} تغییر یافت', cacheEmpty: 'کش آهنگ‌ها خالی است', clearCacheConfirm: 'همه آهنگ‌های کش‌شده از حافظه دستگاه پاک شوند؟', savedOfflineTitle: 'ذخیره در حافظه (بدون مصرف اینترنت)', enabled: 'فعال ✓', disabled: 'غیرفعال',
       confirmDeleteTitle: 'آیا مطمئن هستید؟', confirmDeleteDesc: 'این مورد برای همیشه حذف خواهد شد.',
       clearQueueDesc: 'همه آهنگ‌های صف پخش پاک شوند؟', noSongs: 'آهنگی پیدا نشد', loadError: 'خطا در بارگذاری آهنگ‌ها. دکمه بروزرسانی را بزنید.',
       noFavs: 'هنوز آهنگی به علاقه‌مندی‌ها اضافه نشده است', noPlaylists: 'هنوز پلی‌لیستی نساخته‌اید', emptyQueue: 'صف پخش خالی است',
@@ -2083,7 +2085,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       tabTheme: 'Theme 🎨', tabPlayer: 'Player 🎛', tabOptions: 'Options ⚙️', tabLang: 'Language 🌐',
       themeViolet: '🟣 Neon Violet (Default)', themeMidnight: '🔵 Midnight Dark', themeNeon: '🟢 Cyberpunk Neon', themeRose: '🌸 Rose Gold', themeSunset: '🟠 Sunset Glow',
       modeOrb: 'Organic Bass Orb', modeOrbSub: 'Bass-reactive ambient sphere', modeVinyl: 'Rotating Vinyl', modeVinylSub: 'Spinning LP & tonearm', modeCover: 'Cover Art', modeCoverSub: 'Liquid glass artwork stage',
-      optHaptics: 'Haptic Feedback', optHq: 'HQ Audio', optAutoPlay: 'Auto Play Next', optOfflineCache: 'Smart Offline Cache', optClearCache: 'Cached Audio Storage', cacheCleared: 'Audio cache cleared', cacheEmpty: 'Audio cache is already empty', clearCacheConfirm: 'Remove all cached tracks from device storage?', savedOfflineTitle: 'Cached on device (0 data)', enabled: 'Enabled ✓', disabled: 'Off',
+      optHaptics: 'Haptic Feedback', optHq: 'HQ Audio', optAutoPlay: 'Auto Play Next', optOfflineCache: 'Smart Offline Cache', optCacheLimit: 'Max Cache Limit', optClearCache: 'Cached Audio Storage', cacheCleared: 'Audio cache cleared', cacheLimitChanged: 'Cache limit changed to {size}', cacheEmpty: 'Audio cache is already empty', clearCacheConfirm: 'Remove all cached tracks from device storage?', savedOfflineTitle: 'Cached on device (0 data)', enabled: 'Enabled ✓', disabled: 'Off',
       confirmDeleteTitle: 'Are you sure?', confirmDeleteDesc: 'This item will be permanently deleted.',
       clearQueueDesc: 'Remove all tracks from queue?', noSongs: 'No songs found', loadError: 'Could not load songs. Tap refresh to retry.',
       noFavs: 'No favorite songs yet', noPlaylists: 'No playlists yet', emptyQueue: 'Queue is empty',
@@ -2117,7 +2119,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       tabTheme: 'Тема 🎨', tabPlayer: 'Плеер 🎛', tabOptions: 'Опции ⚙️', tabLang: 'Язык 🌐',
       themeViolet: '🟣 Неон фиолет', themeMidnight: '🔵 Полночь', themeNeon: '🟢 Киберпанк', themeRose: '🌸 Розовое золото', themeSunset: '🟠 Закат',
       modeOrb: 'Бас-сфера', modeOrbSub: 'Сфера с реакцией на бас', modeVinyl: 'Винил', modeVinylSub: 'Вращающийся винил и тонарм', modeCover: 'Обложка', modeCoverSub: 'Стеклянный экран обложки',
-      optHaptics: 'Виброотклик', optHq: 'Высокое качество', optAutoPlay: 'Автопереход', optOfflineCache: 'Умный офлайн-кэш', optClearCache: 'Кэш аудио', cacheCleared: 'Кэш аудио очищен', cacheEmpty: 'Кэш пуст', clearCacheConfirm: 'Удалить все кэшированные треки с устройства?', savedOfflineTitle: 'Сохранено в кэше (без трафика)', enabled: 'Вкл ✓', disabled: 'Выкл',
+      optHaptics: 'Виброотклик', optHq: 'Высокое качество', optAutoPlay: 'Автопереход', optOfflineCache: 'Умный офлайн-кэш', optCacheLimit: 'Лимит кэша', optClearCache: 'Кэш аудио', cacheCleared: 'Кэш аудио очищен', cacheLimitChanged: 'Лимит кэша изменен на {size}', cacheEmpty: 'Кэш пуст', clearCacheConfirm: 'Удалить все кэшированные треки с устройства?', savedOfflineTitle: 'Сохранено в кэше (без трафика)', enabled: 'Вкл ✓', disabled: 'Выкл',
       confirmDeleteTitle: 'Вы уверены?', confirmDeleteDesc: 'Это действие нельзя отменить.',
       clearQueueDesc: 'Очистить всю очередь?', noSongs: 'Треки не найдены', loadError: 'Ошибка загрузки. Нажмите обновить.',
       noFavs: 'Избранных треков пока нет', noPlaylists: 'Плейлистов пока нет', emptyQueue: 'Очередь пуста',
@@ -2151,7 +2153,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       tabTheme: 'السمة 🎨', tabPlayer: 'المشغل 🎛', tabOptions: 'خيارات ⚙️', tabLang: 'اللغة 🌐',
       themeViolet: '🟣 بنفسجي نيون', themeMidnight: '🔵 أزرق داكن', themeNeon: '🟢 سايبر بانك', themeRose: '🌸 ذهبي وردي', themeSunset: '🟠 غروب دافئ',
       modeOrb: 'كرة الإيقاع', modeOrbSub: 'كرة متفاعلة مع الإيقاع', modeVinyl: 'اسطوانة فينيل', modeVinylSub: 'أسطوانة دوارة مع ذراع', modeCover: 'غلاف الألبوم', modeCoverSub: 'إطار زجاجي للغلاف',
-      optHaptics: 'الاهتزاز', optHq: 'جودة عالية', optAutoPlay: 'تشغيل تلقائي', optOfflineCache: 'التخزين المؤقت الذكي', optClearCache: 'ذاكرة الأغاني المخزنة', cacheCleared: 'تم مسح الذاكرة المؤقتة', cacheEmpty: 'الذاكرة المؤقتة فارغة', clearCacheConfirm: 'هل تريد حذف جميع الأغاني المخزنة مؤقتاً من الجهاز؟', savedOfflineTitle: 'مخزنة على الجهاز (بدون إنترنت)', enabled: 'مفعل ✓', disabled: 'معطل',
+      optHaptics: 'الاهتزاز', optHq: 'جودة عالية', optAutoPlay: 'تشغيل تلقائي', optOfflineCache: 'التخزين المؤقت الذكي', optCacheLimit: 'حد الذاكرة المؤقتة', optClearCache: 'ذاكرة الأغاني المخزنة', cacheCleared: 'تم مسح الذاكرة المؤقتة', cacheLimitChanged: 'تم تغيير حد الذاكرة إلى {size}', cacheEmpty: 'الذاكرة المؤقتة فارغة', clearCacheConfirm: 'هل تريد حذف جميع الأغاني المخزنة مؤقتاً من الجهاز؟', savedOfflineTitle: 'مخزنة على الجهاز (بدون إنترنت)', enabled: 'مفعل ✓', disabled: 'معطل',
       confirmDeleteTitle: 'هل أنت متأكد؟', confirmDeleteDesc: 'سيتم حذف هذا العنصر نهائياً.',
       clearQueueDesc: 'إزالة كل الأغاني من القائمة؟', noSongs: 'لا توجد أغاني', loadError: 'تعذر التحميل. اضغط تحديث.',
       noFavs: 'لا توجد أغاني مفضلة بعد', noPlaylists: 'لا توجد قوائم بعد', emptyQueue: 'قائمة الانتظار فارغة',
