@@ -324,20 +324,58 @@ export async function handleMiniApp(req, env) {
 
   if (p.startsWith('/audio/')) {
     const fileId = decodeURIComponent(p.slice(7));
+    const isDownload = url.searchParams.get('download') === '1' || url.searchParams.get('dl') === '1';
+    const cleanTag = encodeURIComponent(fileId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+    const audioEtag = '"gm-' + (cleanTag || 'audio') + '"';
+    if (!isDownload && !req.headers.get('range') && req.headers.get('if-none-match') === audioEtag) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          'ETag': audioEtag,
+          'Cache-Control': 'public, max-age=604800, stale-while-revalidate=86400',
+          'Access-Control-Allow-Origin': '*',
+        },
+      });
+    }
     try {
       const g = await tgApiLocal('getFile', { file_id: fileId }, env);
       if (!g.result || !g.result.file_path) return new Response('Not found', { status: 404 });
-      const fUrl = 'https://api.telegram.org/file/bot' + env.BOT_TOKEN + '/' + g.result.file_path;
+      const filePath = String(g.result.file_path);
+      const fUrl = 'https://api.telegram.org/file/bot' + env.BOT_TOKEN + '/' + filePath;
       const h = {};
-      const range = req.headers.get('range');
+      const range = !isDownload ? req.headers.get('range') : null;
       if (range) h['range'] = range;
       const upstream = await fetch(fUrl, { headers: h });
+      const upstreamCt = upstream.headers.get('content-type') || 'audio/mpeg';
       const resHeaders = {
-        'Content-Type': upstream.headers.get('content-type') || 'audio/mpeg',
+        'Content-Type': upstreamCt,
         'Accept-Ranges': 'bytes',
         'Access-Control-Allow-Origin': '*',
-        'Cache-Control': 'public, max-age=86400',
+        'Access-Control-Expose-Headers': 'Content-Disposition, Content-Length',
+        'Cache-Control': isDownload ? 'no-store' : 'public, max-age=604800, stale-while-revalidate=86400',
       };
+      if (!isDownload) resHeaders['ETag'] = audioEtag;
+      if (isDownload) {
+        const pathExtMatch = filePath.match(/\.([a-z0-9]{2,5})$/i);
+        const ctLower = upstreamCt.toLowerCase();
+        let ext = pathExtMatch ? ('.' + pathExtMatch[1].toLowerCase()) : '';
+        if (!ext || ext === '.oga') {
+          if (ctLower.includes('mp4') || ctLower.includes('m4a') || ctLower.includes('aac')) ext = '.m4a';
+          else if (ctLower.includes('ogg') || ctLower.includes('opus')) ext = '.ogg';
+          else if (ctLower.includes('flac')) ext = '.flac';
+          else if (ctLower.includes('wav')) ext = '.wav';
+          else ext = '.mp3';
+        }
+        let rawName = (url.searchParams.get('name') || url.searchParams.get('filename') || 'track').trim();
+        rawName = rawName.replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!rawName) rawName = 'track';
+        if (rawName.length > 100) rawName = rawName.slice(0, 100).trim();
+        const hasAudioExt = /\.(mp3|m4a|aac|ogg|opus|flac|wav|webm)$/i.test(rawName);
+        const utf8Name = hasAudioExt ? rawName : (rawName + ext);
+        const asciiBase = utf8Name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_').replace(/\s+/g, ' ').trim();
+        const asciiName = (asciiBase && !/^[._\s]+$/.test(asciiBase)) ? asciiBase : ('track' + ext);
+        resHeaders['Content-Disposition'] = 'attachment; filename="' + asciiName + '"; filename*=UTF-8\'\'' + encodeURIComponent(utf8Name);
+      }
       if (upstream.headers.get('content-length')) resHeaders['Content-Length'] = upstream.headers.get('content-length');
       if (upstream.headers.get('content-range')) resHeaders['Content-Range'] = upstream.headers.get('content-range');
       return new Response(upstream.body, {
@@ -870,6 +908,9 @@ export function buildMiniAppHTML() {
     .sort-wrap { position: relative; }
     .sort-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border-light); font-size: 12px; font-weight: 700; color: var(--text); cursor: pointer; transition: transform 0.14s, border-color 0.18s; }
     .sort-btn:active { transform: scale(0.95); }
+    .lib-shuffle-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border-light); font-size: 12px; font-weight: 700; color: var(--text); cursor: pointer; transition: transform 0.14s, border-color 0.18s, background 0.18s, color 0.18s; }
+    .lib-shuffle-btn:active { transform: scale(0.95); }
+    .lib-shuffle-btn.active { background: rgba(168, 85, 247, 0.22); border-color: var(--primary); color: #fff; box-shadow: 0 2px 12px rgba(168, 85, 247, 0.25); }
     .sort-popup { position: absolute; top: calc(100% + 6px); inset-inline-start: 0; min-width: 170px; max-width: calc(100vw - 32px); background: rgba(22, 16, 36, 0.94); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-light); border-radius: 16px; padding: 6px; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65); z-index: 60; opacity: 0; pointer-events: none; transform: scale(0.88); transform-origin: top left; transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.15s ease; }
     [dir="rtl"] .sort-popup { transform-origin: top right; }
     .sort-popup.open { opacity: 1; pointer-events: auto; transform: scale(1); }
@@ -899,7 +940,10 @@ export function buildMiniAppHTML() {
     @keyframes waveAnim { 0% { transform: scaleY(0.3); } 100% { transform: scaleY(1); } }
     .song-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; text-align: left; }
     .song-title { font-size: 14px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; unicode-bidi: plaintext; }
-    .song-artist { font-size: 12px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; unicode-bidi: plaintext; }
+    .song-artist-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
+    .song-cached-badge { display: none; align-items: center; justify-content: center; color: #22d3ee; flex-shrink: 0; opacity: 0.92; }
+    .song-item.is-cached .song-cached-badge { display: inline-flex; }
+    .song-artist { font-size: 12px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; unicode-bidi: plaintext; min-width: 0; }
     .song-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
     .song-fav-btn { width: 34px; height: 34px; border-radius: var(--radius-full); display: flex; align-items: center; justify-content: center; color: var(--text-muted); cursor: pointer; transition: transform 0.16s, color 0.16s; }
     .song-fav-btn:active { transform: scale(0.84); }
@@ -1004,9 +1048,9 @@ export function buildMiniAppHTML() {
     .p-action-btn.active { background: rgba(168, 85, 247, 0.28); border-color: var(--primary); color: #fff; }
 
     .player-seeker { margin-bottom: 16px; }
-    .wavy-seeker { position: relative; width: 100%; height: 24px; display: flex; align-items: center; }
+    .wavy-seeker { position: relative; width: 100%; height: 18px; display: flex; align-items: center; }
     .wavy-svg { width: 100%; height: 100%; display: block; overflow: visible; }
-    .wavy-thumb { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: #ffffff; box-shadow: 0 0 0 2.5px rgba(255, 255, 255, 0.28), 0 0 10px rgba(255, 255, 255, 0.65); left: 0%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; z-index: 2; }
+    .wavy-thumb { position: absolute; width: 13px; height: 13px; border-radius: 50%; background: #ffffff; box-shadow: 0 0 0 2.5px rgba(255, 255, 255, 0.3), 0 0 12px rgba(255, 255, 255, 0.72); left: 0%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; z-index: 2; }
     .wavy-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; margin: 0; z-index: 3; }
     .seek-time-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: rgba(255, 255, 255, 0.7); margin-top: 4px; font-variant-numeric: tabular-nums; direction: ltr; }
     .duration-toggle-btn { padding: 2px 6px; border-radius: 8px; cursor: pointer; transition: transform 0.12s, background 0.15s; font-variant-numeric: tabular-nums; }
@@ -1048,31 +1092,65 @@ export function buildMiniAppHTML() {
     .lyrics-ctrl-play { width: 54px; height: 54px; border-radius: 50%; background: #fff; color: #0b0816; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45); cursor: pointer; transition: transform 0.12s; }
     .lyrics-ctrl-play:active { transform: scale(0.93); }
 
-    .game-view { position: fixed; inset: 0; z-index: 210; background: radial-gradient(circle at 20% 20%, #1c1038 0%, #0a0718 52%, #05030b 100%); display: none; flex-direction: column; overflow: hidden; padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); }
+    .game-view { position: fixed; inset: 0; z-index: 210; background: radial-gradient(ellipse at 50% 24%, #25134a 0%, #0d0822 48%, #04030c 100%); display: none; flex-direction: column; overflow: hidden; padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); user-select: none; -webkit-user-select: none; }
     .game-view.open { display: flex; }
-    .game-stars { position: absolute; inset: 0; pointer-events: none; z-index: 1; background-image: radial-gradient(1.5px 1.5px at 18% 22%, rgba(255,255,255,0.65), transparent), radial-gradient(1px 1px at 72% 14%, rgba(236,72,153,0.7), transparent), radial-gradient(2px 2px at 42% 58%, rgba(6,182,212,0.55), transparent), radial-gradient(1px 1px at 84% 66%, rgba(255,255,255,0.55), transparent), radial-gradient(1.5px 1.5px at 26% 80%, rgba(168,85,247,0.7), transparent); background-size: 260px 260px; animation: driftStars 28s linear infinite; opacity: 0.7; }
-    @keyframes driftStars { from { transform: translateY(0); } to { transform: translateY(260px); } }
-    .game-mist { position: absolute; left: 0; right: 0; bottom: 0; height: 22%; background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--primary) 26%, transparent)); pointer-events: none; z-index: 2; }
-    .game-header { position: relative; z-index: 10; padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(11, 7, 24, 0.9); border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
-    .game-score-pill { display: flex; flex-direction: column; gap: 5px; min-width: 118px; padding: 7px 12px; border-radius: 14px; background: linear-gradient(145deg, rgba(255, 255, 255, 0.1), rgba(168, 85, 247, 0.14)); border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 6px 16px rgba(0, 0, 0, 0.35); flex-shrink: 0; }
-    .game-score-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-    .game-score-label { font-size: 10px; font-weight: 800; letter-spacing: 0.7px; text-transform: uppercase; color: rgba(255, 255, 255, 0.62); }
-    .game-score-value { font-size: 18px; font-weight: 900; line-height: 1; color: #ffffff; font-variant-numeric: tabular-nums; text-shadow: 0 0 12px rgba(34, 211, 238, 0.45); transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
-    .game-score-value.pop { transform: scale(1.16); color: #67e8f9; }
-    .game-score-meter { width: 100%; height: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
-    .game-score-bar { width: 0%; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #22d3ee, #a855f7, #ec4899); transition: width 0.2s ease-out; }
-    .game-track-pill { flex: 1; min-width: 0; max-width: 190px; height: 32px; padding: 0 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1); display: flex; align-items: center; justify-content: center; gap: 6px; }
-    .game-track-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-cyan); box-shadow: 0 0 8px var(--accent-cyan); flex-shrink: 0; }
-    .game-track-name { font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.85); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .game-pause-btn { width: 42px; height: 42px; border-radius: 13px; background: rgba(255, 255, 255, 0.11); border: 1px solid rgba(255, 255, 255, 0.2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 6px 16px rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; color: #ffffff; cursor: pointer; flex-shrink: 0; transition: transform 0.12s, background 0.15s; }
-    .game-pause-btn:active { transform: scale(0.92); background: rgba(255, 255, 255, 0.18); }
-    .game-lanes-container { flex: 1; position: relative; z-index: 5; overflow: hidden; direction: ltr; touch-action: none; }
-    .game-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: pointer; }
-    .game-pause-modal { position: absolute; inset: 0; background: rgba(4, 3, 10, 0.88); display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px; z-index: 30; }
-    .game-pause-modal.open { display: flex; }
-    .pause-title { font-size: 24px; font-weight: 900; color: #fff; margin-bottom: 8px; }
-    .pause-action-btn { width: 220px; height: 48px; border-radius: var(--radius-md); background: var(--surface-2); border: 1px solid var(--border-light); display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; color: #fff; cursor: pointer; }
-    .pause-action-btn.primary { background: var(--primary); border-color: var(--primary); }
+    .game-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; z-index: 1; }
+    .game-hud-layer { position: relative; z-index: 10; flex: 1; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; padding: 10px 12px 14px; }
+    .game-top-hud { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; pointer-events: none; transition: opacity 0.2s ease; }
+    .game-hud-hidden { opacity: 0 !important; pointer-events: none !important; }
+    .game-glass-cluster { pointer-events: auto; display: flex; flex-direction: column; gap: 6px; padding: 9px 12px; border-radius: 16px; background: linear-gradient(155deg, rgba(255, 255, 255, 0.14), rgba(18, 12, 38, 0.78)); border: 1px solid rgba(255, 255, 255, 0.22); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 8px 24px rgba(0, 0, 0, 0.45); min-width: 134px; }
+    .game-hud-top-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .game-shields-row { display: flex; align-items: center; gap: 5px; }
+    .game-shield-pip { width: 17px; height: 17px; transition: transform 0.2s ease, opacity 0.2s ease; filter: drop-shadow(0 0 6px rgba(34, 211, 238, 0.75)); }
+    .game-shield-pip.lost { opacity: 0.26; transform: scale(0.84); filter: none; }
+    .game-combo-pill { padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 900; font-variant-numeric: tabular-nums; letter-spacing: 0.4px; color: #e0f2fe; background: rgba(34, 211, 238, 0.18); border: 1px solid rgba(34, 211, 238, 0.42); }
+    .game-combo-pill.overdrive { color: #fef08a; background: rgba(236, 72, 153, 0.34); border-color: rgba(244, 114, 182, 0.85); box-shadow: 0 0 12px rgba(236, 72, 153, 0.55); }
+    .game-score-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .game-score-kicker { font-size: 10px; font-weight: 800; letter-spacing: 0.9px; text-transform: uppercase; color: rgba(255, 255, 255, 0.64); }
+    .game-score-num { font-size: 23px; font-weight: 900; line-height: 1; color: #ffffff; font-variant-numeric: tabular-nums; text-shadow: 0 0 14px rgba(34, 211, 238, 0.6); transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1); }
+    .game-score-num.pop { transform: scale(1.14); color: #67e8f9; }
+    .game-od-track { width: 100%; height: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+    .game-od-fill { width: 0%; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #22d3ee, #a855f7, #ec4899); transition: width 0.14s ease-out; }
+    .game-right-hud { pointer-events: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 7px; }
+    .game-hud-btns { display: flex; align-items: center; gap: 7px; }
+    .game-icon-sq { width: 40px; height: 40px; border-radius: 13px; background: linear-gradient(155deg, rgba(255, 255, 255, 0.16), rgba(18, 12, 38, 0.78)); border: 1px solid rgba(255, 255, 255, 0.24); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 6px 18px rgba(0, 0, 0, 0.4); display: flex; align-items: center; justify-content: center; color: #ffffff; cursor: pointer; transition: transform 0.12s ease, border-color 0.15s ease; }
+    .game-icon-sq:active { transform: scale(0.91); }
+    .game-icon-sq.muted { color: rgba(255, 255, 255, 0.45); }
+    .game-track-chip { max-width: 150px; height: 26px; padding: 0 9px; border-radius: 999px; background: rgba(14, 10, 32, 0.72); border: 1px solid rgba(255, 255, 255, 0.15); display: flex; align-items: center; gap: 6px; }
+    .game-track-dot { width: 6px; height: 6px; border-radius: 50%; background: #22d3ee; box-shadow: 0 0 8px #22d3ee; flex-shrink: 0; }
+    .game-track-name { font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.86); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .game-bottom-hud { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; pointer-events: none; padding-bottom: 4px; }
+    .game-live-hint { font-size: 11px; font-weight: 600; color: rgba(255, 255, 255, 0.56); text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85); transition: opacity 0.4s ease; }
+    .game-jump-pad { pointer-events: auto; width: 62px; height: 62px; border-radius: 50%; background: linear-gradient(155deg, rgba(34, 211, 238, 0.26), rgba(168, 85, 247, 0.24)); border: 1.5px solid rgba(103, 232, 249, 0.65); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 0 22px rgba(34, 211, 238, 0.35); color: #ffffff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; cursor: pointer; touch-action: manipulation; transition: transform 0.1s ease, box-shadow 0.15s ease; }
+    .game-jump-pad:active { transform: scale(0.9); box-shadow: 0 0 28px rgba(34, 211, 238, 0.72); }
+    .game-jump-lbl { font-size: 9px; font-weight: 900; letter-spacing: 0.6px; text-transform: uppercase; }
+
+    .game-overlay-stage { position: absolute; inset: 0; z-index: 25; display: none; flex-direction: column; align-items: center; justify-content: space-between; padding: calc(var(--safe-top) + 16px) 20px calc(var(--safe-bottom) + 22px); pointer-events: auto; background: radial-gradient(circle at 50% 42%, rgba(20, 12, 42, 0.34), rgba(5, 3, 12, 0.82)); }
+    .game-overlay-stage.open { display: flex; }
+    .game-title-top { width: 100%; display: flex; align-items: center; justify-content: space-between; }
+    .game-best-badge { padding: 6px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.09); border: 1px solid rgba(255, 255, 255, 0.18); font-size: 12px; font-weight: 800; color: #67e8f9; font-variant-numeric: tabular-nums; }
+    .game-title-card { width: 100%; max-width: 340px; padding: 22px 20px; border-radius: 26px; background: linear-gradient(160deg, rgba(255, 255, 255, 0.14), rgba(17, 11, 36, 0.88) 58%); border: 1px solid rgba(255, 255, 255, 0.24); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 24px 56px rgba(0, 0, 0, 0.68), 0 0 38px rgba(168, 85, 247, 0.24); display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px; }
+    .game-emblem-wrap { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .game-title-track { font-size: 12px; font-weight: 700; color: rgba(255, 255, 255, 0.78); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .game-diff-row { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; padding: 4px; border-radius: 14px; background: rgba(0, 0, 0, 0.34); border: 1px solid rgba(255, 255, 255, 0.12); }
+    .game-diff-btn { height: 36px; border-radius: 10px; font-size: 12px; font-weight: 800; color: rgba(255, 255, 255, 0.68); cursor: pointer; transition: background 0.18s, color 0.18s, box-shadow 0.18s; }
+    .game-diff-btn.active { background: rgba(34, 211, 238, 0.24); color: #ffffff; border: 1px solid rgba(103, 232, 249, 0.65); box-shadow: 0 0 14px rgba(34, 211, 238, 0.35); }
+    .game-primary-cta { width: 100%; height: 50px; border-radius: 16px; background: rgba(34, 211, 238, 0.24); border: 1.5px solid rgba(103, 232, 249, 0.88); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 0 26px rgba(34, 211, 238, 0.42); color: #ffffff; font-size: 15px; font-weight: 900; letter-spacing: 0.5px; cursor: pointer; transition: transform 0.12s ease, box-shadow 0.15s ease; }
+    .game-primary-cta:active { transform: scale(0.96); }
+    .game-control-footer { font-size: 11px; font-weight: 600; color: rgba(255, 255, 255, 0.62); text-align: center; }
+
+    .game-modal-backdrop { position: absolute; inset: 0; z-index: 35; background: rgba(5, 3, 12, 0.8); display: none; align-items: center; justify-content: center; padding: 20px; }
+    .game-modal-backdrop.open { display: flex; }
+    .game-modal-card { width: 100%; max-width: 320px; padding: 22px 20px; border-radius: 24px; background: linear-gradient(160deg, rgba(255, 255, 255, 0.14), rgba(16, 10, 34, 0.92) 55%); border: 1px solid rgba(255, 255, 255, 0.24); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 20px 50px rgba(0, 0, 0, 0.72); display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+    .pause-title { font-size: 22px; font-weight: 900; color: #fff; text-shadow: 0 0 16px rgba(168, 85, 247, 0.55); }
+    .game-stats-grid { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 4px 0; }
+    .game-stat-tile { padding: 10px 6px; border-radius: 14px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); display: flex; flex-direction: column; gap: 3px; }
+    .game-stat-val { font-size: 16px; font-weight: 900; color: #67e8f9; font-variant-numeric: tabular-nums; }
+    .game-stat-lbl { font-size: 10px; font-weight: 700; color: rgba(255, 255, 255, 0.58); text-transform: uppercase; }
+    .pause-action-btn { width: 100%; height: 46px; border-radius: 14px; background: rgba(255, 255, 255, 0.09); border: 1px solid rgba(255, 255, 255, 0.18); display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 800; color: #fff; cursor: pointer; transition: transform 0.12s ease; }
+    .pause-action-btn:active { transform: scale(0.96); }
+    .pause-action-btn.primary { background: rgba(34, 211, 238, 0.24); border-color: rgba(103, 232, 249, 0.78); box-shadow: 0 0 18px rgba(34, 211, 238, 0.3); }
 
     .pl-create-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px; margin-bottom: 16px; }
     .pl-card-title { font-size: 15px; font-weight: 800; margin-bottom: 10px; }
@@ -1159,6 +1237,7 @@ export function buildMiniAppHTML() {
     .preview-sample-thumb { width: 16px; height: 16px; border-radius: 4px; object-fit: cover; flex-shrink: 0; }
     .preview-sample-text { font-size: 11px; font-weight: 600; color: rgba(255, 255, 255, 0.84); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .row-mark { font-size: 15px; font-weight: 900; color: var(--primary); min-width: 20px; text-align: center; }
+    .settings-status-val { font-size: 12px; font-weight: 700; color: var(--text-dim); }
 
     .confirm-dialog { position: fixed; inset: 0; z-index: 300; background: rgba(0, 0, 0, 0.76); backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center; padding: 20px; }
     .confirm-dialog.open { display: flex; }
@@ -1224,6 +1303,10 @@ export function buildMiniAppHTML() {
         <button class="sort-option" type="button" data-sort="artist"><span data-i18n="sortArtist">Artist A-Z</span><span class="sort-check"></span></button>
       </div>
     </div>
+    <button id="libraryShuffleBtn" class="lib-shuffle-btn" type="button">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+      <span data-i18n="shuffle">Shuffle</span>
+    </button>
   </div>
 
   <main id="tabLibrary" class="tab-view active">
@@ -1440,35 +1523,104 @@ export function buildMiniAppHTML() {
   </div>
 
   <div id="rhythmGameView" class="game-view">
-    <div class="game-stars"></div>
-    <div class="game-mist"></div>
-    <div class="game-header">
-      <div id="gameScoreLabel" class="game-score-pill">
-        <div class="game-score-top">
-          <span id="gameScorePrefix" class="game-score-label">SCORE</span>
-          <span id="gameScoreValue" class="game-score-value">0</span>
+    <canvas id="gameCanvas" class="game-canvas"></canvas>
+
+    <div id="gameHudLayer" class="game-hud-layer">
+      <div id="gameTopHud" class="game-top-hud game-hud-hidden">
+        <div class="game-glass-cluster">
+          <div class="game-hud-top-row">
+            <div id="gameShieldsRow" class="game-shields-row" aria-label="Shields"></div>
+            <span id="gameComboBadge" class="game-combo-pill">x1</span>
+          </div>
+          <div class="game-score-line">
+            <span id="gameScorePrefix" class="game-score-kicker">SCORE</span>
+            <span id="gameScoreValue" class="game-score-num">0</span>
+          </div>
+          <div class="game-od-track"><div id="gameOdBar" class="game-od-fill"></div></div>
         </div>
-        <div class="game-score-meter"><div id="gameScoreBar" class="game-score-bar"></div></div>
+        <div class="game-right-hud">
+          <div class="game-hud-btns">
+            <button id="gameMuteBtn" class="game-icon-sq" type="button" tabindex="-1" aria-label="Mute SFX">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9.5 9.5 0 0 1 0 14"/></svg>
+            </button>
+            <button id="gamePauseBtn" class="game-icon-sq" type="button" tabindex="-1" aria-label="Pause game">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4.5" width="4.5" height="15" rx="1.8"/><rect x="13.5" y="4.5" width="4.5" height="15" rx="1.8"/></svg>
+            </button>
+          </div>
+          <div class="game-track-chip">
+            <span class="game-track-dot"></span>
+            <span id="gameTrackTitle" class="game-track-name">---</span>
+          </div>
+        </div>
       </div>
-      <div id="gameTrackMeta" class="game-track-pill">
-        <span class="game-track-dot"></span>
-        <span id="gameTrackTitle" class="game-track-name">---</span>
+
+      <div id="gameBottomHud" class="game-bottom-hud game-hud-hidden">
+        <div id="gameLiveHint" class="game-live-hint" data-i18n="controlHint">Swipe / Tap Lanes · Up/Space Jump</div>
+        <button id="gameJumpBtn" class="game-jump-pad" type="button" tabindex="-1" aria-label="Jump">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+          <span class="game-jump-lbl" data-i18n="jumpLabel">JUMP</span>
+        </button>
       </div>
-      <button id="gamePauseBtn" class="game-pause-btn" type="button" aria-label="Pause game">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <rect x="6" y="4.5" width="4.5" height="15" rx="1.8"></rect>
-          <rect x="13.5" y="4.5" width="4.5" height="15" rx="1.8"></rect>
-        </svg>
-      </button>
     </div>
-    <div class="game-lanes-container" id="gameLanesContainer">
-      <canvas id="gameCanvas" class="game-canvas"></canvas>
+
+    <div id="gameTitleOverlay" class="game-overlay-stage open">
+      <div class="game-title-top">
+        <div id="gameBestBadge" class="game-best-badge">BEST 0</div>
+        <button id="gameTitleExitBtn" class="game-icon-sq" type="button" aria-label="Exit game">✕</button>
+      </div>
+      <div class="game-title-card">
+        <div class="game-emblem-wrap">
+          <svg width="210" height="58" viewBox="0 0 210 58" fill="none" aria-label="NEON PULSE">
+            <defs>
+              <linearGradient id="npPrismG" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#67e8f9"/>
+                <stop offset="55%" stop-color="#a855f7"/>
+                <stop offset="100%" stop-color="#ec4899"/>
+              </linearGradient>
+            </defs>
+            <polygon points="28,7 45,29 28,51 11,29" fill="url(#npPrismG)" fill-opacity="0.24" stroke="#67e8f9" stroke-width="2"/>
+            <polygon points="28,15 38,29 28,43 18,29" fill="#ffffff" fill-opacity="0.16" stroke="rgba(255,255,255,0.6)" stroke-width="1.2"/>
+            <text x="56" y="34" fill="#ffffff" font-family="system-ui, sans-serif" font-size="22" font-weight="900" letter-spacing="1.5">NEON PULSE</text>
+            <text x="57" y="49" fill="#67e8f9" font-family="system-ui, sans-serif" font-size="9.5" font-weight="800" letter-spacing="2.4">RHYTHM ARCADE</text>
+          </svg>
+          <div id="gameTitleTrack" class="game-title-track">---</div>
+        </div>
+        <div class="game-diff-row" role="group" aria-label="Difficulty">
+          <button class="game-diff-btn" type="button" data-diff="chill" data-i18n="diffChill">Chill</button>
+          <button class="game-diff-btn active" type="button" data-diff="arcade" data-i18n="diffArcade">Arcade</button>
+          <button class="game-diff-btn" type="button" data-diff="hyper" data-i18n="diffHyper">Hyper</button>
+        </div>
+        <button id="gameStartBtn" class="game-primary-cta" type="button" data-start="true" data-i18n="playNowBtn">START ARCADE</button>
+      </div>
+      <div class="game-control-footer" data-i18n="controlHint">Swipe / Tap Lanes · Up/Space Jump · P Pause</div>
     </div>
-    <div id="gamePauseModal" class="game-pause-modal">
-      <div class="pause-title" data-i18n="gamePaused">Game Paused</div>
-      <button id="gameResumeBtn" class="pause-action-btn primary" type="button" data-i18n="resumeGame">▶ Resume Game</button>
-      <button id="gameRestartBtn" class="pause-action-btn" type="button" data-i18n="restartGame">🔄 Restart</button>
-      <button id="gameExitBtn" class="pause-action-btn" type="button" data-i18n="exitGame">✕ Exit</button>
+
+    <div id="gamePauseModal" class="game-modal-backdrop">
+      <div class="game-modal-card">
+        <div class="pause-title" data-i18n="gamePaused">Game Paused</div>
+        <div class="game-stats-grid">
+          <div class="game-stat-tile"><div id="pauseStatScore" class="game-stat-val">0</div><div class="game-stat-lbl" data-i18n="scorePrefix">SCORE</div></div>
+          <div class="game-stat-tile"><div id="pauseStatCombo" class="game-stat-val">0</div><div class="game-stat-lbl" data-i18n="comboLabel">COMBO</div></div>
+          <div class="game-stat-tile"><div id="pauseStatOrbs" class="game-stat-val">0</div><div class="game-stat-lbl" data-i18n="orbsLabel">ORBS</div></div>
+        </div>
+        <button id="gameResumeBtn" class="pause-action-btn primary" type="button" data-i18n="resumeGame">▶ Resume Game</button>
+        <button id="gameRestartBtn" class="pause-action-btn" type="button" data-i18n="restartGame">🔄 Restart</button>
+        <button id="gameExitBtn" class="pause-action-btn" type="button" data-i18n="exitGame">✕ Exit</button>
+      </div>
+    </div>
+
+    <div id="gameOverModal" class="game-modal-backdrop">
+      <div class="game-modal-card">
+        <div class="pause-title" data-i18n="gameOverTitle">SHIELD SHATTERED</div>
+        <div class="game-stats-grid">
+          <div class="game-stat-tile"><div id="overStatScore" class="game-stat-val">0</div><div class="game-stat-lbl" data-i18n="scorePrefix">SCORE</div></div>
+          <div class="game-stat-tile"><div id="overStatBest" class="game-stat-val">0</div><div class="game-stat-lbl" data-i18n="bestScore">BEST</div></div>
+          <div class="game-stat-tile"><div id="overStatCombo" class="game-stat-val">0</div><div class="game-stat-lbl" data-i18n="comboLabel">MAX COMBO</div></div>
+        </div>
+        <button id="gameRetryBtn" class="pause-action-btn primary" type="button" data-start="true" data-i18n="tryAgain">↻ Try Again</button>
+        <button id="gameModeTitleBtn" class="pause-action-btn" type="button" data-i18n="backToTitle">Difficulty &amp; Title</button>
+        <button id="gameOverExitBtn" class="pause-action-btn" type="button" data-i18n="exitGame">✕ Exit</button>
+      </div>
     </div>
   </div>
 
@@ -1481,6 +1633,7 @@ export function buildMiniAppHTML() {
       <div id="actionAddToQueue" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h10M3 18h6"/><path d="M18 14v6M15 17h6"/></svg></span><span data-i18n="addToQueueAction">Add to Queue</span></div>
       <div id="actionToggleFav" class="sheet-menu-item"><span id="sheetFavIcon" class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21.2l7.8-7.8 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg></span><span id="sheetFavLabel">Add to Favorites</span></div>
       <div id="actionAddToPlaylist" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span><span data-i18n="addToPlaylist">Add to Playlist...</span></div>
+      <div id="actionSaveToMusic" class="sheet-menu-item" role="button" tabindex="0"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span><span data-i18n="saveToMusic">Save to Music</span></div>
       <div id="actionRemoveFromPlaylist" class="sheet-menu-item danger" style="display:none;"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></span><span data-i18n="removeFromPlaylist">Remove from Playlist</span></div>
       <div id="actionRemoveFromQueue" class="sheet-menu-item danger" style="display:none;"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></span><span data-i18n="removeFromQueue">Remove from Queue</span></div>
       <div id="actionDeleteGlobal" class="sheet-menu-item danger" style="display:none;"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></span><span data-i18n="deleteSongGlobal">Delete Song</span></div>
@@ -1578,6 +1731,8 @@ export function buildMiniAppHTML() {
         <div class="settings-row-card" id="optHaptics"><span data-i18n="optHaptics">Haptic Feedback</span><span id="hapticsStatus"></span></div>
         <div class="settings-row-card" id="optHighQuality"><span data-i18n="optHq">HQ Audio</span><span id="hqStatus"></span></div>
         <div class="settings-row-card" id="optAutoPlay"><span data-i18n="optAutoPlay">Auto Play Next</span><span id="autoPlayStatus"></span></div>
+        <div class="settings-row-card" id="optOfflineCache" role="button" tabindex="0"><span data-i18n="optOfflineCache">Smart Audio Cache</span><span id="offlineCacheStatus"></span></div>
+        <div class="settings-row-card" id="optClearAudioCache" role="button" tabindex="0"><span data-i18n="optClearCache">Cached Audio Storage</span><span id="audioCacheStats" class="settings-status-val">0 MB</span></div>
       </div>
       <div id="paneLanguage" class="settings-pane">
         <div class="settings-row-card" data-lang="fa"><span>🇮🇷 فارسی (Persian)</span><span class="row-mark"></span></div>
@@ -1617,8 +1772,198 @@ export function buildMiniAppHTML() {
 </html>`;
 }
 
+export function createArcadeEngineRules() {
+  var DIFFICULTIES = {
+    chill: { baseSpeed: 0.68, maxSpeedBonus: 0.34, minBeatMs: 430, hazardChance: 0.24, doubleSpikeAfterSec: 26, sweeperAfterSec: 16 },
+    arcade: { baseSpeed: 0.88, maxSpeedBonus: 0.46, minBeatMs: 325, hazardChance: 0.36, doubleSpikeAfterSec: 14, sweeperAfterSec: 9 },
+    hyper: { baseSpeed: 1.08, maxSpeedBonus: 0.60, minBeatMs: 250, hazardChance: 0.48, doubleSpikeAfterSec: 7, sweeperAfterSec: 5 }
+  };
+  function getDiffConfig(diffKey) {
+    return DIFFICULTIES[diffKey] || DIFFICULTIES.arcade;
+  }
+  function computeScrollSpeed(diffKey, elapsedSec, bass, overdrive) {
+    var cfg = getDiffConfig(diffKey);
+    var ramp = Math.min(cfg.maxSpeedBonus, Math.max(0, elapsedSec) * 0.009);
+    var bassSurge = Math.max(0, Math.min(1, bass || 0)) * 0.08;
+    return cfg.baseSpeed + ramp + bassSurge + (overdrive ? 0.12 : 0);
+  }
+  function projectHighwayPoint(laneFloat, z, w, h) {
+    var horizonY = h * 0.22;
+    var playerY = h * 0.84;
+    var d = Math.max(0.01, Math.min(1.38, 1 - z));
+    var p = Math.pow(d, 1.85);
+    var y = horizonY + (playerY - horizonY) * p;
+    var topW = Math.min(w * 0.16, 70);
+    var botW = Math.min(w * 0.92, 430);
+    var widthAtP = topW + (botW - topW) * p;
+    var laneW = widthAtP / 3;
+    var x = w * 0.5 + (laneFloat - 1) * laneW;
+    var scale = 0.14 + p * 0.96;
+    return { x: x, y: y, width: widthAtP, laneW: laneW, scale: scale, p: p };
+  }
+  function computeMultiplier(combo, overdriveTimer) {
+    if ((overdriveTimer || 0) > 0) return 4;
+    if ((combo || 0) >= 18) return 3;
+    if ((combo || 0) >= 8) return 2;
+    return 1;
+  }
+  function stepJumpPhysics(jumpState, dt) {
+    var h = jumpState.height || 0;
+    var vy = jumpState.vy || 0;
+    var sx = jumpState.scaleX || 1;
+    var sy = jumpState.scaleY || 1;
+    var landed = false;
+    if (h > 0 || vy > 0) {
+      h += vy * dt;
+      vy -= 6.4 * dt;
+      if (h <= 0) {
+        h = 0;
+        vy = 0;
+        sx = 1.24;
+        sy = 0.78;
+        landed = true;
+      }
+    }
+    sx += (1 - sx) * Math.min(1, dt * 14);
+    sy += (1 - sy) * Math.min(1, dt * 14);
+    return { height: h, vy: vy, scaleX: sx, scaleY: sy, landed: landed };
+  }
+  function checkEntityInteraction(entity, shipLane, shipJumpHeight, overdrive) {
+    if (!entity || entity.z > 0.065 || entity.z < -0.065) return null;
+    if (entity.type === 'orb') {
+      var reach = overdrive ? 1.05 : 0.62;
+      if (Math.abs(entity.lane - shipLane) <= reach && shipJumpHeight < 0.82) return 'collect';
+      return null;
+    }
+    if (entity.type === 'spike') {
+      if (Math.abs(entity.lane - shipLane) <= 0.45) {
+        return shipJumpHeight >= 0.31 ? 'close_call' : 'hit';
+      }
+      return null;
+    }
+    if (entity.type === 'sweeper') {
+      return shipJumpHeight >= 0.34 ? 'close_call' : 'hit';
+    }
+    return null;
+  }
+  function generateWaveSpawn(diffKey, elapsedSec, heavy, prevLane, canSweeper, rng) {
+    var r = typeof rng === 'function' ? rng : Math.random;
+    var cfg = getDiffConfig(diffKey);
+    var lanes = [0, 1, 2];
+    var pickLane = Math.floor(r() * 3);
+    if (pickLane === prevLane && r() < 0.65) pickLane = (pickLane + 1 + Math.floor(r() * 2)) % 3;
+    if (elapsedSec < 4.0) {
+      return { nextLane: pickLane, items: [{ type: 'orb', lane: pickLane, z: 1.0 }] };
+    }
+    if (canSweeper && elapsedSec >= cfg.sweeperAfterSec && heavy && r() < 0.55) {
+      return { nextLane: pickLane, sweeperSpawned: true, items: [{ type: 'sweeper', lane: 1, z: 1.0 }] };
+    }
+    if (r() < cfg.hazardChance) {
+      var openLanes = lanes.filter(function (l) { return l !== pickLane; });
+      var items = [{ type: 'spike', lane: pickLane, z: 1.0 }];
+      var orbLane = openLanes[Math.floor(r() * openLanes.length)];
+      if (elapsedSec >= cfg.doubleSpikeAfterSec && heavy && r() < 0.52) {
+        var secondSpike = openLanes.find(function (l) { return l !== orbLane; });
+        if (secondSpike !== undefined) items.push({ type: 'spike', lane: secondSpike, z: 1.0 });
+      }
+      items.push({ type: 'orb', lane: orbLane, z: 1.0 });
+      return { nextLane: orbLane, items: items };
+    }
+    var out = [{ type: 'orb', lane: pickLane, z: 1.0 }];
+    if (heavy && r() < 0.55) {
+      var stepDir = pickLane === 0 ? 1 : (pickLane === 2 ? -1 : (r() < 0.5 ? -1 : 1));
+      out.push({ type: 'orb', lane: pickLane + stepDir, z: 1.12 });
+      out.push({ type: 'orb', lane: pickLane, z: 1.24 });
+    }
+    return { nextLane: pickLane, items: out };
+  }
+  return {
+    DIFFICULTIES: DIFFICULTIES,
+    getDiffConfig: getDiffConfig,
+    computeScrollSpeed: computeScrollSpeed,
+    projectHighwayPoint: projectHighwayPoint,
+    computeMultiplier: computeMultiplier,
+    stepJumpPhysics: stepJumpPhysics,
+    checkEntityInteraction: checkEntityInteraction,
+    generateWaveSpawn: generateWaveSpawn
+  };
+}
+
+export function createAudioCacheRules() {
+  var DEFAULT_MAX_BYTES = 250 * 1024 * 1024;
+  var DEFAULT_MAX_TRACKS = 40;
+  var MIN_VALID_BYTES = 4096;
+  var MAX_SINGLE_TRACK_BYTES = 45 * 1024 * 1024;
+
+  function getAudioCacheKey(song) {
+    if (!song || typeof song !== 'object') return '';
+    var fid = String(song.file_id || '').trim();
+    if (fid) return 'fid:' + fid;
+    var stream = String(song.stream_url || '').trim();
+    if (stream) return 'url:' + stream;
+    var id = song.id != null ? String(song.id).trim() : '';
+    return id ? ('id:' + id) : '';
+  }
+
+  function isCacheableContentType(contentType) {
+    var ct = String(contentType || '').toLowerCase().trim();
+    if (!ct) return true;
+    if (ct.indexOf('audio/') === 0) return true;
+    if (ct.indexOf('application/octet-stream') !== -1) return true;
+    if (ct.indexOf('application/ogg') !== -1) return true;
+    return false;
+  }
+
+  function planCacheEvictions(entries, incomingBytes, opts) {
+    opts = opts || {};
+    var maxBytes = typeof opts.maxBytes === 'number' && opts.maxBytes > 0 ? opts.maxBytes : DEFAULT_MAX_BYTES;
+    var maxTracks = typeof opts.maxTracks === 'number' && opts.maxTracks > 0 ? opts.maxTracks : DEFAULT_MAX_TRACKS;
+    var bytes = Number(incomingBytes) || 0;
+    if (bytes < MIN_VALID_BYTES || bytes > MAX_SINGLE_TRACK_BYTES || bytes > maxBytes) {
+      return { store: false, evictKeys: [] };
+    }
+    var list = Array.isArray(entries) ? entries.slice() : [];
+    var incomingKey = String(opts.incomingKey || '');
+    var kept = list.filter(function (item) { return item && item.key && item.key !== incomingKey; });
+    var totalBytes = kept.reduce(function (sum, item) { return sum + (Number(item.size) || 0); }, 0);
+    kept.sort(function (a, b) {
+      return (Number(a.lastAccessedAt) || 0) - (Number(b.lastAccessedAt) || 0);
+    });
+    var evictKeys = [];
+    while (kept.length > 0 && (totalBytes + bytes > maxBytes || kept.length + 1 > maxTracks)) {
+      var victim = kept.shift();
+      evictKeys.push(victim.key);
+      totalBytes -= (Number(victim.size) || 0);
+    }
+    return { store: totalBytes + bytes <= maxBytes, evictKeys: evictKeys };
+  }
+
+  function formatCacheBytes(bytes) {
+    var b = Math.max(0, Number(bytes) || 0);
+    if (b === 0) return '0 MB';
+    var mb = b / (1024 * 1024);
+    if (mb < 0.1) return '< 0.1 MB';
+    return (mb >= 100 ? Math.round(mb) : Math.round(mb * 10) / 10) + ' MB';
+  }
+
+  return {
+    DEFAULT_MAX_BYTES: DEFAULT_MAX_BYTES,
+    DEFAULT_MAX_TRACKS: DEFAULT_MAX_TRACKS,
+    MIN_VALID_BYTES: MIN_VALID_BYTES,
+    MAX_SINGLE_TRACK_BYTES: MAX_SINGLE_TRACK_BYTES,
+    getAudioCacheKey: getAudioCacheKey,
+    isCacheableContentType: isCacheableContentType,
+    planCacheEvictions: planCacheEvictions,
+    formatCacheBytes: formatCacheBytes
+  };
+}
+
 export function buildMiniAppJS() {
-  return MINIAPP_CLIENT_JS;
+  return (
+    'var __createArcadeRules = ' + createArcadeEngineRules.toString() + ';\n' +
+    'var __createAudioCacheRules = ' + createAudioCacheRules.toString() + ';\n' +
+    MINIAPP_CLIENT_JS
+  );
 }
 
 const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
@@ -1693,15 +2038,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       queueTitle: 'صف پخش جاری', clearQueue: 'پاکسازی صف', selectAll: 'انتخاب همه', addToQueue: '+ صف', cancel: 'انصراف', save: 'ذخیره', delete: 'حذف', remove: 'حذف از صف',
       noTrack: 'آهنگی انتخاب نشده', nowPlaying: 'در حال پخش', lyrics: 'متن ترانه', rhythmGame: 'بازی ریتمیک', fav: 'علاقه‌مندی', sendTg: 'تلگرام',
       loading: 'در حال بارگذاری...', loadingLyrics: 'در حال بارگذاری متن...', lyricsNotFound: 'متن این ترانه پیدا نشد 🖤', lyricsError: 'خطا در دریافت متن ترانه',
-      gamePaused: 'بازی متوقف شد', resumeGame: '▶ ادامه بازی', restartGame: '🔄 شروع مجدد', exitGame: '✕ خروج', scorePrefix: 'امتیاز: ',
+      gamePaused: 'توقف بازی', resumeGame: '▶ ادامه بازی', restartGame: '🔄 شروع مجدد', exitGame: '✕ خروج', scorePrefix: 'امتیاز',
+      arcadeTitle: 'NEON PULSE', playNowBtn: 'شروع بازی', diffChill: 'آرام', diffArcade: 'آرکید', diffHyper: 'فوق‌سریع',
+      bestScore: 'رکورد', comboLabel: 'کمبو', orbsLabel: 'نُت‌ها', gameOverTitle: 'سپر شکسته شد', tryAgain: '↻ تلاش مجدد',
+      backToTitle: 'تغییر سختی', controlHint: 'لمس / کشیدن چپ‌وراست · پرش به بالا یا Space', closeCall: 'پرش عالی!', overdriveReady: 'OVERDRIVE x4', jumpLabel: 'پرش',
       songOptions: 'گزینه‌های آهنگ', playNow: 'پخش اکنون', playNext: 'پخش به عنوان بعدی', addToQueueAction: 'افزودن به صف',
       addToFav: 'افزودن به علاقه‌مندی‌ها', removeFromFav: 'حذف از علاقه‌مندی‌ها',
-      addToPlaylist: 'افزودن به پلی‌لیست...', addToPlaylistTitle: 'افزودن به پلی‌لیست', removeFromPlaylist: 'حذف از پلی‌لیست', removeFromQueue: 'حذف از صف', deleteSongGlobal: 'حذف آهنگ',
+      addToPlaylist: 'افزودن به پلی‌لیست...', saveToMusic: 'ذخیره در حافظه دستگاه', savingMusic: 'در حال ذخیره آهنگ...', savedMusic: 'آهنگ در حافظه ذخیره شد', saveMusicErr: 'خطا در ذخیره آهنگ', addToPlaylistTitle: 'افزودن به پلی‌لیست', removeFromPlaylist: 'حذف از پلی‌لیست', removeFromQueue: 'حذف از صف', deleteSongGlobal: 'حذف آهنگ',
       alreadyAdded: 'قبلاً اضافه شده', newPlaylist: 'پلی‌لیست جدید', renamePlaylist: 'تغییر نام', deletePlaylist: 'حذف پلی‌لیست', playlistSettings: 'تنظیمات پلی‌لیست', playAll: 'پخش همه', shuffle: 'پخش تصادفی',
       tabTheme: 'ظاهر 🎨', tabPlayer: 'پلیر 🎛', tabOptions: 'گزینه‌ها ⚙️', tabLang: 'زبان 🌐',
       themeViolet: '🟣 بنفش نئون (پیش‌فرض)', themeMidnight: '🔵 آبی نیمه‌شب', themeNeon: '🟢 سایبرپانک نئون', themeRose: '🌸 رز گلد', themeSunset: '🟠 غروب طلایی',
       modeOrb: 'گوی بیس‌محور', modeOrbSub: 'حباب نوری واکنش‌گرا به بیس', modeVinyl: 'صفحه گرامافون', modeVinylSub: 'صفحه وینیل چرخان با سوزن', modeCover: 'کاور شیشه‌ای', modeCoverSub: 'قاب شیشه‌ای کاور آهنگ',
-      optHaptics: 'لرزش لمسی', optHq: 'صدای باکیفیت', optAutoPlay: 'پخش خودکار بعدی', enabled: 'فعال ✓', disabled: 'غیرفعال',
+      optHaptics: 'لرزش لمسی', optHq: 'صدای باکیفیت', optAutoPlay: 'پخش خودکار بعدی', optOfflineCache: 'ذخیره خودکار آهنگ‌ها (کش آفلاین)', optClearCache: 'حافظه کش آهنگ‌ها', cacheCleared: 'کش آهنگ‌ها پاک شد', cacheEmpty: 'کش آهنگ‌ها خالی است', clearCacheConfirm: 'همه آهنگ‌های کش‌شده از حافظه دستگاه پاک شوند؟', savedOfflineTitle: 'ذخیره در حافظه (بدون مصرف اینترنت)', enabled: 'فعال ✓', disabled: 'غیرفعال',
       confirmDeleteTitle: 'آیا مطمئن هستید؟', confirmDeleteDesc: 'این مورد برای همیشه حذف خواهد شد.',
       clearQueueDesc: 'همه آهنگ‌های صف پخش پاک شوند؟', noSongs: 'آهنگی پیدا نشد', loadError: 'خطا در بارگذاری آهنگ‌ها. دکمه بروزرسانی را بزنید.',
       noFavs: 'هنوز آهنگی به علاقه‌مندی‌ها اضافه نشده است', noPlaylists: 'هنوز پلی‌لیستی نساخته‌اید', emptyQueue: 'صف پخش خالی است',
@@ -1724,15 +2072,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       queueTitle: 'Current Queue', clearQueue: 'Clear Queue', selectAll: 'Select All', addToQueue: '+ Queue', cancel: 'Cancel', save: 'Save', delete: 'Delete', remove: 'Remove Queue',
       noTrack: 'No track selected', nowPlaying: 'Now Playing', lyrics: 'Lyrics', rhythmGame: 'Rhythm Game', fav: 'Favorite', sendTg: 'Telegram',
       loading: 'Loading...', loadingLyrics: 'Loading lyrics...', lyricsNotFound: 'Lyrics not found 🖤', lyricsError: 'Error loading lyrics',
-      gamePaused: 'Game Paused', resumeGame: '▶ Resume Game', restartGame: '🔄 Restart', exitGame: '✕ Exit', scorePrefix: 'SCORE: ',
+      gamePaused: 'Game Paused', resumeGame: '▶ Resume Game', restartGame: '🔄 Restart', exitGame: '✕ Exit', scorePrefix: 'SCORE',
+      arcadeTitle: 'NEON PULSE', playNowBtn: 'START ARCADE', diffChill: 'Chill', diffArcade: 'Arcade', diffHyper: 'Hyper',
+      bestScore: 'BEST', comboLabel: 'COMBO', orbsLabel: 'ORBS', gameOverTitle: 'SHIELD SHATTERED', tryAgain: '↻ Try Again',
+      backToTitle: 'Difficulty & Title', controlHint: 'Swipe / Tap Lanes · Up / Space Jump · P Pause', closeCall: 'CLOSE CALL!', overdriveReady: 'OVERDRIVE x4', jumpLabel: 'JUMP',
       songOptions: 'Song Options', playNow: 'Play Now', playNext: 'Play Next', addToQueueAction: 'Add to Queue',
       addToFav: 'Add to Favorites', removeFromFav: 'Remove from Favorites',
-      addToPlaylist: 'Add to Playlist...', addToPlaylistTitle: 'Add to Playlist', removeFromPlaylist: 'Remove from Playlist', removeFromQueue: 'Remove from Queue', deleteSongGlobal: 'Delete Song',
+      addToPlaylist: 'Add to Playlist...', saveToMusic: 'Save to Music', savingMusic: 'Saving to device...', savedMusic: 'Saved to device', saveMusicErr: 'Could not save track', addToPlaylistTitle: 'Add to Playlist', removeFromPlaylist: 'Remove from Playlist', removeFromQueue: 'Remove from Queue', deleteSongGlobal: 'Delete Song',
       alreadyAdded: 'Already added', newPlaylist: 'New Playlist', renamePlaylist: 'Rename', deletePlaylist: 'Delete Playlist', playlistSettings: 'Playlist Settings', playAll: 'Play All', shuffle: 'Shuffle',
       tabTheme: 'Theme 🎨', tabPlayer: 'Player 🎛', tabOptions: 'Options ⚙️', tabLang: 'Language 🌐',
       themeViolet: '🟣 Neon Violet (Default)', themeMidnight: '🔵 Midnight Dark', themeNeon: '🟢 Cyberpunk Neon', themeRose: '🌸 Rose Gold', themeSunset: '🟠 Sunset Glow',
       modeOrb: 'Organic Bass Orb', modeOrbSub: 'Bass-reactive ambient sphere', modeVinyl: 'Rotating Vinyl', modeVinylSub: 'Spinning LP & tonearm', modeCover: 'Cover Art', modeCoverSub: 'Liquid glass artwork stage',
-      optHaptics: 'Haptic Feedback', optHq: 'HQ Audio', optAutoPlay: 'Auto Play Next', enabled: 'Enabled ✓', disabled: 'Off',
+      optHaptics: 'Haptic Feedback', optHq: 'HQ Audio', optAutoPlay: 'Auto Play Next', optOfflineCache: 'Smart Offline Cache', optClearCache: 'Cached Audio Storage', cacheCleared: 'Audio cache cleared', cacheEmpty: 'Audio cache is already empty', clearCacheConfirm: 'Remove all cached tracks from device storage?', savedOfflineTitle: 'Cached on device (0 data)', enabled: 'Enabled ✓', disabled: 'Off',
       confirmDeleteTitle: 'Are you sure?', confirmDeleteDesc: 'This item will be permanently deleted.',
       clearQueueDesc: 'Remove all tracks from queue?', noSongs: 'No songs found', loadError: 'Could not load songs. Tap refresh to retry.',
       noFavs: 'No favorite songs yet', noPlaylists: 'No playlists yet', emptyQueue: 'Queue is empty',
@@ -1755,15 +2106,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       queueTitle: 'Текущая очередь', clearQueue: 'Очистить', selectAll: 'Выбрать все', addToQueue: '+ В очередь', cancel: 'Отмена', save: 'Сохранить', delete: 'Удалить', remove: 'Убрать',
       noTrack: 'Трек не выбран', nowPlaying: 'Сейчас играет', lyrics: 'Текст', rhythmGame: 'Ритм-игра', fav: 'Избранное', sendTg: 'Telegram',
       loading: 'Загрузка...', loadingLyrics: 'Загрузка текста...', lyricsNotFound: 'Текст не найден 🖤', lyricsError: 'Ошибка загрузки текста',
-      gamePaused: 'Пауза', resumeGame: '▶ Продолжить', restartGame: '🔄 Заново', exitGame: '✕ Выйти', scorePrefix: 'СЧЁТ: ',
+      gamePaused: 'Пауза', resumeGame: '▶ Продолжить', restartGame: '🔄 Заново', exitGame: '✕ Выйти', scorePrefix: 'СЧЁТ',
+      arcadeTitle: 'NEON PULSE', playNowBtn: 'ИГРАТЬ', diffChill: 'Лайт', diffArcade: 'Аркада', diffHyper: 'Гипер',
+      bestScore: 'РЕКОРД', comboLabel: 'КОМБО', orbsLabel: 'НОТЫ', gameOverTitle: 'ЩИТ РАЗБИТ', tryAgain: '↻ Ещё раз',
+      backToTitle: 'Сложность', controlHint: 'Свайп / тап по полосам · Вверх / Space прыжок', closeCall: 'СУПЕР ПРЫЖОК!', overdriveReady: 'OVERDRIVE x4', jumpLabel: 'ПРЫЖОК',
       songOptions: 'Опции трека', playNow: 'Играть', playNext: 'Играть следующим', addToQueueAction: 'В очередь',
       addToFav: 'В избранное', removeFromFav: 'Убрать из избранного',
-      addToPlaylist: 'В плейлист...', addToPlaylistTitle: 'Добавить в плейлист', removeFromPlaylist: 'Удалить из плейлиста', removeFromQueue: 'Убрать из очереди', deleteSongGlobal: 'Удалить трек',
+      addToPlaylist: 'В плейлист...', saveToMusic: 'Сохранить в музыку', savingMusic: 'Сохранение трека...', savedMusic: 'Сохранено на устройство', saveMusicErr: 'Ошибка сохранения', addToPlaylistTitle: 'Добавить в плейлист', removeFromPlaylist: 'Удалить из плейлиста', removeFromQueue: 'Убрать из очереди', deleteSongGlobal: 'Удалить трек',
       alreadyAdded: 'Уже добавлено', newPlaylist: 'Новый плейлист', renamePlaylist: 'Переименовать', deletePlaylist: 'Удалить плейлист', playlistSettings: 'Настройки плейлиста', playAll: 'Играть все', shuffle: 'Перемешать',
       tabTheme: 'Тема 🎨', tabPlayer: 'Плеер 🎛', tabOptions: 'Опции ⚙️', tabLang: 'Язык 🌐',
       themeViolet: '🟣 Неон фиолет', themeMidnight: '🔵 Полночь', themeNeon: '🟢 Киберпанк', themeRose: '🌸 Розовое золото', themeSunset: '🟠 Закат',
       modeOrb: 'Бас-сфера', modeOrbSub: 'Сфера с реакцией на бас', modeVinyl: 'Винил', modeVinylSub: 'Вращающийся винил и тонарм', modeCover: 'Обложка', modeCoverSub: 'Стеклянный экран обложки',
-      optHaptics: 'Виброотклик', optHq: 'Высокое качество', optAutoPlay: 'Автопереход', enabled: 'Вкл ✓', disabled: 'Выкл',
+      optHaptics: 'Виброотклик', optHq: 'Высокое качество', optAutoPlay: 'Автопереход', optOfflineCache: 'Умный офлайн-кэш', optClearCache: 'Кэш аудио', cacheCleared: 'Кэш аудио очищен', cacheEmpty: 'Кэш пуст', clearCacheConfirm: 'Удалить все кэшированные треки с устройства?', savedOfflineTitle: 'Сохранено в кэше (без трафика)', enabled: 'Вкл ✓', disabled: 'Выкл',
       confirmDeleteTitle: 'Вы уверены?', confirmDeleteDesc: 'Это действие нельзя отменить.',
       clearQueueDesc: 'Очистить всю очередь?', noSongs: 'Треки не найдены', loadError: 'Ошибка загрузки. Нажмите обновить.',
       noFavs: 'Избранных треков пока нет', noPlaylists: 'Плейлистов пока нет', emptyQueue: 'Очередь пуста',
@@ -1786,15 +2140,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       queueTitle: 'قائمة الانتظار', clearQueue: 'مسح القائمة', selectAll: 'تحديد الكل', addToQueue: '+ انتظار', cancel: 'إلغاء', save: 'حفظ', delete: 'حذف', remove: 'إزالة',
       noTrack: 'لم يتم اختيار أغنية', nowPlaying: 'قيد التشغيل', lyrics: 'الكلمات', rhythmGame: 'لعبة الإيقاع', fav: 'المفضلة', sendTg: 'تيليغرام',
       loading: 'جارٍ التحميل...', loadingLyrics: 'جارٍ تحميل الكلمات...', lyricsNotFound: 'لم يتم العثور على الكلمات 🖤', lyricsError: 'خطأ في تحميل الكلمات',
-      gamePaused: 'اللعبة متوقفة', resumeGame: '▶ متابعة', restartGame: '🔄 إعادة', exitGame: '✕ خروج', scorePrefix: 'النقاط: ',
+      gamePaused: 'إيقاف مؤقت', resumeGame: '▶ متابعة', restartGame: '🔄 إعادة', exitGame: '✕ خروج', scorePrefix: 'النقاط',
+      arcadeTitle: 'NEON PULSE', playNowBtn: 'ابدأ اللعب', diffChill: 'هادئ', diffArcade: 'أركيد', diffHyper: 'سريع',
+      bestScore: 'الأفضل', comboLabel: 'كومبو', orbsLabel: 'النوتات', gameOverTitle: 'تحطم الدرع', tryAgain: '↻ حاول مجدداً',
+      backToTitle: 'تغيير الصعوبة', controlHint: 'اسحب أو المس المسارات · للأعلى / Space للقفز', closeCall: 'قفزة رائعة!', overdriveReady: 'OVERDRIVE x4', jumpLabel: 'قفز',
       songOptions: 'خيارات الأغنية', playNow: 'تشغيل الآن', playNext: 'تشغيل تالياً', addToQueueAction: 'إضافة للانتظار',
       addToFav: 'إضافة للمفضلة', removeFromFav: 'إزالة من المفضلة',
-      addToPlaylist: 'إضافة إلى قائمة...', addToPlaylistTitle: 'إضافة إلى قائمة التشغيل', removeFromPlaylist: 'إزالة من القائمة', removeFromQueue: 'إزالة من الانتظار', deleteSongGlobal: 'حذف الأغنية',
+      addToPlaylist: 'إضافة إلى قائمة...', saveToMusic: 'حفظ في الجهاز', savingMusic: 'جارٍ حفظ الأغنية...', savedMusic: 'تم الحفظ في الجهاز', saveMusicErr: 'تعذر حفظ الأغنية', addToPlaylistTitle: 'إضافة إلى قائمة التشغيل', removeFromPlaylist: 'إزالة من القائمة', removeFromQueue: 'إزالة من الانتظار', deleteSongGlobal: 'حذف الأغنية',
       alreadyAdded: 'مضاف بالفعل', newPlaylist: 'قائمة جديدة', renamePlaylist: 'إعادة تسمية', deletePlaylist: 'حذف القائمة', playlistSettings: 'إعدادات القائمة', playAll: 'تشغيل الكل', shuffle: 'تشغيل عشوائي',
       tabTheme: 'السمة 🎨', tabPlayer: 'المشغل 🎛', tabOptions: 'خيارات ⚙️', tabLang: 'اللغة 🌐',
       themeViolet: '🟣 بنفسجي نيون', themeMidnight: '🔵 أزرق داكن', themeNeon: '🟢 سايبر بانك', themeRose: '🌸 ذهبي وردي', themeSunset: '🟠 غروب دافئ',
       modeOrb: 'كرة الإيقاع', modeOrbSub: 'كرة متفاعلة مع الإيقاع', modeVinyl: 'اسطوانة فينيل', modeVinylSub: 'أسطوانة دوارة مع ذراع', modeCover: 'غلاف الألبوم', modeCoverSub: 'إطار زجاجي للغلاف',
-      optHaptics: 'الاهتزاز', optHq: 'جودة عالية', optAutoPlay: 'تشغيل تلقائي', enabled: 'مفعل ✓', disabled: 'معطل',
+      optHaptics: 'الاهتزاز', optHq: 'جودة عالية', optAutoPlay: 'تشغيل تلقائي', optOfflineCache: 'التخزين المؤقت الذكي', optClearCache: 'ذاكرة الأغاني المخزنة', cacheCleared: 'تم مسح الذاكرة المؤقتة', cacheEmpty: 'الذاكرة المؤقتة فارغة', clearCacheConfirm: 'هل تريد حذف جميع الأغاني المخزنة مؤقتاً من الجهاز؟', savedOfflineTitle: 'مخزنة على الجهاز (بدون إنترنت)', enabled: 'مفعل ✓', disabled: 'معطل',
       confirmDeleteTitle: 'هل أنت متأكد؟', confirmDeleteDesc: 'سيتم حذف هذا العنصر نهائياً.',
       clearQueueDesc: 'إزالة كل الأغاني من القائمة؟', noSongs: 'لا توجد أغاني', loadError: 'تعذر التحميل. اضغط تحديث.',
       noFavs: 'لا توجد أغاني مفضلة بعد', noPlaylists: 'لا توجد قوائم بعد', emptyQueue: 'قائمة الانتظار فارغة',
@@ -1865,6 +2222,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     haptics: safeStore.get('gm_haptics', 'true') !== 'false',
     hqAudio: safeStore.get('gm_hq', 'true') !== 'false',
     autoPlay: safeStore.get('gm_autoplay', 'true') !== 'false',
+    offlineCache: safeStore.get('gm_offline_cache', 'true') !== 'false',
     activeTab: 'tabLibrary', openPlaylistId: null,
     lyrics: [], lyricsRawPlain: '', lyricsActiveIndex: -1, lyricsLoadedForSongId: null, lyricsLoadedDuration: 0, lyricsUserScrollUntil: 0, lyricsSeekLockUntil: 0,
     selectedSongs: new Set(), selectMode: false, selectedPlaylists: new Set(), plSelectMode: false,
@@ -1950,9 +2308,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var hEl = document.getElementById('hapticsStatus');
     var hqEl = document.getElementById('hqStatus');
     var apEl = document.getElementById('autoPlayStatus');
+    var ocEl = document.getElementById('offlineCacheStatus');
     if (hEl) hEl.textContent = state.haptics ? t('enabled') : t('disabled');
     if (hqEl) hqEl.textContent = state.hqAudio ? t('enabled') : t('disabled');
     if (apEl) apEl.textContent = state.autoPlay ? t('enabled') : t('disabled');
+    if (ocEl) ocEl.textContent = state.offlineCache ? t('enabled') : t('disabled');
+    if (typeof updateAudioCacheStatsUI === 'function') updateAudioCacheStatsUI();
     document.querySelectorAll('#paneThemes .settings-row-card').forEach(function (r) {
       var act = r.getAttribute('data-theme') === state.theme;
       r.classList.toggle('selected', act);
@@ -2299,12 +2660,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!isStraight) {
       var glow = document.createElementNS(SVG_NS, 'filter');
       glow.setAttribute('id', opts.gradId + 'Glow');
-      glow.setAttribute('x', '-10%');
-      glow.setAttribute('y', '-80%');
-      glow.setAttribute('width', '120%');
-      glow.setAttribute('height', '260%');
+      glow.setAttribute('filterUnits', 'userSpaceOnUse');
+      glow.setAttribute('x', '-10');
+      glow.setAttribute('y', '-12');
+      glow.setAttribute('width', '320');
+      glow.setAttribute('height', String(height + 24));
       var blur = document.createElementNS(SVG_NS, 'feGaussianBlur');
-      blur.setAttribute('stdDeviation', '0.65');
+      blur.setAttribute('stdDeviation', '1.8');
       blur.setAttribute('result', 'blurOut');
       var merge = document.createElementNS(SVG_NS, 'feMerge');
       var m1 = document.createElementNS(SVG_NS, 'feMergeNode');
@@ -2326,7 +2688,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     bgLine.setAttribute('x2', '300');
     bgLine.setAttribute('y2', String(midY));
     bgLine.setAttribute('stroke', isStraight ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.22)');
-    bgLine.setAttribute('stroke-width', String(isStraight ? strokeWidth : Math.max(2.2, strokeWidth - 0.5)));
+    bgLine.setAttribute('stroke-width', String(isStraight ? strokeWidth : Math.max(2.4, strokeWidth - 0.6)));
     bgLine.setAttribute('stroke-linecap', 'round');
     svg.appendChild(bgLine);
 
@@ -2379,8 +2741,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         return;
       }
 
-      var step = 2.5;
-      var freq = 0.092;
+      var step = 3.5;
+      var freq = 0.125;
       var startY = midY + Math.sin(-phase) * effAmp;
       var d = 'M 0 ' + startY.toFixed(2);
       var lastY = startY;
@@ -2400,8 +2762,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     };
   }
 
-  var renderPlayerWave = buildWavyWidget(document.getElementById('playerWavyHost'), { gradId: 'waveGradPlayer', height: 24, amp: 3.6, strokeWidth: 2.7, showThumb: true });
-  var renderLyricsWave = buildWavyWidget(document.getElementById('lyricsWavyHost'), { gradId: 'waveGradLyrics', height: 24, amp: 3.2, strokeWidth: 2.6, showThumb: true });
+  var renderPlayerWave = buildWavyWidget(document.getElementById('playerWavyHost'), { gradId: 'waveGradPlayer', height: 18, amp: 1.65, strokeWidth: 3.1, showThumb: true });
+  var renderLyricsWave = buildWavyWidget(document.getElementById('lyricsWavyHost'), { gradId: 'waveGradLyrics', height: 18, amp: 1.45, strokeWidth: 2.9, showThumb: true });
   function renderMiniWave(percent) {
     var fill = document.getElementById('miniProgressFill');
     if (!fill) return;
@@ -2654,8 +3016,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     opts = opts || {};
     var div = document.createElement('div');
     var songIdStr = String(song.id);
-    div.className = 'song-item' + (state.currentSong && String(state.currentSong.id) === songIdStr ? ' playing' : '');
+    var cacheKey = audioCacheRules ? audioCacheRules.getAudioCacheKey(song) : '';
+    var isCached = Boolean(cacheKey && cachedAudioKeys.has(cacheKey));
+    div.className = 'song-item' + (state.currentSong && String(state.currentSong.id) === songIdStr ? ' playing' : '') + (isCached ? ' is-cached' : '');
     div.dataset.id = songIdStr;
+    if (cacheKey) div.dataset.cacheKey = cacheKey;
     var coverUrl = song.artwork_url || DEFAULT_COVER;
     var liked = isSongFav(song.id);
 
@@ -2673,7 +3038,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       '</div>' +
       '<div class="song-meta">' +
         '<div class="song-title">' + escapeHtmlLocal(song.title || '') + '</div>' +
-        '<div class="song-artist">' + escapeHtmlLocal(song.artist || 'Unknown') + '</div>' +
+        '<div class="song-artist-row">' +
+          '<span class="song-cached-badge" title="' + escapeHtmlLocal(t('savedOfflineTitle')) + '" aria-label="' + escapeHtmlLocal(t('savedOfflineTitle')) + '"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m8 11 4 4 4-4"/><path d="M5 20h14"/></svg></span>' +
+          '<div class="song-artist">' + escapeHtmlLocal(song.artist || 'Unknown') + '</div>' +
+        '</div>' +
       '</div>' +
       '<div class="song-actions">' +
         '<button type="button" class="song-fav-btn' + (liked ? ' liked' : '') + '" aria-label="Favorite">' + heartSvg(liked) + '</button>' +
@@ -2963,6 +3331,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   document.getElementById('lyrPrevBtn').innerHTML = SVG_PREV;
   document.getElementById('lyrNextBtn').innerHTML = SVG_NEXT;
 
+  function syncShuffleUI() {
+    var cs = document.getElementById('ctrlShuffle');
+    var ls = document.getElementById('libraryShuffleBtn');
+    if (cs) cs.classList.toggle('active', Boolean(state.shuffle));
+    if (ls) ls.classList.toggle('active', Boolean(state.shuffle));
+  }
+
   function updateRepeatIcon() {
     var btn = document.getElementById('ctrlRepeat');
     if (!btn) return;
@@ -3043,8 +3418,273 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return copy;
   }
 
+  var audioCacheRules = typeof __createAudioCacheRules === 'function' ? __createAudioCacheRules() : null;
+  var AUDIO_CACHE_DB = 'gm_audio_cache_v1';
+  var AUDIO_META_STORE = 'meta';
+  var AUDIO_BLOB_STORE = 'blobs';
+  var cachedAudioKeys = new Set();
+  var cachedAudioStats = { count: 0, totalBytes: 0 };
+  var audioDbPromise = null;
+  var playRequestSeq = 0;
+  var activeAudioBlobUrl = '';
+  var activeCacheDelayTimer = null;
+  var activeCacheAbortCtrl = null;
+  var inFlightCacheKeys = new Set();
+
+  function openAudioCacheDb() {
+    if (audioDbPromise) return audioDbPromise;
+    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    audioDbPromise = new Promise(function (resolve) {
+      try {
+        var req = indexedDB.open(AUDIO_CACHE_DB, 1);
+        req.onupgradeneeded = function (e) {
+          var db = e.target.result;
+          if (!db.objectStoreNames.contains(AUDIO_META_STORE)) {
+            db.createObjectStore(AUDIO_META_STORE, { keyPath: 'key' });
+          }
+          if (!db.objectStoreNames.contains(AUDIO_BLOB_STORE)) {
+            db.createObjectStore(AUDIO_BLOB_STORE, { keyPath: 'key' });
+          }
+        };
+        req.onsuccess = function () { resolve(req.result); };
+        req.onerror = function () { resolve(null); };
+      } catch (err) {
+        resolve(null);
+      }
+    });
+    return audioDbPromise;
+  }
+
+  async function requestPersistentStorageOnce() {
+    try {
+      if (navigator.storage && typeof navigator.storage.persist === 'function') {
+        await navigator.storage.persist();
+      }
+    } catch (e) {}
+  }
+
+  function refreshCachedSongMarkers() {
+    document.querySelectorAll('.song-item[data-cache-key]').forEach(function (el) {
+      var k = el.dataset.cacheKey;
+      el.classList.toggle('is-cached', Boolean(k && cachedAudioKeys.has(k)));
+    });
+  }
+
+  function updateAudioCacheStatsUI() {
+    var el = document.getElementById('audioCacheStats');
+    if (!el || !audioCacheRules) return;
+    var sizeText = audioCacheRules.formatCacheBytes(cachedAudioStats.totalBytes);
+    if (cachedAudioStats.count > 0) {
+      el.innerHTML = escapeHtmlLocal(formatSongsCount(cachedAudioStats.count)) + ' · <bdi dir="ltr">' + escapeHtmlLocal(sizeText) + '</bdi>';
+    } else {
+      el.innerHTML = '<bdi dir="ltr">' + escapeHtmlLocal(sizeText) + '</bdi>';
+    }
+  }
+
+  async function listAudioCacheMeta(db) {
+    if (!db) return [];
+    return new Promise(function (resolve) {
+      try {
+        var tx = db.transaction(AUDIO_META_STORE, 'readonly');
+        var store = tx.objectStore(AUDIO_META_STORE);
+        var req = store.getAll();
+        req.onsuccess = function () { resolve(Array.isArray(req.result) ? req.result : []); };
+        req.onerror = function () { resolve([]); };
+      } catch (err) {
+        resolve([]);
+      }
+    });
+  }
+
+  async function hydrateAudioCacheIndex() {
+    var db = await openAudioCacheDb();
+    if (!db) return;
+    var entries = await listAudioCacheMeta(db);
+    var nextKeys = new Set();
+    var total = 0;
+    for (var i = 0; i < entries.length; i++) {
+      if (entries[i] && entries[i].key) {
+        nextKeys.add(entries[i].key);
+        total += Number(entries[i].size) || 0;
+      }
+    }
+    cachedAudioKeys = nextKeys;
+    cachedAudioStats = { count: entries.length, totalBytes: total };
+    refreshCachedSongMarkers();
+    updateAudioCacheStatsUI();
+  }
+
+  async function readCachedAudioRecord(cacheKey) {
+    if (!cacheKey) return null;
+    var db = await openAudioCacheDb();
+    if (!db) return null;
+    return new Promise(function (resolve) {
+      try {
+        var tx = db.transaction([AUDIO_META_STORE, AUDIO_BLOB_STORE], 'readonly');
+        var metaReq = tx.objectStore(AUDIO_META_STORE).get(cacheKey);
+        var blobReq = tx.objectStore(AUDIO_BLOB_STORE).get(cacheKey);
+        var metaRes = null, blobRes = null;
+        metaReq.onsuccess = function () { metaRes = metaReq.result || null; };
+        blobReq.onsuccess = function () { blobRes = blobReq.result || null; };
+        tx.oncomplete = function () {
+          if (blobRes && blobRes.bytes) {
+            var mime = (metaRes && metaRes.mime) || blobRes.mime || 'audio/mpeg';
+            try {
+              resolve({ meta: metaRes, blob: new Blob([blobRes.bytes], { type: mime }) });
+              return;
+            } catch (err) {}
+          }
+          resolve(null);
+        };
+        tx.onerror = function () { resolve(null); };
+      } catch (err) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function touchCachedAudioAccess(cacheKey) {
+    if (!cacheKey) return;
+    var db = await openAudioCacheDb();
+    if (!db) return;
+    try {
+      var tx = db.transaction(AUDIO_META_STORE, 'readwrite');
+      var store = tx.objectStore(AUDIO_META_STORE);
+      var req = store.get(cacheKey);
+      req.onsuccess = function () {
+        var rec = req.result;
+        if (rec) {
+          rec.lastAccessedAt = Date.now();
+          store.put(rec);
+        }
+      };
+    } catch (e) {}
+  }
+
+  async function writeAudioToCache(song, cacheKey, arrayBuf, mime) {
+    if (!audioCacheRules || !cacheKey || !arrayBuf) return false;
+    var db = await openAudioCacheDb();
+    if (!db) return false;
+    var byteLen = arrayBuf.byteLength || 0;
+    var maxBytes = audioCacheRules.DEFAULT_MAX_BYTES;
+    try {
+      if (navigator.storage && typeof navigator.storage.estimate === 'function') {
+        var est = await navigator.storage.estimate();
+        if (est && typeof est.quota === 'number' && est.quota > 0) {
+          maxBytes = Math.max(20 * 1024 * 1024, Math.min(audioCacheRules.DEFAULT_MAX_BYTES, Math.floor(est.quota * 0.35)));
+        }
+      }
+    } catch (e) {}
+    var existing = await listAudioCacheMeta(db);
+    var plan = audioCacheRules.planCacheEvictions(existing, byteLen, {
+      maxBytes: maxBytes,
+      maxTracks: audioCacheRules.DEFAULT_MAX_TRACKS,
+      incomingKey: cacheKey
+    });
+    if (!plan.store) return false;
+
+    return new Promise(function (resolve) {
+      try {
+        var tx = db.transaction([AUDIO_META_STORE, AUDIO_BLOB_STORE], 'readwrite');
+        var metaStore = tx.objectStore(AUDIO_META_STORE);
+        var blobStore = tx.objectStore(AUDIO_BLOB_STORE);
+        for (var i = 0; i < plan.evictKeys.length; i++) {
+          metaStore.delete(plan.evictKeys[i]);
+          blobStore.delete(plan.evictKeys[i]);
+        }
+        var now = Date.now();
+        metaStore.put({
+          key: cacheKey,
+          fileId: song && song.file_id ? String(song.file_id) : '',
+          title: song && song.title ? String(song.title) : '',
+          artist: song && song.artist ? String(song.artist) : '',
+          mime: mime || 'audio/mpeg',
+          size: byteLen,
+          cachedAt: now,
+          lastAccessedAt: now
+        });
+        blobStore.put({ key: cacheKey, mime: mime || 'audio/mpeg', bytes: arrayBuf });
+        tx.oncomplete = function () {
+          hydrateAudioCacheIndex();
+          resolve(true);
+        };
+        tx.onerror = function () { resolve(false); };
+      } catch (err) {
+        resolve(false);
+      }
+    });
+  }
+
+  async function clearAllAudioCache() {
+    var db = await openAudioCacheDb();
+    if (!db) return;
+    return new Promise(function (resolve) {
+      try {
+        var tx = db.transaction([AUDIO_META_STORE, AUDIO_BLOB_STORE], 'readwrite');
+        tx.objectStore(AUDIO_META_STORE).clear();
+        tx.objectStore(AUDIO_BLOB_STORE).clear();
+        tx.oncomplete = function () {
+          cachedAudioKeys = new Set();
+          cachedAudioStats = { count: 0, totalBytes: 0 };
+          refreshCachedSongMarkers();
+          updateAudioCacheStatsUI();
+          resolve();
+        };
+        tx.onerror = function () { resolve(); };
+      } catch (err) {
+        resolve();
+      }
+    });
+  }
+
+  function scheduleBackgroundAudioCache(song, cacheKey, streamUrl, reqSeq) {
+    clearTimeout(activeCacheDelayTimer);
+    if (activeCacheAbortCtrl) {
+      try { activeCacheAbortCtrl.abort(); } catch (e) {}
+      activeCacheAbortCtrl = null;
+    }
+    if (!state.offlineCache || !audioCacheRules || !cacheKey || !streamUrl) return;
+    if (cachedAudioKeys.has(cacheKey) || inFlightCacheKeys.has(cacheKey)) return;
+
+    activeCacheDelayTimer = setTimeout(async function () {
+      if (reqSeq !== playRequestSeq || !state.offlineCache) return;
+      if (!state.currentSong || audioCacheRules.getAudioCacheKey(state.currentSong) !== cacheKey) return;
+      if (cachedAudioKeys.has(cacheKey) || inFlightCacheKeys.has(cacheKey)) return;
+
+      inFlightCacheKeys.add(cacheKey);
+      var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      activeCacheAbortCtrl = ctrl;
+      try {
+        var res = await fetch(streamUrl, ctrl ? { signal: ctrl.signal } : undefined);
+        if (!res.ok) return;
+        var ct = res.headers.get('content-type') || 'audio/mpeg';
+        if (!audioCacheRules.isCacheableContentType(ct)) return;
+        var buf = await res.arrayBuffer();
+        if (reqSeq !== playRequestSeq) return;
+        await writeAudioToCache(song, cacheKey, buf, ct);
+      } catch (e) {
+      } finally {
+        inFlightCacheKeys.delete(cacheKey);
+        if (activeCacheAbortCtrl === ctrl) activeCacheAbortCtrl = null;
+      }
+    }, 1400);
+  }
+
+  function revokeActiveBlobUrl(urlToRevoke) {
+    if (!urlToRevoke) return;
+    setTimeout(function () {
+      try { URL.revokeObjectURL(urlToRevoke); } catch (e) {}
+    }, 2500);
+  }
+
   async function playSong(song, contextList) {
     if (!song) return;
+    var reqSeq = ++playRequestSeq;
+    clearTimeout(activeCacheDelayTimer);
+    if (activeCacheAbortCtrl) {
+      try { activeCacheAbortCtrl.abort(); } catch (e) {}
+      activeCacheAbortCtrl = null;
+    }
     initAudioContext();
     state.currentSong = song;
     if (Array.isArray(contextList) && contextList.length > 0) {
@@ -3088,15 +3728,34 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         renderQueueTab();
       }
     }
-    var streamUrl = song.stream_url || ('/audio/' + encodeURIComponent(song.file_id));
-    audio.src = streamUrl;
-    setPlayingVisuals(true);
-    audio.play().catch(function (e) { console.warn('Play interrupted', e); });
     updatePlayerUI(song);
     loadLyricsForSong(song);
     document.querySelectorAll('.song-item').forEach(function (el) {
       el.classList.toggle('playing', el.dataset.id === String(song.id));
     });
+
+    var streamUrl = song.stream_url || ('/audio/' + encodeURIComponent(song.file_id));
+    var cacheKey = audioCacheRules ? audioCacheRules.getAudioCacheKey(song) : '';
+    var prevBlobUrl = activeAudioBlobUrl;
+    var cachedRecord = cacheKey ? await readCachedAudioRecord(cacheKey) : null;
+    if (reqSeq !== playRequestSeq) return;
+
+    if (cachedRecord && cachedRecord.blob) {
+      var nextBlobUrl = URL.createObjectURL(cachedRecord.blob);
+      activeAudioBlobUrl = nextBlobUrl;
+      audio.src = nextBlobUrl;
+      revokeActiveBlobUrl(prevBlobUrl);
+      touchCachedAudioAccess(cacheKey);
+      setPlayingVisuals(true);
+      audio.play().catch(function (e) { console.warn('Play interrupted', e); });
+    } else {
+      activeAudioBlobUrl = '';
+      audio.src = streamUrl;
+      revokeActiveBlobUrl(prevBlobUrl);
+      setPlayingVisuals(true);
+      audio.play().catch(function (e) { console.warn('Play interrupted', e); });
+      scheduleBackgroundAudioCache(song, cacheKey, streamUrl, reqSeq);
+    }
   }
 
   function togglePlayPause() {
@@ -3208,7 +3867,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   document.getElementById('lyrPrevBtn').addEventListener('click', playPrevSong);
   document.getElementById('ctrlShuffle').addEventListener('click', function () {
     state.shuffle = !state.shuffle;
-    this.classList.toggle('active', state.shuffle);
+    syncShuffleUI();
     haptic('light');
     if (state.shuffle) {
       if (state.queue.length <= 1) {
@@ -3242,6 +3901,26 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     safeStore.set('gm_queue', JSON.stringify(state.queue));
     renderQueueTab();
   });
+  var libShuffleBtnEl = document.getElementById('libraryShuffleBtn');
+  if (libShuffleBtnEl) {
+    libShuffleBtnEl.addEventListener('click', function () {
+      if (!state.songs || state.songs.length === 0) {
+        showToast(t('noSongs'), '⚠️');
+        return;
+      }
+      var pool = state.songs.slice();
+      if (state.currentSong && pool.length > 1) {
+        var nonCur = pool.filter(function (s) { return !isSameSong(s, state.currentSong); });
+        if (nonCur.length > 0) pool = nonCur;
+      }
+      var first = pool[Math.floor(Math.random() * pool.length)];
+      state.shuffle = true;
+      syncShuffleUI();
+      haptic('light');
+      playSong(first, state.songs);
+      showToast(t('shuffle'), '🔀');
+    });
+  }
   document.getElementById('ctrlRepeat').addEventListener('click', function () {
     if (!state.repeat) state.repeat = true;
     else if (state.repeat === true) state.repeat = 'one';
@@ -3670,33 +4349,50 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   document.getElementById('miniLyricsBtn').addEventListener('click', function (e) { e.stopPropagation(); openLyricsView(); });
   document.getElementById('lyricsCloseBtn').addEventListener('click', closeLyricsView);
 
-  /* Rhythm Game Canvas2D Engine: 60/120fps fluid drops, beat-synced spawns, pooled hit bursts, no text popups, paused on exit */
-  var LANE_COLORS = ['#ec4899', '#a855f7', '#22d3ee', '#10b981'];
-  var LANE_GLOWS = ['rgba(236,72,153,', 'rgba(168,85,247,', 'rgba(34,211,238,', 'rgba(16,185,129,'];
-  var PARTICLE_POOL_SIZE = 72;
+  /* Neon Pulse — 3D Perspective Neon-Glass Rhythm Arcade */
+  var ARCADE_RULES = typeof __createArcadeRules === 'function' ? __createArcadeRules() : null;
+  var PARTICLE_POOL_SIZE = 96;
   var particlePool = [];
   for (var pIdx = 0; pIdx < PARTICLE_POOL_SIZE; pIdx++) {
-    particlePool.push({ active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 0.4, size: 3, color: '#ffffff' });
+    particlePool.push({ active: false, x: 0, y: 0, vx: 0, vy: 0, rot: 0, vrot: 0, life: 0, maxLife: 0.45, size: 4, color: '#67e8f9' });
   }
   var particleCursor = 0;
 
   var game = {
-    active: false, paused: false, score: 0, notes: [], rings: [],
-    laneFlashes: [0, 0, 0, 0], receptorPulse: [0, 0, 0, 0],
-    animFrame: null, lastSpawn: 0, lastChordAt: 0, lastSpawnLane: -1,
-    baseSpeed: 285, startedAt: 0,
-    prevSpectrum: [], fluxHistory: [],
-    width: 390, height: 640, dpr: 1, ctx: null
+    mode: 'idle', // 'idle' | 'title' | 'playing' | 'paused' | 'gameover'
+    diff: safeStore.get('gm_arcade_diff', 'arcade') || 'arcade',
+    bestScore: parseInt(safeStore.get('gm_arcade_best', '0') || '0', 10) || 0,
+    mutedSfx: safeStore.get('gm_arcade_mute', 'false') === 'true',
+    score: 0, combo: 0, maxCombo: 0, orbsCaught: 0, shields: 3, maxShields: 3,
+    overdriveCharge: 0, overdriveTimer: 0,
+    shipLane: 1, targetLane: 1, shipTilt: 0,
+    jump: { height: 0, vy: 0, scaleX: 1, scaleY: 1 },
+    jumpBuffer: 0, invulnTimer: 0, hitstopTimer: 0, flashTimer: 0,
+    trauma: 0, scrollPhase: 0, gameOverDelay: 0,
+    entities: [], rings: [], floatCues: [], eqBins: new Array(12).fill(0),
+    lanePulse: [0, 0, 0],
+    animFrame: null, lastSpawn: 0, lastSweeperAt: -10, lastSpawnLane: 1, startedAt: 0,
+    prevSpectrum: new Array(16).fill(0), fluxHistory: [],
+    width: 390, height: 844, dpr: 1, ctx: null,
+    hintHidden: false
   };
   var lastGameTime = 0;
   var scorePopTimer = null;
+  var arcadeHeldKeys = new Set();
+  var arcadePointer = { active: false, id: null, startX: 0, startY: 0, swiped: false };
+
+  function setGameBodyState(nextMode) {
+    game.mode = nextMode;
+    document.body.dataset.state = nextMode;
+    document.body.dataset.gameState = nextMode;
+  }
 
   function resizeGameCanvas() {
-    var container = document.getElementById('gameLanesContainer');
+    var view = document.getElementById('rhythmGameView');
     var canvas = document.getElementById('gameCanvas');
-    if (!container || !canvas) return;
-    var w = Math.max(200, container.clientWidth || window.innerWidth);
-    var h = Math.max(280, container.clientHeight || (window.innerHeight - 70));
+    if (!view || !canvas) return;
+    var w = Math.max(240, view.clientWidth || window.innerWidth);
+    var h = Math.max(360, view.clientHeight || window.innerHeight);
     var dpr = Math.min(2, window.devicePixelRatio || 1);
     game.width = w;
     game.height = h;
@@ -3705,13 +4401,79 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     canvas.height = Math.round(h * dpr);
     game.ctx = canvas.getContext('2d');
   }
-  window.addEventListener('resize', function () { if (game.active) resizeGameCanvas(); });
+  window.addEventListener('resize', function () {
+    if (game.mode !== 'idle') resizeGameCanvas();
+  });
 
-  function updateGameHeader(animateScore) {
+  function playArcadeSfx(type, comboVal) {
+    if (game.mutedSfx || !audioCtx) return;
+    try {
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(function () {});
+      var now = audioCtx.currentTime;
+      var osc = audioCtx.createOscillator();
+      var gain = audioCtx.createGain();
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      if (type === 'orb') {
+        var step = Math.min(12, comboVal || 0);
+        var freq = 523.25 * Math.pow(1.059463, step);
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.25, now + 0.08);
+        gain.gain.setValueAtTime(0.065, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+        osc.start(now);
+        osc.stop(now + 0.12);
+      } else if (type === 'jump') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(240, now);
+        osc.frequency.exponentialRampToValueAtTime(540, now + 0.11);
+        gain.gain.setValueAtTime(0.055, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        osc.start(now);
+        osc.stop(now + 0.13);
+      } else if (type === 'hit') {
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(145, now);
+        osc.frequency.exponentialRampToValueAtTime(48, now + 0.22);
+        gain.gain.setValueAtTime(0.11, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+        osc.start(now);
+        osc.stop(now + 0.25);
+      } else if (type === 'overdrive') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(440, now);
+        osc.frequency.exponentialRampToValueAtTime(880, now + 0.22);
+        gain.gain.setValueAtTime(0.09, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+        osc.start(now);
+        osc.stop(now + 0.27);
+      }
+    } catch (e) {}
+  }
+
+  function renderShieldPips() {
+    var row = document.getElementById('gameShieldsRow');
+    if (!row) return;
+    var html = '';
+    for (var i = 0; i < game.maxShields; i++) {
+      var full = i < game.shields;
+      html += '<svg class="game-shield-pip' + (full ? '' : ' lost') + '" viewBox="0 0 24 24" fill="none">' +
+        '<polygon points="12,2 21,10 12,22 3,10" fill="' + (full ? 'rgba(34,211,238,0.45)' : 'rgba(255,255,255,0.06)') + '" stroke="' + (full ? '#67e8f9' : 'rgba(255,255,255,0.28)') + '" stroke-width="1.8"/>' +
+        (full ? '<polygon points="12,5 17,10 12,17 7,10" fill="rgba(255,255,255,0.45)"/>' : '') +
+        '</svg>';
+    }
+    row.innerHTML = html;
+  }
+
+  function updateArcadeHud(animateScore) {
     var prefixEl = document.getElementById('gameScorePrefix');
     var valEl = document.getElementById('gameScoreValue');
-    var barEl = document.getElementById('gameScoreBar');
-    var titleEl = document.getElementById('gameTrackTitle');
+    var comboEl = document.getElementById('gameComboBadge');
+    var odEl = document.getElementById('gameOdBar');
+    var trackEl = document.getElementById('gameTrackTitle');
+    var titleTrackEl = document.getElementById('gameTitleTrack');
+    var bestEl = document.getElementById('gameBestBadge');
     var cleanPrefix = String(t('scorePrefix') || 'SCORE').replace(/[:\s]+$/g, '');
     if (prefixEl) prefixEl.textContent = cleanPrefix;
     if (valEl) {
@@ -3721,81 +4483,164 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         void valEl.offsetWidth;
         valEl.classList.add('pop');
         clearTimeout(scorePopTimer);
-        scorePopTimer = setTimeout(function () { valEl.classList.remove('pop'); }, 150);
+        scorePopTimer = setTimeout(function () { valEl.classList.remove('pop'); }, 130);
       }
     }
-    if (barEl) {
-      var milestonePct = game.score > 0 ? ((game.score % 1000) || 1000) / 10 : 0;
-      barEl.style.width = Math.min(100, Math.max(4, milestonePct)).toFixed(1) + '%';
+    var mult = ARCADE_RULES ? ARCADE_RULES.computeMultiplier(game.combo, game.overdriveTimer) : 1;
+    if (comboEl) {
+      var isOd = game.overdriveTimer > 0;
+      comboEl.textContent = isOd ? ('x4 OD') : ('x' + mult + (game.combo > 1 ? ' · ' + game.combo : ''));
+      comboEl.classList.toggle('overdrive', isOd);
     }
-    if (titleEl) {
-      titleEl.textContent = (state.currentSong && state.currentSong.title) ? state.currentSong.title : t('noTrack');
+    if (odEl) {
+      var pct = game.overdriveTimer > 0 ? Math.max(0, (game.overdriveTimer / 6.0) * 100) : Math.min(100, (game.overdriveCharge / 12) * 100);
+      odEl.style.width = pct.toFixed(1) + '%';
     }
+    var trackText = (state.currentSong && state.currentSong.title)
+      ? ((state.currentSong.artist && state.currentSong.artist !== 'Unknown Artist' ? state.currentSong.artist + ' · ' : '') + state.currentSong.title)
+      : t('noTrack');
+    if (trackEl) trackEl.textContent = (state.currentSong && state.currentSong.title) ? state.currentSong.title : t('noTrack');
+    if (titleTrackEl) titleTrackEl.textContent = trackText;
+    if (bestEl) bestEl.textContent = t('bestScore') + ' ' + game.bestScore;
+    renderShieldPips();
   }
 
-  function spawnParticleBurst(x, y, color) {
-    for (var k = 0; k < 10; k++) {
+  function syncArcadeModalsAndHud() {
+    var isPlayingOrPaused = game.mode === 'playing' || game.mode === 'paused';
+    document.getElementById('gameTopHud').classList.toggle('game-hud-hidden', !isPlayingOrPaused);
+    document.getElementById('gameBottomHud').classList.toggle('game-hud-hidden', game.mode !== 'playing');
+    document.getElementById('gameTitleOverlay').classList.toggle('open', game.mode === 'title');
+    document.getElementById('gamePauseModal').classList.toggle('open', game.mode === 'paused');
+    document.getElementById('gameOverModal').classList.toggle('open', game.mode === 'gameover');
+    document.querySelectorAll('.game-diff-btn').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-diff') === game.diff);
+    });
+    var muteBtn = document.getElementById('gameMuteBtn');
+    if (muteBtn) muteBtn.classList.toggle('muted', game.mutedSfx);
+  }
+
+  function spawnGlassBurst(x, y, color, count) {
+    var n = count || 12;
+    for (var k = 0; k < n; k++) {
       var pt = particlePool[particleCursor];
       particleCursor = (particleCursor + 1) % PARTICLE_POOL_SIZE;
-      var angle = (Math.PI * 2 * k) / 10 + (Math.random() - 0.5) * 0.45;
-      var spd = 95 + Math.random() * 190;
+      var angle = (Math.PI * 2 * k) / n + (Math.random() - 0.5) * 0.45;
+      var spd = 95 + Math.random() * 230;
       pt.active = true;
       pt.x = x;
       pt.y = y;
       pt.vx = Math.cos(angle) * spd;
-      pt.vy = Math.sin(angle) * spd - 35;
+      pt.vy = Math.sin(angle) * spd - 45;
+      pt.rot = Math.random() * Math.PI * 2;
+      pt.vrot = (Math.random() - 0.5) * 10;
       pt.life = 0;
-      pt.maxLife = 0.28 + Math.random() * 0.16;
-      pt.size = 2.4 + Math.random() * 2.4;
+      pt.maxLife = 0.28 + Math.random() * 0.2;
+      pt.size = 3 + Math.random() * 4.5;
       pt.color = color;
     }
   }
 
-  function startRhythmGame(fromRestart) {
+  function addFloatCue(text, x, y, color) {
+    game.floatCues.push({ text: text, x: x, y: y, color: color, life: 0, maxLife: 0.65 });
+  }
+
+  function openArcadeTitleScreen() {
+    if (!state.currentSong && state.songs && state.songs.length > 0) {
+      playSong(state.songs[0], true);
+    }
     if (!state.currentSong) { showToast(t('selectSongFirst'), '⚠️'); return; }
     initAudioContext();
     document.getElementById('rhythmGameView').classList.add('open');
-    document.getElementById('gamePauseModal').classList.remove('open');
-    document.body.dataset.gameState = 'playing';
     pushOverlay('rhythmGameView', exitRhythmGame);
     resizeGameCanvas();
-    game.active = true;
-    game.paused = false;
-    game.score = 0;
-    game.notes = [];
+    setGameBodyState('title');
+    game.entities = [];
     game.rings = [];
-    game.laneFlashes = [0, 0, 0, 0];
-    game.receptorPulse = [0, 0, 0, 0];
-    for (var i = 0; i < PARTICLE_POOL_SIZE; i++) particlePool[i].active = false;
-    game.lastSpawn = performance.now() - 200;
-    game.lastChordAt = performance.now();
-    game.lastSpawnLane = -1;
-    game.startedAt = performance.now();
-    game.prevSpectrum = new Array(16).fill(0);
-    game.fluxHistory = [];
-    updateGameHeader(false);
-    if (fromRestart) audio.currentTime = 0;
-    if (audio.paused) audio.play().catch(function () {});
-    setPlayingVisuals(true);
+    game.floatCues = [];
+    game.shipLane = 1;
+    game.targetLane = 1;
+    game.jump = { height: 0, vy: 0, scaleX: 1, scaleY: 1 };
+    updateArcadeHud(false);
+    syncArcadeModalsAndHud();
     lastGameTime = performance.now();
     cancelAnimationFrame(game.animFrame);
     game.animFrame = requestAnimationFrame(gameLoop);
   }
 
+  function beginArcadeRun(fromRestart) {
+    if (!state.currentSong && state.songs && state.songs.length > 0) {
+      playSong(state.songs[0], true);
+    }
+    if (!state.currentSong) { showToast(t('selectSongFirst'), '⚠️'); return; }
+    initAudioContext();
+    if (document.activeElement && typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
+    arcadeHeldKeys.clear();
+    document.getElementById('rhythmGameView').classList.add('open');
+    pushOverlay('rhythmGameView', exitRhythmGame);
+    resizeGameCanvas();
+    setGameBodyState('playing');
+    game.score = 0;
+    game.combo = 0;
+    game.maxCombo = 0;
+    game.orbsCaught = 0;
+    game.shields = game.maxShields;
+    game.overdriveCharge = 0;
+    game.overdriveTimer = 0;
+    game.shipLane = 1;
+    game.targetLane = 1;
+    game.shipTilt = 0;
+    game.jump = { height: 0, vy: 0, scaleX: 1, scaleY: 1 };
+    game.jumpBuffer = 0;
+    game.invulnTimer = 0;
+    game.hitstopTimer = 0;
+    game.flashTimer = 0;
+    game.trauma = 0;
+    game.gameOverDelay = 0;
+    game.entities = [];
+    game.rings = [];
+    game.floatCues = [];
+    game.lanePulse = [0, 0, 0];
+    for (var i = 0; i < PARTICLE_POOL_SIZE; i++) particlePool[i].active = false;
+    var now = performance.now();
+    game.startedAt = now;
+    game.lastSpawn = now - 150;
+    game.lastSweeperAt = -10;
+    game.lastSpawnLane = 1;
+    game.prevSpectrum = new Array(16).fill(0);
+    game.fluxHistory = [];
+    game.hintHidden = false;
+    var hintEl = document.getElementById('gameLiveHint');
+    if (hintEl) hintEl.style.opacity = '1';
+    if (fromRestart) audio.currentTime = 0;
+    if (audio.paused) audio.play().catch(function () {});
+    setPlayingVisuals(true);
+    updateArcadeHud(false);
+    syncArcadeModalsAndHud();
+    lastGameTime = now;
+    cancelAnimationFrame(game.animFrame);
+    game.animFrame = requestAnimationFrame(gameLoop);
+  }
+
   function pauseRhythmGame() {
-    if (!game.active) return;
-    game.paused = true;
-    document.body.dataset.gameState = 'paused';
+    if (game.mode !== 'playing') return;
+    arcadeHeldKeys.clear();
+    setGameBodyState('paused');
     audio.pause();
     setPlayingVisuals(false);
-    document.getElementById('gamePauseModal').classList.add('open');
+    document.getElementById('pauseStatScore').textContent = String(Math.round(game.score));
+    document.getElementById('pauseStatCombo').textContent = String(game.maxCombo);
+    document.getElementById('pauseStatOrbs').textContent = String(game.orbsCaught);
+    syncArcadeModalsAndHud();
   }
 
   function resumeRhythmGame() {
-    if (!game.active) return;
-    game.paused = false;
-    document.body.dataset.gameState = 'playing';
-    document.getElementById('gamePauseModal').classList.remove('open');
+    if (game.mode !== 'paused') return;
+    if (document.activeElement && typeof document.activeElement.blur === 'function') document.activeElement.blur();
+    arcadeHeldKeys.clear();
+    setGameBodyState('playing');
+    syncArcadeModalsAndHud();
     audio.play().catch(function () {});
     setPlayingVisuals(true);
     lastGameTime = performance.now();
@@ -3803,20 +4648,66 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     game.animFrame = requestAnimationFrame(gameLoop);
   }
 
+  function finishArcadeGameOver() {
+    setGameBodyState('gameover');
+    audio.pause();
+    setPlayingVisuals(false);
+    var finalScore = Math.round(game.score);
+    if (finalScore > game.bestScore) {
+      game.bestScore = finalScore;
+      safeStore.set('gm_arcade_best', String(game.bestScore));
+    }
+    document.getElementById('overStatScore').textContent = String(finalScore);
+    document.getElementById('overStatBest').textContent = String(game.bestScore);
+    document.getElementById('overStatCombo').textContent = String(game.maxCombo);
+    updateArcadeHud(false);
+    syncArcadeModalsAndHud();
+  }
+
   function exitRhythmGame() {
-    game.active = false;
-    game.paused = false;
-    document.body.dataset.gameState = 'idle';
+    arcadeHeldKeys.clear();
+    setGameBodyState('idle');
     cancelAnimationFrame(game.animFrame);
     audio.pause();
     setPlayingVisuals(false);
     document.getElementById('rhythmGameView').classList.remove('open');
-    document.getElementById('gamePauseModal').classList.remove('open');
+    syncArcadeModalsAndHud();
     popOverlay('rhythmGameView');
+  }
+
+  function steerArcadeLane(deltaOrTarget, isAbsolute) {
+    if (game.mode !== 'playing' || game.gameOverDelay > 0) return;
+    var next = isAbsolute ? deltaOrTarget : (game.targetLane + deltaOrTarget);
+    next = Math.max(0, Math.min(2, next));
+    if (next !== game.targetLane) {
+      game.shipTilt = next > game.targetLane ? 0.36 : -0.36;
+      game.targetLane = next;
+      game.lanePulse[next] = 1.0;
+      haptic('light');
+    }
+  }
+
+  function triggerArcadeJump() {
+    if (game.mode !== 'playing' || game.gameOverDelay > 0) return;
+    if (game.jump.height <= 0.02 && game.jump.vy <= 0.01) {
+      game.jump.vy = 2.48;
+      game.jump.scaleX = 0.82;
+      game.jump.scaleY = 1.22;
+      game.jumpBuffer = 0;
+      playArcadeSfx('jump', game.combo);
+      haptic('light');
+      if (ARCADE_RULES) {
+        var jp = ARCADE_RULES.projectHighwayPoint(game.shipLane, 0, game.width, game.height);
+        spawnGlassBurst(jp.x, jp.y + 8, '#67e8f9', 6);
+      }
+    } else {
+      game.jumpBuffer = 0.13;
+    }
   }
 
   function analyzeGameBeat(now) {
     var elapsedSinceSpawn = now - game.lastSpawn;
+    var cfg = ARCADE_RULES ? ARCADE_RULES.getDiffConfig(game.diff) : { minBeatMs: 325 };
     if (analyser && dataArray && !audio.paused) {
       analyser.getByteFrequencyData(dataArray);
       var binCount = Math.min(16, dataArray.length);
@@ -3827,12 +4718,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var norm = dataArray[b] / 255;
         energySum += norm;
         if (b < 4) bassSum += norm;
+        if (b < 12) game.eqBins[b] = game.eqBins[b] * 0.72 + norm * 0.28;
         var prev = game.prevSpectrum[b] || 0;
         var delta = norm - prev;
-        if (delta > 0) {
-          var weight = b < 4 ? 1.65 : (b < 11 ? 1.0 : 0.45);
-          flux += delta * weight;
-        }
+        if (delta > 0) flux += delta * (b < 4 ? 1.65 : (b < 11 ? 1.0 : 0.45));
         game.prevSpectrum[b] = norm;
       }
       if (energySum > 0.02) {
@@ -3841,276 +4730,674 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         for (var fi = 0; fi < game.fluxHistory.length; fi++) avgFlux += game.fluxHistory[fi];
         avgFlux = game.fluxHistory.length > 0 ? avgFlux / game.fluxHistory.length : flux;
         game.fluxHistory.push(flux);
-        if (game.fluxHistory.length > 36) game.fluxHistory.shift();
-        var threshold = Math.max(0.14, avgFlux * 1.48 + 0.08);
-        var isOnset = (flux > threshold && elapsedSinceSpawn >= 320) ||
-          (flux > threshold * 1.75 && elapsedSinceSpawn >= 240);
-        var isBridgeFallback = elapsedSinceSpawn >= 940 && bass > 0.08;
-        var isHeavy = flux > threshold * 1.85 && (now - game.lastChordAt) > 1200;
-        return { bass: bass, beat: isOnset || isBridgeFallback, heavy: isHeavy };
+        if (game.fluxHistory.length > 34) game.fluxHistory.shift();
+        var threshold = Math.max(0.13, avgFlux * 1.42 + 0.075);
+        var isOnset = (flux > threshold && elapsedSinceSpawn >= cfg.minBeatMs) ||
+          (flux > threshold * 1.72 && elapsedSinceSpawn >= Math.max(210, cfg.minBeatMs - 70));
+        var isBridge = elapsedSinceSpawn >= 840 && bass > 0.07;
+        var isHeavy = flux > threshold * 1.78;
+        return { bass: bass, beat: isOnset || isBridge, heavy: isHeavy };
       }
     }
-    var beatPos = (now * 0.00193) % 1;
-    var kickEnv = Math.pow(Math.max(0, 1 - beatPos * 2.5), 2.1);
-    var synthBass = Math.min(1, 0.2 + kickEnv * 0.65);
-    var synthBeat = elapsedSinceSpawn >= 518;
-    return { bass: synthBass, beat: synthBeat, heavy: false };
-  }
-
-  function canSpawnInLane(lane) {
-    for (var i = 0; i < game.notes.length; i++) {
-      if (game.notes[i].lane === lane && game.notes[i].y < 110) return false;
+    var beatPos = (now * 0.002) % 1;
+    var kickEnv = Math.pow(Math.max(0, 1 - beatPos * 2.4), 2.1);
+    for (var k = 0; k < 12; k++) {
+      var wave = 0.2 + 0.45 * Math.abs(Math.sin(now * 0.004 + k * 0.55)) * (0.5 + kickEnv * 0.65);
+      game.eqBins[k] = game.eqBins[k] * 0.8 + wave * 0.2;
     }
-    return true;
+    return { bass: Math.min(1, 0.22 + kickEnv * 0.65), beat: elapsedSinceSpawn >= 460, heavy: Math.floor(now / 460) % 4 === 0 };
   }
 
-  function spawnGameNote(allowChord) {
-    var candidateLanes = [0, 1, 2, 3].filter(canSpawnInLane);
-    if (candidateLanes.length === 0) return;
-    var nonRepeat = candidateLanes.filter(function (l) { return l !== game.lastSpawnLane; });
-    var pool = nonRepeat.length > 0 ? nonRepeat : candidateLanes;
-    var lane = pool[Math.floor(Math.random() * pool.length)];
-    game.lastSpawnLane = lane;
-    game.notes.push({ lane: lane, y: -32 });
-    if (allowChord && candidateLanes.length > 1) {
-      var otherLanes = candidateLanes.filter(function (l) { return l !== lane; });
-      var secondLane = otherLanes[Math.floor(Math.random() * otherLanes.length)];
-      game.notes.push({ lane: secondLane, y: -32 });
-      game.lastChordAt = performance.now();
-    }
-  }
-
-  function drawRoundedRectPath(ctx, x, y, w, h, r) {
-    var radius = Math.min(r, w / 2, h / 2);
-    ctx.beginPath();
-    ctx.moveTo(x + radius, y);
-    ctx.lineTo(x + w - radius, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
-    ctx.lineTo(x + w, y + h - radius);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
-    ctx.lineTo(x + radius, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
-    ctx.lineTo(x, y + radius);
-    ctx.quadraticCurveTo(x, y, x + radius, y);
-    ctx.closePath();
-  }
-
-  function renderGameCanvas(bass) {
+  function renderArcadeScene(bass, now) {
     var ctx = game.ctx;
-    if (!ctx) return;
+    if (!ctx || !ARCADE_RULES) return;
     var w = game.width;
     var h = game.height;
-    var laneW = w / 4;
-    var hitLineY = h * 0.88;
+    var shakeMag = game.trauma * game.trauma * 13;
+    var sx = shakeMag > 0.2 ? (Math.random() - 0.5) * 2 * shakeMag : 0;
+    var sy = shakeMag > 0.2 ? (Math.random() - 0.5) * 2 * shakeMag : 0;
+    var isOd = game.overdriveTimer > 0;
 
     ctx.save();
     ctx.setTransform(game.dpr, 0, 0, game.dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
+    ctx.translate(sx, sy);
 
-    for (var lane = 0; lane < 4; lane++) {
-      var lx = lane * laneW;
-      var flash = game.laneFlashes[lane];
-      var glowPrefix = LANE_GLOWS[lane];
-      if (flash > 0.01) {
-        var flashGrad = ctx.createLinearGradient(0, hitLineY * 0.25, 0, h);
-        flashGrad.addColorStop(0, glowPrefix + '0)');
-        flashGrad.addColorStop(0.75, glowPrefix + (flash * 0.28).toFixed(3) + ')');
-        flashGrad.addColorStop(1, glowPrefix + (flash * 0.08).toFixed(3) + ')');
-        ctx.fillStyle = flashGrad;
-        ctx.fillRect(lx, 0, laneW, h);
-      }
-      if (lane > 0) {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.075)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(lx, 0);
-        ctx.lineTo(lx, h);
-        ctx.stroke();
+    var horizonY = h * 0.22;
+    var sunR = Math.min(w, h) * (0.14 + bass * 0.025);
+    var sunGrad = ctx.createRadialGradient(w * 0.5, horizonY - 6, 4, w * 0.5, horizonY - 6, sunR * 2.2);
+    sunGrad.addColorStop(0, isOd ? 'rgba(244,114,182,0.58)' : 'rgba(103,232,249,0.52)');
+    sunGrad.addColorStop(0.45, 'rgba(168,85,247,0.24)');
+    sunGrad.addColorStop(1, 'rgba(10,6,26,0)');
+    ctx.fillStyle = sunGrad;
+    ctx.fillRect(0, 0, w, horizonY + sunR * 1.4);
+
+    // Cyber Horizon Glow Line so the 3D highway merges into infinite horizon
+    var hLineGrad = ctx.createLinearGradient(0, horizonY, w, horizonY);
+    hLineGrad.addColorStop(0, 'rgba(103,232,249,0)');
+    hLineGrad.addColorStop(0.5, isOd ? 'rgba(244,114,182,0.75)' : 'rgba(103,232,249,0.72)');
+    hLineGrad.addColorStop(1, 'rgba(103,232,249,0)');
+    ctx.strokeStyle = hLineGrad;
+    ctx.lineWidth = 1.6 + bass * 1.2;
+    ctx.beginPath();
+    ctx.moveTo(0, horizonY);
+    ctx.lineTo(w, horizonY);
+    ctx.stroke();
+
+    // Side Frosted-Glass Equalizer Towers synced to live audio spectrum
+    for (var side = 0; side < 2; side++) {
+      for (var bi = 0; bi < 6; bi++) {
+        var binVal = game.eqBins[side * 6 + bi] || 0.15;
+        var barH = 18 + binVal * (h * 0.19);
+        var xPos = side === 0 ? (10 + bi * 11) : (w - 18 - bi * 11);
+        var yBase = horizonY + 12 + bi * 6;
+        ctx.fillStyle = isOd ? 'rgba(244, 114, 182, 0.28)' : 'rgba(34, 211, 238, 0.2)';
+        ctx.fillRect(xPos, yBase - barH, 7, barH);
+        ctx.fillStyle = isOd ? 'rgba(255,255,255,0.65)' : 'rgba(103, 232, 249, 0.72)';
+        ctx.fillRect(xPos, yBase - barH, 7, 3);
       }
     }
 
-    var lineGrad = ctx.createLinearGradient(0, hitLineY, w, hitLineY);
-    lineGrad.addColorStop(0, '#ec4899');
-    lineGrad.addColorStop(0.35, '#a855f7');
-    lineGrad.addColorStop(0.68, '#22d3ee');
-    lineGrad.addColorStop(1, '#10b981');
-    ctx.strokeStyle = lineGrad;
-    ctx.lineWidth = 2.6 + bass * 1.4;
+    // 3D Perspective Neon-Glass Synth Highway Deck
+    var topPt = ARCADE_RULES.projectHighwayPoint(1, 1.0, w, h);
+    var botPt = ARCADE_RULES.projectHighwayPoint(1, -0.18, w, h);
+    var deckGrad = ctx.createLinearGradient(0, topPt.y, 0, botPt.y);
+    deckGrad.addColorStop(0, 'rgba(168, 85, 247, 0.08)');
+    deckGrad.addColorStop(0.55, isOd ? 'rgba(236, 72, 153, 0.14)' : 'rgba(34, 211, 238, 0.1)');
+    deckGrad.addColorStop(1, 'rgba(255, 255, 255, 0.08)');
     ctx.beginPath();
-    ctx.moveTo(0, hitLineY);
-    ctx.lineTo(w, hitLineY);
+    ctx.moveTo(w * 0.5 - topPt.width / 2, topPt.y);
+    ctx.lineTo(w * 0.5 + topPt.width / 2, topPt.y);
+    ctx.lineTo(w * 0.5 + botPt.width / 2, botPt.y);
+    ctx.lineTo(w * 0.5 - botPt.width / 2, botPt.y);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(10, 8, 28, 0.72)';
+    ctx.fill();
+    ctx.fillStyle = deckGrad;
+    ctx.fill();
+
+    // Active Ship Lane Glass Sheen Highlight
+    var activeLaneLeft = game.targetLane - 0.5;
+    var activeLaneRight = game.targetLane + 0.5;
+    var lt = ARCADE_RULES.projectHighwayPoint(activeLaneLeft, 1.0, w, h);
+    var rt = ARCADE_RULES.projectHighwayPoint(activeLaneRight, 1.0, w, h);
+    var lb = ARCADE_RULES.projectHighwayPoint(activeLaneLeft, -0.15, w, h);
+    var rb = ARCADE_RULES.projectHighwayPoint(activeLaneRight, -0.15, w, h);
+    var laneSheen = ctx.createLinearGradient(0, lt.y, 0, lb.y);
+    laneSheen.addColorStop(0, 'rgba(34, 211, 238, 0)');
+    laneSheen.addColorStop(0.65, isOd ? 'rgba(236, 72, 153, 0.22)' : 'rgba(34, 211, 238, 0.17)');
+    laneSheen.addColorStop(1, 'rgba(255, 255, 255, 0.24)');
+    ctx.beginPath();
+    ctx.moveTo(lt.x, lt.y);
+    ctx.lineTo(rt.x, rt.y);
+    ctx.lineTo(rb.x, rb.y);
+    ctx.lineTo(lb.x, lb.y);
+    ctx.closePath();
+    ctx.fillStyle = laneSheen;
+    ctx.fill();
+
+    // Scrolling Perspective Crossbars
+    ctx.lineWidth = 1.25;
+    for (var gi = 0; gi < 10; gi++) {
+      var gz = ((gi / 10) - (game.scrollPhase % 0.1) + 1) % 1;
+      var gp = ARCADE_RULES.projectHighwayPoint(1, gz, w, h);
+      ctx.strokeStyle = 'rgba(255, 255, 255, ' + (0.04 + gp.p * 0.2).toFixed(2) + ')';
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5 - gp.width / 2, gp.y);
+      ctx.lineTo(w * 0.5 + gp.width / 2, gp.y);
+      ctx.stroke();
+    }
+
+    // Lane Dividers & Specular Outer Neon Glass Rails
+    var railOffsets = [-1.5, -0.5, 0.5, 1.5];
+    for (var ri = 0; ri < railOffsets.length; ri++) {
+      var off = 1 + railOffsets[ri];
+      var ptTop = ARCADE_RULES.projectHighwayPoint(off, 1.0, w, h);
+      var ptBot = ARCADE_RULES.projectHighwayPoint(off, -0.18, w, h);
+      var isOuter = ri === 0 || ri === 3;
+      ctx.strokeStyle = isOuter
+        ? (isOd ? 'rgba(244, 114, 182, 0.85)' : 'rgba(103, 232, 249, 0.82)')
+        : 'rgba(255, 255, 255, 0.18)';
+      ctx.lineWidth = isOuter ? (2.4 + bass * 1.4) : 1.1;
+      ctx.beginPath();
+      ctx.moveTo(ptTop.x, ptTop.y);
+      ctx.lineTo(ptBot.x, ptBot.y);
+      ctx.stroke();
+    }
+
+    // Player Receptor Line (z = 0)
+    var recPt = ARCADE_RULES.projectHighwayPoint(1, 0, w, h);
+    ctx.strokeStyle = isOd ? 'rgba(244, 114, 182, 0.72)' : 'rgba(103, 232, 249, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.5 - recPt.width / 2, recPt.y);
+    ctx.lineTo(w * 0.5 + recPt.width / 2, recPt.y);
     ctx.stroke();
 
-    for (var rl = 0; rl < 4; rl++) {
-      var cx = rl * laneW + laneW / 2;
-      var padW = Math.max(38, laneW - 22);
-      var padH = 22;
-      var pulse = game.receptorPulse[rl];
-      var s = 1 + pulse * 0.14;
+    // Sort Entities Far -> Near for clean 3D occlusion
+    game.entities.sort(function (a, b) { return b.z - a.z; });
+    for (var ei = 0; ei < game.entities.length; ei++) {
+      var ent = game.entities[ei];
+      if (ent.z > 1.05 || ent.z < -0.14) continue;
+      var ep = ARCADE_RULES.projectHighwayPoint(ent.lane, ent.z, w, h);
+      var sc = ep.scale;
+      var entAlpha = ent.z < 0 ? Math.max(0, 1 + ent.z / 0.14) : Math.min(1, (1.05 - ent.z) / 0.15);
       ctx.save();
-      ctx.translate(cx, hitLineY);
-      ctx.scale(s, s);
-      drawRoundedRectPath(ctx, -padW / 2, -padH / 2, padW, padH, 11);
-      ctx.fillStyle = pulse > 0.05 ? (LANE_GLOWS[rl] + (0.25 + pulse * 0.4).toFixed(2) + ')') : 'rgba(255, 255, 255, 0.06)';
-      ctx.fill();
-      ctx.strokeStyle = pulse > 0.05 ? LANE_COLORS[rl] : 'rgba(255, 255, 255, 0.24)';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
+      ctx.globalAlpha = entAlpha;
+      if (ent.type === 'orb') {
+        var floatY = ep.y - (18 + Math.sin(now * 0.008 + ent.z * 6) * 4) * sc;
+        var rad = Math.max(4, 16 * sc);
+        ctx.fillStyle = 'rgba(34, 211, 238, 0.25)';
+        ctx.beginPath();
+        ctx.ellipse(ep.x, ep.y, rad * 0.85, rad * 0.32, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.translate(ep.x, floatY);
+        ctx.beginPath();
+        ctx.moveTo(0, -rad * 1.15);
+        ctx.lineTo(rad * 0.95, 0);
+        ctx.lineTo(0, rad * 1.15);
+        ctx.lineTo(-rad * 0.95, 0);
+        ctx.closePath();
+        var orbG = ctx.createLinearGradient(-rad, -rad, rad, rad);
+        orbG.addColorStop(0, '#ffffff');
+        orbG.addColorStop(0.45, isOd ? '#f472b6' : '#22d3ee');
+        orbG.addColorStop(1, '#a855f7');
+        ctx.fillStyle = orbG;
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.lineWidth = Math.max(1, 1.5 * sc);
+        ctx.stroke();
+        ctx.restore();
+      } else if (ent.type === 'spike') {
+        // Red Floor Telegraph Rail down to player line
+        var telBot = ARCADE_RULES.projectHighwayPoint(ent.lane, 0, w, h);
+        ctx.strokeStyle = 'rgba(244, 63, 94, ' + (0.2 + ep.p * 0.45).toFixed(2) + ')';
+        ctx.lineWidth = Math.max(2, 6 * sc);
+        ctx.beginPath();
+        ctx.moveTo(ep.x, ep.y);
+        ctx.lineTo(telBot.x, telBot.y);
+        ctx.stroke();
+
+        var sw = Math.max(10, ep.laneW * 0.62);
+        var sh = Math.max(10, 42 * sc);
+        ctx.beginPath();
+        ctx.moveTo(ep.x, ep.y - sh);
+        ctx.lineTo(ep.x + sw * 0.5, ep.y);
+        ctx.lineTo(ep.x, ep.y + sh * 0.18);
+        ctx.lineTo(ep.x - sw * 0.5, ep.y);
+        ctx.closePath();
+        var spG = ctx.createLinearGradient(ep.x, ep.y - sh, ep.x, ep.y);
+        spG.addColorStop(0, '#fda4af');
+        spG.addColorStop(0.45, '#f43f5e');
+        spG.addColorStop(1, '#881337');
+        ctx.fillStyle = spG;
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 228, 230, 0.85)';
+        ctx.lineWidth = Math.max(1, 1.5 * sc);
+        ctx.stroke();
+      } else if (ent.type === 'sweeper') {
+        var barH = Math.max(5, 16 * sc);
+        var bx = w * 0.5 - ep.width * 0.48;
+        var bw = ep.width * 0.96;
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.28)';
+        ctx.fillRect(bx - 3, ep.y - barH - 4, bw + 6, barH + 8);
+        var swG = ctx.createLinearGradient(bx, ep.y - barH, bx, ep.y);
+        swG.addColorStop(0, '#ffe4e6');
+        swG.addColorStop(0.4, '#f43f5e');
+        swG.addColorStop(1, '#9f1239');
+        ctx.fillStyle = swG;
+        ctx.fillRect(bx, ep.y - barH, bw, barH);
+        ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(bx, ep.y - barH, bw, barH);
+        // Upward jump chevron telegraph
+        if (sc > 0.35) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(w * 0.5 - 10 * sc, ep.y - barH - 6 * sc);
+          ctx.lineTo(w * 0.5, ep.y - barH - 16 * sc);
+          ctx.lineTo(w * 0.5 + 10 * sc, ep.y - barH - 6 * sc);
+          ctx.stroke();
+        }
+      }
       ctx.restore();
     }
 
-    for (var ni = 0; ni < game.notes.length; ni++) {
-      var note = game.notes[ni];
-      var lColor = LANE_COLORS[note.lane];
-      var lGlow = LANE_GLOWS[note.lane];
-      var nxCenter = note.lane * laneW + laneW / 2;
-      var noteW = Math.max(40, laneW - 22);
-      var noteH = 24;
-      var nx = nxCenter - noteW / 2;
-      var ny = note.y - noteH / 2;
-
-      var trailH = 72;
-      var trailW = noteW * 0.68;
-      var trailGrad = ctx.createLinearGradient(0, ny - trailH, 0, ny + 4);
-      trailGrad.addColorStop(0, lGlow + '0)');
-      trailGrad.addColorStop(1, lGlow + '0.38)');
-      ctx.fillStyle = trailGrad;
-      ctx.fillRect(nxCenter - trailW / 2, ny - trailH, trailW, trailH + 4);
-
-      drawRoundedRectPath(ctx, nx - 3, ny - 3, noteW + 6, noteH + 6, 14);
-      ctx.fillStyle = lGlow + '0.26)';
-      ctx.fill();
-
-      var noteGrad = ctx.createLinearGradient(nx, ny, nx + noteW, ny + noteH);
-      noteGrad.addColorStop(0, '#ffffff');
-      noteGrad.addColorStop(0.28, lColor);
-      noteGrad.addColorStop(1, '#7c3aed');
-      drawRoundedRectPath(ctx, nx, ny, noteW, noteH, 12);
-      ctx.fillStyle = noteGrad;
-      ctx.fill();
-
-      drawRoundedRectPath(ctx, nx + 6, ny + noteH - 6.5, noteW - 12, 3, 1.5);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
-      ctx.fill();
-    }
-
-    for (var ri = 0; ri < game.rings.length; ri++) {
-      var ring = game.rings[ri];
-      var rp = ring.life / ring.maxLife;
-      var radius = 14 + rp * 44;
+    // Shockwave Rings
+    for (var rIdx = 0; rIdx < game.rings.length; rIdx++) {
+      var rg = game.rings[rIdx];
+      var rp = rg.life / rg.maxLife;
       ctx.beginPath();
-      ctx.arc(ring.x, ring.y, radius, 0, Math.PI * 2);
-      ctx.strokeStyle = LANE_GLOWS[ring.lane] + ((1 - rp) * 0.85).toFixed(2) + ')';
-      ctx.lineWidth = Math.max(1, 3.2 * (1 - rp));
+      ctx.ellipse(rg.x, rg.y, 16 + rp * 52, 8 + rp * 22, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = rg.color + ((1 - rp) * 0.85).toFixed(2) + ')';
+      ctx.lineWidth = Math.max(1, 3 * (1 - rp));
       ctx.stroke();
     }
 
+    // Glass Prism Player Craft
+    var blinkSkip = game.invulnTimer > 0 && Math.floor(game.invulnTimer * 18) % 2 === 1;
+    if (!blinkSkip) {
+      var sp = ARCADE_RULES.projectHighwayPoint(game.shipLane, 0, w, h);
+      var jumpPx = game.jump.height * 165;
+      var shScale = Math.max(0.42, 1 - game.jump.height * 0.9);
+      ctx.fillStyle = isOd ? 'rgba(244, 114, 182, 0.32)' : 'rgba(34, 211, 238, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y + 4, 28 * shScale, 9 * shScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.translate(sp.x, sp.y - 14 - jumpPx);
+      ctx.rotate(game.shipTilt);
+      ctx.scale(game.jump.scaleX, game.jump.scaleY);
+
+      if (isOd) {
+        ctx.fillStyle = 'rgba(244, 114, 182, 0.35)';
+        ctx.beginPath();
+        ctx.moveTo(-42, 14);
+        ctx.lineTo(-12, -16);
+        ctx.lineTo(-10, 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(42, 14);
+        ctx.lineTo(12, -16);
+        ctx.lineTo(10, 12);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Left translucent glass wing
+      ctx.beginPath();
+      ctx.moveTo(0, -28);
+      ctx.lineTo(-27, 16);
+      ctx.lineTo(0, 7);
+      ctx.closePath();
+      ctx.fillStyle = game.flashTimer > 0 ? '#ffffff' : 'rgba(34, 211, 238, 0.62)';
+      ctx.fill();
+
+      // Right translucent glass wing
+      ctx.beginPath();
+      ctx.moveTo(0, -28);
+      ctx.lineTo(27, 16);
+      ctx.lineTo(0, 7);
+      ctx.closePath();
+      ctx.fillStyle = game.flashTimer > 0 ? '#ffffff' : (isOd ? 'rgba(236, 72, 153, 0.72)' : 'rgba(168, 85, 247, 0.68)');
+      ctx.fill();
+
+      // Specular highlight spine & outer rim
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(0, -28);
+      ctx.lineTo(27, 16);
+      ctx.lineTo(0, 7);
+      ctx.lineTo(-27, 16);
+      ctx.closePath();
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(0, -28);
+      ctx.lineTo(0, 7);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.stroke();
+
+      // Glowing thruster core
+      ctx.fillStyle = isOd ? '#fef08a' : '#67e8f9';
+      ctx.beginPath();
+      ctx.arc(0, 9, 4.5 + bass * 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Pooled Glass Shard Particles
     for (var pi = 0; pi < PARTICLE_POOL_SIZE; pi++) {
       var pt = particlePool[pi];
       if (!pt.active) continue;
       var alpha = Math.max(0, 1 - pt.life / pt.maxLife);
+      ctx.save();
       ctx.globalAlpha = alpha;
+      ctx.translate(pt.x, pt.y);
+      ctx.rotate(pt.rot);
       ctx.fillStyle = pt.color;
+      var s = pt.size * (0.5 + 0.5 * alpha);
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, pt.size * (0.5 + 0.5 * alpha), 0, Math.PI * 2);
+      ctx.moveTo(0, -s);
+      ctx.lineTo(s * 0.75, 0);
+      ctx.lineTo(0, s);
+      ctx.lineTo(-s * 0.75, 0);
+      ctx.closePath();
       ctx.fill();
+      ctx.restore();
     }
-    ctx.globalAlpha = 1;
+
+    // Floating Feedback Cues (Close Call / Overdrive)
+    for (var fi = 0; fi < game.floatCues.length; fi++) {
+      var fc = game.floatCues[fi];
+      var fa = Math.max(0, 1 - fc.life / fc.maxLife);
+      ctx.save();
+      ctx.globalAlpha = fa;
+      ctx.font = '900 13px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = fc.color;
+      ctx.fillText(fc.text, fc.x, fc.y - (fc.life * 44));
+      ctx.restore();
+    }
+
     ctx.restore();
   }
 
   function gameLoop(now) {
-    if (!game.active || game.paused) return;
-    var dt = Math.min(0.05, Math.max(0.001, (now - lastGameTime) / 1000));
+    if (game.mode === 'idle' || game.mode === 'paused' || game.mode === 'gameover') return;
+    var rawDt = (now - lastGameTime) / 1000;
     lastGameTime = now;
-    var elapsedSec = (now - game.startedAt) / 1000;
+    var dt = Math.min(0.05, Math.max(0.001, rawDt));
+
     var analysis = analyzeGameBeat(now);
     var bass = analysis.bass;
 
-    var dynamicSpeed = game.baseSpeed + Math.min(55, elapsedSec * 0.9);
+    game.trauma = Math.max(0, game.trauma - dt * 1.9);
+    game.flashTimer = Math.max(0, game.flashTimer - dt);
 
-    if (analysis.beat) {
-      spawnGameNote(analysis.heavy);
+    // Hitstop freezes simulation physics briefly on impact while visuals/shake tick
+    if (game.hitstopTimer > 0) {
+      game.hitstopTimer = Math.max(0, game.hitstopTimer - dt);
+      renderArcadeScene(bass, now);
+      game.animFrame = requestAnimationFrame(gameLoop);
+      return;
+    }
+
+    if (game.mode === 'title') {
+      game.scrollPhase += dt * 0.42;
+      game.shipLane = 1 + Math.sin(now * 0.0014) * 0.35;
+      game.shipTilt = Math.cos(now * 0.0014) * 0.14;
+      renderArcadeScene(bass, now);
+      game.animFrame = requestAnimationFrame(gameLoop);
+      return;
+    }
+
+    if (game.gameOverDelay > 0) {
+      game.gameOverDelay -= dt;
+      for (var gpIdx = 0; gpIdx < PARTICLE_POOL_SIZE; gpIdx++) {
+        var gpt = particlePool[gpIdx];
+        if (!gpt.active) continue;
+        gpt.life += dt;
+        if (gpt.life >= gpt.maxLife) gpt.active = false;
+        else { gpt.x += gpt.vx * dt; gpt.y += gpt.vy * dt; gpt.vy += 320 * dt; gpt.rot += gpt.vrot * dt; }
+      }
+      renderArcadeScene(bass, now);
+      if (game.gameOverDelay <= 0) finishArcadeGameOver();
+      else game.animFrame = requestAnimationFrame(gameLoop);
+      return;
+    }
+
+    var elapsedSec = (now - game.startedAt) / 1000;
+    if (!game.hintHidden && elapsedSec > 3.2) {
+      game.hintHidden = true;
+      var hintEl = document.getElementById('gameLiveHint');
+      if (hintEl) hintEl.style.opacity = '0';
+    }
+
+    if (game.invulnTimer > 0) game.invulnTimer = Math.max(0, game.invulnTimer - dt);
+    if (game.overdriveTimer > 0) {
+      game.overdriveTimer = Math.max(0, game.overdriveTimer - dt);
+      if (game.overdriveTimer === 0) updateArcadeHud(false);
+    }
+
+    // Smooth Lane Glide & Jump Buffering
+    game.shipLane += (game.targetLane - game.shipLane) * Math.min(1, dt * 19);
+    game.shipTilt *= Math.pow(0.001, dt);
+    if (game.jumpBuffer > 0) {
+      game.jumpBuffer = Math.max(0, game.jumpBuffer - dt);
+      if (game.jump.height <= 0.02 && game.jump.vy <= 0.01) triggerArcadeJump();
+    }
+    if (ARCADE_RULES) game.jump = ARCADE_RULES.stepJumpPhysics(game.jump, dt);
+
+    var speed = ARCADE_RULES ? ARCADE_RULES.computeScrollSpeed(game.diff, elapsedSec, bass, game.overdriveTimer > 0) : 0.9;
+    game.scrollPhase += dt * speed;
+
+    if (analysis.beat && ARCADE_RULES) {
+      var wave = ARCADE_RULES.generateWaveSpawn(game.diff, elapsedSec, analysis.heavy, game.lastSpawnLane, (elapsedSec - game.lastSweeperAt) >= 3.2);
+      game.lastSpawnLane = wave.nextLane;
+      if (wave.sweeperSpawned) game.lastSweeperAt = elapsedSec;
+      for (var wi = 0; wi < wave.items.length; wi++) {
+        game.entities.push(wave.items[wi]);
+      }
       game.lastSpawn = now;
     }
 
-    var hitLineY = game.height * 0.88;
-    for (var i = game.notes.length - 1; i >= 0; i--) {
-      game.notes[i].y += dynamicSpeed * dt;
-      if (game.notes[i].y > hitLineY + 75) {
-        game.notes.splice(i, 1);
+    // Advance Highway Entities & Resolve Interactions
+    var hudDirty = false;
+    var hudPop = false;
+    for (var i = game.entities.length - 1; i >= 0; i--) {
+      var ent = game.entities[i];
+      ent.z -= speed * dt;
+      if (ent.type === 'orb' && game.overdriveTimer > 0 && ent.z < 0.25 && ent.z > -0.05) {
+        ent.lane += (game.shipLane - ent.lane) * Math.min(1, dt * 10);
+      }
+      var outcome = ARCADE_RULES ? ARCADE_RULES.checkEntityInteraction(ent, game.shipLane, game.jump.height, game.overdriveTimer > 0) : null;
+      if (outcome === 'collect') {
+        var sp = ARCADE_RULES.projectHighwayPoint(ent.lane, 0, game.width, game.height);
+        game.combo += 1;
+        if (game.combo > game.maxCombo) game.maxCombo = game.combo;
+        game.orbsCaught += 1;
+        var mult = ARCADE_RULES.computeMultiplier(game.combo, game.overdriveTimer);
+        game.score += 100 * mult;
+        if (game.overdriveTimer <= 0) {
+          game.overdriveCharge += 1;
+          if (game.overdriveCharge >= 12) {
+            game.overdriveCharge = 0;
+            game.overdriveTimer = 6.0;
+            playArcadeSfx('overdrive', game.combo);
+            addFloatCue(t('overdriveReady'), sp.x, sp.y - 36, '#f472b6');
+            spawnGlassBurst(sp.x, sp.y - 20, '#f472b6', 18);
+          } else {
+            playArcadeSfx('orb', game.combo);
+          }
+        } else {
+          playArcadeSfx('orb', game.combo);
+        }
+        game.rings.push({ x: sp.x, y: sp.y, color: 'rgba(103,232,249,', life: 0, maxLife: 0.32 });
+        spawnGlassBurst(sp.x, sp.y - 16, '#67e8f9', 8);
+        game.entities.splice(i, 1);
+        hudDirty = true;
+        hudPop = true;
+        continue;
+      }
+      if (outcome === 'close_call' && !ent.cleared) {
+        ent.cleared = true;
+        var cp = ARCADE_RULES.projectHighwayPoint(game.shipLane, 0, game.width, game.height);
+        var cMult = ARCADE_RULES.computeMultiplier(game.combo, game.overdriveTimer);
+        game.score += 75 * cMult;
+        addFloatCue(t('closeCall'), cp.x, cp.y - 44, '#67e8f9');
+        hudDirty = true;
+        hudPop = true;
+      } else if (outcome === 'hit') {
+        game.entities.splice(i, 1);
+        if (game.invulnTimer <= 0) {
+          var hp = ARCADE_RULES.projectHighwayPoint(game.shipLane, 0, game.width, game.height);
+          game.shields = Math.max(0, game.shields - 1);
+          game.combo = 0;
+          game.overdriveCharge = 0;
+          game.overdriveTimer = 0;
+          game.invulnTimer = 1.15;
+          game.hitstopTimer = 0.055;
+          game.flashTimer = 0.07;
+          game.trauma = Math.min(1, game.trauma + 0.72);
+          playArcadeSfx('hit', 0);
+          haptic('heavy');
+          spawnGlassBurst(hp.x, hp.y - 14, '#f43f5e', 24);
+          game.rings.push({ x: hp.x, y: hp.y, color: 'rgba(244,63,94,', life: 0, maxLife: 0.4 });
+          hudDirty = true;
+          if (game.shields <= 0) {
+            game.gameOverDelay = 0.48;
+            break;
+          }
+        }
+        continue;
+      }
+      if (ent.z < -0.18) {
+        if (ent.type === 'orb') {
+          if (game.combo > 0) { game.combo = 0; hudDirty = true; }
+        }
+        game.entities.splice(i, 1);
       }
     }
 
-    for (var l = 0; l < 4; l++) {
-      game.laneFlashes[l] = Math.max(0, game.laneFlashes[l] - dt * 5.2);
-      game.receptorPulse[l] = Math.max(0, game.receptorPulse[l] - dt * 6.5);
+    if (hudDirty) updateArcadeHud(hudPop);
+    else if (game.overdriveTimer > 0) {
+      var odEl = document.getElementById('gameOdBar');
+      if (odEl) odEl.style.width = Math.max(0, (game.overdriveTimer / 6.0) * 100).toFixed(1) + '%';
     }
+
     for (var r = game.rings.length - 1; r >= 0; r--) {
       game.rings[r].life += dt;
       if (game.rings[r].life >= game.rings[r].maxLife) game.rings.splice(r, 1);
+    }
+    for (var fcIdx = game.floatCues.length - 1; fcIdx >= 0; fcIdx--) {
+      game.floatCues[fcIdx].life += dt;
+      if (game.floatCues[fcIdx].life >= game.floatCues[fcIdx].maxLife) game.floatCues.splice(fcIdx, 1);
     }
     for (var p = 0; p < PARTICLE_POOL_SIZE; p++) {
       var pt = particlePool[p];
       if (!pt.active) continue;
       pt.life += dt;
-      if (pt.life >= pt.maxLife) {
-        pt.active = false;
-      } else {
+      if (pt.life >= pt.maxLife) pt.active = false;
+      else {
         pt.x += pt.vx * dt;
         pt.y += pt.vy * dt;
         pt.vy += 320 * dt;
+        pt.rot += pt.vrot * dt;
       }
     }
 
-    renderGameCanvas(bass);
+    renderArcadeScene(bass, now);
     game.animFrame = requestAnimationFrame(gameLoop);
   }
 
-  function handleLaneTap(laneIndex) {
-    if (!game.active || game.paused || laneIndex < 0 || laneIndex > 3) return;
-    game.laneFlashes[laneIndex] = 1.0;
-    game.receptorPulse[laneIndex] = 1.0;
-    var hitLineY = game.height * 0.88;
-    var hitIdx = -1, minDist = 9999;
-    for (var i = 0; i < game.notes.length; i++) {
-      var n = game.notes[i];
-      if (n.lane === laneIndex) {
-        var dist = Math.abs(n.y - hitLineY);
-        if (dist < minDist) { minDist = dist; hitIdx = i; }
-      }
+  var gameCanvasEl = document.getElementById('gameCanvas');
+  gameCanvasEl.addEventListener('pointerdown', function (e) {
+    if (game.mode !== 'playing') return;
+    arcadePointer = { active: true, id: e.pointerId, startX: e.clientX, startY: e.clientY, swiped: false };
+  });
+  gameCanvasEl.addEventListener('pointermove', function (e) {
+    if (!arcadePointer.active || arcadePointer.id !== e.pointerId || arcadePointer.swiped || game.mode !== 'playing') return;
+    var dx = e.clientX - arcadePointer.startX;
+    var dy = e.clientY - arcadePointer.startY;
+    if (dy < -28 && Math.abs(dy) > Math.abs(dx)) {
+      arcadePointer.swiped = true;
+      triggerArcadeJump();
+    } else if (Math.abs(dx) > 22) {
+      arcadePointer.swiped = true;
+      steerArcadeLane(dx > 0 ? 1 : -1, false);
     }
-    if (hitIdx !== -1 && minDist < 84) {
-      game.score += minDist < 34 ? 100 : 50;
-      haptic('light');
-      game.notes.splice(hitIdx, 1);
-      var laneW = game.width / 4;
-      var cx = laneIndex * laneW + laneW / 2;
-      game.rings.push({ x: cx, y: hitLineY, lane: laneIndex, life: 0, maxLife: 0.34 });
-      spawnParticleBurst(cx, hitLineY, LANE_COLORS[laneIndex]);
-      updateGameHeader(true);
+  });
+  gameCanvasEl.addEventListener('pointerup', function (e) {
+    if (!arcadePointer.active || arcadePointer.id !== e.pointerId) return;
+    var wasSwiped = arcadePointer.swiped;
+    arcadePointer.active = false;
+    if (!wasSwiped && game.mode === 'playing') {
+      var rect = gameCanvasEl.getBoundingClientRect();
+      var relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+      var tappedLane = relX < 0.34 ? 0 : (relX > 0.66 ? 2 : 1);
+      steerArcadeLane(tappedLane, true);
     }
-  }
+  });
+  gameCanvasEl.addEventListener('pointercancel', function () { arcadePointer.active = false; });
 
-  document.getElementById('gameLanesContainer').addEventListener('pointerdown', function (e) {
-    if (!game.active || game.paused) return;
+  document.getElementById('gameJumpBtn').addEventListener('pointerdown', function (e) {
+    e.stopPropagation();
     e.preventDefault();
-    var rect = this.getBoundingClientRect();
-    var relX = e.clientX - rect.left;
-    var lane = Math.min(3, Math.max(0, Math.floor((relX / Math.max(1, rect.width)) * 4)));
-    handleLaneTap(lane);
-  });
-  document.addEventListener('keydown', function (e) {
-    if (!game.active || game.paused) return;
-    var map = { '1': 0, d: 0, D: 0, '2': 1, f: 1, F: 1, '3': 2, j: 2, J: 2, '4': 3, k: 3, K: 3 };
-    if (Object.prototype.hasOwnProperty.call(map, e.key)) handleLaneTap(map[e.key]);
+    triggerArcadeJump();
   });
 
-  document.getElementById('openGameBtn').addEventListener('click', function () { startRhythmGame(false); });
-  document.getElementById('gamePauseBtn').addEventListener('click', pauseRhythmGame);
+  document.addEventListener('keydown', function (e) {
+    if (game.mode === 'title') {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        beginArcadeRun(false);
+      } else if (e.key === 'Escape') {
+        exitRhythmGame();
+      }
+      return;
+    }
+    if (game.mode !== 'playing' && game.mode !== 'paused') return;
+    if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
+      e.preventDefault();
+      if (game.mode === 'playing') pauseRhythmGame();
+      else if (game.mode === 'paused') resumeRhythmGame();
+      return;
+    }
+    if (game.mode !== 'playing') return;
+    if (arcadeHeldKeys.has(e.code || e.key)) return;
+    arcadeHeldKeys.add(e.code || e.key);
+    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') steerArcadeLane(-1, false);
+    else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') steerArcadeLane(1, false);
+    else if (e.key === '1') steerArcadeLane(0, true);
+    else if (e.key === '2') steerArcadeLane(1, true);
+    else if (e.key === '3') steerArcadeLane(2, true);
+    else if (e.key === ' ' || e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+      e.preventDefault();
+      triggerArcadeJump();
+    } else if (e.key === 'm' || e.key === 'M') {
+      document.getElementById('gameMuteBtn').click();
+    } else if (e.key === 'r' || e.key === 'R') {
+      beginArcadeRun(true);
+    }
+  });
+  document.addEventListener('keyup', function (e) {
+    arcadeHeldKeys.delete(e.code || e.key);
+    if ((e.key === ' ' || e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') && game.jump.vy > 0.6) {
+      game.jump.vy *= 0.55;
+    }
+  });
+  window.addEventListener('blur', function () { arcadeHeldKeys.clear(); arcadePointer.active = false; });
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { arcadeHeldKeys.clear(); arcadePointer.active = false; }
+  });
+
+  document.querySelectorAll('.game-diff-btn').forEach(function (btnEl) {
+    btnEl.addEventListener('click', function () {
+      game.diff = btnEl.getAttribute('data-diff') || 'arcade';
+      safeStore.set('gm_arcade_diff', game.diff);
+      syncArcadeModalsAndHud();
+    });
+  });
+  document.getElementById('openGameBtn').addEventListener('click', openArcadeTitleScreen);
+  document.getElementById('gameStartBtn').addEventListener('click', function () { beginArcadeRun(false); });
+  document.getElementById('gameTitleExitBtn').addEventListener('click', exitRhythmGame);
+  document.getElementById('gamePauseBtn').addEventListener('click', function (e) { e.currentTarget.blur(); pauseRhythmGame(); });
+  document.getElementById('gameMuteBtn').addEventListener('click', function (e) {
+    e.currentTarget.blur();
+    game.mutedSfx = !game.mutedSfx;
+    safeStore.set('gm_arcade_mute', String(game.mutedSfx));
+    syncArcadeModalsAndHud();
+  });
   document.getElementById('gameResumeBtn').addEventListener('click', resumeRhythmGame);
-  document.getElementById('gameRestartBtn').addEventListener('click', function () { startRhythmGame(true); });
+  document.getElementById('gameRestartBtn').addEventListener('click', function () { beginArcadeRun(true); });
   document.getElementById('gameExitBtn').addEventListener('click', exitRhythmGame);
+  document.getElementById('gameRetryBtn').addEventListener('click', function () { beginArcadeRun(true); });
+  document.getElementById('gameModeTitleBtn').addEventListener('click', function () {
+    setGameBodyState('title');
+    updateArcadeHud(false);
+    syncArcadeModalsAndHud();
+  });
+  document.getElementById('gameOverExitBtn').addEventListener('click', exitRhythmGame);
+
+  // Testability hook for deterministic unit/browser state checks & ?autostart=1
+  window.__groveArcade = {
+    getState: function () { return game; },
+    triggerDamage: function () {
+      if (game.mode !== 'playing') return;
+      game.invulnTimer = 0;
+      game.shields = Math.max(0, game.shields - 1);
+      game.combo = 0;
+      updateArcadeHud(false);
+      if (game.shields <= 0) finishArcadeGameOver();
+    }
+  };
 
   /* Favorites + Undo (Req #4) */
   function toggleFavorite(song) {
@@ -4445,7 +5732,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var pl = state.playlists.find(function (p) { return p.id === state.openPlaylistId; });
     if (!pl || pl.songs.length === 0) { showToast(t('plEmptyWarn'), '⚠️'); return; }
     state.shuffle = false;
-    document.getElementById('ctrlShuffle').classList.remove('active');
+    syncShuffleUI();
     playSong(pl.songs[0], pl.songs);
   });
   document.getElementById('plDetailShuffleBtn').addEventListener('click', function () {
@@ -4453,7 +5740,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!pl || pl.songs.length === 0) { showToast(t('plEmptyWarn'), '⚠️'); return; }
     var first = pl.songs[Math.floor(Math.random() * pl.songs.length)];
     state.shuffle = true;
-    document.getElementById('ctrlShuffle').classList.add('active');
+    syncShuffleUI();
     playSong(first, pl.songs);
     showToast(t('shuffle'), '🔀');
   });
@@ -4638,6 +5925,98 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     closeSheet('dwSheet');
     if (target) openPlaylistPicker(target);
   });
+  function buildSongDownloadFileName(song) {
+    var artist = (song && song.artist && song.artist !== 'Unknown Artist') ? String(song.artist).trim() : '';
+    var title = (song && song.title) ? String(song.title).trim() : 'track';
+    var base = artist ? (artist + ' - ' + title) : title;
+    base = base.replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim() || 'track';
+    if (base.length > 100) base = base.slice(0, 100).trim();
+    if (!/\.(mp3|m4a|aac|ogg|opus|flac|wav|webm)$/i.test(base)) base += '.mp3';
+    return base;
+  }
+  function triggerBrowserAnchorDownload(href, fileName) {
+    var a = document.createElement('a');
+    a.href = href;
+    if (fileName) a.setAttribute('download', fileName);
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () {
+      try { if (a.parentNode) a.parentNode.removeChild(a); } catch (e) {}
+    }, 1500);
+  }
+  function extractDispositionFilename(headerVal, fallbackName) {
+    if (!headerVal) return fallbackName;
+    try {
+      var utf8Match = headerVal.match(/filename\*=UTF-8''([^;]+)/i);
+      if (utf8Match && utf8Match[1]) return decodeURIComponent(utf8Match[1].trim());
+      var asciiMatch = headerVal.match(/filename="?([^";]+)"?/i);
+      if (asciiMatch && asciiMatch[1]) return asciiMatch[1].trim();
+    } catch (e) {}
+    return fallbackName;
+  }
+  async function saveSongToDevice(song) {
+    if (!song || !song.file_id) return;
+    var fileName = buildSongDownloadFileName(song);
+    var baseNoExt = fileName.replace(/\.(mp3|m4a|aac|ogg|opus|flac|wav|webm)$/i, '');
+    var dlUrl = window.location.origin + '/audio/' + encodeURIComponent(song.file_id) + '?download=1&name=' + encodeURIComponent(baseNoExt);
+    if (TG && typeof TG.downloadFile === 'function' && (!TG.isVersionAtLeast || TG.isVersionAtLeast('8.0'))) {
+      try {
+        showToast(t('savingMusic'), '⬇️');
+        TG.downloadFile({ url: dlUrl, file_name: fileName }, function (accepted) {
+          if (accepted) showToast(t('savedMusic'), '✅');
+        });
+        return;
+      } catch (e) {}
+    }
+    var isTgWebView = !!(TG && TG.platform && TG.platform !== 'unknown' && typeof TG.initData === 'string' && TG.initData.length > 0);
+    if (isTgWebView) {
+      showToast(t('savingMusic'), '⬇️');
+      triggerBrowserAnchorDownload(dlUrl, fileName);
+      return;
+    }
+    showToast(t('savingMusic'), '⬇️');
+    try {
+      var cacheKey = audioCacheRules ? audioCacheRules.getAudioCacheKey(song) : '';
+      var cached = cacheKey ? await readCachedAudioRecord(cacheKey) : null;
+      var blob = null;
+      var serverFileName = fileName;
+      if (cached && cached.blob) {
+        blob = cached.blob;
+      } else {
+        var res = await fetch(dlUrl);
+        if (!res.ok) throw new Error('HTTP_' + res.status);
+        serverFileName = extractDispositionFilename(res.headers.get('Content-Disposition'), fileName);
+        blob = await res.blob();
+      }
+      var objUrl = URL.createObjectURL(blob);
+      triggerBrowserAnchorDownload(objUrl, serverFileName);
+      setTimeout(function () {
+        try { URL.revokeObjectURL(objUrl); } catch (e) {}
+      }, 60000);
+      showToast(t('savedMusic'), '✅');
+    } catch (err) {
+      try {
+        triggerBrowserAnchorDownload(dlUrl, fileName);
+      } catch (e2) {
+        showToast(t('saveMusicErr'), '⚠️');
+      }
+    }
+  }
+  var saveToMusicBtn = document.getElementById('actionSaveToMusic');
+  if (saveToMusicBtn) {
+    saveToMusicBtn.addEventListener('click', function () {
+      var target = state.sheetTargetSong;
+      closeSheet('dwSheet');
+      if (target) saveSongToDevice(target);
+    });
+    saveToMusicBtn.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        saveToMusicBtn.click();
+      }
+    });
+  }
   document.getElementById('actionRemoveFromPlaylist').addEventListener('click', function () {
     var target = state.sheetTargetSong;
     var plId = state.sheetSourcePlaylistId;
@@ -4742,6 +6121,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     state.autoPlay = !state.autoPlay;
     safeStore.set('gm_autoplay', String(state.autoPlay));
     updateOptionsLabels();
+  });
+  document.getElementById('optOfflineCache').addEventListener('click', function () {
+    state.offlineCache = !state.offlineCache;
+    safeStore.set('gm_offline_cache', String(state.offlineCache));
+    updateOptionsLabels();
+  });
+  document.getElementById('optClearAudioCache').addEventListener('click', function () {
+    if (cachedAudioStats.count === 0) {
+      showToast(t('cacheEmpty'), 'ℹ️');
+      return;
+    }
+    showConfirmDialog(t('optClearCache'), t('clearCacheConfirm'), async function () {
+      await clearAllAudioCache();
+      showToast(t('cacheCleared'), '🗑');
+    });
   });
 
   /* Custom Sort Popup (Req #6) */
@@ -4856,8 +6250,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   document.body.setAttribute('data-theme', state.theme);
   applyPlayerMode(state.playerMode);
   applyI18n();
+  hydrateAudioCacheIndex();
+  requestPersistentStorageOnce();
   refreshGenreChips();
-  fetchSongs(true);
+  var initialLoadPromise = fetchSongs(true);
+  if (searchStr.indexOf('autostart=1') !== -1) {
+    Promise.resolve(initialLoadPromise).then(function () {
+      if (state.songs && state.songs.length > 0 && game.mode === 'idle') {
+        beginArcadeRun(false);
+      }
+    }).catch(function () {});
+  }
   syncLangFromServer();
 
   window.addEventListener('focus', syncLangFromServer);
