@@ -4486,22 +4486,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     syncShuffleUI();
     haptic('light');
     if (state.shuffle) {
-      if (state.queue.length <= 1) {
-        var sourceList = state.songs.length > 1 ? state.songs : state.favorites;
-        if (sourceList && sourceList.length > 1) {
-          var seed = sourceList.slice();
-          if (state.currentSong && !seed.some(function (s) { return isSameSong(s, state.currentSong); })) {
-            seed.unshift(state.currentSong);
-          }
-          state.queue = seed;
-          if (state.currentSong) {
-            state.queueIndex = state.queue.findIndex(function (s) { return isSameSong(s, state.currentSong); });
-            if (state.queueIndex < 0) state.queueIndex = 0;
-          }
-          safeStore.set('gm_queue', JSON.stringify(state.queue));
-          renderQueueTab();
-        }
-      }
       rebuildShuffleOrder(true);
       var curSub = state.currentSong ? ((state.currentSong.title || '') + (state.currentSong.artist ? ' · ' + state.currentSong.artist : '')) : '';
       showToast(t('shuffle'), '🔀', null, { variant: 'shuffle', subtitle: curSub || t('shuffleSub') });
