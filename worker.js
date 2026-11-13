@@ -105,7 +105,15 @@ const T = {
     invalid_link_format: '❌ فرمت لینک اشتباه است.',
     app_btn: '🟣 ورود به مینی‌اپ و پلیر',
     only_private: '⚠️ این دستور فقط در چت خصوصی ربات کار می‌کند.',
-    player_prompt: '🎧 برای پخش آنلاین آهنگ‌ها، اجرای بازی ریتمیک و مشاهده متن ترانه‌ها روی دکمه زیر بزنید:'
+    player_prompt: '🎧 برای پخش آنلاین آهنگ‌ها، اجرای بازی ریتمیک و مشاهده متن ترانه‌ها روی دکمه زیر بزنید:',
+    my_files: '📁 فایل‌های من',
+    support: '✉️ پشتیبانی',
+    upload_url: '📤 آپلود از لینک',
+    help: '❓ راهنما',
+    help_text: '❓ راهنمای ربات Grove Music:\n\n🎧 از طریق دکمه «ورود به مینی‌اپ» می‌توانید به کتابخانه کامل موزیک‌ها، پلیر پیشرفته، متن ترانه‌ها و بازی ریتمیک نئونی دسترسی داشته باشید.\n\n🔍 همچنین می‌توانید نام خواننده یا آهنگ را مستقیماً در چت بفرستید تا جستجو شود.',
+    support_text: '💬 پشتیبانی و کانال رسمی:\n\nhttps://t.me/Grove_street_music',
+    upload_instructions: '📥 برای ارسال و ذخیره موزیک در ربات، کافی است فایل صوتی (MP3) یا لینک مستقیم آن را بفرستید.',
+    my_files_text: '📁 بخش فایل‌ها و موزیک‌های شما:\n\nبرای دسترسی به کتابخانه کامل، پلی‌لیست‌ها و علاقه‌مندی‌ها، روی دکمه ورود به مینی‌اپ کلیک کنید.'
   },
   en: {
     welcome: '👋 Welcome to Grove Music Bot!\n\n🎧 ',
@@ -189,7 +197,15 @@ const T = {
     invalid_link_format: '❌ Invalid link format.',
     app_btn: '🟣 Open Mini App',
     only_private: '⚠️ Private chat only.',
-    player_prompt: '🎧 Tap below to launch the Mini App player, rhythm game, and synced lyrics:'
+    player_prompt: '🎧 Tap below to launch the Mini App player, rhythm game, and synced lyrics:',
+    my_files: '📁 My files',
+    support: '✉️ Support',
+    upload_url: '📤 Upload from URL',
+    help: '❓ Help',
+    help_text: '❓ Grove Music Help:\n\n🎧 Tap "Open Mini App" to access the full library, advanced player, synced lyrics, and rhythm arcade.\n\n🔍 You can also send any song title or artist name here to search.',
+    support_text: '💬 Support & Official Channel:\n\nhttps://t.me/Grove_street_music',
+    upload_instructions: '📥 To upload music, simply send an audio file (MP3) or direct media link.',
+    my_files_text: '📁 Your Music Library:\n\nOpen the Mini App to access your playlists, favorites, and downloaded tracks.'
   },
   ru: {
     welcome: '👋 Добро пожаловать в Grove Music Bot!\n\n🎧 ',
@@ -650,34 +666,26 @@ function welcomeMenuTexts(lang) {
   };
 }
 
-async function welcomeKeyboard(lang, origin, userId, env) {
+function welcomeKeyboard(lang, origin, userId, env) {
+  return buildReplyWelcomeKeyboard(lang, origin, userId, env);
+}
+
+async function buildReplyWelcomeKeyboard(lang, origin, userId, env) {
   const t = T[lang] || T.fa;
   const labels = welcomeMenuTexts(lang);
   const appUrl = await buildMiniAppUrl(origin, lang, userId, env);
-  return sanitizeKeyboard({
-    inline_keyboard: [
-      [btn(t.app_btn, { web_app: { url: appUrl } }, 'primary')],
-      [btn(t.search_btn, { callback_data: 'start_search' }, 'primary'), btn(labels.random, { callback_data: 'welcome_random' }, 'success')],
-      [btn(labels.language, { callback_data: 'welcome_lang' }, 'primary')]
-    ]
-  }, false);
-}
-
-async function clearCachedReplyKeyboard(chatId, env) {
-  const key = 'kb_cleaned_' + String(chatId);
-  try {
-    const row = await env.MY_DB.prepare('SELECT value FROM settings WHERE key=?').bind(key).first();
-    if (row && row.value === '1') return;
-    const res = await tgApi('sendMessage', {
-      chat_id: chatId,
-      text: '🎧',
-      reply_markup: { remove_keyboard: true }
-    }, env);
-    if (res && res.result && res.result.message_id) {
-      await tgApi('deleteMessage', { chat_id: chatId, message_id: res.result.message_id }, env).catch(() => {});
-    }
-    await env.MY_DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(key, '1').run();
-  } catch (e) {}
+  return {
+    keyboard: [
+      [{ text: t.app_btn, web_app: { url: appUrl } }],
+      [{ text: t.my_files || '📁 My files' }, { text: t.support || '✉️ Support' }],
+      [{ text: t.upload_url || '📤 Upload from URL' }, { text: labels.language }],
+      [{ text: t.help || '❓ Help' }]
+    ],
+    resize_keyboard: true,
+    one_time_keyboard: false,
+    is_persistent: true,
+    input_field_placeholder: t.search_prompt
+  };
 }
 
 async function cleanupForceJoinMsg(chatId, env, extraMsgId) {
@@ -707,7 +715,6 @@ async function cleanupForceJoinMsg(chatId, env, extraMsgId) {
 async function sendWelcome(chatId, env, origin) {
   const l = await getUserLang(chatId, env);
   const t = T[l] || T.fa;
-  await clearCachedReplyKeyboard(chatId, env);
   await tgApi('sendMessage', {
     chat_id: chatId,
     text: t.welcome + t.welcome_sub + '\n\n🎧 ' + CHANNEL_ID,
@@ -1141,6 +1148,35 @@ async function handleTextCommand(m, origin, env) {
       }
       return sendWelcome(chatId, env, origin);
     }
+    if (text === t.app_btn) {
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: '🎧 <b>Grove Music Player</b>\n\n' + (t.player_prompt || '🎧 برای اجرای پلیر، روی دکمه زیر بزنید:'),
+        parse_mode: 'HTML',
+        reply_markup: sanitizeKeyboard({
+          inline_keyboard: [[btn(t.app_btn, { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env) } }, 'primary')]]
+        }, false)
+      }, env);
+    }
+    if (text === t.my_files || text === '📁 فایل‌های من' || text === '📁 My files' || text === '📁 Мои файлы' || text === '📁 ملفاتي') {
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: t.my_files_text,
+        parse_mode: 'HTML',
+        reply_markup: sanitizeKeyboard({
+          inline_keyboard: [[btn(t.app_btn, { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env) } }, 'primary')]]
+        }, false)
+      }, env);
+    }
+    if (text === t.support || text === '✉️ پشتیبانی' || text === '✉️ Support' || text === '✉️ Поддержка' || text === '✉️ الدعم') {
+      return tgApi('sendMessage', { chat_id: chatId, text: t.support_text, parse_mode: 'HTML' }, env);
+    }
+    if (text === t.upload_url || text === '📤 آپلود از لینک' || text === '📤 Upload from URL' || text === '📤 Загрузить по ссылке' || text === '📤 رفع من الرابط') {
+      return tgApi('sendMessage', { chat_id: chatId, text: t.upload_instructions, parse_mode: 'HTML' }, env);
+    }
+    if (text === t.help || text === '❓ راهنما' || text === '❓ Help' || text === '❓ Помощь' || text === '❓ المساعدة') {
+      return tgApi('sendMessage', { chat_id: chatId, text: t.help_text, parse_mode: 'HTML' }, env);
+    }
     if (text === t.search_btn) return tgApi('sendMessage', { chat_id: chatId, text: t.search_prompt }, env);
     if (text === labels.random || text === '/random') {
       const song = await env.MY_DB.prepare('SELECT * FROM songs WHERE channel_msg_id IS NOT NULL ORDER BY RANDOM() LIMIT 1').first();
@@ -1287,6 +1323,16 @@ async function handleTextCommand(m, origin, env) {
 
   // Main menu buttons are ReplyKeyboard messages, so route their text here.
   const menuLabels = welcomeMenuTexts(l);
+  if (text === t.app_btn) {
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: '🎧 <b>Grove Music Player</b>\n\n' + (t.player_prompt || '🎧 برای اجرای پلیر، روی دکمه زیر بزنید:'),
+      parse_mode: 'HTML',
+      reply_markup: sanitizeKeyboard({
+        inline_keyboard: [[btn(t.app_btn, { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env) } }, 'primary')]]
+      }, false)
+    }, env);
+  }
   if (text === t.search_btn) {
     return send(t.search_prompt);
   }
@@ -1620,18 +1666,6 @@ async function handleBotRequest(req, env) {
 
     if (update.message) {
       const m = update.message;
-      // Remove any chat-specific custom menu button (for example, '♫ Grove').
-      // The Mini App remains available from the first reply-keyboard button.
-      if (m.chat && m.chat.type === 'private') {
-        try {
-          await tgApi('setChatMenuButton', {
-            chat_id: m.chat.id,
-            menu_button: { type: 'default' }
-          }, env);
-        } catch (e) {
-          console.error('setChatMenuButton per-chat reset error:', e);
-        }
-      }
       const senderIsAdmin = isAdminUser(m.from && m.from.id);
       if (m.audio) {
         if (senderIsAdmin) await handleAudioMessage(m, origin, env);
