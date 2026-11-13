@@ -585,11 +585,12 @@ const checkMembership = async (id, env) => {
   }
 };
 
-function buildMiniAppUrl(origin, lang, songId, tab) {
+function buildMiniAppUrl(origin, lang, songId, tab, uid) {
   const safeLang = ['fa', 'en', 'ru', 'ar'].includes(String(lang || '')) ? lang : 'fa';
   let url = origin + '/app?lang=' + encodeURIComponent(safeLang);
   if (songId) url += '&song=' + encodeURIComponent(String(songId));
   if (tab) url += '&tab=' + encodeURIComponent(String(tab));
+  if (uid && /^\d+$/.test(String(uid))) url += '&uid=' + encodeURIComponent(String(uid));
   return url;
 }
 
@@ -653,7 +654,7 @@ async function saveSongToIndex(fileId, title, artist, msgId, env, album, genre, 
   }
 }
 
-async function detectSongMetadataFast(artistIn, titleIn, albumIn, fileNameIn, env) {
+async function detectSongMetadataFast(artistIn, titleIn, albumIn, fileNameIn, env, cache) {
   let artist = artistIn || 'Unknown Artist';
   let title = titleIn || 'Unknown Title';
   let album = albumIn || '';
@@ -689,18 +690,23 @@ async function detectSongMetadataFast(artistIn, titleIn, albumIn, fileNameIn, en
     }
   } catch (e) {}
 
-  if (!artworkUrl && C.SP_ID && C.SP_SEC) {
+  if ((!artworkUrl || rawGenres.length === 0) && C.SP_ID && C.SP_SEC) {
     try {
-      const cr = await fetch('https://accounts.spotify.com/api/token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Basic ' + btoa(C.SP_ID + ':' + C.SP_SEC) },
-        body: 'grant_type=client_credentials',
-        signal: AbortSignal.timeout(3000)
-      });
-      const td = await cr.json();
-      if (td.access_token) {
+      let spToken = cache && cache.spotifyToken ? cache.spotifyToken : null;
+      if (!spToken) {
+        const cr = await fetch('https://accounts.spotify.com/api/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Basic ' + btoa(C.SP_ID + ':' + C.SP_SEC) },
+          body: 'grant_type=client_credentials',
+          signal: AbortSignal.timeout(3000)
+        });
+        const td = await cr.json();
+        spToken = td && td.access_token ? td.access_token : null;
+        if (spToken && cache) cache.spotifyToken = spToken;
+      }
+      if (spToken) {
         const sr = await fetch('https://api.spotify.com/v1/search?q=' + encodeURIComponent(artist + ' ' + title) + '&type=track&limit=1', {
-          headers: { Authorization: 'Bearer ' + td.access_token },
+          headers: { Authorization: 'Bearer ' + spToken },
           signal: AbortSignal.timeout(3000)
         });
         const sd = await sr.json();
@@ -709,8 +715,8 @@ async function detectSongMetadataFast(artistIn, titleIn, albumIn, fileNameIn, en
           artworkUrl = artworkUrl || (tr.album && tr.album.images && tr.album.images[0] && tr.album.images[0].url) || null;
           album = album || (tr.album && tr.album.name) || '';
           const aid = tr.artists && tr.artists[0] && tr.artists[0].id;
-          if (aid) {
-            const ar = await fetch('https://api.spotify.com/v1/artists/' + aid, { headers: { Authorization: 'Bearer ' + td.access_token }, signal: AbortSignal.timeout(2500) });
+          if (aid && rawGenres.length === 0) {
+            const ar = await fetch('https://api.spotify.com/v1/artists/' + aid, { headers: { Authorization: 'Bearer ' + spToken }, signal: AbortSignal.timeout(2500) });
             const ad = await ar.json();
             if (ad.genres) rawGenres.push(...ad.genres);
           }
@@ -729,7 +735,7 @@ async function detectSongMetadataFast(artistIn, titleIn, albumIn, fileNameIn, en
     } catch (e) {}
   }
 
-  if (rawGenres.length < 2 && C.LASTFM) {
+  if (rawGenres.length === 0 && C.LASTFM) {
     try {
       const lf = await fetch('https://ws.audioscrobbler.com/2.0/?method=artist.getTopTags&api_key=' + encodeURIComponent(C.LASTFM) + '&artist=' + encodeURIComponent(artist) + '&format=json', { signal: AbortSignal.timeout(2500) });
       const ld = await lf.json();
@@ -819,12 +825,12 @@ function welcomeMenuTexts(lang) {
   };
 }
 
-function welcomeKeyboard(lang, origin) {
+function welcomeKeyboard(lang, origin, chatId) {
   const t = T[lang] || T.fa;
   const labels = welcomeMenuTexts(lang);
   return {
     keyboard: [
-      [{ text: t.app_btn, web_app: { url: buildMiniAppUrl(origin, lang) } }],
+      [{ text: t.app_btn, web_app: { url: buildMiniAppUrl(origin, lang, null, null, chatId) } }],
       [{ text: t.search_btn }, { text: labels.random }],
       [{ text: labels.language }]
     ],
@@ -842,7 +848,7 @@ async function sendWelcome(chatId, env, origin) {
     chat_id: chatId,
     text: t.welcome + t.welcome_sub + '\n\n🎧 ' + CHANNEL_ID,
     parse_mode: 'HTML',
-    reply_markup: welcomeKeyboard(l, origin)
+    reply_markup: welcomeKeyboard(l, origin, chatId)
   }, env);
 }
 
@@ -879,13 +885,20 @@ async function performSearch(chatId, q, env, t, origin, lang) {
     "SELECT rowid AS id,* FROM songs WHERE file_id IS NOT NULL AND (channel_msg_id IS NOT NULL OR source='user') AND (instr(lower(title),?)>0 OR instr(lower(artist),?)>0) LIMIT 10"
   ).bind(s, s).all();
   if (!results || !results.length) return tgApi('sendMessage', { chat_id: chatId, text: t.no_results }, env);
+  const isPrivateChat = Number(chatId) > 0;
   return tgApi('sendMessage', {
     chat_id: chatId,
     text: t.results,
     parse_mode: 'HTML',
     reply_markup: sanitizeKeyboard({
       inline_keyboard: results.map(r => [
-        btn('🎵 ' + r.artist + ' - ' + r.title, { web_app: { url: buildMiniAppUrl(origin, lang, r.id) } }, 'primary')
+        btn(
+          '🎵 ' + r.artist + ' - ' + r.title,
+          isPrivateChat
+            ? { web_app: { url: buildMiniAppUrl(origin, lang, r.id, null, chatId) } }
+            : { url: 'https://t.me/' + BOT_USERNAME + '?startapp=song_' + r.id },
+          'primary'
+        )
       ])
     }, false)
   }, env);
@@ -1324,7 +1337,7 @@ async function handleTextCommand(m, origin, env) {
       text: t.player_prompt,
       parse_mode: 'HTML',
       reply_markup: sanitizeKeyboard({
-        inline_keyboard: [[btn(t.app_btn, { web_app: { url: buildMiniAppUrl(origin, l) } }, 'primary')]]
+        inline_keyboard: [[btn(t.app_btn, { web_app: { url: buildMiniAppUrl(origin, l, null, null, senderId) } }, 'primary')]]
       }, false)
     }, env);
   }
@@ -1344,7 +1357,7 @@ async function handleTextCommand(m, origin, env) {
       text: t.open_song_prompt,
       parse_mode: 'HTML',
       reply_markup: sanitizeKeyboard({
-        inline_keyboard: [[btn(t.app_btn, { web_app: { url: buildMiniAppUrl(origin, l, sid) } }, 'primary')]]
+        inline_keyboard: [[btn(t.app_btn, { web_app: { url: buildMiniAppUrl(origin, l, sid, null, senderId) } }, 'primary')]]
       }, false)
     }, env);
   }
@@ -1417,7 +1430,7 @@ async function handleTextCommand(m, origin, env) {
         text: '🎧 <b>Grove Music Player</b>\n\n' + t.player_prompt,
         parse_mode: 'HTML',
         reply_markup: sanitizeKeyboard({
-          inline_keyboard: [[btn(t.app_btn, { web_app: { url: buildMiniAppUrl(origin, l) } }, 'primary')]]
+          inline_keyboard: [[btn(t.app_btn, { web_app: { url: buildMiniAppUrl(origin, l, null, null, senderId) } }, 'primary')]]
         }, false)
       }, env);
     } else if (text.startsWith('/')) return;
@@ -1541,7 +1554,7 @@ async function handleTextCommand(m, origin, env) {
       text: '🎧 <b>Grove Music Player</b>\n\n' + t.player_prompt,
       parse_mode: 'HTML',
       reply_markup: sanitizeKeyboard({
-        inline_keyboard: [[btn(t.app_btn, { web_app: { url: buildMiniAppUrl(origin, l) } }, 'primary')]]
+        inline_keyboard: [[btn(t.app_btn, { web_app: { url: buildMiniAppUrl(origin, l, null, null, senderId) } }, 'primary')]]
       }, false)
     }, env);
   }
@@ -1701,11 +1714,12 @@ async function handleCallbackQuery(cq, origin, env) {
 
     await ack('⏳ ...');
     const toProcess = draft.slice(0, allowedCount);
+    const batchCache = {};
     let savedCount = 0;
 
     for (const item of toProcess) {
       try {
-        const meta = await detectSongMetadataFast(item.performer, item.title, item.album, item.fileName, env);
+        const meta = await detectSongMetadataFast(item.performer, item.title, item.album, item.fileName, env, batchCache);
         await saveSongToIndex(
           item.fileId,
           meta.title,
@@ -1728,7 +1742,7 @@ async function handleCallbackQuery(cq, origin, env) {
 
     const doneText = t.mysongs_saved_all.replace('{n}', String(savedCount));
     const replyKb = sanitizeKeyboard({
-      inline_keyboard: [[btn(t.mysongs_view_btn, { web_app: { url: buildMiniAppUrl(origin, l, null, 'tabMySongs') } }, 'primary')]]
+      inline_keyboard: [[btn(t.mysongs_view_btn, { web_app: { url: buildMiniAppUrl(origin, l, null, 'tabMySongs', actorId) } }, 'primary')]]
     }, false);
     try {
       await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } }, env);
@@ -1771,7 +1785,7 @@ async function handleCallbackQuery(cq, origin, env) {
       text: `🎵 <b>${escapeHtml(s.artist)} - ${escapeHtml(s.title)}</b>\n\n${t.open_song_prompt}`,
       parse_mode: 'HTML',
       reply_markup: sanitizeKeyboard({
-        inline_keyboard: [[btn(t.app_btn, { web_app: { url: buildMiniAppUrl(origin, l, s.id) } }, 'primary')]]
+        inline_keyboard: [[btn(t.app_btn, { web_app: { url: buildMiniAppUrl(origin, l, s.id, null, actorId) } }, 'primary')]]
       }, false)
     }, env);
   }
