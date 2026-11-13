@@ -1044,10 +1044,10 @@ export function buildMiniAppHTML() {
 }
 
 export function buildMiniAppJS() {
-  return '(' + miniAppClientBundle.toString() + ')();';
+  return MINIAPP_CLIENT_JS;
 }
 
-function miniAppClientBundle() {
+const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   'use strict';
 
   var searchStr = String(window.location.search || '');
@@ -1842,7 +1842,14 @@ function miniAppClientBundle() {
       var url = '/api/app/songs?page=' + state.page + '&limit=' + state.limit + '&sort=' + encodeURIComponent(state.sort);
       if (state.query.trim()) url += '&q=' + encodeURIComponent(state.query.trim());
       if (state.genre !== 'all') url += '&genre=' + encodeURIComponent(state.genre);
-      var res = await fetch(url, { method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(12000) });
+      var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      var fetchTimer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (err) {} }, 12000) : null;
+      var res;
+      try {
+        res = await fetch(url, ctrl ? { method: 'GET', cache: 'no-store', signal: ctrl.signal } : { method: 'GET', cache: 'no-store' });
+      } finally {
+        if (fetchTimer) clearTimeout(fetchTimer);
+      }
       if (!res.ok) throw new Error('Songs API HTTP ' + res.status);
       var data = await res.json();
       if (!data || data.ok === false || !Array.isArray(data.songs)) {
@@ -3222,4 +3229,4 @@ function miniAppClientBundle() {
   window.__groveBootDone = true;
   var oldErr = document.getElementById('groveBootError');
   if (oldErr) oldErr.remove();
-}
+})();`;
