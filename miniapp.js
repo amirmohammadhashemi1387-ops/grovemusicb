@@ -1961,6 +1961,7 @@ export function createAudioCacheRules() {
 
 export function buildMiniAppJS() {
   return (
+    'var __name = function (target, value) { return target; };\n' +
     'var __createArcadeRules = ' + createArcadeEngineRules.toString() + ';\n' +
     'var __createAudioCacheRules = ' + createAudioCacheRules.toString() + ';\n' +
     MINIAPP_CLIENT_JS
