@@ -30,15 +30,15 @@ const VALID_SORTS = new Set(['newest', 'title', 'artist']);
 const VALID_LANGS = new Set(['fa', 'en', 'ru', 'ar']);
 
 const GENRE_ALIAS_MAP = {
-  phonk: ['phonk', 'funk', 'drift', 'baile', 'brazilian', 'cowbell', 'memphis'],
-  rap: ['rap', 'hip-hop', 'hip hop', 'trap', 'drill', 'grime'],
-  pop: ['pop', 'synthpop', 'synth-pop', 'indie pop', 'dance pop'],
-  electronic: ['electronic', 'electro', 'edm', 'house', 'techno', 'trance', 'dubstep', 'dnb', 'synthwave', 'remix', 'club'],
-  rock: ['rock', 'metal', 'punk', 'alternative', 'indie rock', 'grunge'],
+  phonk: ['phonk', 'funk', 'drift', 'baile', 'brazilian', 'cowbell', 'memphis', 'montagem'],
+  rap: ['rap', 'hip-hop', 'hip hop', 'hiphop', 'trap', 'drill', 'grime', 'boom bap'],
+  pop: ['pop', 'synthpop', 'synth-pop', 'indie pop', 'dance pop', 'dream pop', 'electropop', 'electro-pop', 'psychedelic pop'],
+  electronic: ['electronic', 'electro', 'edm', 'house', 'techno', 'trance', 'dubstep', 'dnb', 'drum and bass', 'synthwave', 'synth-pop', 'synthpop', 'electropop', 'electro-pop', 'club', 'future bass'],
+  rock: ['rock', 'metal', 'punk', 'alternative', 'indie rock', 'psychedelic rock', 'neo-psychedelia', 'psychedelic', 'grunge'],
 };
 
 const GENRE_ORDER = ['phonk', 'rap', 'pop', 'electronic', 'rock'];
-const IGNORED_GENRE_TOKENS = new Set(['trend', 'remix', 'bass', 'other', 'all', 'dance']);
+const IGNORED_GENRE_TOKENS = new Set(['trend', 'remix', 'bass', 'other', 'all', 'dance', 'music', 'audio']);
 
 function sanitizeSortMode(raw) {
   const s = String(raw || '').toLowerCase().trim();
@@ -55,8 +55,9 @@ function buildGenreWhereClause(rawGenre, params) {
   const slug = String(rawGenre || '').trim().toLowerCase();
   if (!slug || slug === 'all') return '';
   const aliases = GENRE_ALIAS_MAP[slug];
+  const uncatSql = '(genre IS NULL OR trim(genre) = "" OR lower(trim(genre)) IN ("other", "trend", "remix", "bass", "dance"))';
   if (aliases && aliases.length > 0) {
-    const conds = aliases.map(() => '(lower(COALESCE(genre, "")) LIKE ? OR ((genre IS NULL OR genre = "" OR lower(genre) = "other") AND (lower(COALESCE(title, "")) LIKE ? OR lower(COALESCE(artist, "")) LIKE ?)))');
+    const conds = aliases.map(() => '(lower(COALESCE(genre, "")) LIKE ? OR (' + uncatSql + ' AND (lower(COALESCE(title, "")) LIKE ? OR lower(COALESCE(artist, "")) LIKE ?)))');
     for (const term of aliases) {
       const likeTerm = '%' + term + '%';
       params.push(likeTerm, likeTerm, likeTerm);
@@ -359,15 +360,16 @@ export async function handleMiniApp(req, env) {
       const counts = new Map();
       for (const r of results || []) {
         const rawG = String(r.genre || '');
-        const lowerG = rawG.toLowerCase();
+        const tokens = rawG.toLowerCase().split(/[,/|]+/).map((s) => s.trim()).filter(Boolean);
+        const meaningful = tokens.filter((tk) => !IGNORED_GENRE_TOKENS.has(tk));
         const fallbackTxt = (String(r.artist || '') + ' ' + String(r.title || '')).toLowerCase();
         for (const slug of GENRE_ORDER) {
           const aliases = GENRE_ALIAS_MAP[slug] || [];
-          const hit = aliases.some((a) => lowerG.includes(a)) || ((!lowerG || lowerG === 'other') && aliases.some((a) => fallbackTxt.includes(a)));
+          const hit = meaningful.some((tk) => aliases.some((a) => tk.includes(a))) || (meaningful.length === 0 && aliases.some((a) => fallbackTxt.includes(a)));
           if (hit) counts.set(slug, (counts.get(slug) || 0) + 1);
         }
         rawG
-          .split(/[,/]/)
+          .split(/[,/|]/)
           .map((s) => s.trim())
           .filter(Boolean)
           .forEach((part) => {
@@ -395,47 +397,202 @@ export async function handleMiniApp(req, env) {
   if (p === '/api/app/lyrics') {
     const rawArtist = url.searchParams.get('artist') || '';
     const rawTitle = url.searchParams.get('title') || '';
-    if (!rawArtist || !rawTitle) return json({ notFound: true, message: 'Lyrics not found' });
+    if (!rawArtist && !rawTitle) return json({ notFound: true, message: 'Lyrics not found' });
 
-    const cleanTitle = rawTitle
-      .replace(/\s*[\(\[][^\)\]]*(feat|ft|remix|slowed|speed|edit|prod|version)[^\)\]]*[\)\]]/gi, '')
-      .replace(/\s*-\s*.*$/, '')
-      .trim();
-    const cleanArtist = rawArtist.replace(/\s*[\(\[][^\)\]]*(feat|ft)[^\)\]]*[\)\]]/gi, '').trim();
+    const normText = (s) =>
+      String(s || '')
+        .replace(/ي/g, 'ی')
+        .replace(/ك/g, 'ک')
+        .replace(/[\u200c\u064B-\u065F]/g, ' ')
+        .replace(/@[a-zA-Z0-9_]+/g, ' ')
+        .replace(/https?:\/\/\S+/gi, ' ')
+        .replace(/\s*[\(\[][^\)\]]*(feat|ft|remix|slowed|speed|edit|prod|version|official|audio|video|lyrics|8d|320|128)[^\)\]]*[\)\]]/gi, ' ')
+        .replace(/\s*\b(320|128)\s*(kbps)?\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
 
-    try {
-      const u = 'https://lrclib.net/api/get?artist_name=' + encodeURIComponent(cleanArtist) + '&track_name=' + encodeURIComponent(cleanTitle);
-      const r = await fetch(u, { signal: AbortSignal.timeout(4500), headers: { 'User-Agent': 'GroveMusicBot/7.0' } });
-      if (r.ok) {
-        const d = await r.json();
-        if (d && (d.syncedLyrics || d.plainLyrics)) {
-          return json({ ok: true, synced: !!d.syncedLyrics, lyrics: d.syncedLyrics || d.plainLyrics });
-        }
+    let cleanArtist = normText(rawArtist).replace(/\s*[,&]\s*.*$/, '').trim();
+    let cleanTitle = normText(rawTitle);
+    const dashPos = cleanTitle.indexOf(' - ');
+    if (dashPos > 0) {
+      const left = cleanTitle.slice(0, dashPos).trim();
+      const right = cleanTitle.slice(dashPos + 3).trim();
+      if (left && right && (!cleanArtist || left.toLowerCase().includes(cleanArtist.toLowerCase()) || cleanArtist.toLowerCase().includes(left.toLowerCase()))) {
+        cleanTitle = right;
+      } else if (/remix|slowed|speed|version|edit|live/i.test(right)) {
+        cleanTitle = left;
       }
-    } catch (e) {}
+    }
+    if (!cleanTitle) cleanTitle = normText(rawTitle);
+    if (!cleanArtist) cleanArtist = normText(rawArtist);
 
-    try {
-      const u = 'https://lrclib.net/api/search?q=' + encodeURIComponent(cleanArtist + ' ' + cleanTitle);
-      const r = await fetch(u, { signal: AbortSignal.timeout(4500), headers: { 'User-Agent': 'GroveMusicBot/7.0' } });
-      if (r.ok) {
-        const list = await r.json();
-        if (Array.isArray(list) && list.length > 0) {
-          const item = list[0];
-          if (item.syncedLyrics || item.plainLyrics) {
-            return json({ ok: true, synced: !!item.syncedLyrics, lyrics: item.syncedLyrics || item.plainLyrics });
+    const KNOWN_TRANSLIT = {
+      'یاس': 'Yas', 'شایع': 'Shayea', 'هیچکس': 'Hichkas', 'پیشرو': 'Reza Pishro',
+      'رضا پیشرو': 'Reza Pishro', 'حصین': 'Ho3ein', 'تتلو': 'Amir Tataloo', 'امیر تتلو': 'Amir Tataloo',
+      'محسن چاوشی': 'Mohsen Chavoshi', 'محسن یگانه': 'Mohsen Yeganeh', 'شادمهر': 'Shadmehr Aghili',
+      'شادمهر عقیلی': 'Shadmehr Aghili', 'سیاوش قمیشی': 'Siavash Ghomayshi', 'هایده': 'Hayedeh',
+      'ابی': 'Ebi', 'داریوش': 'Dariush', 'معین': 'Moein', 'گوگوش': 'Googoosh',
+      'بهرام': 'Bahram', 'علی سورنا': 'Ali Sorena', 'زدبازی': 'Zedbazi', 'مهراد هیدن': 'Mehrad Hidden',
+      'پوبون': 'Poobon', 'سوگند': 'Sogand', 'سپهر خلسه': 'Sepehr Khalse', 'رضا بهرام': 'Reza Bahram',
+      'علی یاسینی': 'Ali Yasini', 'بهنام بانی': 'Behnam Bani', 'ماکان بند': 'Macan Band',
+      'فرزاد فرزین': 'Farzad Farzin', 'سیروان خسروی': 'Sirvan Khosravi', 'عرفان طهماسبی': 'Erfan Tahmasbi',
+    };
+    const FA_MAP = { ا: 'a', آ: 'a', ب: 'b', پ: 'p', ت: 't', ث: 's', ج: 'j', چ: 'ch', ح: 'h', خ: 'kh', د: 'd', ذ: 'z', ر: 'r', ز: 'z', ژ: 'zh', س: 's', ش: 'sh', ص: 's', ض: 'z', ط: 't', ظ: 'z', ع: 'a', غ: 'gh', ف: 'f', ق: 'gh', ک: 'k', گ: 'g', ل: 'l', م: 'm', ن: 'n', و: 'o', ه: 'h', ی: 'i', ئ: 'y', ة: 'h', ء: '' };
+    const RU_MAP = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' };
+    const translit = (txt) => {
+      const tr = String(txt || '').trim();
+      if (!tr) return '';
+      if (KNOWN_TRANSLIT[tr]) return KNOWN_TRANSLIT[tr];
+      let out = '';
+      for (const ch of tr) {
+        const low = ch.toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(FA_MAP, ch)) out += FA_MAP[ch];
+        else if (Object.prototype.hasOwnProperty.call(RU_MAP, low)) out += RU_MAP[low];
+        else out += ch;
+      }
+      return out.replace(/\s+/g, ' ').trim();
+    };
+
+    const pairs = [{ artist: cleanArtist, title: cleanTitle }];
+    const hasNonLatin = /[^\u0000-\u024F\s\-'".,!?()0-9]/.test(cleanArtist + ' ' + cleanTitle);
+    if (hasNonLatin) {
+      const tArtist = translit(cleanArtist);
+      const tTitle = translit(cleanTitle);
+      if (tArtist || tTitle) pairs.push({ artist: tArtist || cleanArtist, title: tTitle || cleanTitle });
+      try {
+        const itRes = await fetch(
+          'https://itunes.apple.com/search?term=' + encodeURIComponent(cleanArtist + ' ' + cleanTitle) + '&entity=song&limit=1',
+          { signal: AbortSignal.timeout(3500) }
+        );
+        if (itRes.ok) {
+          const itJson = await itRes.json();
+          const tr = itJson && itJson.results && itJson.results[0];
+          if (tr && tr.trackName) {
+            pairs.push({ artist: tr.artistName || cleanArtist, title: normText(tr.trackName) });
           }
         }
-      }
-    } catch (e) {}
+      } catch (e) {}
+    }
 
-    try {
-      const u = 'https://api.lyrics.ovh/v1/' + encodeURIComponent(cleanArtist) + '/' + encodeURIComponent(cleanTitle);
-      const r = await fetch(u, { signal: AbortSignal.timeout(4500) });
-      if (r.ok) {
-        const d = await r.json();
-        if (d && d.lyrics) return json({ ok: true, synced: false, lyrics: d.lyrics.trim() });
+    const pickBestLrclib = (list) => {
+      if (!Array.isArray(list)) return null;
+      const synced = list.find((item) => item && item.syncedLyrics);
+      if (synced) return { synced: true, lyrics: synced.syncedLyrics };
+      const plain = list.find((item) => item && item.plainLyrics);
+      if (plain) return { synced: false, lyrics: plain.plainLyrics };
+      return null;
+    };
+
+    for (const pair of pairs) {
+      if (pair.artist && pair.title) {
+        try {
+          const u = 'https://lrclib.net/api/get?artist_name=' + encodeURIComponent(pair.artist) + '&track_name=' + encodeURIComponent(pair.title);
+          const r = await fetch(u, { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'GroveMusicBot/7.0' } });
+          if (r.ok) {
+            const d = await r.json();
+            if (d && (d.syncedLyrics || d.plainLyrics)) {
+              return json({ ok: true, synced: !!d.syncedLyrics, lyrics: d.syncedLyrics || d.plainLyrics });
+            }
+          }
+        } catch (e) {}
       }
-    } catch (e) {}
+      const searchQueries = [
+        'https://lrclib.net/api/search?q=' + encodeURIComponent((pair.artist + ' ' + pair.title).trim()),
+      ];
+      if (pair.title && pair.title.length >= 2) {
+        searchQueries.push('https://lrclib.net/api/search?track_name=' + encodeURIComponent(pair.title));
+      }
+      for (const u of searchQueries) {
+        try {
+          const r = await fetch(u, { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'GroveMusicBot/7.0' } });
+          if (r.ok) {
+            const best = pickBestLrclib(await r.json());
+            if (best) return json({ ok: true, synced: best.synced, lyrics: best.lyrics });
+          }
+        } catch (e) {}
+      }
+    }
+
+    // Genius multi-search & lyrics HTML fallback (strong coverage for Persian, Arabic, Russian, Turkish, etc.)
+    const decodeEntities = (html) =>
+      html
+        .replace(/&amp;/g, '&')
+        .replace(/&quot;/g, '"')
+        .replace(/&#x27;|&#39;|&apos;/g, "'")
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+        .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+
+    for (const pair of pairs) {
+      const qStr = (pair.artist + ' ' + pair.title).trim();
+      if (!qStr) continue;
+      try {
+        const gs = await fetch('https://genius.com/api/search/multi?q=' + encodeURIComponent(qStr), {
+          signal: AbortSignal.timeout(4000),
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; GroveMusicBot/7.0)' },
+        });
+        if (gs.ok) {
+          const gd = await gs.json();
+          const sections = (gd && gd.response && Array.isArray(gd.response.sections) && gd.response.sections) || [];
+          let hitUrl = '';
+          for (const sec of sections) {
+            const hits = Array.isArray(sec.hits) ? sec.hits : [];
+            const songHit = hits.find((h) => h && h.type === 'song' && h.result && h.result.url);
+            if (songHit) {
+              hitUrl = songHit.result.url;
+              break;
+            }
+          }
+          if (hitUrl) {
+            const pageRes = await fetch(hitUrl, {
+              signal: AbortSignal.timeout(4500),
+              headers: { 'User-Agent': 'Mozilla/5.0 (compatible; GroveMusicBot/7.0)' },
+            });
+            if (pageRes.ok) {
+              const html = await pageRes.text();
+              const chunks = [];
+              const containerRe = /<div[^>]*data-lyrics-container="true"[^>]*>([\s\S]*?)<\/div>(?=\s*(?:<div[^>]*data-lyrics-container|<div[^>]*class="Lyrics__Footer|<script|<\/div>))/gi;
+              let m;
+              while ((m = containerRe.exec(html)) !== null) {
+                chunks.push(m[1]);
+              }
+              if (chunks.length === 0) {
+                const looseRe = /data-lyrics-container="true"[^>]*>([\s\S]*?)<div[^>]*class="Lyrics__Footer/i;
+                const lm = html.match(looseRe);
+                if (lm) chunks.push(lm[1]);
+              }
+              if (chunks.length > 0) {
+                const text = decodeEntities(
+                  chunks
+                    .join('\n')
+                    .replace(/<br\s*\/?>/gi, '\n')
+                    .replace(/<\/(p|div|li)>/gi, '\n')
+                    .replace(/<[^>]+>/g, '')
+                )
+                  .replace(/\n{3,}/g, '\n\n')
+                  .trim();
+                if (text.length > 12) {
+                  return json({ ok: true, synced: false, lyrics: text });
+                }
+              }
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
+    for (const pair of pairs) {
+      if (!pair.artist || !pair.title) continue;
+      try {
+        const u = 'https://api.lyrics.ovh/v1/' + encodeURIComponent(pair.artist) + '/' + encodeURIComponent(pair.title);
+        const r = await fetch(u, { signal: AbortSignal.timeout(4000) });
+        if (r.ok) {
+          const d = await r.json();
+          if (d && d.lyrics) return json({ ok: true, synced: false, lyrics: d.lyrics.trim() });
+        }
+      } catch (e) {}
+    }
 
     return json({ notFound: true, message: 'Lyrics not found' });
   }
@@ -444,25 +601,32 @@ export async function handleMiniApp(req, env) {
     if (req.method === 'POST') {
       try {
         const b = await req.json();
-        const userId = String(b.userId || b.chatId || extractUserIdFromInitData(b.initData) || '').trim();
+        const rawUid = String(b.userId || b.chatId || extractUserIdFromInitData(b.initData) || '').trim();
+        const validUid = rawUid && rawUid !== 'guest' && rawUid !== 'undefined' && rawUid !== 'null' ? rawUid : '';
         const lang = sanitizeLang(b.lang, 'fa');
-        if (userId && userId !== 'guest') {
+        if (validUid) {
+          const dbUid = /^\d+$/.test(validUid) ? Number(validUid) : validUid;
           await env.MY_DB.prepare(
             'INSERT INTO user_states(chat_id,lang) VALUES(?,?) ON CONFLICT(chat_id) DO UPDATE SET lang=excluded.lang'
           )
-            .bind(userId, lang)
+            .bind(dbUid, lang)
             .run();
         }
-        return json({ ok: true, lang, synced: Boolean(userId && userId !== 'guest') });
+        return json({ ok: true, lang, synced: Boolean(validUid) });
       } catch (e) {
         return json({ ok: false }, 400);
       }
     }
-    const userId = String(url.searchParams.get('userId') || '').trim();
+    const qUid = String(url.searchParams.get('userId') || '').trim();
+    const initUid = extractUserIdFromInitData(
+      url.searchParams.get('initData') || req.headers.get('x-telegram-init-data') || ''
+    );
+    const rawUid = qUid && qUid !== 'guest' && qUid !== 'undefined' && qUid !== 'null' ? qUid : initUid;
     let lang = null;
-    if (userId && userId !== 'guest') {
+    if (rawUid && rawUid !== 'guest') {
       try {
-        const r = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id=?').bind(userId).first();
+        const dbUid = /^\d+$/.test(rawUid) ? Number(rawUid) : rawUid;
+        const r = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id=?').bind(dbUid).first();
         if (r && r.lang) lang = sanitizeLang(r.lang, 'fa');
       } catch (e) {}
     }
@@ -472,27 +636,53 @@ export async function handleMiniApp(req, env) {
   if (p === '/api/app/send') {
     try {
       const b = await req.json();
-      const chatId = b.chatId || b.userId || extractUserIdFromInitData(b.initData);
+      const verifiedId = await resolveAuthenticatedUserId(req, b, url, env);
+      const fromInit = extractUserIdFromInitData(b.initData || req.headers.get('x-telegram-init-data') || '');
+      const rawCandidate = [verifiedId, fromInit, b.chatId, b.userId]
+        .map((v) => String(v || '').trim())
+        .find((v) => v && v !== 'guest' && v !== 'null' && v !== 'undefined');
+      const chatId = rawCandidate ? (/^-?\d+$/.test(rawCandidate) ? Number(rawCandidate) : rawCandidate) : '';
       const fileId = b.fileId;
-      if (!chatId || !fileId) return json({ ok: false, error: 'Missing params' }, 400);
+      if (!chatId) return json({ ok: false, error: 'NO_USER_ID' }, 400);
+      if (!fileId) return json({ ok: false, error: 'Missing fileId' }, 400);
       const s = await env.MY_DB.prepare('SELECT * FROM songs WHERE file_id=?').bind(fileId).first();
       if (!s) return json({ ok: false, error: 'Song not found' }, 404);
       const kb = [];
       if (s.channel_msg_id) kb.push([btn('🎵 View in Channel', { url: buildChannelLink(s.channel_msg_id) }, 'primary')]);
-      await tgApiLocal(
-        'sendAudio',
-        {
-          chat_id: chatId,
-          audio: fileId,
-          caption: '🎵 <b>' + escapeHtml(s.artist) + ' - ' + escapeHtml(s.title) + '</b>\n\n🖤 <a href="https://t.me/Grove_street_music">@Grove_street_music</a>',
-          parse_mode: 'HTML',
-          reply_markup: sanitizeKeyboard({ inline_keyboard: kb }),
-        },
-        env
-      );
-      return json({ ok: true });
+      const basePayload = {
+        chat_id: chatId,
+        audio: fileId,
+        caption: '🎵 <b>' + escapeHtml(s.artist) + ' - ' + escapeHtml(s.title) + '</b>\n\n🖤 <a href="https://t.me/Grove_street_music">@Grove_street_music</a>',
+        parse_mode: 'HTML',
+      };
+      if (kb.length > 0) basePayload.reply_markup = sanitizeKeyboard({ inline_keyboard: kb });
+      try {
+        await tgApiLocal('sendAudio', basePayload, env);
+        return json({ ok: true });
+      } catch (audioErr) {
+        // Retry without reply_markup if Telegram rejected button styling or markup
+        if (basePayload.reply_markup) {
+          try {
+            const plainPayload = { chat_id: chatId, audio: fileId, caption: basePayload.caption, parse_mode: 'HTML' };
+            await tgApiLocal('sendAudio', plainPayload, env);
+            return json({ ok: true });
+          } catch (plainErr) {}
+        }
+        // Fallback to copyMessage from channel if file_id sendAudio failed
+        if (s.channel_msg_id) {
+          try {
+            await tgApiLocal('copyMessage', {
+              chat_id: chatId,
+              from_chat_id: '@Grove_street_music',
+              message_id: Number(s.channel_msg_id),
+            }, env);
+            return json({ ok: true });
+          } catch (copyErr) {}
+        }
+        return json({ ok: false, error: audioErr && audioErr.message ? audioErr.message : 'Telegram send failed' }, 500);
+      }
     } catch (e) {
-      return json({ ok: false, error: e.message }, 500);
+      return json({ ok: false, error: e && e.message ? e.message : 'Send failed' }, 500);
     }
   }
 
@@ -559,11 +749,12 @@ export function buildMiniAppHTML() {
       --border: rgba(255, 255, 255, 0.08); --border-light: rgba(255, 255, 255, 0.16);
       --radius-sm: 8px; --radius-md: 14px; --radius-lg: 20px; --radius-full: 9999px;
       --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px);
+      --mini-bg: rgba(20, 14, 34, 0.96); --mini-bar-track: rgba(255, 255, 255, 0.12); --mini-bar-fill: linear-gradient(90deg, #c084fc, #f472b6, #22d3ee);
     }
-    [data-theme="midnight"] { --bg: #030712; --surface: #0f172a; --surface-2: #1e293b; --surface-3: #334155; --primary: #3b82f6; --accent: #60a5fa; }
-    [data-theme="neon"] { --bg: #05050a; --surface: #0e0e1a; --surface-2: #191932; --surface-3: #26264d; --primary: #10b981; --accent: #06b6d4; }
-    [data-theme="rose"] { --bg: #0d060a; --surface: #1f0f19; --surface-2: #2e1726; --surface-3: #432238; --primary: #f43f5e; --accent: #fb7185; }
-    [data-theme="sunset"] { --bg: #0f0805; --surface: #1f120a; --surface-2: #331d10; --surface-3: #4a2b18; --primary: #f97316; --accent: #fbbf24; }
+    [data-theme="midnight"] { --bg: #030712; --surface: #0f172a; --surface-2: #1e293b; --surface-3: #334155; --primary: #3b82f6; --accent: #60a5fa; --mini-bg: rgba(13, 21, 38, 0.96); --mini-bar-track: rgba(148, 163, 184, 0.16); --mini-bar-fill: linear-gradient(90deg, #38bdf8, #818cf8, #22d3ee); }
+    [data-theme="neon"] { --bg: #05050a; --surface: #0e0e1a; --surface-2: #191932; --surface-3: #26264d; --primary: #10b981; --accent: #06b6d4; --mini-bg: rgba(10, 14, 24, 0.96); --mini-bar-track: rgba(16, 185, 129, 0.16); --mini-bar-fill: linear-gradient(90deg, #34d399, #22d3ee, #a3e635); }
+    [data-theme="rose"] { --bg: #0d060a; --surface: #1f0f19; --surface-2: #2e1726; --surface-3: #432238; --primary: #f43f5e; --accent: #fb7185; --mini-bg: rgba(30, 13, 24, 0.96); --mini-bar-track: rgba(251, 113, 133, 0.16); --mini-bar-fill: linear-gradient(90deg, #fb7185, #f472b6, #fda4af); }
+    [data-theme="sunset"] { --bg: #0f0805; --surface: #1f120a; --surface-2: #331d10; --surface-3: #4a2b18; --primary: #f97316; --accent: #fbbf24; --mini-bg: rgba(32, 18, 9, 0.96); --mini-bar-track: rgba(251, 191, 36, 0.16); --mini-bar-fill: linear-gradient(90deg, #fb923c, #facc15, #f43f5e); }
 
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent !important; outline: none !important; user-select: none; -webkit-user-select: none; }
     html, body { max-width: 100%; overflow-x: clip; scrollbar-width: none; }
@@ -604,12 +795,12 @@ export function buildMiniAppHTML() {
     .sort-option:hover, .sort-option:active { background: rgba(255, 255, 255, 0.06); }
     .sort-option.active { color: var(--primary); background: rgba(168, 85, 247, 0.14); font-weight: 700; }
 
-    .tab-view { display: none; padding: 6px 16px 16px; }
+    .tab-view { display: none; padding: 6px 4px 16px; }
     .tab-view.active { display: block; }
-    .tab-head-row { display: flex; justify-content: space-between; align-items: center; margin: 6px 0 14px; }
+    .tab-head-row { display: flex; justify-content: space-between; align-items: center; margin: 6px 0 14px; padding: 0 10px; }
     .tab-head-title { font-size: 16px; font-weight: 800; }
 
-    .song-item { display: flex; align-items: center; gap: 11px; padding: 8px 10px; border-radius: var(--radius-md); background: transparent; transition: background 0.15s, transform 0.12s; cursor: pointer; position: relative; direction: ltr; }
+    .song-item { display: flex; align-items: center; gap: 11px; padding: 8px 6px; border-radius: var(--radius-md); background: transparent; transition: background 0.15s, transform 0.12s; cursor: pointer; position: relative; direction: ltr; }
     .song-item:active { background: rgba(255, 255, 255, 0.04); }
     .song-item.playing { background: rgba(168, 85, 247, 0.13); border: 1px solid rgba(168, 85, 247, 0.28); }
     .song-item.dragging-row { opacity: 0.72; background: var(--surface-2); transform: scale(1.01); z-index: 10; }
@@ -662,10 +853,11 @@ export function buildMiniAppHTML() {
     .nav-item.active { color: var(--primary); font-weight: 700; }
     .nav-item.active .nav-icon-wrap { background: rgba(168, 85, 247, 0.18); color: var(--primary); transform: translateY(-1px); }
 
-    .mini-player { position: fixed; bottom: calc(var(--safe-bottom) + 66px); left: 12px; right: 12px; z-index: 96; height: 62px; background: rgba(24, 18, 40, 0.95); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-light); border-radius: 16px; padding: 7px 10px 0; display: none; align-items: center; gap: 10px; cursor: pointer; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55); overflow: hidden; touch-action: pan-x; transition: bottom 0.26s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease, transform 0.2s ease; }
+    .mini-player { position: fixed; bottom: calc(var(--safe-bottom) + 66px); left: 12px; right: 12px; z-index: 96; height: 62px; background: var(--mini-bg, rgba(20, 14, 34, 0.96)); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-light); border-radius: 16px; padding: 7px 10px 0; display: none; align-items: center; gap: 10px; cursor: pointer; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55); overflow: hidden; touch-action: pan-x; transition: bottom 0.26s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease, transform 0.2s ease; }
     .mini-player.active { display: flex; }
     body.pl-detail-open .mini-player { bottom: calc(var(--safe-bottom) + 14px); }
-    .mini-wave-bar { position: absolute; top: 0; left: 10px; right: 10px; height: 4px; pointer-events: none; overflow: hidden; }
+    .mini-wave-bar { position: absolute; top: 0; left: 10px; right: 10px; height: 3.5px; pointer-events: none; overflow: hidden; border-radius: 999px; background: var(--mini-bar-track, rgba(255, 255, 255, 0.12)); }
+    .mini-progress-fill { width: 0%; height: 100%; border-radius: 999px; background: var(--mini-bar-fill, linear-gradient(90deg, #c084fc, #f472b6, #22d3ee)); box-shadow: 0 0 10px color-mix(in srgb, var(--primary) 75%, transparent); transition: width 0.16s linear; }
     .mini-avatar { width: 40px; height: 40px; position: relative; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
     .mini-mode-layer { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity 0.25s ease; pointer-events: none; }
     .mini-mode-layer.visible { opacity: 1; }
@@ -700,21 +892,20 @@ export function buildMiniAppHTML() {
 
     .visualizer-area { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 270px; max-height: 340px; margin: 6px 0 12px; position: relative; touch-action: none; }
     .bass-orb-wrapper { position: relative; width: 240px; height: 240px; display: flex; align-items: center; justify-content: center; }
-    .bass-orb-scale { position: relative; width: 184px; height: 184px; display: flex; align-items: center; justify-content: center; will-change: transform; transition: transform 0.08s ease-out; }
-    .orb-glow { position: absolute; inset: -34px; border-radius: 50%; background: radial-gradient(circle, var(--primary) 0%, var(--accent) 44%, transparent 72%); filter: blur(26px); mix-blend-mode: screen; opacity: 0.85; pointer-events: none; }
+    .bass-orb-scale { position: relative; width: 184px; height: 184px; display: flex; align-items: center; justify-content: center; will-change: transform; }
+    .orb-glow { position: absolute; inset: -36px; border-radius: 50%; background: radial-gradient(circle, var(--primary) 0%, var(--accent) 44%, transparent 72%); filter: blur(26px); mix-blend-mode: screen; opacity: 0.72; pointer-events: none; will-change: transform, opacity; }
     .bass-orb { width: 184px; height: 184px; border-radius: 50%; background: radial-gradient(circle at 34% 32%, var(--accent), var(--primary) 52%, #3b82f6 95%); box-shadow: inset 0 0 32px rgba(255, 255, 255, 0.34); position: relative; }
 
     .vinyl-wrapper { width: 268px; height: 268px; position: relative; display: flex; align-items: center; justify-content: center; }
-    .vinyl-disc { width: 246px; height: 246px; border-radius: 50%; background: radial-gradient(circle at center, transparent 43%, rgba(255, 255, 255, 0.06) 44%, transparent 45%), repeating-radial-gradient(circle at center, #08080c 0px, #08080c 2px, #16161f 2.5px, #0c0c12 4px), #09090d; border: 2px solid rgba(255, 255, 255, 0.14); box-shadow: 0 18px 42px rgba(0, 0, 0, 0.85), inset 0 0 14px rgba(255, 255, 255, 0.12); position: relative; display: flex; align-items: center; justify-content: center; animation: spinVinyl 20s linear infinite paused; }
-    .vinyl-disc.spinning { animation-play-state: running; }
+    .vinyl-disc { width: 246px; height: 246px; border-radius: 50%; background: radial-gradient(circle at center, transparent 43%, rgba(255, 255, 255, 0.06) 44%, transparent 45%), repeating-radial-gradient(circle at center, #08080c 0px, #08080c 2px, #16161f 2.5px, #0c0c12 4px), #09090d; border: 2px solid rgba(255, 255, 255, 0.14); box-shadow: 0 18px 42px rgba(0, 0, 0, 0.85), inset 0 0 14px rgba(255, 255, 255, 0.12); position: relative; display: flex; align-items: center; justify-content: center; will-change: transform; }
     @keyframes spinVinyl { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
     .vinyl-sheen { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 0deg, transparent 0deg, rgba(255,255,255,0.09) 35deg, transparent 70deg, transparent 180deg, rgba(255,255,255,0.08) 215deg, transparent 255deg); pointer-events: none; }
     .vinyl-dust { position: absolute; inset: 0; border-radius: 50%; background-image: radial-gradient(rgba(255,255,255,0.08) 1px, transparent 0); background-size: 26px 26px; opacity: 0.25; pointer-events: none; }
     .vinyl-label-ring { width: 102px; height: 102px; border-radius: 50%; background: linear-gradient(135deg, var(--primary), var(--accent)); padding: 4px; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px rgba(0,0,0,0.7); position: relative; z-index: 2; }
     .vinyl-center-art { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; background: #111; }
     .vinyl-center-hole { position: absolute; width: 16px; height: 16px; background: #0b0912; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.45); z-index: 3; }
-    .vinyl-tonearm { position: absolute; top: 4px; right: 2px; width: 84px; height: 140px; transform-origin: 64px 18px; transform: rotate(2deg); transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1); pointer-events: none; z-index: 6; }
-    .vinyl-tonearm.engaged { transform: rotate(25deg); }
+    .vinyl-tonearm { position: absolute; top: 4px; right: 2px; width: 84px; height: 140px; transform-origin: 64px 18px; transform: rotate(1deg) scale(1.015); transition: transform 0.85s cubic-bezier(0.22, 1, 0.36, 1), filter 0.6s ease; pointer-events: none; z-index: 6; }
+    .vinyl-tonearm.engaged { transform: rotate(25deg) scale(1); filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.45)); }
 
     .cover-glass-stage { width: 268px; height: 268px; border-radius: 26px; padding: 10px; background: rgba(255, 255, 255, 0.08); backdrop-filter: blur(22px) saturate(1.4); -webkit-backdrop-filter: blur(22px) saturate(1.4); border: 1px solid rgba(255, 255, 255, 0.22); box-shadow: 0 22px 50px rgba(0, 0, 0, 0.65); }
     .cover-art-view { width: 100%; height: 100%; border-radius: 18px; overflow: hidden; background: var(--surface-2); }
@@ -730,8 +921,9 @@ export function buildMiniAppHTML() {
     .p-action-btn.active { background: rgba(168, 85, 247, 0.28); border-color: var(--primary); color: #fff; }
 
     .player-seeker { margin-bottom: 16px; }
-    .wavy-seeker { position: relative; width: 100%; height: 26px; display: flex; align-items: center; }
-    .wavy-svg { width: 100%; height: 20px; display: block; overflow: visible; }
+    .wavy-seeker { position: relative; width: 100%; height: 22px; display: flex; align-items: center; }
+    .wavy-svg { width: 100%; height: 100%; display: block; overflow: visible; }
+    .wavy-thumb { position: absolute; width: 13px; height: 13px; border-radius: 50%; background: #ffffff; box-shadow: 0 0 0 2.5px rgba(255, 255, 255, 0.3), 0 0 12px rgba(255, 255, 255, 0.72); left: 0%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; z-index: 2; }
     .wavy-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; margin: 0; z-index: 3; }
     .seek-time-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: rgba(255, 255, 255, 0.7); margin-top: 4px; font-variant-numeric: tabular-nums; direction: ltr; }
     .duration-toggle-btn { padding: 2px 6px; border-radius: 8px; cursor: pointer; transition: transform 0.12s, background 0.15s; font-variant-numeric: tabular-nums; }
@@ -744,8 +936,10 @@ export function buildMiniAppHTML() {
     .ctrl-sub-btn.active::after { content: ''; position: absolute; bottom: 5px; left: 50%; transform: translateX(-50%); width: 4px; height: 4px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 6px var(--primary); }
     .ctrl-step-btn { width: 48px; height: 48px; border-radius: var(--radius-full); display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.12); transition: transform 0.12s, background 0.16s; }
     .ctrl-step-btn:active { transform: scale(0.9); background: rgba(255, 255, 255, 0.16); }
-    .ctrl-play-btn { width: 66px; height: 66px; border-radius: 50% !important; background: linear-gradient(135deg, var(--primary), var(--accent)) !important; display: flex; align-items: center; justify-content: center; color: #fff !important; cursor: pointer; border: 1.5px solid rgba(255, 255, 255, 0.3) !important; box-shadow: 0 10px 28px rgba(168, 85, 247, 0.45) !important; transition: transform 0.12s; }
-    .ctrl-play-btn:active { transform: scale(0.93); }
+    .ctrl-play-btn { width: 66px; height: 66px; border-radius: 50% !important; background: linear-gradient(135deg, var(--primary), var(--accent)) !important; display: flex; align-items: center; justify-content: center; color: #fff !important; cursor: pointer; border: 1.5px solid rgba(255, 255, 255, 0.3) !important; box-shadow: 0 10px 28px rgba(168, 85, 247, 0.45) !important; transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease; }
+    .ctrl-play-btn:active { transform: scale(0.91); }
+    .ctrl-play-btn.toggled { animation: playPop 0.34s cubic-bezier(0.22, 1, 0.36, 1); }
+    @keyframes playPop { 0% { transform: scale(0.88); } 55% { transform: scale(1.06); } 100% { transform: scale(1); } }
 
     .lyrics-view { position: fixed; inset: 0; z-index: 200; background: linear-gradient(180deg, #1b1629 0%, #09070f 100%); display: none; flex-direction: column; overflow-x: hidden; width: 100%; height: 100vh; padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); }
     .lyrics-view.open { display: flex; }
@@ -775,17 +969,22 @@ export function buildMiniAppHTML() {
     .game-stars { position: absolute; inset: 0; pointer-events: none; z-index: 1; background-image: radial-gradient(1.5px 1.5px at 18% 22%, rgba(255,255,255,0.65), transparent), radial-gradient(1px 1px at 72% 14%, rgba(236,72,153,0.7), transparent), radial-gradient(2px 2px at 42% 58%, rgba(6,182,212,0.55), transparent), radial-gradient(1px 1px at 84% 66%, rgba(255,255,255,0.55), transparent), radial-gradient(1.5px 1.5px at 26% 80%, rgba(168,85,247,0.7), transparent); background-size: 260px 260px; animation: driftStars 28s linear infinite; opacity: 0.7; }
     @keyframes driftStars { from { transform: translateY(0); } to { transform: translateY(260px); } }
     .game-mist { position: absolute; left: 0; right: 0; bottom: 0; height: 22%; background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--primary) 26%, transparent)); pointer-events: none; z-index: 2; }
-    .game-header { position: relative; z-index: 10; padding: 12px 18px; display: flex; align-items: center; justify-content: space-between; background: rgba(12, 8, 24, 0.72); backdrop-filter: blur(14px); border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
-    .game-score-box { font-size: 16px; font-weight: 900; letter-spacing: 0.5px; color: var(--accent-cyan); font-variant-numeric: tabular-nums; }
-    .game-pause-btn { width: 38px; height: 38px; border-radius: var(--radius-full); background: rgba(255, 255, 255, 0.14); display: flex; align-items: center; justify-content: center; color: #fff; font-size: 16px; cursor: pointer; }
-    .game-lanes-container { flex: 1; position: relative; z-index: 5; display: flex; overflow: hidden; direction: ltr; touch-action: none; }
-    .game-lane { flex: 1; height: 100%; position: relative; border-right: 1px solid rgba(255, 255, 255, 0.07); transition: background 0.1s ease; cursor: pointer; }
-    .game-lane:last-child { border-right: none; }
-    .game-lane.lane-flash { background: linear-gradient(180deg, transparent 40%, color-mix(in srgb, var(--primary) 28%, transparent) 100%); }
-    .game-hit-line { position: absolute; top: 90%; left: 0; right: 0; height: 3px; background: linear-gradient(90deg, #ec4899, #a855f7, #06b6d4, #10b981); box-shadow: 0 0 16px rgba(168, 85, 247, 0.9); z-index: 10; pointer-events: none; }
-    .game-falling-note { position: absolute; width: calc(100% - 20px); left: 10px; height: 22px; border-radius: 999px; background: linear-gradient(135deg, #22d3ee, #a855f7, #ec4899); box-shadow: 0 0 16px rgba(168, 85, 247, 0.85); z-index: 6; pointer-events: none; }
-    .game-falling-note::after { content: ''; position: absolute; left: 18%; right: 18%; bottom: 100%; height: 42px; background: linear-gradient(180deg, transparent, rgba(168, 85, 247, 0.45)); border-radius: 999px 999px 0 0; pointer-events: none; }
-    .game-pause-modal { position: absolute; inset: 0; background: rgba(4, 3, 10, 0.86); backdrop-filter: blur(14px); display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px; z-index: 30; }
+    .game-header { position: relative; z-index: 10; padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(11, 7, 24, 0.9); border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
+    .game-score-pill { display: flex; flex-direction: column; gap: 5px; min-width: 118px; padding: 7px 12px; border-radius: 14px; background: linear-gradient(145deg, rgba(255, 255, 255, 0.1), rgba(168, 85, 247, 0.14)); border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 6px 16px rgba(0, 0, 0, 0.35); flex-shrink: 0; }
+    .game-score-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .game-score-label { font-size: 10px; font-weight: 800; letter-spacing: 0.7px; text-transform: uppercase; color: rgba(255, 255, 255, 0.62); }
+    .game-score-value { font-size: 18px; font-weight: 900; line-height: 1; color: #ffffff; font-variant-numeric: tabular-nums; text-shadow: 0 0 12px rgba(34, 211, 238, 0.45); transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
+    .game-score-value.pop { transform: scale(1.16); color: #67e8f9; }
+    .game-score-meter { width: 100%; height: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+    .game-score-bar { width: 0%; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #22d3ee, #a855f7, #ec4899); transition: width 0.2s ease-out; }
+    .game-track-pill { flex: 1; min-width: 0; max-width: 190px; height: 32px; padding: 0 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1); display: flex; align-items: center; justify-content: center; gap: 6px; }
+    .game-track-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-cyan); box-shadow: 0 0 8px var(--accent-cyan); flex-shrink: 0; }
+    .game-track-name { font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.85); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .game-pause-btn { width: 42px; height: 42px; border-radius: 13px; background: rgba(255, 255, 255, 0.11); border: 1px solid rgba(255, 255, 255, 0.2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 6px 16px rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; color: #ffffff; cursor: pointer; flex-shrink: 0; transition: transform 0.12s, background 0.15s; }
+    .game-pause-btn:active { transform: scale(0.92); background: rgba(255, 255, 255, 0.18); }
+    .game-lanes-container { flex: 1; position: relative; z-index: 5; overflow: hidden; direction: ltr; touch-action: none; }
+    .game-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: pointer; }
+    .game-pause-modal { position: absolute; inset: 0; background: rgba(4, 3, 10, 0.88); display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px; z-index: 30; }
     .game-pause-modal.open { display: flex; }
     .pause-title { font-size: 24px; font-weight: 900; color: #fff; margin-bottom: 8px; }
     .pause-action-btn { width: 220px; height: 48px; border-radius: var(--radius-md); background: var(--surface-2); border: 1px solid var(--border-light); display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; color: #fff; cursor: pointer; }
@@ -822,7 +1021,7 @@ export function buildMiniAppHTML() {
     .pl-action-btn:active { transform: scale(0.95); }
     .pl-action-btn.primary { background: linear-gradient(135deg, var(--primary), var(--accent)); border-color: transparent; color: #fff; box-shadow: 0 6px 18px rgba(168, 85, 247, 0.35); }
     .pl-action-btn.danger { background: rgba(220, 38, 38, 0.16); border-color: rgba(248, 113, 113, 0.35); color: #fca5a5; }
-    .pl-detail-tracks { padding: 4px 12px 24px; }
+    .pl-detail-tracks { padding: 4px 3px 24px; }
 
     .sheet-overlay { position: fixed; inset: 0; z-index: 150; background: rgba(0, 0, 0, 0); backdrop-filter: blur(0px); -webkit-backdrop-filter: blur(0px); display: flex; align-items: flex-end; justify-content: center; visibility: hidden; pointer-events: none; transition: background-color 0.24s ease, backdrop-filter 0.24s ease, -webkit-backdrop-filter 0.24s ease, visibility 0.24s; }
     .sheet-overlay.open { background: rgba(0, 0, 0, 0.68); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); visibility: visible; pointer-events: auto; }
@@ -837,17 +1036,19 @@ export function buildMiniAppHTML() {
     .sheet-header-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; touch-action: none; }
     .sheet-title { font-size: 16px; font-weight: 800; }
     .sheet-close-btn { width: 32px; height: 32px; border-radius: 50%; background: rgba(255, 255, 255, 0.1); display: flex; align-items: center; justify-content: center; font-size: 14px; cursor: pointer; }
-    .sheet-menu-item { display: flex; align-items: center; gap: 14px; padding: 13px 0; border-bottom: 1px solid var(--border); font-size: 14px; font-weight: 600; color: var(--text); cursor: pointer; }
+    .sheet-menu-item { display: flex; align-items: center; gap: 13px; padding: 11px 0; border-bottom: 1px solid var(--border); font-size: 14px; font-weight: 600; color: var(--text); cursor: pointer; transition: opacity 0.14s; }
+    .sheet-menu-item:active { opacity: 0.72; }
     .sheet-menu-item:last-child { border-bottom: none; }
     .sheet-menu-item.danger { color: #fca5a5; }
-    .sheet-menu-item.danger .sheet-menu-icon { color: #f87171; }
-    .sheet-menu-icon { font-size: 18px; width: 26px; text-align: center; color: var(--primary); }
+    .sheet-menu-item.danger .sheet-menu-icon { color: #f87171; background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.28); }
+    .sheet-menu-icon { width: 34px; height: 34px; border-radius: 10px; background: color-mix(in srgb, var(--primary) 16%, rgba(255, 255, 255, 0.05)); border: 1px solid color-mix(in srgb, var(--primary) 28%, transparent); display: inline-flex; align-items: center; justify-content: center; color: var(--primary); flex-shrink: 0; }
 
     .picker-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 6px; border-bottom: 1px solid var(--border); cursor: pointer; }
-    .picker-row.added { opacity: 0.65; }
+    .picker-row.added .picker-row-main { opacity: 0.65; }
     .picker-row-main { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
     .picker-tile { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-weight: 900; color: #fff; flex-shrink: 0; }
-    .picker-go-btn { width: 34px; height: 34px; border-radius: 50%; background: rgba(255, 255, 255, 0.1); display: flex; align-items: center; justify-content: center; color: #fff; flex-shrink: 0; cursor: pointer; }
+    .picker-go-btn { width: 34px; height: 34px; border-radius: 50%; background: rgba(255, 255, 255, 0.1); display: flex; align-items: center; justify-content: center; color: #fff; flex-shrink: 0; cursor: pointer; opacity: 1; transition: background 0.15s, transform 0.12s; }
+    .picker-go-btn:active { transform: scale(0.9); background: rgba(255, 255, 255, 0.18); }
     [dir="rtl"] .picker-go-btn svg { transform: scaleX(-1); }
 
     .settings-nav-tabs { display: flex; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 4px; gap: 4px; margin-bottom: 14px; }
@@ -924,7 +1125,6 @@ export function buildMiniAppHTML() {
   </div>
 
   <div id="libraryToolbar" class="library-toolbar">
-    <div id="libraryCount" class="library-count"></div>
     <div class="sort-wrap">
       <button id="sortMenuBtn" class="sort-btn" type="button" aria-haspopup="listbox" aria-expanded="false">
         <span id="sortBtnLabel" data-i18n="sortNewest">Newest</span>
@@ -1018,7 +1218,7 @@ export function buildMiniAppHTML() {
   </div>
 
   <div id="miniPlayer" class="mini-player">
-    <div class="mini-wave-bar" id="miniWaveHost"></div>
+    <div class="mini-wave-bar" id="miniWaveHost"><div id="miniProgressFill" class="mini-progress-fill"></div></div>
     <div class="mini-avatar" id="miniAvatar">
       <div class="mini-mode-layer" data-mini-mode="orb"><div id="miniOrbEl" class="mini-orb"></div></div>
       <div class="mini-mode-layer" data-mini-mode="vinyl"><div id="miniVinylEl" class="mini-vinyl"><img id="miniVinylImg" src="" alt=""></div></div>
@@ -1155,15 +1355,26 @@ export function buildMiniAppHTML() {
     <div class="game-stars"></div>
     <div class="game-mist"></div>
     <div class="game-header">
-      <div id="gameScoreLabel" class="game-score-box">SCORE: 0</div>
-      <button id="gamePauseBtn" class="game-pause-btn" type="button" aria-label="Pause game">⏸</button>
+      <div id="gameScoreLabel" class="game-score-pill">
+        <div class="game-score-top">
+          <span id="gameScorePrefix" class="game-score-label">SCORE</span>
+          <span id="gameScoreValue" class="game-score-value">0</span>
+        </div>
+        <div class="game-score-meter"><div id="gameScoreBar" class="game-score-bar"></div></div>
+      </div>
+      <div id="gameTrackMeta" class="game-track-pill">
+        <span class="game-track-dot"></span>
+        <span id="gameTrackTitle" class="game-track-name">---</span>
+      </div>
+      <button id="gamePauseBtn" class="game-pause-btn" type="button" aria-label="Pause game">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <rect x="6" y="4.5" width="4.5" height="15" rx="1.8"></rect>
+          <rect x="13.5" y="4.5" width="4.5" height="15" rx="1.8"></rect>
+        </svg>
+      </button>
     </div>
     <div class="game-lanes-container" id="gameLanesContainer">
-      <div class="game-lane" data-lane="0"></div>
-      <div class="game-lane" data-lane="1"></div>
-      <div class="game-lane" data-lane="2"></div>
-      <div class="game-lane" data-lane="3"></div>
-      <div class="game-hit-line"></div>
+      <canvas id="gameCanvas" class="game-canvas"></canvas>
     </div>
     <div id="gamePauseModal" class="game-pause-modal">
       <div class="pause-title" data-i18n="gamePaused">Game Paused</div>
@@ -1177,16 +1388,14 @@ export function buildMiniAppHTML() {
     <div class="sheet-body">
       <div class="sheet-handle-zone"><div class="sheet-handle"></div></div>
       <div class="sheet-header-row"><div id="sheetTrackTitle" class="sheet-title" data-i18n="songOptions">Song Options</div><button id="sheetCloseBtn" class="sheet-close-btn" type="button">✕</button></div>
-      <div id="actionPlayNow" class="sheet-menu-item"><span class="sheet-menu-icon">▶</span><span data-i18n="playNow">Play Now</span></div>
-      <div id="actionPlayNext" class="sheet-menu-item"><span class="sheet-menu-icon">⏭</span><span data-i18n="playNext">Play Next</span></div>
-      <div id="actionAddToQueue" class="sheet-menu-item"><span class="sheet-menu-icon">➕</span><span data-i18n="addToQueueAction">Add to Queue</span></div>
-      <div id="actionToggleFav" class="sheet-menu-item"><span class="sheet-menu-icon">❤️</span><span id="sheetFavLabel">Add to Favorites</span></div>
-      <div id="actionAddToPlaylist" class="sheet-menu-item"><span class="sheet-menu-icon">📑</span><span data-i18n="addToPlaylist">Add to Playlist...</span></div>
-      <div id="actionViewInChannel" class="sheet-menu-item"><span class="sheet-menu-icon">📢</span><span data-i18n="viewInChannel">View in Telegram Channel</span></div>
-      <div id="actionSendToChat" class="sheet-menu-item"><span class="sheet-menu-icon">📤</span><span data-i18n="sendToChat">Send in Telegram PV</span></div>
-      <div id="actionRemoveFromPlaylist" class="sheet-menu-item danger" style="display:none;"><span class="sheet-menu-icon">🗑</span><span data-i18n="removeFromPlaylist">Remove from Playlist</span></div>
-      <div id="actionRemoveFromQueue" class="sheet-menu-item danger" style="display:none;"><span class="sheet-menu-icon">🗑</span><span data-i18n="removeFromQueue">Remove from Queue</span></div>
-      <div id="actionDeleteGlobal" class="sheet-menu-item danger" style="display:none;"><span class="sheet-menu-icon">🗑</span><span data-i18n="deleteSongGlobal">Delete Song</span></div>
+      <div id="actionPlayNow" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5z"/></svg></span><span data-i18n="playNow">Play Now</span></div>
+      <div id="actionPlayNext" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg></span><span data-i18n="playNext">Play Next</span></div>
+      <div id="actionAddToQueue" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h10M3 18h6"/><path d="M18 14v6M15 17h6"/></svg></span><span data-i18n="addToQueueAction">Add to Queue</span></div>
+      <div id="actionToggleFav" class="sheet-menu-item"><span id="sheetFavIcon" class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21.2l7.8-7.8 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg></span><span id="sheetFavLabel">Add to Favorites</span></div>
+      <div id="actionAddToPlaylist" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span><span data-i18n="addToPlaylist">Add to Playlist...</span></div>
+      <div id="actionRemoveFromPlaylist" class="sheet-menu-item danger" style="display:none;"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></span><span data-i18n="removeFromPlaylist">Remove from Playlist</span></div>
+      <div id="actionRemoveFromQueue" class="sheet-menu-item danger" style="display:none;"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></span><span data-i18n="removeFromQueue">Remove from Queue</span></div>
+      <div id="actionDeleteGlobal" class="sheet-menu-item danger" style="display:none;"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></span><span data-i18n="deleteSongGlobal">Delete Song</span></div>
     </div>
   </div>
 
@@ -1194,8 +1403,8 @@ export function buildMiniAppHTML() {
     <div class="sheet-body">
       <div class="sheet-handle-zone"><div class="sheet-handle"></div></div>
       <div class="sheet-header-row"><div class="sheet-title" data-i18n="playlistSettings">Playlist Settings</div><button id="plSettingsCloseBtn" class="sheet-close-btn" type="button">✕</button></div>
-      <div id="plMenuRename" class="sheet-menu-item"><span class="sheet-menu-icon">✏️</span><span data-i18n="renamePlaylist">Rename</span></div>
-      <div id="plMenuDelete" class="sheet-menu-item danger"><span class="sheet-menu-icon">🗑</span><span data-i18n="deletePlaylist">Delete Playlist</span></div>
+      <div id="plMenuRename" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></span><span data-i18n="renamePlaylist">Rename</span></div>
+      <div id="plMenuDelete" class="sheet-menu-item danger"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></span><span data-i18n="deletePlaylist">Delete Playlist</span></div>
     </div>
   </div>
 
@@ -1205,7 +1414,7 @@ export function buildMiniAppHTML() {
       <div class="sheet-header-row"><div class="sheet-title" data-i18n="addToPlaylistTitle">Add to Playlist</div><button id="pickerCloseBtn" class="sheet-close-btn" type="button">✕</button></div>
       <div id="pickerList"></div>
       <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:10px;">
-        <button id="pickerNewPlBtn" type="button" class="sheet-menu-item" style="width:100%;"><span class="sheet-menu-icon">＋</span><span data-i18n="newPlaylist">New Playlist</span></button>
+        <button id="pickerNewPlBtn" type="button" class="sheet-menu-item" style="width:100%;"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span data-i18n="newPlaylist">New Playlist</span></button>
       </div>
     </div>
   </div>
@@ -1393,7 +1602,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       sortNewest: 'جدیدترین', sortTitle: 'عنوان A-Z', sortArtist: 'خواننده A-Z', trackCount: '{n} آهنگ',
       navLib: 'کتابخانه', navFav: 'علاقه‌ها', navPl: 'پلی‌لیست', navQueue: 'صف پخش',
       favTitle: 'آهنگ‌های مورد علاقه', plTitle: 'پلی‌لیست‌ها', plPlaceholder: 'نام پلی‌لیست جدید...', plCreate: 'ساخت',
-      queueTitle: 'صف پخش جاری', clearQueue: 'پاکسازی صف', selectAll: 'انتخاب همه', addToQueue: '+ صف', cancel: 'انصراف', save: 'ذخیره', delete: 'حذف', remove: 'حذف',
+      queueTitle: 'صف پخش جاری', clearQueue: 'پاکسازی صف', selectAll: 'انتخاب همه', addToQueue: '+ صف', cancel: 'انصراف', save: 'ذخیره', delete: 'حذف', remove: 'حذف از صف',
       noTrack: 'آهنگی انتخاب نشده', nowPlaying: 'در حال پخش', lyrics: 'متن ترانه', rhythmGame: 'بازی ریتمیک', fav: 'علاقه‌مندی', sendTg: 'تلگرام',
       loading: 'در حال بارگذاری...', loadingLyrics: 'در حال بارگذاری متن...', lyricsNotFound: 'متن این ترانه پیدا نشد 🖤', lyricsError: 'خطا در دریافت متن ترانه',
       gamePaused: 'بازی متوقف شد', resumeGame: '▶ ادامه بازی', restartGame: '🔄 شروع مجدد', exitGame: '✕ خروج', scorePrefix: 'امتیاز: ',
@@ -1401,7 +1610,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       addToFav: 'افزودن به علاقه‌مندی‌ها', removeFromFav: 'حذف از علاقه‌مندی‌ها',
       addToPlaylist: 'افزودن به پلی‌لیست...', addToPlaylistTitle: 'افزودن به پلی‌لیست', removeFromPlaylist: 'حذف از پلی‌لیست', removeFromQueue: 'حذف از صف', deleteSongGlobal: 'حذف آهنگ',
       alreadyAdded: 'قبلاً اضافه شده', newPlaylist: 'پلی‌لیست جدید', renamePlaylist: 'تغییر نام', deletePlaylist: 'حذف پلی‌لیست', playlistSettings: 'تنظیمات پلی‌لیست', playAll: 'پخش همه', shuffle: 'پخش تصادفی',
-      viewInChannel: 'مشاهده در کانال تلگرام', sendToChat: 'ارسال در پی‌وی تلگرام',
       tabTheme: 'ظاهر 🎨', tabPlayer: 'پلیر 🎛', tabOptions: 'گزینه‌ها ⚙️', tabLang: 'زبان 🌐',
       themeViolet: '🟣 بنفش نئون (پیش‌فرض)', themeMidnight: '🔵 آبی نیمه‌شب', themeNeon: '🟢 سایبرپانک نئون', themeRose: '🌸 رز گلد', themeSunset: '🟠 غروب طلایی',
       modeOrb: 'گوی بیس‌محور', modeOrbSub: 'حباب نوری واکنش‌گرا به بیس', modeVinyl: 'صفحه گرامافون', modeVinylSub: 'صفحه وینیل چرخان با سوزن', modeCover: 'کاور شیشه‌ای', modeCoverSub: 'قاب شیشه‌ای کاور آهنگ',
@@ -1415,7 +1623,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       plCreated: 'پلی‌لیست ساخته شد', plDeleted: 'پلی‌لیست حذف شد', plRenamed: 'نام پلی‌لیست تغییر یافت',
       addedToPl: 'به «{name}» اضافه شد', alreadyInPl: 'این آهنگ قبلاً در «{name}» وجود دارد', removedFromPl: 'از پلی‌لیست حذف شد',
       plEmptyWarn: 'این پلی‌لیست خالی است', selectSongFirst: 'ابتدا یک آهنگ انتخاب کنید',
-      sendingTg: 'در حال ارسال...', sentTg: 'به پی‌وی تلگرام ارسال شد', sendTgErr: 'خطا در ارسال', connErr: 'خطای اتصال',
+      sendingTg: 'در حال ارسال...', sentTg: 'به پی‌وی تلگرام ارسال شد', sendTgErr: 'خطا در ارسال', openFromBotErr: 'برای ارسال آهنگ، مینی‌اپ را از داخل ربات تلگرام باز کنید', connErr: 'خطای اتصال',
       themeChanged: 'پوسته تغییر یافت', playerModeChanged: 'حالت نمایش پلیر تغییر یافت', langChanged: 'زبان به فارسی تغییر یافت',
       selectedCount: '{n} انتخاب شده', songsCount: '{n} آهنگ', songSingle: '۱ آهنگ', plNamePrompt: 'نام پلی‌لیست را وارد کنید', refreshing: 'در حال بروزرسانی...'
     },
@@ -1425,7 +1633,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       sortNewest: 'Newest', sortTitle: 'Title A-Z', sortArtist: 'Artist A-Z', trackCount: '{n} tracks',
       navLib: 'Library', navFav: 'Favorites', navPl: 'Playlists', navQueue: 'Queue',
       favTitle: 'Favorite Songs', plTitle: 'Playlists', plPlaceholder: 'New playlist name...', plCreate: 'Create',
-      queueTitle: 'Current Queue', clearQueue: 'Clear Queue', selectAll: 'Select All', addToQueue: '+ Queue', cancel: 'Cancel', save: 'Save', delete: 'Delete', remove: 'Remove',
+      queueTitle: 'Current Queue', clearQueue: 'Clear Queue', selectAll: 'Select All', addToQueue: '+ Queue', cancel: 'Cancel', save: 'Save', delete: 'Delete', remove: 'Remove Queue',
       noTrack: 'No track selected', nowPlaying: 'Now Playing', lyrics: 'Lyrics', rhythmGame: 'Rhythm Game', fav: 'Favorite', sendTg: 'Telegram',
       loading: 'Loading...', loadingLyrics: 'Loading lyrics...', lyricsNotFound: 'Lyrics not found 🖤', lyricsError: 'Error loading lyrics',
       gamePaused: 'Game Paused', resumeGame: '▶ Resume Game', restartGame: '🔄 Restart', exitGame: '✕ Exit', scorePrefix: 'SCORE: ',
@@ -1433,7 +1641,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       addToFav: 'Add to Favorites', removeFromFav: 'Remove from Favorites',
       addToPlaylist: 'Add to Playlist...', addToPlaylistTitle: 'Add to Playlist', removeFromPlaylist: 'Remove from Playlist', removeFromQueue: 'Remove from Queue', deleteSongGlobal: 'Delete Song',
       alreadyAdded: 'Already added', newPlaylist: 'New Playlist', renamePlaylist: 'Rename', deletePlaylist: 'Delete Playlist', playlistSettings: 'Playlist Settings', playAll: 'Play All', shuffle: 'Shuffle',
-      viewInChannel: 'View in Telegram Channel', sendToChat: 'Send in Telegram PV',
       tabTheme: 'Theme 🎨', tabPlayer: 'Player 🎛', tabOptions: 'Options ⚙️', tabLang: 'Language 🌐',
       themeViolet: '🟣 Neon Violet (Default)', themeMidnight: '🔵 Midnight Dark', themeNeon: '🟢 Cyberpunk Neon', themeRose: '🌸 Rose Gold', themeSunset: '🟠 Sunset Glow',
       modeOrb: 'Organic Bass Orb', modeOrbSub: 'Bass-reactive ambient sphere', modeVinyl: 'Rotating Vinyl', modeVinylSub: 'Spinning LP & tonearm', modeCover: 'Cover Art', modeCoverSub: 'Liquid glass artwork stage',
@@ -1447,7 +1654,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       plCreated: 'Playlist created', plDeleted: 'Playlist deleted', plRenamed: 'Playlist renamed',
       addedToPl: 'Added to "{name}"', alreadyInPl: 'Already in "{name}"', removedFromPl: 'Removed from playlist',
       plEmptyWarn: 'Playlist is empty', selectSongFirst: 'Select a song first',
-      sendingTg: 'Sending...', sentTg: 'Sent to Telegram', sendTgErr: 'Error sending', connErr: 'Connection error',
+      sendingTg: 'Sending...', sentTg: 'Sent to Telegram', sendTgErr: 'Error sending', openFromBotErr: 'Open Mini App from the Telegram bot chat first', connErr: 'Connection error',
       themeChanged: 'Theme changed', playerModeChanged: 'Player mode changed', langChanged: 'Language changed to English',
       selectedCount: '{n} Selected', songsCount: '{n} songs', songSingle: '1 song', plNamePrompt: 'Enter playlist name', refreshing: 'Refreshing...'
     },
@@ -1457,7 +1664,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       sortNewest: 'Сначала новые', sortTitle: 'Название A-Z', sortArtist: 'Исполнитель A-Z', trackCount: '{n} треков',
       navLib: 'Библиотека', navFav: 'Избранное', navPl: 'Плейлисты', navQueue: 'Очередь',
       favTitle: 'Любимые треки', plTitle: 'Плейлисты', plPlaceholder: 'Название плейлиста...', plCreate: 'Создать',
-      queueTitle: 'Текущая очередь', clearQueue: 'Очистить', selectAll: 'Выбрать все', addToQueue: '+ В очередь', cancel: 'Отмена', save: 'Сохранить', delete: 'Удалить', remove: 'Удалить',
+      queueTitle: 'Текущая очередь', clearQueue: 'Очистить', selectAll: 'Выбрать все', addToQueue: '+ В очередь', cancel: 'Отмена', save: 'Сохранить', delete: 'Удалить', remove: 'Убрать',
       noTrack: 'Трек не выбран', nowPlaying: 'Сейчас играет', lyrics: 'Текст', rhythmGame: 'Ритм-игра', fav: 'Избранное', sendTg: 'Telegram',
       loading: 'Загрузка...', loadingLyrics: 'Загрузка текста...', lyricsNotFound: 'Текст не найден 🖤', lyricsError: 'Ошибка загрузки текста',
       gamePaused: 'Пауза', resumeGame: '▶ Продолжить', restartGame: '🔄 Заново', exitGame: '✕ Выйти', scorePrefix: 'СЧЁТ: ',
@@ -1465,7 +1672,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       addToFav: 'В избранное', removeFromFav: 'Убрать из избранного',
       addToPlaylist: 'В плейлист...', addToPlaylistTitle: 'Добавить в плейлист', removeFromPlaylist: 'Удалить из плейлиста', removeFromQueue: 'Убрать из очереди', deleteSongGlobal: 'Удалить трек',
       alreadyAdded: 'Уже добавлено', newPlaylist: 'Новый плейлист', renamePlaylist: 'Переименовать', deletePlaylist: 'Удалить плейлист', playlistSettings: 'Настройки плейлиста', playAll: 'Играть все', shuffle: 'Перемешать',
-      viewInChannel: 'Открыть в канале', sendToChat: 'Отправить в PV',
       tabTheme: 'Тема 🎨', tabPlayer: 'Плеер 🎛', tabOptions: 'Опции ⚙️', tabLang: 'Язык 🌐',
       themeViolet: '🟣 Неон фиолет', themeMidnight: '🔵 Полночь', themeNeon: '🟢 Киберпанк', themeRose: '🌸 Розовое золото', themeSunset: '🟠 Закат',
       modeOrb: 'Бас-сфера', modeOrbSub: 'Сфера с реакцией на бас', modeVinyl: 'Винил', modeVinylSub: 'Вращающийся винил и тонарм', modeCover: 'Обложка', modeCoverSub: 'Стеклянный экран обложки',
@@ -1479,7 +1685,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       plCreated: 'Плейлист создан', plDeleted: 'Плейлист удалён', plRenamed: 'Плейлист переименован',
       addedToPl: 'Добавлено в «{name}»', alreadyInPl: 'Уже есть в «{name}»', removedFromPl: 'Удалено из плейлиста',
       plEmptyWarn: 'Плейлист пуст', selectSongFirst: 'Сначала выберите трек',
-      sendingTg: 'Отправка...', sentTg: 'Отправлено в Telegram', sendTgErr: 'Ошибка отправки', connErr: 'Ошибка сети',
+      sendingTg: 'Отправка...', sentTg: 'Отправлено в Telegram', sendTgErr: 'Ошибка отправки', openFromBotErr: 'Откройте Mini App через чат бота Telegram', connErr: 'Ошибка сети',
       themeChanged: 'Тема изменена', playerModeChanged: 'Режим плеера изменён', langChanged: 'Язык: Русский',
       selectedCount: 'Выбрано: {n}', songsCount: '{n} треков', songSingle: '1 трек', plNamePrompt: 'Введите название плейлиста', refreshing: 'Обновление...'
     },
@@ -1497,7 +1703,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       addToFav: 'إضافة للمفضلة', removeFromFav: 'إزالة من المفضلة',
       addToPlaylist: 'إضافة إلى قائمة...', addToPlaylistTitle: 'إضافة إلى قائمة التشغيل', removeFromPlaylist: 'إزالة من القائمة', removeFromQueue: 'إزالة من الانتظار', deleteSongGlobal: 'حذف الأغنية',
       alreadyAdded: 'مضاف بالفعل', newPlaylist: 'قائمة جديدة', renamePlaylist: 'إعادة تسمية', deletePlaylist: 'حذف القائمة', playlistSettings: 'إعدادات القائمة', playAll: 'تشغيل الكل', shuffle: 'تشغيل عشوائي',
-      viewInChannel: 'عرض في القناة', sendToChat: 'إرسال في الخاص',
       tabTheme: 'السمة 🎨', tabPlayer: 'المشغل 🎛', tabOptions: 'خيارات ⚙️', tabLang: 'اللغة 🌐',
       themeViolet: '🟣 بنفسجي نيون', themeMidnight: '🔵 أزرق داكن', themeNeon: '🟢 سايبر بانك', themeRose: '🌸 ذهبي وردي', themeSunset: '🟠 غروب دافئ',
       modeOrb: 'كرة الإيقاع', modeOrbSub: 'كرة متفاعلة مع الإيقاع', modeVinyl: 'اسطوانة فينيل', modeVinylSub: 'أسطوانة دوارة مع ذراع', modeCover: 'غلاف الألبوم', modeCoverSub: 'إطار زجاجي للغلاف',
@@ -1511,18 +1716,40 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       plCreated: 'تم إنشاء القائمة', plDeleted: 'تم حذف القائمة', plRenamed: 'تم تغيير الاسم',
       addedToPl: 'تمت الإضافة إلى "{name}"', alreadyInPl: 'موجودة بالفعل في "{name}"', removedFromPl: 'تمت الإزالة من القائمة',
       plEmptyWarn: 'القائمة فارغة', selectSongFirst: 'اختر أغنية أولاً',
-      sendingTg: 'جارٍ الإرسال...', sentTg: 'تم الإرسال إلى تيليغرام', sendTgErr: 'خطأ في الإرسال', connErr: 'خطأ في الاتصال',
+      sendingTg: 'جارٍ الإرسال...', sentTg: 'تم الإرسال إلى تيليغرام', sendTgErr: 'خطأ في الإرسال', openFromBotErr: 'افتح التطبيق المصغر من محادثة البوت أولاً', connErr: 'خطأ في الاتصال',
       themeChanged: 'تم تغيير السمة', playerModeChanged: 'تم تغيير وضع المشغل', langChanged: 'تم تغيير اللغة للعربية',
       selectedCount: '{n} محدد', songsCount: '{n} أغنية', songSingle: 'أغنية واحدة', plNamePrompt: 'أدخل اسم القائمة', refreshing: 'جارٍ التحديث...'
     }
   };
 
+  var urlParamsInit = new URLSearchParams(window.location.search || '');
+  var urlLangParam = String(urlParamsInit.get('lang') || '').toLowerCase().trim().slice(0, 2);
+  if (!I18N[urlLangParam]) urlLangParam = '';
+  if (urlLangParam) safeStore.set('gm_lang', urlLangParam);
   var storedLang = safeStore.get('gm_lang', '');
   var tgUserLang = (TG && TG.initDataUnsafe && TG.initDataUnsafe.user && TG.initDataUnsafe.user.language_code) || '';
-  var initialLang = storedLang || (I18N[tgUserLang.slice(0, 2)] ? tgUserLang.slice(0, 2) : 'fa');
+  var initialLang = urlLangParam || storedLang || (I18N[tgUserLang.slice(0, 2)] ? tgUserLang.slice(0, 2) : 'fa');
   if (!I18N[initialLang]) initialLang = 'fa';
   var currentLang = initialLang;
-  var currentUserId = (TG && TG.initDataUnsafe && TG.initDataUnsafe.user && TG.initDataUnsafe.user.id) ? String(TG.initDataUnsafe.user.id) : 'guest';
+  function resolveClientUserId() {
+    var uid = (TG && TG.initDataUnsafe && TG.initDataUnsafe.user && TG.initDataUnsafe.user.id) ? String(TG.initDataUnsafe.user.id) : '';
+    if (!uid && TG && typeof TG.initData === 'string' && TG.initData) {
+      try {
+        var ip = new URLSearchParams(TG.initData);
+        var ur = ip.get('user');
+        if (ur) {
+          var parsedU = JSON.parse(ur);
+          if (parsedU && parsedU.id) uid = String(parsedU.id);
+        }
+      } catch (err) {}
+    }
+    if (!uid) {
+      var qUid = String(urlParamsInit.get('uid') || '').trim();
+      if (qUid && qUid !== 'guest') uid = qUid;
+    }
+    return uid || 'guest';
+  }
+  var currentUserId = resolveClientUserId();
 
   var state = {
     songs: [], page: 0, limit: 20, hasMore: true, loading: false, genre: 'all', query: '', lastLibraryFetchKey: '',
@@ -1616,10 +1843,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
   }
 
-  function updateLibraryCount() {
-    var el = document.getElementById('libraryCount');
-    if (el) el.textContent = t('trackCount', { n: state.songs.length });
-  }
+  function updateLibraryCount() {}
 
   function updateOptionsLabels() {
     var hEl = document.getElementById('hapticsStatus');
@@ -1649,9 +1873,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   async function syncLangFromServer() {
-    if (!currentUserId || currentUserId === 'guest') return;
+    currentUserId = resolveClientUserId();
+    var initStr = (TG && typeof TG.initData === 'string') ? TG.initData : '';
+    if ((!currentUserId || currentUserId === 'guest') && !initStr) return;
     try {
-      var res = await fetch('/api/app/lang?userId=' + encodeURIComponent(currentUserId), { cache: 'no-store' });
+      var res = await fetch(
+        '/api/app/lang?userId=' + encodeURIComponent(currentUserId) + (initStr ? ('&initData=' + encodeURIComponent(initStr)) : ''),
+        { cache: 'no-store' }
+      );
       if (!res.ok) return;
       var data = await res.json();
       if (data && data.exists && data.lang && I18N[data.lang] && data.lang !== currentLang) {
@@ -2006,24 +2235,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
     var thumb = null;
     if (opts.showThumb) {
-      thumb = document.createElementNS(SVG_NS, 'circle');
-      thumb.setAttribute('r', '6.2');
-      thumb.setAttribute('fill', '#ffffff');
-      thumb.setAttribute('stroke', 'rgba(255,255,255,0.35)');
-      thumb.setAttribute('stroke-width', '2.5');
-      thumb.setAttribute('cx', '0');
-      thumb.setAttribute('cy', String(midY));
-      svg.appendChild(thumb);
+      thumb = document.createElement('div');
+      thumb.className = 'wavy-thumb';
     }
 
     hostEl.insertBefore(svg, hostEl.firstChild);
+    if (thumb) hostEl.appendChild(thumb);
 
     return function renderWave(percent, phase, ampScale) {
       var clamped = Math.max(0, Math.min(100, percent || 0));
       var endX = (clamped / 100) * 300;
       var effAmp = isStraight ? 0 : baseAmp * (typeof ampScale === 'number' ? ampScale : 1);
 
-      if (endX >= 299) {
+      if (endX >= 299.5) {
         bgLine.setAttribute('x1', '300');
         bgLine.setAttribute('x2', '300');
       } else {
@@ -2033,39 +2257,51 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
       if (endX < 0.8) {
         wavePath.setAttribute('d', '');
-        if (thumb) { thumb.setAttribute('cx', '0'); thumb.setAttribute('cy', String(midY)); }
+        if (thumb) {
+          thumb.style.left = clamped.toFixed(2) + '%';
+          thumb.style.top = '50%';
+        }
         return;
       }
 
       if (isStraight) {
         wavePath.setAttribute('d', 'M 0 ' + midY + ' L ' + endX.toFixed(1) + ' ' + midY);
-        if (thumb) { thumb.setAttribute('cx', endX.toFixed(1)); thumb.setAttribute('cy', String(midY)); }
+        if (thumb) {
+          thumb.style.left = clamped.toFixed(2) + '%';
+          thumb.style.top = '50%';
+        }
         return;
       }
 
       var step = 3.5;
+      var freq = 0.125;
       var startY = midY + Math.sin(-phase) * effAmp;
       var d = 'M 0 ' + startY.toFixed(2);
       var lastY = startY;
       for (var x = step; x <= endX; x += step) {
-        lastY = midY + Math.sin(x * 0.145 - phase) * effAmp;
+        lastY = midY + Math.sin(x * freq - phase) * effAmp;
         d += ' L ' + x.toFixed(1) + ' ' + lastY.toFixed(2);
       }
       if (endX % step !== 0) {
-        lastY = midY + Math.sin(endX * 0.145 - phase) * effAmp;
+        lastY = midY + Math.sin(endX * freq - phase) * effAmp;
         d += ' L ' + endX.toFixed(1) + ' ' + lastY.toFixed(2);
       }
       wavePath.setAttribute('d', d);
       if (thumb) {
-        thumb.setAttribute('cx', endX.toFixed(1));
-        thumb.setAttribute('cy', lastY.toFixed(2));
+        thumb.style.left = clamped.toFixed(2) + '%';
+        thumb.style.top = ((lastY / height) * 100).toFixed(2) + '%';
       }
     };
   }
 
-  var renderPlayerWave = buildWavyWidget(document.getElementById('playerWavyHost'), { gradId: 'waveGradPlayer', height: 22, amp: 2.8, strokeWidth: 3.3, showThumb: true });
-  var renderLyricsWave = buildWavyWidget(document.getElementById('lyricsWavyHost'), { gradId: 'waveGradLyrics', height: 20, amp: 2.5, strokeWidth: 3.1, showThumb: true });
-  var renderMiniWave = buildWavyWidget(document.getElementById('miniWaveHost'), { gradId: 'waveGradMini', height: 4, amp: 0, strokeWidth: 3.2, showThumb: false, fullHeight: true, straight: true });
+  var renderPlayerWave = buildWavyWidget(document.getElementById('playerWavyHost'), { gradId: 'waveGradPlayer', height: 22, amp: 2.3, strokeWidth: 3.3, showThumb: true });
+  var renderLyricsWave = buildWavyWidget(document.getElementById('lyricsWavyHost'), { gradId: 'waveGradLyrics', height: 22, amp: 2.0, strokeWidth: 3.1, showThumb: true });
+  function renderMiniWave(percent) {
+    var fill = document.getElementById('miniProgressFill');
+    if (!fill) return;
+    var clamped = Math.max(0, Math.min(100, percent || 0));
+    fill.style.width = clamped.toFixed(2) + '%';
+  }
 
   var currentProgressPercent = 0;
   var wavePhase = 0;
@@ -2452,8 +2688,27 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (state.selectedSongs.size === 0) exitSelectMode();
     else updateSelectModeUI();
   }
+  function getActiveSongCollection() {
+    if (state.openPlaylistId) {
+      var openPl = state.playlists.find(function (p) { return p.id === state.openPlaylistId; });
+      return openPl && Array.isArray(openPl.songs) ? openPl.songs : [];
+    }
+    if (state.activeTab === 'tabQueue') return state.queue;
+    if (state.activeTab === 'tabFavorites') return state.favorites;
+    return state.songs;
+  }
+
   function updateSelectModeUI() {
     document.getElementById('msCount').textContent = t('selectedCount', { n: state.selectedSongs.size });
+    var inQueue = !state.openPlaylistId && state.activeTab === 'tabQueue';
+    var inPlaylist = Boolean(state.openPlaylistId);
+    var addBtn = document.getElementById('msAddToQueue');
+    var remBtn = document.getElementById('msRemoveSelected');
+    if (addBtn) addBtn.style.display = inQueue ? 'none' : 'inline-flex';
+    if (remBtn) {
+      remBtn.style.display = (inQueue || inPlaylist) ? 'inline-flex' : 'none';
+      remBtn.textContent = inPlaylist ? t('removeFromPlaylist') : t('remove');
+    }
     document.querySelectorAll('.song-item').forEach(function (item) {
       var id = String(item.dataset.id);
       var chk = item.querySelector('.song-checkbox');
@@ -2463,16 +2718,57 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   document.getElementById('msCancel').addEventListener('click', exitSelectMode);
   document.getElementById('msSelectAll').addEventListener('click', function () {
-    state.songs.forEach(function (s) { state.selectedSongs.add(String(s.id)); });
+    getActiveSongCollection().forEach(function (s) { state.selectedSongs.add(String(s.id)); });
     updateSelectModeUI();
   });
   document.getElementById('msAddToQueue').addEventListener('click', function () {
-    var toAdd = state.songs.filter(function (s) { return state.selectedSongs.has(String(s.id)); });
+    var list = getActiveSongCollection();
+    var toAdd = list.filter(function (s) { return state.selectedSongs.has(String(s.id)); });
     state.queue.push.apply(state.queue, toAdd);
     safeStore.set('gm_queue', JSON.stringify(state.queue));
     showToast(t('addedQueue') + ' (' + toAdd.length + ')', '➕');
     exitSelectMode();
     renderQueueTab();
+  });
+  document.getElementById('msRemoveSelected').addEventListener('click', function () {
+    if (state.selectedSongs.size === 0) return;
+    var selIds = new Set(Array.from(state.selectedSongs));
+    if (state.openPlaylistId) {
+      var pl = state.playlists.find(function (p) { return p.id === state.openPlaylistId; });
+      if (!pl) return;
+      var prevSongs = pl.songs.slice();
+      pl.songs = pl.songs.filter(function (s) { return !selIds.has(String(s.id)); });
+      safeStore.set('gm_playlists', JSON.stringify(state.playlists));
+      exitSelectMode();
+      renderPlaylistsTab();
+      renderPlaylistDetail();
+      showToast(t('removedFromPl'), '🗑', function () {
+        pl.songs = prevSongs;
+        safeStore.set('gm_playlists', JSON.stringify(state.playlists));
+        renderPlaylistsTab();
+        if (state.openPlaylistId === pl.id) renderPlaylistDetail();
+      });
+      return;
+    }
+    if (state.activeTab === 'tabQueue') {
+      var prevQueue = state.queue.slice();
+      var prevIdx = state.queueIndex;
+      state.queue = state.queue.filter(function (s) { return !selIds.has(String(s.id)); });
+      if (state.currentSong) {
+        state.queueIndex = state.queue.findIndex(function (q) { return String(q.id) === String(state.currentSong.id); });
+      } else {
+        state.queueIndex = -1;
+      }
+      safeStore.set('gm_queue', JSON.stringify(state.queue));
+      exitSelectMode();
+      renderQueueTab();
+      showToast(t('removeFromQueue'), '🗑', function () {
+        state.queue = prevQueue;
+        state.queueIndex = prevIdx;
+        safeStore.set('gm_queue', JSON.stringify(state.queue));
+        renderQueueTab();
+      });
+    }
   });
 
   var audio = document.getElementById('audioEngine');
@@ -2516,9 +2812,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var rightText = state.showRemaining ? ('-' + formatTime(Math.max(0, dur - cur))) : formatTime(dur);
     document.getElementById('durationLabel').textContent = rightText;
     document.getElementById('lyrRemTime').textContent = rightText;
-    renderPlayerWave(percent, wavePhase);
-    renderLyricsWave(percent, wavePhase);
-    renderMiniWave(percent, wavePhase);
+    renderPlayerWave(percent, wavePhase, waveAmpScale);
+    renderLyricsWave(percent, wavePhase, waveAmpScale);
+    renderMiniWave(percent, wavePhase, waveAmpScale);
   }
 
   function toggleDurationMode() {
@@ -2554,12 +2850,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function setPlayingVisuals(playing) {
+    var changed = state.isPlaying !== playing;
     state.isPlaying = playing;
-    document.getElementById('ctrlPlay').innerHTML = playing ? SVG_PAUSE_LG : SVG_PLAY_LG;
+    var ctrlPlay = document.getElementById('ctrlPlay');
+    ctrlPlay.innerHTML = playing ? SVG_PAUSE_LG : SVG_PLAY_LG;
+    if (changed) {
+      ctrlPlay.classList.remove('toggled');
+      void ctrlPlay.offsetWidth;
+      ctrlPlay.classList.add('toggled');
+    }
     document.getElementById('miniPlayBtn').innerHTML = playing ? SVG_PAUSE_SM : SVG_PLAY_SM;
     document.getElementById('lyrPlayBtn').innerHTML = playing ? SVG_PAUSE_SM : SVG_PLAY_SM;
-    document.getElementById('vinylDisc').classList.toggle('spinning', playing);
-    document.getElementById('miniVinylEl').classList.toggle('spinning', playing);
     document.getElementById('vinylTonearm').classList.toggle('engaged', playing);
   }
 
@@ -2838,31 +3139,74 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   /* Unified Visualizer & Wavy Animation Loop (Req #7a, #7c, #21) */
   (function startVisualLoop() {
     var orbScaleEl = document.getElementById('bassOrbScale');
+    var orbGlowEl = document.querySelector('.orb-glow');
     var miniOrbEl = document.getElementById('miniOrbEl');
+    var vinylDiscEl = document.getElementById('vinylDisc');
+    var miniVinylEl = document.getElementById('miniVinylEl');
     var tClock = 0;
-    function tick() {
+    var rollingBass = 0.18;
+    var orbPulse = 0;
+    var vinylAngle = 0;
+    var vinylSpeed = 0;
+    var lastTick = performance.now();
+    function tick(now) {
+      var dt = Math.min(0.05, Math.max(0.001, ((now || performance.now()) - lastTick) / 1000));
+      lastTick = now || performance.now();
       tClock += 0.045;
-      var bassNorm = 0;
+      var rawBass = 0;
       if (analyser && dataArray && state.isPlaying) {
         analyser.getByteFrequencyData(dataArray);
-        bassNorm = (dataArray[0] + dataArray[1] + dataArray[2] + dataArray[3]) / (4 * 255);
-      } else if (state.isPlaying) {
-        bassNorm = 0.25 + Math.abs(Math.sin(tClock * 2.2)) * 0.3;
+        var binSum = dataArray[0] + dataArray[1] + dataArray[2] + dataArray[3];
+        if (binSum > 0) {
+          rawBass = Math.min(1, binSum / (4 * 255));
+        }
       }
-      var scale = state.isPlaying ? (1.0 + bassNorm * 0.22) : (1.0 + Math.sin(tClock) * 0.025);
-      if (orbScaleEl) orbScaleEl.style.transform = 'scale(' + scale.toFixed(3) + ')';
-      if (miniOrbEl) miniOrbEl.style.transform = 'scale(' + (1.0 + (scale - 1.0) * 0.7).toFixed(3) + ')';
+      if (state.isPlaying && rawBass === 0) {
+        var beatPhase = (tClock * 1.45) % 1;
+        var synthKick = Math.pow(Math.max(0, 1 - beatPhase * 2.8), 2.2);
+        rawBass = 0.16 + synthKick * 0.62 + 0.1 * Math.sin(tClock * 1.7);
+      }
       if (state.isPlaying) {
-        wavePhase += 0.11;
-        waveAmpScale += (1.0 - waveAmpScale) * 0.12;
+        rollingBass += (rawBass - rollingBass) * 0.08;
+        var kick = Math.max(0, rawBass - rollingBass * 0.9);
+        var targetPulse = Math.min(1.45, Math.pow(rawBass, 1.55) * 0.85 + Math.pow(kick * 2.4, 1.35));
+        orbPulse += (targetPulse - orbPulse) * (targetPulse > orbPulse ? 0.55 : 0.16);
       } else {
-        waveAmpScale += (0.2 - waveAmpScale) * 0.08;
+        rollingBass += (0.12 - rollingBass) * 0.05;
+        orbPulse += (0 - orbPulse) * 0.12;
+      }
+      var scale = state.isPlaying ? (1.0 + orbPulse * 0.34) : (1.0 + Math.sin(tClock * 0.7) * 0.02);
+      if (orbScaleEl) orbScaleEl.style.transform = 'scale(' + scale.toFixed(3) + ')';
+      if (orbGlowEl) {
+        var glowOp = state.isPlaying ? Math.min(1, 0.55 + orbPulse * 0.45) : 0.65;
+        var glowScale = state.isPlaying ? (1.0 + orbPulse * 0.28) : 1.0;
+        orbGlowEl.style.opacity = glowOp.toFixed(2);
+        orbGlowEl.style.transform = 'scale(' + glowScale.toFixed(3) + ')';
+      }
+      if (miniOrbEl) miniOrbEl.style.transform = 'scale(' + (1.0 + (scale - 1.0) * 0.72).toFixed(3) + ')';
+
+      // Smooth turntable angular inertia on Play/Pause
+      var targetSpeed = state.isPlaying ? 18.0 : 0;
+      vinylSpeed += (targetSpeed - vinylSpeed) * (state.isPlaying ? 0.055 : 0.042);
+      if (!state.isPlaying && vinylSpeed < 0.08) vinylSpeed = 0;
+      if (vinylSpeed > 0) {
+        vinylAngle = (vinylAngle + vinylSpeed * dt) % 360;
+        var rotStr = 'rotate(' + vinylAngle.toFixed(2) + 'deg)';
+        if (vinylDiscEl) vinylDiscEl.style.transform = rotStr;
+        if (miniVinylEl) miniVinylEl.style.transform = rotStr;
+      }
+
+      if (state.isPlaying) {
+        wavePhase += 0.042;
+        waveAmpScale += (1.0 - waveAmpScale) * 0.09;
+      } else {
+        waveAmpScale += (0.2 - waveAmpScale) * 0.07;
       }
       if (state.playerOpen || document.getElementById('lyricsView').classList.contains('open')) {
         renderPlayerWave(currentProgressPercent, wavePhase, waveAmpScale);
         renderLyricsWave(currentProgressPercent, wavePhase, waveAmpScale);
       }
-      renderMiniWave(currentProgressPercent, wavePhase, waveAmpScale);
+      renderMiniWave(currentProgressPercent);
       requestAnimationFrame(tick);
     }
     requestAnimationFrame(tick);
@@ -2905,9 +3249,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function parseLRC(lrcText) {
-    var lines = String(lrcText || '').split('\n');
+    var lines = String(lrcText || '').split(/\r?\n/);
     var list = [];
-    var timeRegex = /\[(\d{2}):(\d{2})(?:\.(\d{2,3}))?\]/g;
+    var timeRegex = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g;
     lines.forEach(function (l) {
       var text = l.replace(timeRegex, '').trim();
       if (!text) return;
@@ -3008,12 +3352,83 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   document.getElementById('miniLyricsBtn').addEventListener('click', function (e) { e.stopPropagation(); openLyricsView(); });
   document.getElementById('lyricsCloseBtn').addEventListener('click', closeLyricsView);
 
-  /* Rhythm Game Redesign (Req #11 & #12): Direct lanes, bass modulation, no hit/combo popups, paused on exit */
-  var game = { active: false, paused: false, score: 0, notes: [], animFrame: null, lastSpawn: 0, baseSpeed: 330, startedAt: 0 };
-  var lastGameTime = 0;
+  /* Rhythm Game Canvas2D Engine: 60/120fps fluid drops, beat-synced spawns, pooled hit bursts, no text popups, paused on exit */
+  var LANE_COLORS = ['#ec4899', '#a855f7', '#22d3ee', '#10b981'];
+  var LANE_GLOWS = ['rgba(236,72,153,', 'rgba(168,85,247,', 'rgba(34,211,238,', 'rgba(16,185,129,'];
+  var PARTICLE_POOL_SIZE = 72;
+  var particlePool = [];
+  for (var pIdx = 0; pIdx < PARTICLE_POOL_SIZE; pIdx++) {
+    particlePool.push({ active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 0.4, size: 3, color: '#ffffff' });
+  }
+  var particleCursor = 0;
 
-  function updateGameHeader() {
-    document.getElementById('gameScoreLabel').textContent = t('scorePrefix') + game.score;
+  var game = {
+    active: false, paused: false, score: 0, notes: [], rings: [],
+    laneFlashes: [0, 0, 0, 0], receptorPulse: [0, 0, 0, 0],
+    animFrame: null, lastSpawn: 0, baseSpeed: 500, startedAt: 0,
+    prevBass: 0.25, width: 390, height: 640, dpr: 1, ctx: null
+  };
+  var lastGameTime = 0;
+  var scorePopTimer = null;
+
+  function resizeGameCanvas() {
+    var container = document.getElementById('gameLanesContainer');
+    var canvas = document.getElementById('gameCanvas');
+    if (!container || !canvas) return;
+    var w = Math.max(200, container.clientWidth || window.innerWidth);
+    var h = Math.max(280, container.clientHeight || (window.innerHeight - 70));
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    game.width = w;
+    game.height = h;
+    game.dpr = dpr;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    game.ctx = canvas.getContext('2d');
+  }
+  window.addEventListener('resize', function () { if (game.active) resizeGameCanvas(); });
+
+  function updateGameHeader(animateScore) {
+    var prefixEl = document.getElementById('gameScorePrefix');
+    var valEl = document.getElementById('gameScoreValue');
+    var barEl = document.getElementById('gameScoreBar');
+    var titleEl = document.getElementById('gameTrackTitle');
+    var cleanPrefix = String(t('scorePrefix') || 'SCORE').replace(/[:\s]+$/g, '');
+    if (prefixEl) prefixEl.textContent = cleanPrefix;
+    if (valEl) {
+      valEl.textContent = String(Math.round(game.score));
+      if (animateScore) {
+        valEl.classList.remove('pop');
+        void valEl.offsetWidth;
+        valEl.classList.add('pop');
+        clearTimeout(scorePopTimer);
+        scorePopTimer = setTimeout(function () { valEl.classList.remove('pop'); }, 150);
+      }
+    }
+    if (barEl) {
+      var milestonePct = game.score > 0 ? ((game.score % 1000) || 1000) / 10 : 0;
+      barEl.style.width = Math.min(100, Math.max(4, milestonePct)).toFixed(1) + '%';
+    }
+    if (titleEl) {
+      titleEl.textContent = (state.currentSong && state.currentSong.title) ? state.currentSong.title : t('noTrack');
+    }
+  }
+
+  function spawnParticleBurst(x, y, color) {
+    for (var k = 0; k < 10; k++) {
+      var pt = particlePool[particleCursor];
+      particleCursor = (particleCursor + 1) % PARTICLE_POOL_SIZE;
+      var angle = (Math.PI * 2 * k) / 10 + (Math.random() - 0.5) * 0.45;
+      var spd = 95 + Math.random() * 190;
+      pt.active = true;
+      pt.x = x;
+      pt.y = y;
+      pt.vx = Math.cos(angle) * spd;
+      pt.vy = Math.sin(angle) * spd - 35;
+      pt.life = 0;
+      pt.maxLife = 0.28 + Math.random() * 0.16;
+      pt.size = 2.4 + Math.random() * 2.4;
+      pt.color = color;
+    }
   }
 
   function startRhythmGame(fromRestart) {
@@ -3021,15 +3436,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     initAudioContext();
     document.getElementById('rhythmGameView').classList.add('open');
     document.getElementById('gamePauseModal').classList.remove('open');
+    document.body.dataset.gameState = 'playing';
     pushOverlay('rhythmGameView', exitRhythmGame);
+    resizeGameCanvas();
     game.active = true;
     game.paused = false;
     game.score = 0;
     game.notes = [];
-    game.lastSpawn = performance.now();
+    game.rings = [];
+    game.laneFlashes = [0, 0, 0, 0];
+    game.receptorPulse = [0, 0, 0, 0];
+    for (var i = 0; i < PARTICLE_POOL_SIZE; i++) particlePool[i].active = false;
+    game.lastSpawn = performance.now() - 180;
     game.startedAt = performance.now();
-    updateGameHeader();
-    document.querySelectorAll('.game-falling-note').forEach(function (n) { n.remove(); });
+    game.prevBass = 0.25;
+    updateGameHeader(false);
     if (fromRestart) audio.currentTime = 0;
     if (audio.paused) audio.play().catch(function () {});
     setPlayingVisuals(true);
@@ -3041,6 +3462,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function pauseRhythmGame() {
     if (!game.active) return;
     game.paused = true;
+    document.body.dataset.gameState = 'paused';
     audio.pause();
     setPlayingVisuals(false);
     document.getElementById('gamePauseModal').classList.add('open');
@@ -3049,82 +3471,251 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function resumeRhythmGame() {
     if (!game.active) return;
     game.paused = false;
+    document.body.dataset.gameState = 'playing';
     document.getElementById('gamePauseModal').classList.remove('open');
     audio.play().catch(function () {});
     setPlayingVisuals(true);
     lastGameTime = performance.now();
+    cancelAnimationFrame(game.animFrame);
     game.animFrame = requestAnimationFrame(gameLoop);
   }
 
   function exitRhythmGame() {
     game.active = false;
     game.paused = false;
+    document.body.dataset.gameState = 'idle';
     cancelAnimationFrame(game.animFrame);
     audio.pause();
     setPlayingVisuals(false);
     document.getElementById('rhythmGameView').classList.remove('open');
     document.getElementById('gamePauseModal').classList.remove('open');
-    document.querySelectorAll('.game-falling-note').forEach(function (n) { n.remove(); });
     popOverlay('rhythmGameView');
   }
 
-  function getGameBassFactor() {
+  function getGameBassFactor(now) {
     if (analyser && dataArray && !audio.paused) {
       analyser.getByteFrequencyData(dataArray);
       var sum = dataArray[0] + dataArray[1] + dataArray[2] + dataArray[3];
-      return Math.min(1, sum / (4 * 255));
+      if (sum > 0) return Math.min(1, sum / (4 * 255));
     }
-    return 0.25 + 0.15 * Math.sin(performance.now() * 0.005);
+    var beatPos = ((now * 0.0022) % 1);
+    var kickEnv = Math.pow(Math.max(0, 1 - beatPos * 2.5), 2.1);
+    return Math.min(1, 0.2 + kickEnv * 0.65 + 0.1 * Math.sin(now * 0.0045));
+  }
+
+  function canSpawnInLane(lane) {
+    for (var i = 0; i < game.notes.length; i++) {
+      if (game.notes[i].lane === lane && game.notes[i].y < 96) return false;
+    }
+    return true;
+  }
+
+  function spawnGameNote(allowChord) {
+    var candidateLanes = [0, 1, 2, 3].filter(canSpawnInLane);
+    if (candidateLanes.length === 0) return;
+    var lane = candidateLanes[Math.floor(Math.random() * candidateLanes.length)];
+    game.notes.push({ lane: lane, y: -32 });
+    if (allowChord && candidateLanes.length > 1 && Math.random() < 0.26) {
+      var otherLanes = candidateLanes.filter(function (l) { return l !== lane; });
+      var secondLane = otherLanes[Math.floor(Math.random() * otherLanes.length)];
+      game.notes.push({ lane: secondLane, y: -32 });
+    }
+  }
+
+  function drawRoundedRectPath(ctx, x, y, w, h, r) {
+    var radius = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + w - radius, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+    ctx.lineTo(x + w, y + h - radius);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+    ctx.lineTo(x + radius, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+  }
+
+  function renderGameCanvas(bass) {
+    var ctx = game.ctx;
+    if (!ctx) return;
+    var w = game.width;
+    var h = game.height;
+    var laneW = w / 4;
+    var hitLineY = h * 0.88;
+
+    ctx.save();
+    ctx.setTransform(game.dpr, 0, 0, game.dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    for (var lane = 0; lane < 4; lane++) {
+      var lx = lane * laneW;
+      var flash = game.laneFlashes[lane];
+      var glowPrefix = LANE_GLOWS[lane];
+      if (flash > 0.01) {
+        var flashGrad = ctx.createLinearGradient(0, hitLineY * 0.25, 0, h);
+        flashGrad.addColorStop(0, glowPrefix + '0)');
+        flashGrad.addColorStop(0.75, glowPrefix + (flash * 0.28).toFixed(3) + ')');
+        flashGrad.addColorStop(1, glowPrefix + (flash * 0.08).toFixed(3) + ')');
+        ctx.fillStyle = flashGrad;
+        ctx.fillRect(lx, 0, laneW, h);
+      }
+      if (lane > 0) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.075)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(lx, 0);
+        ctx.lineTo(lx, h);
+        ctx.stroke();
+      }
+    }
+
+    var lineGrad = ctx.createLinearGradient(0, hitLineY, w, hitLineY);
+    lineGrad.addColorStop(0, '#ec4899');
+    lineGrad.addColorStop(0.35, '#a855f7');
+    lineGrad.addColorStop(0.68, '#22d3ee');
+    lineGrad.addColorStop(1, '#10b981');
+    ctx.strokeStyle = lineGrad;
+    ctx.lineWidth = 2.6 + bass * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, hitLineY);
+    ctx.lineTo(w, hitLineY);
+    ctx.stroke();
+
+    for (var rl = 0; rl < 4; rl++) {
+      var cx = rl * laneW + laneW / 2;
+      var padW = Math.max(38, laneW - 22);
+      var padH = 22;
+      var pulse = game.receptorPulse[rl];
+      var s = 1 + pulse * 0.14;
+      ctx.save();
+      ctx.translate(cx, hitLineY);
+      ctx.scale(s, s);
+      drawRoundedRectPath(ctx, -padW / 2, -padH / 2, padW, padH, 11);
+      ctx.fillStyle = pulse > 0.05 ? (LANE_GLOWS[rl] + (0.25 + pulse * 0.4).toFixed(2) + ')') : 'rgba(255, 255, 255, 0.06)';
+      ctx.fill();
+      ctx.strokeStyle = pulse > 0.05 ? LANE_COLORS[rl] : 'rgba(255, 255, 255, 0.24)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (var ni = 0; ni < game.notes.length; ni++) {
+      var note = game.notes[ni];
+      var lColor = LANE_COLORS[note.lane];
+      var lGlow = LANE_GLOWS[note.lane];
+      var nxCenter = note.lane * laneW + laneW / 2;
+      var noteW = Math.max(40, laneW - 22);
+      var noteH = 24;
+      var nx = nxCenter - noteW / 2;
+      var ny = note.y - noteH / 2;
+
+      var trailH = 72;
+      var trailW = noteW * 0.68;
+      var trailGrad = ctx.createLinearGradient(0, ny - trailH, 0, ny + 4);
+      trailGrad.addColorStop(0, lGlow + '0)');
+      trailGrad.addColorStop(1, lGlow + '0.38)');
+      ctx.fillStyle = trailGrad;
+      ctx.fillRect(nxCenter - trailW / 2, ny - trailH, trailW, trailH + 4);
+
+      drawRoundedRectPath(ctx, nx - 3, ny - 3, noteW + 6, noteH + 6, 14);
+      ctx.fillStyle = lGlow + '0.26)';
+      ctx.fill();
+
+      var noteGrad = ctx.createLinearGradient(nx, ny, nx + noteW, ny + noteH);
+      noteGrad.addColorStop(0, '#ffffff');
+      noteGrad.addColorStop(0.28, lColor);
+      noteGrad.addColorStop(1, '#7c3aed');
+      drawRoundedRectPath(ctx, nx, ny, noteW, noteH, 12);
+      ctx.fillStyle = noteGrad;
+      ctx.fill();
+
+      drawRoundedRectPath(ctx, nx + 6, ny + noteH - 6.5, noteW - 12, 3, 1.5);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.fill();
+    }
+
+    for (var ri = 0; ri < game.rings.length; ri++) {
+      var ring = game.rings[ri];
+      var rp = ring.life / ring.maxLife;
+      var radius = 14 + rp * 44;
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, radius, 0, Math.PI * 2);
+      ctx.strokeStyle = LANE_GLOWS[ring.lane] + ((1 - rp) * 0.85).toFixed(2) + ')';
+      ctx.lineWidth = Math.max(1, 3.2 * (1 - rp));
+      ctx.stroke();
+    }
+
+    for (var pi = 0; pi < PARTICLE_POOL_SIZE; pi++) {
+      var pt = particlePool[pi];
+      if (!pt.active) continue;
+      var alpha = Math.max(0, 1 - pt.life / pt.maxLife);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.size * (0.5 + 0.5 * alpha), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
   }
 
   function gameLoop(now) {
     if (!game.active || game.paused) return;
-    var dt = Math.min(0.05, (now - lastGameTime) / 1000);
+    var dt = Math.min(0.05, Math.max(0.001, (now - lastGameTime) / 1000));
     lastGameTime = now;
     var elapsedSec = (now - game.startedAt) / 1000;
-    var bass = getGameBassFactor();
-    var dynamicInterval = Math.max(240, 500 - Math.min(140, elapsedSec * 2) - bass * 130);
-    var dynamicSpeed = game.baseSpeed + Math.min(180, elapsedSec * 3) + bass * 95;
+    var bass = getGameBassFactor(now);
+    var bassJump = bass - game.prevBass;
+    game.prevBass = bass;
 
-    if (now - game.lastSpawn > dynamicInterval) {
-      spawnGameNote();
+    var dynamicInterval = Math.max(175, 370 - Math.min(115, elapsedSec * 1.8) - bass * 135);
+    var dynamicSpeed = game.baseSpeed + Math.min(260, elapsedSec * 3.8) + bass * 170;
+
+    if (now - game.lastSpawn > dynamicInterval || (bassJump > 0.14 && now - game.lastSpawn > 155)) {
+      spawnGameNote(bass > 0.6);
       game.lastSpawn = now;
     }
-    var container = document.getElementById('gameLanesContainer');
-    var h = container.clientHeight || 600;
-    var hitLineY = h * 0.90;
+
+    var hitLineY = game.height * 0.88;
     for (var i = game.notes.length - 1; i >= 0; i--) {
-      var n = game.notes[i];
-      n.y += dynamicSpeed * dt;
-      n.el.style.top = n.y + 'px';
-      if (n.y > hitLineY + 70) {
-        n.el.remove();
+      game.notes[i].y += dynamicSpeed * dt;
+      if (game.notes[i].y > hitLineY + 75) {
         game.notes.splice(i, 1);
       }
     }
+
+    for (var l = 0; l < 4; l++) {
+      game.laneFlashes[l] = Math.max(0, game.laneFlashes[l] - dt * 5.2);
+      game.receptorPulse[l] = Math.max(0, game.receptorPulse[l] - dt * 6.5);
+    }
+    for (var r = game.rings.length - 1; r >= 0; r--) {
+      game.rings[r].life += dt;
+      if (game.rings[r].life >= game.rings[r].maxLife) game.rings.splice(r, 1);
+    }
+    for (var p = 0; p < PARTICLE_POOL_SIZE; p++) {
+      var pt = particlePool[p];
+      if (!pt.active) continue;
+      pt.life += dt;
+      if (pt.life >= pt.maxLife) {
+        pt.active = false;
+      } else {
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        pt.vy += 320 * dt;
+      }
+    }
+
+    renderGameCanvas(bass);
     game.animFrame = requestAnimationFrame(gameLoop);
   }
 
-  function spawnGameNote() {
-    var lane = Math.floor(Math.random() * 4);
-    var laneEl = document.querySelector('.game-lane[data-lane="' + lane + '"]');
-    if (!laneEl) return;
-    var noteEl = document.createElement('div');
-    noteEl.className = 'game-falling-note';
-    noteEl.style.top = '-24px';
-    laneEl.appendChild(noteEl);
-    game.notes.push({ lane: lane, y: -24, el: noteEl });
-  }
-
   function handleLaneTap(laneIndex) {
-    if (!game.active || game.paused) return;
-    var laneEl = document.querySelector('.game-lane[data-lane="' + laneIndex + '"]');
-    if (laneEl) {
-      laneEl.classList.add('lane-flash');
-      setTimeout(function () { laneEl.classList.remove('lane-flash'); }, 110);
-    }
-    var h = document.getElementById('gameLanesContainer').clientHeight || 600;
-    var hitLineY = h * 0.90;
+    if (!game.active || game.paused || laneIndex < 0 || laneIndex > 3) return;
+    game.laneFlashes[laneIndex] = 1.0;
+    game.receptorPulse[laneIndex] = 1.0;
+    var hitLineY = game.height * 0.88;
     var hitIdx = -1, minDist = 9999;
     for (var i = 0; i < game.notes.length; i++) {
       var n = game.notes[i];
@@ -3133,21 +3724,25 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (dist < minDist) { minDist = dist; hitIdx = i; }
       }
     }
-    if (hitIdx !== -1 && minDist < 78) {
-      var note = game.notes[hitIdx];
-      game.score += minDist < 28 ? 100 : 50;
+    if (hitIdx !== -1 && minDist < 84) {
+      game.score += minDist < 34 ? 100 : 50;
       haptic('light');
-      note.el.remove();
       game.notes.splice(hitIdx, 1);
-      updateGameHeader();
+      var laneW = game.width / 4;
+      var cx = laneIndex * laneW + laneW / 2;
+      game.rings.push({ x: cx, y: hitLineY, lane: laneIndex, life: 0, maxLife: 0.34 });
+      spawnParticleBurst(cx, hitLineY, LANE_COLORS[laneIndex]);
+      updateGameHeader(true);
     }
   }
 
-  document.querySelectorAll('.game-lane').forEach(function (laneEl) {
-    laneEl.addEventListener('pointerdown', function (e) {
-      e.preventDefault();
-      handleLaneTap(parseInt(laneEl.getAttribute('data-lane'), 10));
-    });
+  document.getElementById('gameLanesContainer').addEventListener('pointerdown', function (e) {
+    if (!game.active || game.paused) return;
+    e.preventDefault();
+    var rect = this.getBoundingClientRect();
+    var relX = e.clientX - rect.left;
+    var lane = Math.min(3, Math.max(0, Math.floor((relX / Math.max(1, rect.width)) * 4)));
+    handleLaneTap(lane);
   });
   document.addEventListener('keydown', function (e) {
     if (!game.active || game.paused) return;
@@ -3565,6 +4160,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           closeLyricsView();
           closeFullPlayer();
           switchTab('tabPlaylists');
+          renderPlaylistsTab();
           openPlaylistDetail(pl.id);
         });
         listEl.appendChild(row);
@@ -3632,7 +4228,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     state.sheetTargetSong = song;
     state.sheetSourcePlaylistId = sourcePlaylistId || null;
     document.getElementById('sheetTrackTitle').textContent = song.title;
-    document.getElementById('sheetFavLabel').textContent = t(isSongFav(song.id) ? 'removeFromFav' : 'addToFav');
+    var favNow = isSongFav(song.id);
+    document.getElementById('sheetFavLabel').textContent = t(favNow ? 'removeFromFav' : 'addToFav');
+    var sheetFavIconEl = document.getElementById('sheetFavIcon');
+    if (sheetFavIconEl) sheetFavIconEl.innerHTML = heartSvg(favNow);
     document.getElementById('actionRemoveFromPlaylist').style.display = sourcePlaylistId ? 'flex' : 'none';
     document.getElementById('actionRemoveFromQueue').style.display = (!sourcePlaylistId && state.activeTab === 'tabQueue' && !state.playerOpen) ? 'flex' : 'none';
     openSheet('dwSheet');
@@ -3697,34 +4296,29 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       showToast(t('removeFromQueue'), '🗑');
     }
   });
-  document.getElementById('actionViewInChannel').addEventListener('click', function () {
-    var link = (state.sheetTargetSong && state.sheetTargetSong.channel_msg_id)
-      ? ('https://t.me/Grove_street_music/' + state.sheetTargetSong.channel_msg_id)
-      : 'https://t.me/Grove_street_music';
-    if (TG && TG.openTelegramLink) TG.openTelegramLink(link);
-    closeSheet('dwSheet');
-  });
   async function sendSongToTelegram(song) {
     if (!song) return;
+    currentUserId = resolveClientUserId();
+    var initStr = (TG && typeof TG.initData === 'string') ? TG.initData : '';
+    if ((!currentUserId || currentUserId === 'guest') && !initStr && !hasPreviewFlag) {
+      showToast(t('openFromBotErr'), '⚠️');
+      return;
+    }
     showToast(t('sendingTg'), '📤');
     try {
       var res = await fetch('/api/app/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: currentUserId, initData: (TG && TG.initData) || '', fileId: song.file_id })
+        body: JSON.stringify({ userId: currentUserId, initData: initStr, fileId: song.file_id })
       });
       var d = await res.json();
-      if (d.ok) showToast(t('sentTg'), '✅');
+      if (d && d.ok) showToast(t('sentTg'), '✅');
+      else if (d && d.error === 'NO_USER_ID') showToast(t('openFromBotErr'), '⚠️');
       else showToast(t('sendTgErr'), '⚠️');
     } catch (e) {
       showToast(t('connErr'), '⚠️');
     }
   }
-  document.getElementById('actionSendToChat').addEventListener('click', function () {
-    var target = state.sheetTargetSong;
-    closeSheet('dwSheet');
-    sendSongToTelegram(target);
-  });
   document.getElementById('playerSendTgBtn').addEventListener('click', function () {
     sendSongToTelegram(state.currentSong);
   });
