@@ -1092,17 +1092,17 @@ export function buildMiniAppHTML() {
     .lyrics-ctrl-play { width: 54px; height: 54px; border-radius: 50%; background: #fff; color: #0b0816; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45); cursor: pointer; transition: transform 0.12s; }
     .lyrics-ctrl-play:active { transform: scale(0.93); }
 
-    .game-view { position: fixed; inset: 0; z-index: 210; background: radial-gradient(ellipse at 50% 24%, #25134a 0%, #0d0822 48%, #04030c 100%); display: none; flex-direction: column; overflow: hidden; padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); user-select: none; -webkit-user-select: none; }
+    .game-view { position: fixed; inset: 0; z-index: 210; background: radial-gradient(ellipse at 50% 24%, #1f1244 0%, #0b071c 52%, #04030a 100%); display: none; flex-direction: column; overflow: hidden; padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); user-select: none; -webkit-user-select: none; }
     .game-view.open { display: flex; }
     .game-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; z-index: 1; }
-    .game-hud-layer { position: relative; z-index: 10; flex: 1; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; padding: 10px 12px 14px; }
-    .game-top-hud { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; pointer-events: none; transition: opacity 0.2s ease; }
+    .game-hud-layer { position: relative; z-index: 10; flex: 1; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; padding: 12px 14px 18px; }
+    .game-top-hud { direction: ltr; display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; pointer-events: none; transition: opacity 0.24s ease; }
     .game-hud-hidden { opacity: 0 !important; pointer-events: none !important; }
-    .game-glass-cluster { pointer-events: auto; display: flex; flex-direction: column; gap: 6px; padding: 9px 12px; border-radius: 16px; background: linear-gradient(155deg, rgba(255, 255, 255, 0.14), rgba(18, 12, 38, 0.78)); border: 1px solid rgba(255, 255, 255, 0.22); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 8px 24px rgba(0, 0, 0, 0.45); min-width: 134px; }
+    .game-glass-cluster { pointer-events: auto; display: flex; flex-direction: column; gap: 6px; padding: 10px 13px; border-radius: 17px; background: linear-gradient(155deg, rgba(255, 255, 255, 0.13), rgba(14, 10, 32, 0.84)); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(255, 255, 255, 0.2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 10px 26px rgba(0, 0, 0, 0.48); min-width: 138px; }
     .game-hud-top-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
     .game-shields-row { display: flex; align-items: center; gap: 5px; }
-    .game-shield-pip { width: 17px; height: 17px; transition: transform 0.2s ease, opacity 0.2s ease; filter: drop-shadow(0 0 6px rgba(34, 211, 238, 0.75)); }
-    .game-shield-pip.lost { opacity: 0.26; transform: scale(0.84); filter: none; }
+    .game-shield-pip { width: 17px; height: 17px; transition: transform 0.22s ease, opacity 0.22s ease; filter: drop-shadow(0 0 6px rgba(34, 211, 238, 0.75)); }
+    .game-shield-pip.lost { opacity: 0.24; transform: scale(0.84); filter: none; }
     .game-combo-pill { padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 900; font-variant-numeric: tabular-nums; letter-spacing: 0.4px; color: #e0f2fe; background: rgba(34, 211, 238, 0.18); border: 1px solid rgba(34, 211, 238, 0.42); }
     .game-combo-pill.overdrive { color: #fef08a; background: rgba(236, 72, 153, 0.34); border-color: rgba(244, 114, 182, 0.85); box-shadow: 0 0 12px rgba(236, 72, 153, 0.55); }
     .game-score-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
@@ -1110,20 +1110,24 @@ export function buildMiniAppHTML() {
     .game-score-num { font-size: 23px; font-weight: 900; line-height: 1; color: #ffffff; font-variant-numeric: tabular-nums; text-shadow: 0 0 14px rgba(34, 211, 238, 0.6); transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1); }
     .game-score-num.pop { transform: scale(1.14); color: #67e8f9; }
     .game-od-track { width: 100%; height: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
-    .game-od-fill { width: 0%; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #22d3ee, #a855f7, #ec4899); transition: width 0.14s ease-out; }
+    .game-od-fill { width: 0%; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #22d3ee, #a855f7, #ec4899); transition: width 0.16s ease-out; }
     .game-right-hud { pointer-events: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 7px; }
     .game-hud-btns { display: flex; align-items: center; gap: 7px; }
-    .game-icon-sq { width: 40px; height: 40px; border-radius: 13px; background: linear-gradient(155deg, rgba(255, 255, 255, 0.16), rgba(18, 12, 38, 0.78)); border: 1px solid rgba(255, 255, 255, 0.24); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 6px 18px rgba(0, 0, 0, 0.4); display: flex; align-items: center; justify-content: center; color: #ffffff; cursor: pointer; transition: transform 0.12s ease, border-color 0.15s ease; }
+    .game-icon-sq { width: 40px; height: 40px; border-radius: 13px; background: linear-gradient(155deg, rgba(255, 255, 255, 0.15), rgba(14, 10, 32, 0.82)); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.22); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 6px 18px rgba(0, 0, 0, 0.42); display: flex; align-items: center; justify-content: center; color: #ffffff; cursor: pointer; transition: transform 0.12s ease, border-color 0.15s ease; }
     .game-icon-sq:active { transform: scale(0.91); }
     .game-icon-sq.muted { color: rgba(255, 255, 255, 0.45); }
-    .game-track-chip { max-width: 150px; height: 26px; padding: 0 9px; border-radius: 999px; background: rgba(14, 10, 32, 0.72); border: 1px solid rgba(255, 255, 255, 0.15); display: flex; align-items: center; gap: 6px; }
+    .game-track-chip { position: relative; overflow: hidden; max-width: 158px; height: 28px; padding: 0 10px 2px; border-radius: 999px; background: rgba(12, 9, 28, 0.82); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.16); display: flex; align-items: center; gap: 6px; }
     .game-track-dot { width: 6px; height: 6px; border-radius: 50%; background: #22d3ee; box-shadow: 0 0 8px #22d3ee; flex-shrink: 0; }
-    .game-track-name { font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.86); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .game-track-name { font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.9); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .game-track-prog { position: absolute; left: 8px; right: 8px; bottom: 2px; height: 2px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+    .game-track-prog-fill { width: 0%; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #22d3ee, #a855f7, #ec4899); transition: width 0.2s linear; }
 
-    .game-bottom-hud { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; pointer-events: none; padding-bottom: 4px; }
-    .game-live-hint { font-size: 11px; font-weight: 600; color: rgba(255, 255, 255, 0.56); text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85); transition: opacity 0.4s ease; }
-    .game-jump-pad { pointer-events: auto; width: 62px; height: 62px; border-radius: 50%; background: linear-gradient(155deg, rgba(34, 211, 238, 0.26), rgba(168, 85, 247, 0.24)); border: 1.5px solid rgba(103, 232, 249, 0.65); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 0 22px rgba(34, 211, 238, 0.35); color: #ffffff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; cursor: pointer; touch-action: manipulation; transition: transform 0.1s ease, box-shadow 0.15s ease; }
-    .game-jump-pad:active { transform: scale(0.9); box-shadow: 0 0 28px rgba(34, 211, 238, 0.72); }
+    .game-bottom-hud { direction: ltr; display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; pointer-events: none; padding: 0 2px 6px; transition: opacity 0.24s ease; }
+    .game-steer-pad { pointer-events: auto; display: flex; align-items: center; gap: 10px; direction: ltr; }
+    .game-steer-btn { width: 62px; height: 56px; border-radius: 18px; background: linear-gradient(160deg, rgba(255, 255, 255, 0.15), rgba(14, 10, 32, 0.84)); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1.5px solid rgba(103, 232, 249, 0.48); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 8px 22px rgba(0, 0, 0, 0.48); color: #ffffff; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; touch-action: manipulation; transition: transform 0.08s ease, box-shadow 0.12s ease, border-color 0.12s ease, background 0.12s ease; }
+    .game-steer-btn:active, .game-steer-btn.pressed { transform: scale(0.91); border-color: rgba(103, 232, 249, 0.95); background: rgba(34, 211, 238, 0.26); box-shadow: 0 0 22px rgba(34, 211, 238, 0.48); }
+    .game-jump-pad { pointer-events: auto; width: 66px; height: 66px; border-radius: 22px; background: linear-gradient(155deg, rgba(34, 211, 238, 0.28), rgba(168, 85, 247, 0.26)); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1.5px solid rgba(103, 232, 249, 0.68); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 20px rgba(34, 211, 238, 0.3); color: #ffffff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer; touch-action: manipulation; transition: transform 0.08s ease, box-shadow 0.12s ease, background 0.12s ease; }
+    .game-jump-pad:active, .game-jump-pad.pressed { transform: scale(0.91); background: linear-gradient(155deg, rgba(34, 211, 238, 0.45), rgba(168, 85, 247, 0.4)); box-shadow: 0 0 28px rgba(34, 211, 238, 0.7); }
     .game-jump-lbl { font-size: 9px; font-weight: 900; letter-spacing: 0.6px; text-transform: uppercase; }
 
     .game-overlay-stage { position: absolute; inset: 0; z-index: 25; display: none; flex-direction: column; align-items: center; justify-content: space-between; padding: calc(var(--safe-top) + 16px) 20px calc(var(--safe-bottom) + 22px); pointer-events: auto; background: radial-gradient(circle at 50% 42%, rgba(20, 12, 42, 0.34), rgba(5, 3, 12, 0.82)); }
@@ -1238,6 +1242,23 @@ export function buildMiniAppHTML() {
     .preview-sample-text { font-size: 11px; font-weight: 600; color: rgba(255, 255, 255, 0.84); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .row-mark { font-size: 15px; font-weight: 900; color: var(--primary); min-width: 20px; text-align: center; }
     .settings-status-val { font-size: 12px; font-weight: 700; color: var(--text-dim); }
+    .cache-limit-trigger-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 999px; background: color-mix(in srgb, var(--primary) 18%, rgba(255, 255, 255, 0.06)); border: 1px solid color-mix(in srgb, var(--primary) 42%, transparent); color: #fff; font-size: 12px; font-weight: 800; cursor: pointer; transition: transform 0.12s, background 0.15s, border-color 0.15s; flex-shrink: 0; }
+    .cache-limit-trigger-btn:active { transform: scale(0.95); background: color-mix(in srgb, var(--primary) 28%, rgba(255, 255, 255, 0.1)); }
+
+    #cacheLimitSheet { z-index: 165; }
+    .cache-limit-card { background: var(--surface); border: 1px solid var(--border-light); border-radius: 18px; padding: 14px 16px 16px; margin-bottom: 16px; }
+    .cache-limit-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    .cache-limit-desc { font-size: 12px; line-height: 1.55; color: var(--text-dim); flex: 1; padding-top: 2px; }
+    .cache-limit-corner-badge { flex-shrink: 0; min-width: 80px; text-align: center; padding: 6px 12px; border-radius: 12px; background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 28%, rgba(20, 14, 36, 0.9)), color-mix(in srgb, var(--accent) 22%, rgba(20, 14, 36, 0.9))); border: 1px solid color-mix(in srgb, var(--primary) 58%, rgba(255, 255, 255, 0.18)); font-size: 13px; font-weight: 900; color: #fff; font-variant-numeric: tabular-nums; box-shadow: 0 4px 14px color-mix(in srgb, var(--primary) 26%, transparent); }
+    .cache-limit-slider-wrap { direction: ltr; unicode-bidi: isolate; padding: 6px 0 2px; }
+    .cache-limit-range { -webkit-appearance: none; appearance: none; width: 100%; height: 8px; border-radius: 999px; cursor: pointer; direction: ltr; background: linear-gradient(90deg, var(--primary) 0%, var(--accent) var(--slider-pct, 0%), rgba(255, 255, 255, 0.12) var(--slider-pct, 0%), rgba(255, 255, 255, 0.12) 100%); }
+    .cache-limit-range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 3px solid var(--primary); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55), 0 0 12px color-mix(in srgb, var(--primary) 55%, transparent); cursor: pointer; transition: transform 0.12s ease; }
+    .cache-limit-range::-webkit-slider-thumb:active { transform: scale(1.12); }
+    .cache-limit-range::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 3px solid var(--primary); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55), 0 0 12px color-mix(in srgb, var(--primary) 55%, transparent); cursor: pointer; }
+    .cache-limit-scale { direction: ltr; display: flex; align-items: center; justify-content: space-between; margin-top: 10px; font-size: 11px; font-weight: 700; color: var(--text-dim); }
+    .cache-limit-actions { display: flex; gap: 10px; direction: ltr; }
+    .cache-limit-save-btn { flex: 1.25; height: 44px; border-radius: 14px; background: linear-gradient(135deg, var(--primary), var(--accent)); box-shadow: 0 6px 18px color-mix(in srgb, var(--primary) 38%, transparent); color: #fff; font-size: 13px; font-weight: 800; cursor: pointer; transition: transform 0.12s; }
+    .cache-limit-save-btn:active { transform: scale(0.97); }
 
     .confirm-dialog { position: fixed; inset: 0; z-index: 300; background: rgba(0, 0, 0, 0.76); backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center; padding: 20px; }
     .confirm-dialog.open { display: flex; }
@@ -1254,8 +1275,25 @@ export function buildMiniAppHTML() {
       0% { opacity: 0; transform: translateY(-18px) scale(0.92); }
       100% { opacity: 1; transform: translateY(0) scale(1); }
     }
+    @keyframes shuffleDotPulse {
+      0%, 100% { opacity: 0.65; transform: scale(0.9); }
+      50% { opacity: 1; transform: scale(1.25); }
+    }
+    @keyframes toastShuffleTimer {
+      from { transform: scaleX(1); }
+      to { transform: scaleX(0); }
+    }
     .toast-card { background: rgba(24, 18, 42, 0.96); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid var(--border-light); border-radius: var(--radius-md); padding: 11px 14px; color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: space-between; gap: 10px; pointer-events: auto; touch-action: none; animation: toastEnter 0.34s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s ease-out; }
-    .toast-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .toast-card.toast-shuffle { position: relative; overflow: hidden; padding: 10px 14px 12px; background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 22%, rgba(19, 13, 35, 0.97)), rgba(17, 11, 31, 0.97) 58%, color-mix(in srgb, var(--accent) 18%, rgba(19, 13, 35, 0.97))); border: 1px solid color-mix(in srgb, var(--primary) 50%, rgba(255, 255, 255, 0.16)); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.64), 0 0 24px color-mix(in srgb, var(--primary) 26%, transparent); }
+    .toast-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+    .toast-shuffle-badge { width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; color: #fff; background: linear-gradient(135deg, var(--primary), var(--accent)); box-shadow: 0 4px 14px color-mix(in srgb, var(--primary) 42%, transparent); }
+    .toast-shuffle-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+    .toast-shuffle-title-row { display: flex; align-items: center; gap: 7px; }
+    .toast-shuffle-title { font-size: 13px; font-weight: 800; color: #fff; letter-spacing: -0.1px; }
+    .toast-shuffle-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: shuffleDotPulse 1.4s ease-in-out infinite; flex-shrink: 0; }
+    .toast-shuffle-sub { font-size: 11px; font-weight: 500; color: rgba(255, 255, 255, 0.74); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .toast-shuffle-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px; background: linear-gradient(90deg, var(--primary), var(--accent)); transform-origin: left center; animation: toastShuffleTimer 3.2s linear forwards; opacity: 0.92; pointer-events: none; }
+    [dir="rtl"] .toast-shuffle-progress { transform-origin: right center; }
     .toast-undo-btn { padding: 5px 10px; border-radius: 10px; background: rgba(168, 85, 247, 0.26); border: 1px solid var(--primary); color: #fff; font-size: 12px; font-weight: 800; cursor: pointer; flex-shrink: 0; }
 
     .tg-guard-screen { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 28px; background: radial-gradient(circle at top, #1f1438 0%, #08060d 72%); gap: 18px; }
@@ -1340,7 +1378,7 @@ export function buildMiniAppHTML() {
 
   <div id="playlistDetailView" class="playlist-detail-view" aria-hidden="true">
     <div class="pl-detail-header">
-      <button id="plDetailBackBtn" class="icon-btn" type="button" aria-label="Back">←</button>
+      <button id="plDetailBackBtn" class="icon-btn" type="button" aria-label="Back"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg></button>
       <div id="plDetailHeaderTitle" style="font-size:15px;font-weight:800;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;"></div>
       <button id="plDetailSettingsBtn" class="icon-btn" type="button" data-i18n-title="playlistSettings" aria-label="Playlist Settings">⚙</button>
     </div>
@@ -1550,12 +1588,20 @@ export function buildMiniAppHTML() {
           <div class="game-track-chip">
             <span class="game-track-dot"></span>
             <span id="gameTrackTitle" class="game-track-name">---</span>
+            <div class="game-track-prog"><div id="gameTrackProgFill" class="game-track-prog-fill"></div></div>
           </div>
         </div>
       </div>
 
       <div id="gameBottomHud" class="game-bottom-hud game-hud-hidden">
-        <div id="gameLiveHint" class="game-live-hint" data-i18n="controlHint">Swipe / Tap Lanes · Up/Space Jump</div>
+        <div class="game-steer-pad" dir="ltr">
+          <button id="gameLeftBtn" class="game-steer-btn" type="button" tabindex="-1" aria-label="Move Left">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <button id="gameRightBtn" class="game-steer-btn" type="button" tabindex="-1" aria-label="Move Right">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
+        </div>
         <button id="gameJumpBtn" class="game-jump-pad" type="button" tabindex="-1" aria-label="Jump">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
           <span class="game-jump-lbl" data-i18n="jumpLabel">JUMP</span>
@@ -1569,8 +1615,8 @@ export function buildMiniAppHTML() {
         <button id="gameTitleExitBtn" class="game-icon-sq" type="button" aria-label="Exit game">✕</button>
       </div>
       <div class="game-title-card">
-        <div class="game-emblem-wrap">
-          <svg width="210" height="58" viewBox="0 0 210 58" fill="none" aria-label="NEON PULSE">
+        <div class="game-emblem-wrap" dir="ltr">
+          <svg width="224" height="58" viewBox="0 0 224 58" fill="none" aria-label="NEON PULSE" dir="ltr" style="direction:ltr;overflow:visible;">
             <defs>
               <linearGradient id="npPrismG" x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stop-color="#67e8f9"/>
@@ -1580,8 +1626,8 @@ export function buildMiniAppHTML() {
             </defs>
             <polygon points="28,7 45,29 28,51 11,29" fill="url(#npPrismG)" fill-opacity="0.24" stroke="#67e8f9" stroke-width="2"/>
             <polygon points="28,15 38,29 28,43 18,29" fill="#ffffff" fill-opacity="0.16" stroke="rgba(255,255,255,0.6)" stroke-width="1.2"/>
-            <text x="56" y="34" fill="#ffffff" font-family="system-ui, sans-serif" font-size="22" font-weight="900" letter-spacing="1.5">NEON PULSE</text>
-            <text x="57" y="49" fill="#67e8f9" font-family="system-ui, sans-serif" font-size="9.5" font-weight="800" letter-spacing="2.4">RHYTHM ARCADE</text>
+            <text x="56" y="34" text-anchor="start" direction="ltr" fill="#ffffff" font-family="system-ui, sans-serif" font-size="22" font-weight="900" letter-spacing="1.5">NEON PULSE</text>
+            <text x="57" y="49" text-anchor="start" direction="ltr" fill="#67e8f9" font-family="system-ui, sans-serif" font-size="9.5" font-weight="800" letter-spacing="2.4">RHYTHM ARCADE</text>
           </svg>
           <div id="gameTitleTrack" class="game-title-track">---</div>
         </div>
@@ -1592,7 +1638,7 @@ export function buildMiniAppHTML() {
         </div>
         <button id="gameStartBtn" class="game-primary-cta" type="button" data-start="true" data-i18n="playNowBtn">START ARCADE</button>
       </div>
-      <div class="game-control-footer" data-i18n="controlHint">Swipe / Tap Lanes · Up/Space Jump · P Pause</div>
+      <div class="game-control-footer" data-i18n="controlHint">Left / Right Buttons to Steer · Jump Button / Space</div>
     </div>
 
     <div id="gamePauseModal" class="game-modal-backdrop">
@@ -1732,7 +1778,13 @@ export function buildMiniAppHTML() {
         <div class="settings-row-card" id="optHighQuality"><span data-i18n="optHq">HQ Audio</span><span id="hqStatus"></span></div>
         <div class="settings-row-card" id="optAutoPlay"><span data-i18n="optAutoPlay">Auto Play Next</span><span id="autoPlayStatus"></span></div>
         <div class="settings-row-card" id="optOfflineCache" role="button" tabindex="0"><span data-i18n="optOfflineCache">Smart Audio Cache</span><span id="offlineCacheStatus"></span></div>
-        <div class="settings-row-card" id="optCacheLimit" role="button" tabindex="0"><span data-i18n="optCacheLimit">Max Cache Limit</span><span id="cacheLimitStatus" class="settings-status-val">250 MB</span></div>
+        <div class="settings-row-card" id="optCacheLimit" role="button" tabindex="0">
+          <span data-i18n="optCacheLimit">Max Cache Limit</span>
+          <button id="cacheLimitTriggerBtn" class="cache-limit-trigger-btn" type="button">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
+            <span id="cacheLimitStatus">250 MB</span>
+          </button>
+        </div>
         <div class="settings-row-card" id="optClearAudioCache" role="button" tabindex="0"><span data-i18n="optClearCache">Cached Audio Storage</span><span id="audioCacheStats" class="settings-status-val">0 MB</span></div>
       </div>
       <div id="paneLanguage" class="settings-pane">
@@ -1740,6 +1792,33 @@ export function buildMiniAppHTML() {
         <div class="settings-row-card" data-lang="en"><span>🇬🇧 English</span><span class="row-mark"></span></div>
         <div class="settings-row-card" data-lang="ru"><span>🇷🇺 Русский (Russian)</span><span class="row-mark"></span></div>
         <div class="settings-row-card" data-lang="ar"><span>🇸🇦 العربية (Arabic)</span><span class="row-mark"></span></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="cacheLimitSheet" class="sheet-overlay">
+    <div class="sheet-body">
+      <div class="sheet-handle-zone"><div class="sheet-handle"></div></div>
+      <div class="sheet-header-row">
+        <div class="sheet-title" data-i18n="optCacheLimit">Max Cache Limit</div>
+        <button id="cacheLimitCloseBtn" class="sheet-close-btn" type="button">✕</button>
+      </div>
+      <div class="cache-limit-card">
+        <div class="cache-limit-card-top">
+          <div class="cache-limit-desc" data-i18n="cacheLimitSheetDesc">Choose how much device storage Smart Cache can use</div>
+          <div id="cacheLimitLiveBadge" class="cache-limit-corner-badge"><bdi dir="ltr">250 MB</bdi></div>
+        </div>
+        <div class="cache-limit-slider-wrap" dir="ltr">
+          <input id="cacheLimitSlider" class="cache-limit-range" type="range" min="0" max="20" step="1" value="0" dir="ltr" aria-label="Max Cache Limit" />
+          <div class="cache-limit-scale" dir="ltr">
+            <span>250 MB</span>
+            <span data-i18n="unlimited">Unlimited</span>
+          </div>
+        </div>
+      </div>
+      <div class="cache-limit-actions">
+        <button id="cacheLimitCancelBtn" class="confirm-btn-cancel" type="button" data-i18n="cancel">Cancel</button>
+        <button id="cacheLimitSaveBtn" class="cache-limit-save-btn" type="button" data-i18n="save">Save</button>
       </div>
     </div>
   </div>
@@ -1775,31 +1854,43 @@ export function buildMiniAppHTML() {
 
 export function createArcadeEngineRules() {
   var DIFFICULTIES = {
-    chill: { baseSpeed: 0.68, maxSpeedBonus: 0.34, minBeatMs: 430, hazardChance: 0.24, doubleSpikeAfterSec: 26, sweeperAfterSec: 16 },
-    arcade: { baseSpeed: 0.88, maxSpeedBonus: 0.46, minBeatMs: 325, hazardChance: 0.36, doubleSpikeAfterSec: 14, sweeperAfterSec: 9 },
-    hyper: { baseSpeed: 1.08, maxSpeedBonus: 0.60, minBeatMs: 250, hazardChance: 0.48, doubleSpikeAfterSec: 7, sweeperAfterSec: 5 }
+    chill: { baseSpeed: 0.46, maxSpeedBonus: 0.42, minBeatMs: 560, endBeatMs: 360, hazardChance: 0.30, sweeperAtProgress: 0.28, doubleSpikeAtProgress: 0.58 },
+    arcade: { baseSpeed: 0.56, maxSpeedBonus: 0.54, minBeatMs: 460, endBeatMs: 280, hazardChance: 0.42, sweeperAtProgress: 0.20, doubleSpikeAtProgress: 0.46 },
+    hyper: { baseSpeed: 0.66, maxSpeedBonus: 0.64, minBeatMs: 380, endBeatMs: 225, hazardChance: 0.52, sweeperAtProgress: 0.14, doubleSpikeAtProgress: 0.35 }
   };
   function getDiffConfig(diffKey) {
     return DIFFICULTIES[diffKey] || DIFFICULTIES.arcade;
   }
-  function computeScrollSpeed(diffKey, elapsedSec, bass, overdrive) {
+  function computeSongProgress(elapsedSec, songDurationSec) {
+    var dur = (typeof songDurationSec === 'number' && isFinite(songDurationSec) && songDurationSec >= 20) ? songDurationSec : 180;
+    return Math.max(0, Math.min(1, Math.max(0, elapsedSec || 0) / dur));
+  }
+  function computeEffectiveBeatMs(diffKey, elapsedSec, songDurationSec) {
     var cfg = getDiffConfig(diffKey);
-    var ramp = Math.min(cfg.maxSpeedBonus, Math.max(0, elapsedSec) * 0.009);
-    var bassSurge = Math.max(0, Math.min(1, bass || 0)) * 0.08;
-    return cfg.baseSpeed + ramp + bassSurge + (overdrive ? 0.12 : 0);
+    var progress = computeSongProgress(elapsedSec, songDurationSec);
+    var endMs = typeof cfg.endBeatMs === 'number' ? cfg.endBeatMs : cfg.minBeatMs;
+    return Math.round(cfg.minBeatMs + (endMs - cfg.minBeatMs) * Math.pow(progress, 0.85));
+  }
+  function computeScrollSpeed(diffKey, elapsedSec, bass, overdrive, songDurationSec) {
+    var cfg = getDiffConfig(diffKey);
+    var progress = computeSongProgress(elapsedSec, songDurationSec);
+    var curve = Math.pow(progress, 0.9);
+    var ramp = cfg.maxSpeedBonus * curve;
+    var bassSurge = Math.max(0, Math.min(1, bass || 0)) * 0.06;
+    return cfg.baseSpeed + ramp + bassSurge + (overdrive ? 0.09 : 0);
   }
   function projectHighwayPoint(laneFloat, z, w, h) {
-    var horizonY = h * 0.22;
-    var playerY = h * 0.84;
+    var horizonY = h * 0.24;
+    var playerY = h * 0.77;
     var d = Math.max(0.01, Math.min(1.38, 1 - z));
     var p = Math.pow(d, 1.85);
     var y = horizonY + (playerY - horizonY) * p;
-    var topW = Math.min(w * 0.16, 70);
-    var botW = Math.min(w * 0.92, 430);
+    var topW = Math.min(w * 0.14, 62);
+    var botW = Math.min(w * 0.90, 410);
     var widthAtP = topW + (botW - topW) * p;
     var laneW = widthAtP / 3;
     var x = w * 0.5 + (laneFloat - 1) * laneW;
-    var scale = 0.14 + p * 0.96;
+    var scale = 0.14 + p * 0.94;
     return { x: x, y: y, width: widthAtP, laneW: laneW, scale: scale, p: p };
   }
   function computeMultiplier(combo, overdriveTimer) {
@@ -1820,8 +1911,8 @@ export function createArcadeEngineRules() {
       if (h <= 0) {
         h = 0;
         vy = 0;
-        sx = 1.24;
-        sy = 0.78;
+        sx = 1.2;
+        sy = 0.82;
         landed = true;
       }
     }
@@ -1847,23 +1938,27 @@ export function createArcadeEngineRules() {
     }
     return null;
   }
-  function generateWaveSpawn(diffKey, elapsedSec, heavy, prevLane, canSweeper, rng) {
+  function generateWaveSpawn(diffKey, elapsedSec, heavy, prevLane, canSweeper, rng, songDurationSec) {
     var r = typeof rng === 'function' ? rng : Math.random;
     var cfg = getDiffConfig(diffKey);
+    var progress = computeSongProgress(elapsedSec, songDurationSec);
     var lanes = [0, 1, 2];
     var pickLane = Math.floor(r() * 3);
     if (pickLane === prevLane && r() < 0.65) pickLane = (pickLane + 1 + Math.floor(r() * 2)) % 3;
-    if (elapsedSec < 4.0) {
+    if ((elapsedSec || 0) < 4.5 || progress < 0.045) {
       return { nextLane: pickLane, items: [{ type: 'orb', lane: pickLane, z: 1.0 }] };
     }
-    if (canSweeper && elapsedSec >= cfg.sweeperAfterSec && heavy && r() < 0.55) {
+    var sweeperGate = typeof cfg.sweeperAtProgress === 'number' ? cfg.sweeperAtProgress : 0.22;
+    if (canSweeper && progress >= sweeperGate && (elapsedSec || 0) >= 8.0 && heavy && r() < (0.38 + progress * 0.25)) {
       return { nextLane: pickLane, sweeperSpawned: true, items: [{ type: 'sweeper', lane: 1, z: 1.0 }] };
     }
-    if (r() < cfg.hazardChance) {
+    var scaledHazard = cfg.hazardChance * (0.28 + 0.85 * Math.pow(progress, 0.85));
+    if (r() < scaledHazard) {
       var openLanes = lanes.filter(function (l) { return l !== pickLane; });
       var items = [{ type: 'spike', lane: pickLane, z: 1.0 }];
       var orbLane = openLanes[Math.floor(r() * openLanes.length)];
-      if (elapsedSec >= cfg.doubleSpikeAfterSec && heavy && r() < 0.52) {
+      var doubleGate = typeof cfg.doubleSpikeAtProgress === 'number' ? cfg.doubleSpikeAtProgress : 0.46;
+      if (progress >= doubleGate && (elapsedSec || 0) >= 14.0 && heavy && r() < (0.32 + progress * 0.3)) {
         var secondSpike = openLanes.find(function (l) { return l !== orbLane; });
         if (secondSpike !== undefined) items.push({ type: 'spike', lane: secondSpike, z: 1.0 });
       }
@@ -1871,7 +1966,7 @@ export function createArcadeEngineRules() {
       return { nextLane: orbLane, items: items };
     }
     var out = [{ type: 'orb', lane: pickLane, z: 1.0 }];
-    if (heavy && r() < 0.55) {
+    if (heavy && progress >= 0.08 && r() < 0.5) {
       var stepDir = pickLane === 0 ? 1 : (pickLane === 2 ? -1 : (r() < 0.5 ? -1 : 1));
       out.push({ type: 'orb', lane: pickLane + stepDir, z: 1.12 });
       out.push({ type: 'orb', lane: pickLane, z: 1.24 });
@@ -1881,6 +1976,8 @@ export function createArcadeEngineRules() {
   return {
     DIFFICULTIES: DIFFICULTIES,
     getDiffConfig: getDiffConfig,
+    computeSongProgress: computeSongProgress,
+    computeEffectiveBeatMs: computeEffectiveBeatMs,
     computeScrollSpeed: computeScrollSpeed,
     projectHighwayPoint: projectHighwayPoint,
     computeMultiplier: computeMultiplier,
@@ -1895,6 +1992,73 @@ export function createAudioCacheRules() {
   var DEFAULT_MAX_TRACKS = 40;
   var MIN_VALID_BYTES = 4096;
   var MAX_SINGLE_TRACK_BYTES = 45 * 1024 * 1024;
+  var CACHE_LIMIT_STEPS_MB = [
+    250, 300, 350, 400, 450, 500, 600, 700, 800, 900,
+    1024, 1280, 1536, 2048, 2560, 3072, 4096, 5120, 7680, 10240,
+    Infinity
+  ];
+
+  function normalizeCacheLimitMb(raw) {
+    if (raw === Infinity || raw === 'Infinity' || raw === 'unlimited') return Infinity;
+    if (typeof raw === 'string') {
+      var trimmed = raw.trim().toLowerCase();
+      if (!trimmed) return 250;
+      if (trimmed === 'unlimited' || trimmed === 'infinity') return Infinity;
+      var parsed = Number(trimmed);
+      if (!isFinite(parsed) || parsed < 250) return 250;
+      return Math.round(parsed);
+    }
+    var n = Number(raw);
+    if (!isFinite(n) || n < 250) return 250;
+    return Math.round(n);
+  }
+
+  function parseCacheLimitStorage(raw) {
+    return normalizeCacheLimitMb(raw);
+  }
+
+  function serializeCacheLimitStorage(limitMb) {
+    var norm = normalizeCacheLimitMb(limitMb);
+    return norm === Infinity ? 'unlimited' : String(norm);
+  }
+
+  function sliderIndexToLimitMb(idx) {
+    var n = Math.round(Number(idx) || 0);
+    if (n <= 0) return CACHE_LIMIT_STEPS_MB[0];
+    if (n >= CACHE_LIMIT_STEPS_MB.length - 1) return Infinity;
+    return CACHE_LIMIT_STEPS_MB[n];
+  }
+
+  function limitMbToSliderIndex(limitMb) {
+    var norm = normalizeCacheLimitMb(limitMb);
+    if (norm === Infinity) return CACHE_LIMIT_STEPS_MB.length - 1;
+    var bestIdx = 0;
+    var bestDiff = Infinity;
+    for (var i = 0; i < CACHE_LIMIT_STEPS_MB.length - 1; i++) {
+      var diff = Math.abs(CACHE_LIMIT_STEPS_MB[i] - norm);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  function formatCacheLimitLabel(limitMb, unlimitedLabel) {
+    var norm = normalizeCacheLimitMb(limitMb);
+    if (norm === Infinity) return unlimitedLabel || 'Unlimited';
+    if (norm >= 1024) {
+      var gb = norm / 1024;
+      var cleanGb = Math.round(gb * 100) / 100;
+      return cleanGb + ' GB';
+    }
+    return Math.round(norm) + ' MB';
+  }
+
+  function limitMbToBytes(limitMb) {
+    var norm = normalizeCacheLimitMb(limitMb);
+    return norm === Infinity ? Infinity : norm * 1024 * 1024;
+  }
 
   function getAudioCacheKey(song) {
     if (!song || typeof song !== 'object') return '';
@@ -1952,6 +2116,14 @@ export function createAudioCacheRules() {
     DEFAULT_MAX_TRACKS: DEFAULT_MAX_TRACKS,
     MIN_VALID_BYTES: MIN_VALID_BYTES,
     MAX_SINGLE_TRACK_BYTES: MAX_SINGLE_TRACK_BYTES,
+    CACHE_LIMIT_STEPS_MB: CACHE_LIMIT_STEPS_MB,
+    normalizeCacheLimitMb: normalizeCacheLimitMb,
+    parseCacheLimitStorage: parseCacheLimitStorage,
+    serializeCacheLimitStorage: serializeCacheLimitStorage,
+    sliderIndexToLimitMb: sliderIndexToLimitMb,
+    limitMbToSliderIndex: limitMbToSliderIndex,
+    formatCacheLimitLabel: formatCacheLimitLabel,
+    limitMbToBytes: limitMbToBytes,
     getAudioCacheKey: getAudioCacheKey,
     isCacheableContentType: isCacheableContentType,
     planCacheEvictions: planCacheEvictions,
@@ -2044,15 +2216,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       gamePaused: 'توقف بازی', resumeGame: '▶ ادامه بازی', restartGame: '🔄 شروع مجدد', exitGame: '✕ خروج', scorePrefix: 'امتیاز',
       arcadeTitle: 'NEON PULSE', playNowBtn: 'شروع بازی', diffChill: 'آرام', diffArcade: 'آرکید', diffHyper: 'فوق‌سریع',
       bestScore: 'رکورد', comboLabel: 'کمبو', orbsLabel: 'نُت‌ها', gameOverTitle: 'سپر شکسته شد', tryAgain: '↻ تلاش مجدد',
-      backToTitle: 'تغییر سختی', controlHint: 'لمس / کشیدن چپ‌وراست · پرش به بالا یا Space', closeCall: 'پرش عالی!', overdriveReady: 'OVERDRIVE x4', jumpLabel: 'پرش',
+      backToTitle: 'تغییر سختی', controlHint: 'دکمه‌های چپ و راست برای حرکت · پرش با دکمه بالا یا Space', closeCall: 'پرش عالی!', overdriveReady: 'OVERDRIVE x4', jumpLabel: 'پرش',
       songOptions: 'گزینه‌های آهنگ', playNow: 'پخش اکنون', playNext: 'پخش به عنوان بعدی', addToQueueAction: 'افزودن به صف',
       addToFav: 'افزودن به علاقه‌مندی‌ها', removeFromFav: 'حذف از علاقه‌مندی‌ها',
       addToPlaylist: 'افزودن به پلی‌لیست...', saveToMusic: 'ذخیره در حافظه دستگاه', savingMusic: 'در حال ذخیره آهنگ...', savedMusic: 'آهنگ در حافظه ذخیره شد', saveMusicErr: 'خطا در ذخیره آهنگ', addToPlaylistTitle: 'افزودن به پلی‌لیست', removeFromPlaylist: 'حذف از پلی‌لیست', removeFromQueue: 'حذف از صف', deleteSongGlobal: 'حذف آهنگ',
-      alreadyAdded: 'قبلاً اضافه شده', newPlaylist: 'پلی‌لیست جدید', renamePlaylist: 'تغییر نام', deletePlaylist: 'حذف پلی‌لیست', playlistSettings: 'تنظیمات پلی‌لیست', playAll: 'پخش همه', shuffle: 'پخش تصادفی',
+      alreadyAdded: 'قبلاً اضافه شده', newPlaylist: 'پلی‌لیست جدید', renamePlaylist: 'تغییر نام', deletePlaylist: 'حذف پلی‌لیست', playlistSettings: 'تنظیمات پلی‌لیست', playAll: 'پخش همه', shuffle: 'پخش تصادفی', shuffleSub: 'صف پخش به صورت تصادفی مرتب شد',
       tabTheme: 'ظاهر 🎨', tabPlayer: 'پلیر 🎛', tabOptions: 'گزینه‌ها ⚙️', tabLang: 'زبان 🌐',
       themeViolet: '🟣 بنفش نئون (پیش‌فرض)', themeMidnight: '🔵 آبی نیمه‌شب', themeNeon: '🟢 سایبرپانک نئون', themeRose: '🌸 رز گلد', themeSunset: '🟠 غروب طلایی',
       modeOrb: 'گوی بیس‌محور', modeOrbSub: 'حباب نوری واکنش‌گرا به بیس', modeVinyl: 'صفحه گرامافون', modeVinylSub: 'صفحه وینیل چرخان با سوزن', modeCover: 'کاور شیشه‌ای', modeCoverSub: 'قاب شیشه‌ای کاور آهنگ',
-      optHaptics: 'لرزش لمسی', optHq: 'صدای باکیفیت', optAutoPlay: 'پخش خودکار بعدی', optOfflineCache: 'ذخیره خودکار آهنگ‌ها (کش آفلاین)', optCacheLimit: 'سقف حجم کش آهنگ', optClearCache: 'حافظه کش آهنگ‌ها', cacheCleared: 'کش آهنگ‌ها پاک شد', cacheLimitChanged: 'سقف حجم کش به {size} تغییر یافت', cacheEmpty: 'کش آهنگ‌ها خالی است', clearCacheConfirm: 'همه آهنگ‌های کش‌شده از حافظه دستگاه پاک شوند؟', savedOfflineTitle: 'ذخیره در حافظه (بدون مصرف اینترنت)', enabled: 'فعال ✓', disabled: 'غیرفعال',
+      optHaptics: 'لرزش لمسی', optHq: 'صدای باکیفیت', optAutoPlay: 'پخش خودکار بعدی', optOfflineCache: 'ذخیره خودکار آهنگ‌ها (کش آفلاین)', optCacheLimit: 'سقف حجم کش آهنگ', cacheLimitSheetDesc: 'حجم مجاز برای ذخیره خودکار آهنگ‌ها را انتخاب کنید', unlimited: 'نامحدود', optClearCache: 'حافظه کش آهنگ‌ها', cacheCleared: 'کش آهنگ‌ها پاک شد', cacheLimitChanged: 'سقف حجم کش به {size} تغییر یافت', cacheEmpty: 'کش آهنگ‌ها خالی است', clearCacheConfirm: 'همه آهنگ‌های کش‌شده از حافظه دستگاه پاک شوند؟', savedOfflineTitle: 'ذخیره در حافظه (بدون مصرف اینترنت)', enabled: 'فعال ✓', disabled: 'غیرفعال',
       confirmDeleteTitle: 'آیا مطمئن هستید؟', confirmDeleteDesc: 'این مورد برای همیشه حذف خواهد شد.',
       clearQueueDesc: 'همه آهنگ‌های صف پخش پاک شوند؟', noSongs: 'آهنگی پیدا نشد', loadError: 'خطا در بارگذاری آهنگ‌ها. دکمه بروزرسانی را بزنید.',
       noFavs: 'هنوز آهنگی به علاقه‌مندی‌ها اضافه نشده است', noPlaylists: 'هنوز پلی‌لیستی نساخته‌اید', emptyQueue: 'صف پخش خالی است',
@@ -2078,15 +2250,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       gamePaused: 'Game Paused', resumeGame: '▶ Resume Game', restartGame: '🔄 Restart', exitGame: '✕ Exit', scorePrefix: 'SCORE',
       arcadeTitle: 'NEON PULSE', playNowBtn: 'START ARCADE', diffChill: 'Chill', diffArcade: 'Arcade', diffHyper: 'Hyper',
       bestScore: 'BEST', comboLabel: 'COMBO', orbsLabel: 'ORBS', gameOverTitle: 'SHIELD SHATTERED', tryAgain: '↻ Try Again',
-      backToTitle: 'Difficulty & Title', controlHint: 'Swipe / Tap Lanes · Up / Space Jump · P Pause', closeCall: 'CLOSE CALL!', overdriveReady: 'OVERDRIVE x4', jumpLabel: 'JUMP',
+      backToTitle: 'Difficulty & Title', controlHint: 'Left / Right Buttons to Steer · Jump Button / Space', closeCall: 'CLOSE CALL!', overdriveReady: 'OVERDRIVE x4', jumpLabel: 'JUMP',
       songOptions: 'Song Options', playNow: 'Play Now', playNext: 'Play Next', addToQueueAction: 'Add to Queue',
       addToFav: 'Add to Favorites', removeFromFav: 'Remove from Favorites',
       addToPlaylist: 'Add to Playlist...', saveToMusic: 'Save to Music', savingMusic: 'Saving to device...', savedMusic: 'Saved to device', saveMusicErr: 'Could not save track', addToPlaylistTitle: 'Add to Playlist', removeFromPlaylist: 'Remove from Playlist', removeFromQueue: 'Remove from Queue', deleteSongGlobal: 'Delete Song',
-      alreadyAdded: 'Already added', newPlaylist: 'New Playlist', renamePlaylist: 'Rename', deletePlaylist: 'Delete Playlist', playlistSettings: 'Playlist Settings', playAll: 'Play All', shuffle: 'Shuffle',
+      alreadyAdded: 'Already added', newPlaylist: 'New Playlist', renamePlaylist: 'Rename', deletePlaylist: 'Delete Playlist', playlistSettings: 'Playlist Settings', playAll: 'Play All', shuffle: 'Shuffle', shuffleSub: 'Randomized playback queue',
       tabTheme: 'Theme 🎨', tabPlayer: 'Player 🎛', tabOptions: 'Options ⚙️', tabLang: 'Language 🌐',
       themeViolet: '🟣 Neon Violet (Default)', themeMidnight: '🔵 Midnight Dark', themeNeon: '🟢 Cyberpunk Neon', themeRose: '🌸 Rose Gold', themeSunset: '🟠 Sunset Glow',
       modeOrb: 'Organic Bass Orb', modeOrbSub: 'Bass-reactive ambient sphere', modeVinyl: 'Rotating Vinyl', modeVinylSub: 'Spinning LP & tonearm', modeCover: 'Cover Art', modeCoverSub: 'Liquid glass artwork stage',
-      optHaptics: 'Haptic Feedback', optHq: 'HQ Audio', optAutoPlay: 'Auto Play Next', optOfflineCache: 'Smart Offline Cache', optCacheLimit: 'Max Cache Limit', optClearCache: 'Cached Audio Storage', cacheCleared: 'Audio cache cleared', cacheLimitChanged: 'Cache limit changed to {size}', cacheEmpty: 'Audio cache is already empty', clearCacheConfirm: 'Remove all cached tracks from device storage?', savedOfflineTitle: 'Cached on device (0 data)', enabled: 'Enabled ✓', disabled: 'Off',
+      optHaptics: 'Haptic Feedback', optHq: 'HQ Audio', optAutoPlay: 'Auto Play Next', optOfflineCache: 'Smart Offline Cache', optCacheLimit: 'Max Cache Limit', cacheLimitSheetDesc: 'Choose how much device storage Smart Cache can use', unlimited: 'Unlimited', optClearCache: 'Cached Audio Storage', cacheCleared: 'Audio cache cleared', cacheLimitChanged: 'Cache limit changed to {size}', cacheEmpty: 'Audio cache is already empty', clearCacheConfirm: 'Remove all cached tracks from device storage?', savedOfflineTitle: 'Cached on device (0 data)', enabled: 'Enabled ✓', disabled: 'Off',
       confirmDeleteTitle: 'Are you sure?', confirmDeleteDesc: 'This item will be permanently deleted.',
       clearQueueDesc: 'Remove all tracks from queue?', noSongs: 'No songs found', loadError: 'Could not load songs. Tap refresh to retry.',
       noFavs: 'No favorite songs yet', noPlaylists: 'No playlists yet', emptyQueue: 'Queue is empty',
@@ -2112,15 +2284,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       gamePaused: 'Пауза', resumeGame: '▶ Продолжить', restartGame: '🔄 Заново', exitGame: '✕ Выйти', scorePrefix: 'СЧЁТ',
       arcadeTitle: 'NEON PULSE', playNowBtn: 'ИГРАТЬ', diffChill: 'Лайт', diffArcade: 'Аркада', diffHyper: 'Гипер',
       bestScore: 'РЕКОРД', comboLabel: 'КОМБО', orbsLabel: 'НОТЫ', gameOverTitle: 'ЩИТ РАЗБИТ', tryAgain: '↻ Ещё раз',
-      backToTitle: 'Сложность', controlHint: 'Свайп / тап по полосам · Вверх / Space прыжок', closeCall: 'СУПЕР ПРЫЖОК!', overdriveReady: 'OVERDRIVE x4', jumpLabel: 'ПРЫЖОК',
+      backToTitle: 'Сложность', controlHint: 'Кнопки Влево / Вправо · Прыжок / Space · P Пауза', closeCall: 'СУПЕР ПРЫЖОК!', overdriveReady: 'OVERDRIVE x4', jumpLabel: 'ПРЫЖОК',
       songOptions: 'Опции трека', playNow: 'Играть', playNext: 'Играть следующим', addToQueueAction: 'В очередь',
       addToFav: 'В избранное', removeFromFav: 'Убрать из избранного',
       addToPlaylist: 'В плейлист...', saveToMusic: 'Сохранить в музыку', savingMusic: 'Сохранение трека...', savedMusic: 'Сохранено на устройство', saveMusicErr: 'Ошибка сохранения', addToPlaylistTitle: 'Добавить в плейлист', removeFromPlaylist: 'Удалить из плейлиста', removeFromQueue: 'Убрать из очереди', deleteSongGlobal: 'Удалить трек',
-      alreadyAdded: 'Уже добавлено', newPlaylist: 'Новый плейлист', renamePlaylist: 'Переименовать', deletePlaylist: 'Удалить плейлист', playlistSettings: 'Настройки плейлиста', playAll: 'Играть все', shuffle: 'Перемешать',
+      alreadyAdded: 'Уже добавлено', newPlaylist: 'Новый плейлист', renamePlaylist: 'Переименовать', deletePlaylist: 'Удалить плейлист', playlistSettings: 'Настройки плейлиста', playAll: 'Играть все', shuffle: 'Перемешать', shuffleSub: 'Случайный порядок воспроизведения',
       tabTheme: 'Тема 🎨', tabPlayer: 'Плеер 🎛', tabOptions: 'Опции ⚙️', tabLang: 'Язык 🌐',
       themeViolet: '🟣 Неон фиолет', themeMidnight: '🔵 Полночь', themeNeon: '🟢 Киберпанк', themeRose: '🌸 Розовое золото', themeSunset: '🟠 Закат',
       modeOrb: 'Бас-сфера', modeOrbSub: 'Сфера с реакцией на бас', modeVinyl: 'Винил', modeVinylSub: 'Вращающийся винил и тонарм', modeCover: 'Обложка', modeCoverSub: 'Стеклянный экран обложки',
-      optHaptics: 'Виброотклик', optHq: 'Высокое качество', optAutoPlay: 'Автопереход', optOfflineCache: 'Умный офлайн-кэш', optCacheLimit: 'Лимит кэша', optClearCache: 'Кэш аудио', cacheCleared: 'Кэш аудио очищен', cacheLimitChanged: 'Лимит кэша изменен на {size}', cacheEmpty: 'Кэш пуст', clearCacheConfirm: 'Удалить все кэшированные треки с устройства?', savedOfflineTitle: 'Сохранено в кэше (без трафика)', enabled: 'Вкл ✓', disabled: 'Выкл',
+      optHaptics: 'Виброотклик', optHq: 'Высокое качество', optAutoPlay: 'Автопереход', optOfflineCache: 'Умный офлайн-кэш', optCacheLimit: 'Лимит кэша', cacheLimitSheetDesc: 'Выберите объём памяти устройства для умного кэша', unlimited: 'Безлимитно', optClearCache: 'Кэш аудио', cacheCleared: 'Кэш аудио очищен', cacheLimitChanged: 'Лимит кэша изменен на {size}', cacheEmpty: 'Кэш пуст', clearCacheConfirm: 'Удалить все кэшированные треки с устройства?', savedOfflineTitle: 'Сохранено в кэше (без трафика)', enabled: 'Вкл ✓', disabled: 'Выкл',
       confirmDeleteTitle: 'Вы уверены?', confirmDeleteDesc: 'Это действие нельзя отменить.',
       clearQueueDesc: 'Очистить всю очередь?', noSongs: 'Треки не найдены', loadError: 'Ошибка загрузки. Нажмите обновить.',
       noFavs: 'Избранных треков пока нет', noPlaylists: 'Плейлистов пока нет', emptyQueue: 'Очередь пуста',
@@ -2146,15 +2318,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       gamePaused: 'إيقاف مؤقت', resumeGame: '▶ متابعة', restartGame: '🔄 إعادة', exitGame: '✕ خروج', scorePrefix: 'النقاط',
       arcadeTitle: 'NEON PULSE', playNowBtn: 'ابدأ اللعب', diffChill: 'هادئ', diffArcade: 'أركيد', diffHyper: 'سريع',
       bestScore: 'الأفضل', comboLabel: 'كومبو', orbsLabel: 'النوتات', gameOverTitle: 'تحطم الدرع', tryAgain: '↻ حاول مجدداً',
-      backToTitle: 'تغيير الصعوبة', controlHint: 'اسحب أو المس المسارات · للأعلى / Space للقفز', closeCall: 'قفزة رائعة!', overdriveReady: 'OVERDRIVE x4', jumpLabel: 'قفز',
+      backToTitle: 'تغيير الصعوبة', controlHint: 'أزرار اليسار واليمين للتحرك · زر القفز أو Space', closeCall: 'قفزة رائعة!', overdriveReady: 'OVERDRIVE x4', jumpLabel: 'قفز',
       songOptions: 'خيارات الأغنية', playNow: 'تشغيل الآن', playNext: 'تشغيل تالياً', addToQueueAction: 'إضافة للانتظار',
       addToFav: 'إضافة للمفضلة', removeFromFav: 'إزالة من المفضلة',
       addToPlaylist: 'إضافة إلى قائمة...', saveToMusic: 'حفظ في الجهاز', savingMusic: 'جارٍ حفظ الأغنية...', savedMusic: 'تم الحفظ في الجهاز', saveMusicErr: 'تعذر حفظ الأغنية', addToPlaylistTitle: 'إضافة إلى قائمة التشغيل', removeFromPlaylist: 'إزالة من القائمة', removeFromQueue: 'إزالة من الانتظار', deleteSongGlobal: 'حذف الأغنية',
-      alreadyAdded: 'مضاف بالفعل', newPlaylist: 'قائمة جديدة', renamePlaylist: 'إعادة تسمية', deletePlaylist: 'حذف القائمة', playlistSettings: 'إعدادات القائمة', playAll: 'تشغيل الكل', shuffle: 'تشغيل عشوائي',
+      alreadyAdded: 'مضاف بالفعل', newPlaylist: 'قائمة جديدة', renamePlaylist: 'إعادة تسمية', deletePlaylist: 'حذف القائمة', playlistSettings: 'إعدادات القائمة', playAll: 'تشغيل الكل', shuffle: 'تشغيل عشوائي', shuffleSub: 'تم تفعيل التشغيل العشوائي',
       tabTheme: 'السمة 🎨', tabPlayer: 'المشغل 🎛', tabOptions: 'خيارات ⚙️', tabLang: 'اللغة 🌐',
       themeViolet: '🟣 بنفسجي نيون', themeMidnight: '🔵 أزرق داكن', themeNeon: '🟢 سايبر بانك', themeRose: '🌸 ذهبي وردي', themeSunset: '🟠 غروب دافئ',
       modeOrb: 'كرة الإيقاع', modeOrbSub: 'كرة متفاعلة مع الإيقاع', modeVinyl: 'اسطوانة فينيل', modeVinylSub: 'أسطوانة دوارة مع ذراع', modeCover: 'غلاف الألبوم', modeCoverSub: 'إطار زجاجي للغلاف',
-      optHaptics: 'الاهتزاز', optHq: 'جودة عالية', optAutoPlay: 'تشغيل تلقائي', optOfflineCache: 'التخزين المؤقت الذكي', optCacheLimit: 'حد الذاكرة المؤقتة', optClearCache: 'ذاكرة الأغاني المخزنة', cacheCleared: 'تم مسح الذاكرة المؤقتة', cacheLimitChanged: 'تم تغيير حد الذاكرة إلى {size}', cacheEmpty: 'الذاكرة المؤقتة فارغة', clearCacheConfirm: 'هل تريد حذف جميع الأغاني المخزنة مؤقتاً من الجهاز؟', savedOfflineTitle: 'مخزنة على الجهاز (بدون إنترنت)', enabled: 'مفعل ✓', disabled: 'معطل',
+      optHaptics: 'الاهتزاز', optHq: 'جودة عالية', optAutoPlay: 'تشغيل تلقائي', optOfflineCache: 'التخزين المؤقت الذكي', optCacheLimit: 'حد الذاكرة المؤقتة', cacheLimitSheetDesc: 'اختر مساحة التخزين المسموحة لحفظ الأغاني تلقائياً', unlimited: 'غير محدود', optClearCache: 'ذاكرة الأغاني المخزنة', cacheCleared: 'تم مسح الذاكرة المؤقتة', cacheLimitChanged: 'تم تغيير حد الذاكرة إلى {size}', cacheEmpty: 'الذاكرة المؤقتة فارغة', clearCacheConfirm: 'هل تريد حذف جميع الأغاني المخزنة مؤقتاً من الجهاز؟', savedOfflineTitle: 'مخزنة على الجهاز (بدون إنترنت)', enabled: 'مفعل ✓', disabled: 'معطل',
       confirmDeleteTitle: 'هل أنت متأكد؟', confirmDeleteDesc: 'سيتم حذف هذا العنصر نهائياً.',
       clearQueueDesc: 'إزالة كل الأغاني من القائمة؟', noSongs: 'لا توجد أغاني', loadError: 'تعذر التحميل. اضغط تحديث.',
       noFavs: 'لا توجد أغاني مفضلة بعد', noPlaylists: 'لا توجد قوائم بعد', emptyQueue: 'قائمة الانتظار فارغة',
@@ -2226,6 +2398,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     hqAudio: safeStore.get('gm_hq', 'true') !== 'false',
     autoPlay: safeStore.get('gm_autoplay', 'true') !== 'false',
     offlineCache: safeStore.get('gm_offline_cache', 'true') !== 'false',
+    cacheLimitMb: (typeof __createAudioCacheRules === 'function' ? __createAudioCacheRules().parseCacheLimitStorage(safeStore.get('gm_cache_limit_mb', '250')) : 250),
     activeTab: 'tabLibrary', openPlaylistId: null,
     lyrics: [], lyricsRawPlain: '', lyricsActiveIndex: -1, lyricsLoadedForSongId: null, lyricsLoadedDuration: 0, lyricsUserScrollUntil: 0, lyricsSeekLockUntil: 0,
     selectedSongs: new Set(), selectMode: false, selectedPlaylists: new Set(), plSelectMode: false,
@@ -2312,10 +2485,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var hqEl = document.getElementById('hqStatus');
     var apEl = document.getElementById('autoPlayStatus');
     var ocEl = document.getElementById('offlineCacheStatus');
+    var clEl = document.getElementById('cacheLimitStatus');
     if (hEl) hEl.textContent = state.haptics ? t('enabled') : t('disabled');
     if (hqEl) hqEl.textContent = state.hqAudio ? t('enabled') : t('disabled');
     if (apEl) apEl.textContent = state.autoPlay ? t('enabled') : t('disabled');
     if (ocEl) ocEl.textContent = state.offlineCache ? t('enabled') : t('disabled');
+    if (clEl && audioCacheRules) {
+      clEl.textContent = audioCacheRules.formatCacheLimitLabel(state.cacheLimitMb, t('unlimited'));
+    }
     if (typeof updateAudioCacheStatsUI === 'function') updateAudioCacheStatsUI();
     document.querySelectorAll('#paneThemes .settings-row-card').forEach(function (r) {
       var act = r.getAttribute('data-theme') === state.theme;
@@ -2528,21 +2705,39 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     body.addEventListener('pointerup', onUp);
     body.addEventListener('pointercancel', onUp);
   }
-  ['dwSheet', 'settingsModal', 'playlistPickerSheet', 'promptSheet', 'plSettingsSheet'].forEach(bindSheetDragToClose);
+  ['dwSheet', 'settingsModal', 'cacheLimitSheet', 'playlistPickerSheet', 'promptSheet', 'plSettingsSheet'].forEach(bindSheetDragToClose);
 
-  /* Toast with horizontal-only swipe dismiss + optional Undo button (Req #4 & #23) */
-  function showToast(text, icon, undoCallback) {
+  /* Toast with horizontal-only swipe dismiss + optional Undo button & custom Shuffle banner (Req #4 & #23) */
+  function showToast(text, icon, undoCallback, opts) {
+    opts = opts || {};
     icon = icon || 'ℹ️';
     var container = document.getElementById('toastContainer');
     while (container.children.length >= 3) {
       container.removeChild(container.firstChild);
     }
     var card = document.createElement('div');
-    card.className = 'toast-card';
+    var isShuffleVariant = opts.variant === 'shuffle';
+    card.className = isShuffleVariant ? 'toast-card toast-shuffle' : 'toast-card';
     var main = document.createElement('div');
     main.className = 'toast-main';
-    main.innerHTML = '<span>' + escapeHtmlLocal(icon) + '</span><span>' + escapeHtmlLocal(text) + '</span>';
-    card.appendChild(main);
+    if (isShuffleVariant) {
+      var subText = opts.subtitle ? String(opts.subtitle) : t('shuffleSub');
+      main.innerHTML =
+        '<span class="toast-shuffle-badge" aria-hidden="true">' +
+          '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>' +
+        '</span>' +
+        '<span class="toast-shuffle-copy">' +
+          '<span class="toast-shuffle-title-row"><span class="toast-shuffle-title">' + escapeHtmlLocal(text) + '</span><span class="toast-shuffle-dot" aria-hidden="true"></span></span>' +
+          '<span class="toast-shuffle-sub"><bdi dir="auto">' + escapeHtmlLocal(subText) + '</bdi></span>' +
+        '</span>';
+      card.appendChild(main);
+      var bar = document.createElement('div');
+      bar.className = 'toast-shuffle-progress';
+      card.appendChild(bar);
+    } else {
+      main.innerHTML = '<span>' + escapeHtmlLocal(icon) + '</span><span>' + escapeHtmlLocal(text) + '</span>';
+      card.appendChild(main);
+    }
 
     var dismissed = false;
     function removeCard(dir) {
@@ -3564,24 +3759,86 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     } catch (e) {}
   }
 
+  function getEffectiveCacheConstraints(estQuota) {
+    var limitBytes = audioCacheRules ? audioCacheRules.limitMbToBytes(state.cacheLimitMb) : 250 * 1024 * 1024;
+    var maxBytes = limitBytes;
+    if (typeof estQuota === 'number' && estQuota > 0) {
+      var safeQuota = Math.floor(estQuota * 0.85);
+      if (limitBytes === Infinity) {
+        maxBytes = Math.max(250 * 1024 * 1024, safeQuota);
+      } else {
+        maxBytes = Math.max(20 * 1024 * 1024, Math.min(limitBytes, safeQuota));
+      }
+    }
+    var maxTracks = limitBytes > audioCacheRules.DEFAULT_MAX_BYTES ? Infinity : audioCacheRules.DEFAULT_MAX_TRACKS;
+    return { maxBytes: maxBytes, maxTracks: maxTracks };
+  }
+
+  async function trimAudioCacheToLimit() {
+    if (!audioCacheRules) return;
+    var db = await openAudioCacheDb();
+    if (!db) return;
+    var estQuota = 0;
+    try {
+      if (navigator.storage && typeof navigator.storage.estimate === 'function') {
+        var est = await navigator.storage.estimate();
+        if (est && typeof est.quota === 'number') estQuota = est.quota;
+      }
+    } catch (e) {}
+    var limits = getEffectiveCacheConstraints(estQuota);
+    if (limits.maxBytes === Infinity && limits.maxTracks === Infinity) return;
+    var existing = await listAudioCacheMeta(db);
+    var totalBytes = existing.reduce(function (sum, item) { return sum + (Number(item.size) || 0); }, 0);
+    if (totalBytes <= limits.maxBytes && existing.length <= limits.maxTracks) return;
+    var sorted = existing.slice().sort(function (a, b) {
+      return (Number(a.lastAccessedAt) || 0) - (Number(b.lastAccessedAt) || 0);
+    });
+    var evictKeys = [];
+    while (sorted.length > 0 && (totalBytes > limits.maxBytes || sorted.length > limits.maxTracks)) {
+      var victim = sorted.shift();
+      if (victim && victim.key) evictKeys.push(victim.key);
+      totalBytes -= (Number(victim && victim.size) || 0);
+    }
+    if (evictKeys.length === 0) return;
+    await new Promise(function (resolve) {
+      try {
+        var tx = db.transaction([AUDIO_META_STORE, AUDIO_BLOB_STORE], 'readwrite');
+        var metaStore = tx.objectStore(AUDIO_META_STORE);
+        var blobStore = tx.objectStore(AUDIO_BLOB_STORE);
+        for (var i = 0; i < evictKeys.length; i++) {
+          metaStore.delete(evictKeys[i]);
+          blobStore.delete(evictKeys[i]);
+        }
+        tx.oncomplete = function () {
+          hydrateAudioCacheIndex();
+          resolve();
+        };
+        tx.onerror = function () { resolve(); };
+      } catch (err) {
+        resolve();
+      }
+    });
+  }
+
   async function writeAudioToCache(song, cacheKey, arrayBuf, mime) {
     if (!audioCacheRules || !cacheKey || !arrayBuf) return false;
     var db = await openAudioCacheDb();
     if (!db) return false;
     var byteLen = arrayBuf.byteLength || 0;
-    var maxBytes = audioCacheRules.DEFAULT_MAX_BYTES;
+    var estQuota = 0;
     try {
       if (navigator.storage && typeof navigator.storage.estimate === 'function') {
         var est = await navigator.storage.estimate();
         if (est && typeof est.quota === 'number' && est.quota > 0) {
-          maxBytes = Math.max(20 * 1024 * 1024, Math.min(audioCacheRules.DEFAULT_MAX_BYTES, Math.floor(est.quota * 0.35)));
+          estQuota = est.quota;
         }
       }
     } catch (e) {}
+    var limits = getEffectiveCacheConstraints(estQuota);
     var existing = await listAudioCacheMeta(db);
     var plan = audioCacheRules.planCacheEvictions(existing, byteLen, {
-      maxBytes: maxBytes,
-      maxTracks: audioCacheRules.DEFAULT_MAX_TRACKS,
+      maxBytes: limits.maxBytes,
+      maxTracks: limits.maxTracks,
       incomingKey: cacheKey
     });
     if (!plan.store) return false;
@@ -3903,6 +4160,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     safeStore.set('gm_queue', JSON.stringify(state.queue));
     renderQueueTab();
+    if (state.shuffle) {
+      var curSub = state.currentSong ? ((state.currentSong.title || '') + (state.currentSong.artist ? ' · ' + state.currentSong.artist : '')) : '';
+      showToast(t('shuffle'), '🔀', null, { variant: 'shuffle', subtitle: curSub || t('shuffleSub') });
+    }
   });
   var libShuffleBtnEl = document.getElementById('libraryShuffleBtn');
   if (libShuffleBtnEl) {
@@ -3921,7 +4182,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       syncShuffleUI();
       haptic('light');
       playSong(first, state.songs);
-      showToast(t('shuffle'), '🔀');
+      var firstSub = (first.title || '') + (first.artist ? ' · ' + first.artist : '');
+      showToast(t('shuffle'), '🔀', null, { variant: 'shuffle', subtitle: firstSub });
     });
   }
   document.getElementById('ctrlRepeat').addEventListener('click', function () {
@@ -4361,6 +4623,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   var particleCursor = 0;
 
+  var ARCADE_STARS = [];
+  for (var stIdx = 0; stIdx < 28; stIdx++) {
+    ARCADE_STARS.push({
+      x: (stIdx * 73 + 19) % 100 / 100,
+      y: (stIdx * 41 + 7) % 100 / 100,
+      r: 0.8 + (stIdx % 3) * 0.55,
+      spd: 0.4 + (stIdx % 5) * 0.25
+    });
+  }
+
   var game = {
     mode: 'idle', // 'idle' | 'title' | 'playing' | 'paused' | 'gameover'
     diff: safeStore.get('gm_arcade_diff', 'arcade') || 'arcade',
@@ -4368,7 +4640,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     mutedSfx: safeStore.get('gm_arcade_mute', 'false') === 'true',
     score: 0, combo: 0, maxCombo: 0, orbsCaught: 0, shields: 3, maxShields: 3,
     overdriveCharge: 0, overdriveTimer: 0,
-    shipLane: 1, targetLane: 1, shipTilt: 0,
+    shipLane: 1, targetLane: 1, shipTilt: 0, smoothBass: 0, songDurationSec: 180,
     jump: { height: 0, vy: 0, scaleX: 1, scaleY: 1 },
     jumpBuffer: 0, invulnTimer: 0, hitstopTimer: 0, flashTimer: 0,
     trauma: 0, scrollPhase: 0, gameOverDelay: 0,
@@ -4376,13 +4648,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     lanePulse: [0, 0, 0],
     animFrame: null, lastSpawn: 0, lastSweeperAt: -10, lastSpawnLane: 1, startedAt: 0,
     prevSpectrum: new Array(16).fill(0), fluxHistory: [],
-    width: 390, height: 844, dpr: 1, ctx: null,
-    hintHidden: false
+    width: 390, height: 844, dpr: 1, ctx: null
   };
   var lastGameTime = 0;
   var scorePopTimer = null;
   var arcadeHeldKeys = new Set();
-  var arcadePointer = { active: false, id: null, startX: 0, startY: 0, swiped: false };
 
   function setGameBodyState(nextMode) {
     game.mode = nextMode;
@@ -4570,6 +4840,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     game.animFrame = requestAnimationFrame(gameLoop);
   }
 
+  function resolveGameSongDurationSec() {
+    if (audio && typeof audio.duration === 'number' && isFinite(audio.duration) && audio.duration >= 20) {
+      return audio.duration;
+    }
+    if (state.currentSong && typeof state.currentSong.duration === 'number' && state.currentSong.duration >= 20) {
+      return state.currentSong.duration;
+    }
+    return 180;
+  }
+
   function beginArcadeRun(fromRestart) {
     if (!state.currentSong && state.songs && state.songs.length > 0) {
       playSong(state.songs[0], true);
@@ -4594,6 +4874,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     game.shipLane = 1;
     game.targetLane = 1;
     game.shipTilt = 0;
+    game.smoothBass = 0;
+    game.songDurationSec = resolveGameSongDurationSec();
     game.jump = { height: 0, vy: 0, scaleX: 1, scaleY: 1 };
     game.jumpBuffer = 0;
     game.invulnTimer = 0;
@@ -4613,9 +4895,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     game.lastSpawnLane = 1;
     game.prevSpectrum = new Array(16).fill(0);
     game.fluxHistory = [];
-    game.hintHidden = false;
-    var hintEl = document.getElementById('gameLiveHint');
-    if (hintEl) hintEl.style.opacity = '1';
+    var progEl = document.getElementById('gameTrackProgFill');
+    if (progEl) progEl.style.width = '0%';
     if (fromRestart) audio.currentTime = 0;
     if (audio.paused) audio.play().catch(function () {});
     setPlayingVisuals(true);
@@ -4708,9 +4989,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
   }
 
-  function analyzeGameBeat(now) {
+  function analyzeGameBeat(now, elapsedSec) {
     var elapsedSinceSpawn = now - game.lastSpawn;
-    var cfg = ARCADE_RULES ? ARCADE_RULES.getDiffConfig(game.diff) : { minBeatMs: 325 };
+    var dur = game.songDurationSec || resolveGameSongDurationSec();
+    var minBeatMs = ARCADE_RULES ? ARCADE_RULES.computeEffectiveBeatMs(game.diff, elapsedSec || 0, dur) : 440;
+    var progress = ARCADE_RULES ? ARCADE_RULES.computeSongProgress(elapsedSec || 0, dur) : 0;
     if (analyser && dataArray && !audio.paused) {
       analyser.getByteFrequencyData(dataArray);
       var binCount = Math.min(16, dataArray.length);
@@ -4721,7 +5004,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var norm = dataArray[b] / 255;
         energySum += norm;
         if (b < 4) bassSum += norm;
-        if (b < 12) game.eqBins[b] = game.eqBins[b] * 0.72 + norm * 0.28;
+        if (b < 12) game.eqBins[b] = game.eqBins[b] * 0.78 + norm * 0.22;
         var prev = game.prevSpectrum[b] || 0;
         var delta = norm - prev;
         if (delta > 0) flux += delta * (b < 4 ? 1.65 : (b < 11 ? 1.0 : 0.45));
@@ -4734,21 +5017,23 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         avgFlux = game.fluxHistory.length > 0 ? avgFlux / game.fluxHistory.length : flux;
         game.fluxHistory.push(flux);
         if (game.fluxHistory.length > 34) game.fluxHistory.shift();
-        var threshold = Math.max(0.13, avgFlux * 1.42 + 0.075);
-        var isOnset = (flux > threshold && elapsedSinceSpawn >= cfg.minBeatMs) ||
-          (flux > threshold * 1.72 && elapsedSinceSpawn >= Math.max(210, cfg.minBeatMs - 70));
-        var isBridge = elapsedSinceSpawn >= 840 && bass > 0.07;
-        var isHeavy = flux > threshold * 1.78;
+        var threshold = Math.max(0.14, avgFlux * 1.44 + 0.08);
+        var isOnset = (flux > threshold && elapsedSinceSpawn >= minBeatMs) ||
+          (flux > threshold * 1.75 && elapsedSinceSpawn >= Math.max(240, minBeatMs - 65));
+        var bridgeInterval = Math.round(920 - progress * 240);
+        var isBridge = elapsedSinceSpawn >= bridgeInterval && bass > 0.06;
+        var isHeavy = flux > threshold * 1.72;
         return { bass: bass, beat: isOnset || isBridge, heavy: isHeavy };
       }
     }
-    var beatPos = (now * 0.002) % 1;
+    var fallbackPeriod = Math.round(620 - progress * 200);
+    var beatPos = (now * 0.0018) % 1;
     var kickEnv = Math.pow(Math.max(0, 1 - beatPos * 2.4), 2.1);
     for (var k = 0; k < 12; k++) {
       var wave = 0.2 + 0.45 * Math.abs(Math.sin(now * 0.004 + k * 0.55)) * (0.5 + kickEnv * 0.65);
-      game.eqBins[k] = game.eqBins[k] * 0.8 + wave * 0.2;
+      game.eqBins[k] = game.eqBins[k] * 0.84 + wave * 0.16;
     }
-    return { bass: Math.min(1, 0.22 + kickEnv * 0.65), beat: elapsedSinceSpawn >= 460, heavy: Math.floor(now / 460) % 4 === 0 };
+    return { bass: Math.min(1, 0.2 + kickEnv * 0.6), beat: elapsedSinceSpawn >= fallbackPeriod, heavy: Math.floor(now / fallbackPeriod) % 4 === 0 };
   }
 
   function renderArcadeScene(bass, now) {
@@ -4756,80 +5041,96 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!ctx || !ARCADE_RULES) return;
     var w = game.width;
     var h = game.height;
-    var shakeMag = game.trauma * game.trauma * 13;
+    var shakeMag = game.trauma * game.trauma * 11;
     var sx = shakeMag > 0.2 ? (Math.random() - 0.5) * 2 * shakeMag : 0;
     var sy = shakeMag > 0.2 ? (Math.random() - 0.5) * 2 * shakeMag : 0;
     var isOd = game.overdriveTimer > 0;
+    var sb = game.smoothBass || bass;
 
     ctx.save();
     ctx.setTransform(game.dpr, 0, 0, game.dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     ctx.translate(sx, sy);
 
-    var horizonY = h * 0.22;
-    var sunR = Math.min(w, h) * (0.14 + bass * 0.025);
-    var sunGrad = ctx.createRadialGradient(w * 0.5, horizonY - 6, 4, w * 0.5, horizonY - 6, sunR * 2.2);
-    sunGrad.addColorStop(0, isOd ? 'rgba(244,114,182,0.58)' : 'rgba(103,232,249,0.52)');
-    sunGrad.addColorStop(0.45, 'rgba(168,85,247,0.24)');
+    var horizonY = h * 0.24;
+
+    // Subtle cosmic sky starfield above horizon (never overlaps HUD cards aggressively)
+    for (var si = 0; si < ARCADE_STARS.length; si++) {
+      var st = ARCADE_STARS[si];
+      var starX = st.x * w;
+      var starY = st.y * (horizonY - 12);
+      var twinkle = 0.22 + 0.35 * (0.5 + 0.5 * Math.sin(now * 0.002 * st.spd + si));
+      ctx.fillStyle = 'rgba(224, 242, 254, ' + twinkle.toFixed(2) + ')';
+      ctx.beginPath();
+      ctx.arc(starX, starY, st.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Synth Sun Glow centered behind the highway vanishing point
+    var sunR = Math.min(w, h) * (0.12 + sb * 0.022);
+    var sunGrad = ctx.createRadialGradient(w * 0.5, horizonY - 4, 4, w * 0.5, horizonY - 4, sunR * 2.3);
+    sunGrad.addColorStop(0, isOd ? 'rgba(244,114,182,0.52)' : 'rgba(103,232,249,0.46)');
+    sunGrad.addColorStop(0.45, 'rgba(168,85,247,0.22)');
     sunGrad.addColorStop(1, 'rgba(10,6,26,0)');
     ctx.fillStyle = sunGrad;
     ctx.fillRect(0, 0, w, horizonY + sunR * 1.4);
 
-    // Cyber Horizon Glow Line so the 3D highway merges into infinite horizon
+    // Centered Horizon Spectrum Bars (confined cleanly to center horizon, clear of top HUD corners)
+    var centerHalf = Math.min(w * 0.26, 118);
+    var barCount = 10;
+    var barStep = centerHalf / barCount;
+    for (var bi = 0; bi < barCount; bi++) {
+      var binVal = game.eqBins[bi % 12] || 0.14;
+      var taper = 1 - (bi / barCount) * 0.68;
+      var barH = (5 + binVal * 34) * taper;
+      var xR = w * 0.5 + 6 + bi * barStep;
+      var xL = w * 0.5 - 10 - bi * barStep;
+      ctx.fillStyle = isOd ? 'rgba(244, 114, 182, 0.38)' : 'rgba(103, 232, 249, 0.34)';
+      ctx.fillRect(xR, horizonY - barH, 4, barH);
+      ctx.fillRect(xL, horizonY - barH, 4, barH);
+    }
+
+    // Cyber Horizon Glow Line
     var hLineGrad = ctx.createLinearGradient(0, horizonY, w, horizonY);
     hLineGrad.addColorStop(0, 'rgba(103,232,249,0)');
-    hLineGrad.addColorStop(0.5, isOd ? 'rgba(244,114,182,0.75)' : 'rgba(103,232,249,0.72)');
+    hLineGrad.addColorStop(0.5, isOd ? 'rgba(244,114,182,0.8)' : 'rgba(103,232,249,0.75)');
     hLineGrad.addColorStop(1, 'rgba(103,232,249,0)');
     ctx.strokeStyle = hLineGrad;
-    ctx.lineWidth = 1.6 + bass * 1.2;
+    ctx.lineWidth = 1.6 + sb * 1.1;
     ctx.beginPath();
     ctx.moveTo(0, horizonY);
     ctx.lineTo(w, horizonY);
     ctx.stroke();
 
-    // Side Frosted-Glass Equalizer Towers synced to live audio spectrum
-    for (var side = 0; side < 2; side++) {
-      for (var bi = 0; bi < 6; bi++) {
-        var binVal = game.eqBins[side * 6 + bi] || 0.15;
-        var barH = 18 + binVal * (h * 0.19);
-        var xPos = side === 0 ? (10 + bi * 11) : (w - 18 - bi * 11);
-        var yBase = horizonY + 12 + bi * 6;
-        ctx.fillStyle = isOd ? 'rgba(244, 114, 182, 0.28)' : 'rgba(34, 211, 238, 0.2)';
-        ctx.fillRect(xPos, yBase - barH, 7, barH);
-        ctx.fillStyle = isOd ? 'rgba(255,255,255,0.65)' : 'rgba(103, 232, 249, 0.72)';
-        ctx.fillRect(xPos, yBase - barH, 7, 3);
-      }
-    }
-
     // 3D Perspective Neon-Glass Synth Highway Deck
     var topPt = ARCADE_RULES.projectHighwayPoint(1, 1.0, w, h);
-    var botPt = ARCADE_RULES.projectHighwayPoint(1, -0.18, w, h);
+    var botPt = ARCADE_RULES.projectHighwayPoint(1, -0.25, w, h);
     var deckGrad = ctx.createLinearGradient(0, topPt.y, 0, botPt.y);
-    deckGrad.addColorStop(0, 'rgba(168, 85, 247, 0.08)');
-    deckGrad.addColorStop(0.55, isOd ? 'rgba(236, 72, 153, 0.14)' : 'rgba(34, 211, 238, 0.1)');
-    deckGrad.addColorStop(1, 'rgba(255, 255, 255, 0.08)');
+    deckGrad.addColorStop(0, 'rgba(168, 85, 247, 0.05)');
+    deckGrad.addColorStop(0.5, isOd ? 'rgba(236, 72, 153, 0.13)' : 'rgba(34, 211, 238, 0.09)');
+    deckGrad.addColorStop(1, 'rgba(255, 255, 255, 0.05)');
     ctx.beginPath();
     ctx.moveTo(w * 0.5 - topPt.width / 2, topPt.y);
     ctx.lineTo(w * 0.5 + topPt.width / 2, topPt.y);
     ctx.lineTo(w * 0.5 + botPt.width / 2, botPt.y);
     ctx.lineTo(w * 0.5 - botPt.width / 2, botPt.y);
     ctx.closePath();
-    ctx.fillStyle = 'rgba(10, 8, 28, 0.72)';
+    ctx.fillStyle = 'rgba(9, 7, 24, 0.78)';
     ctx.fill();
     ctx.fillStyle = deckGrad;
     ctx.fill();
 
-    // Active Ship Lane Glass Sheen Highlight
-    var activeLaneLeft = game.targetLane - 0.5;
-    var activeLaneRight = game.targetLane + 0.5;
+    // Smoothly Gliding Active Ship Lane Highlight
+    var activeLaneLeft = game.shipLane - 0.5;
+    var activeLaneRight = game.shipLane + 0.5;
     var lt = ARCADE_RULES.projectHighwayPoint(activeLaneLeft, 1.0, w, h);
     var rt = ARCADE_RULES.projectHighwayPoint(activeLaneRight, 1.0, w, h);
-    var lb = ARCADE_RULES.projectHighwayPoint(activeLaneLeft, -0.15, w, h);
-    var rb = ARCADE_RULES.projectHighwayPoint(activeLaneRight, -0.15, w, h);
+    var lb = ARCADE_RULES.projectHighwayPoint(activeLaneLeft, -0.22, w, h);
+    var rb = ARCADE_RULES.projectHighwayPoint(activeLaneRight, -0.22, w, h);
     var laneSheen = ctx.createLinearGradient(0, lt.y, 0, lb.y);
     laneSheen.addColorStop(0, 'rgba(34, 211, 238, 0)');
-    laneSheen.addColorStop(0.65, isOd ? 'rgba(236, 72, 153, 0.22)' : 'rgba(34, 211, 238, 0.17)');
-    laneSheen.addColorStop(1, 'rgba(255, 255, 255, 0.24)');
+    laneSheen.addColorStop(0.65, isOd ? 'rgba(236, 72, 153, 0.2)' : 'rgba(34, 211, 238, 0.15)');
+    laneSheen.addColorStop(1, 'rgba(255, 255, 255, 0.18)');
     ctx.beginPath();
     ctx.moveTo(lt.x, lt.y);
     ctx.lineTo(rt.x, rt.y);
@@ -4840,28 +5141,29 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     ctx.fill();
 
     // Scrolling Perspective Crossbars
-    ctx.lineWidth = 1.25;
+    ctx.lineWidth = 1.2;
     for (var gi = 0; gi < 10; gi++) {
       var gz = ((gi / 10) - (game.scrollPhase % 0.1) + 1) % 1;
       var gp = ARCADE_RULES.projectHighwayPoint(1, gz, w, h);
-      ctx.strokeStyle = 'rgba(255, 255, 255, ' + (0.04 + gp.p * 0.2).toFixed(2) + ')';
+      var gridAlpha = Math.min(1, (1 - gz) * 4) * (0.04 + gp.p * 0.18);
+      ctx.strokeStyle = 'rgba(255, 255, 255, ' + gridAlpha.toFixed(2) + ')';
       ctx.beginPath();
       ctx.moveTo(w * 0.5 - gp.width / 2, gp.y);
       ctx.lineTo(w * 0.5 + gp.width / 2, gp.y);
       ctx.stroke();
     }
 
-    // Lane Dividers & Specular Outer Neon Glass Rails
+    // Lane Dividers & Outer Neon Rails
     var railOffsets = [-1.5, -0.5, 0.5, 1.5];
     for (var ri = 0; ri < railOffsets.length; ri++) {
       var off = 1 + railOffsets[ri];
       var ptTop = ARCADE_RULES.projectHighwayPoint(off, 1.0, w, h);
-      var ptBot = ARCADE_RULES.projectHighwayPoint(off, -0.18, w, h);
+      var ptBot = ARCADE_RULES.projectHighwayPoint(off, -0.25, w, h);
       var isOuter = ri === 0 || ri === 3;
       ctx.strokeStyle = isOuter
         ? (isOd ? 'rgba(244, 114, 182, 0.85)' : 'rgba(103, 232, 249, 0.82)')
-        : 'rgba(255, 255, 255, 0.18)';
-      ctx.lineWidth = isOuter ? (2.4 + bass * 1.4) : 1.1;
+        : 'rgba(255, 255, 255, 0.15)';
+      ctx.lineWidth = isOuter ? (2.2 + sb * 1.1) : 1.0;
       ctx.beginPath();
       ctx.moveTo(ptTop.x, ptTop.y);
       ctx.lineTo(ptBot.x, ptBot.y);
@@ -4870,29 +5172,29 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
     // Player Receptor Line (z = 0)
     var recPt = ARCADE_RULES.projectHighwayPoint(1, 0, w, h);
-    ctx.strokeStyle = isOd ? 'rgba(244, 114, 182, 0.72)' : 'rgba(103, 232, 249, 0.55)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = isOd ? 'rgba(244, 114, 182, 0.65)' : 'rgba(103, 232, 249, 0.48)';
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(w * 0.5 - recPt.width / 2, recPt.y);
     ctx.lineTo(w * 0.5 + recPt.width / 2, recPt.y);
     ctx.stroke();
 
-    // Sort Entities Far -> Near for clean 3D occlusion
+    // Sort Entities Far -> Near
     game.entities.sort(function (a, b) { return b.z - a.z; });
     for (var ei = 0; ei < game.entities.length; ei++) {
       var ent = game.entities[ei];
-      if (ent.z > 1.05 || ent.z < -0.14) continue;
+      if (ent.z > 1.02 || ent.z < -0.14) continue;
       var ep = ARCADE_RULES.projectHighwayPoint(ent.lane, ent.z, w, h);
       var sc = ep.scale;
-      var entAlpha = ent.z < 0 ? Math.max(0, 1 + ent.z / 0.14) : Math.min(1, (1.05 - ent.z) / 0.15);
+      var entAlpha = ent.z < 0 ? Math.max(0, 1 + ent.z / 0.14) : Math.min(1, (1.02 - ent.z) / 0.2);
       ctx.save();
       ctx.globalAlpha = entAlpha;
       if (ent.type === 'orb') {
-        var floatY = ep.y - (18 + Math.sin(now * 0.008 + ent.z * 6) * 4) * sc;
-        var rad = Math.max(4, 16 * sc);
-        ctx.fillStyle = 'rgba(34, 211, 238, 0.25)';
+        var floatY = ep.y - (17 + Math.sin(now * 0.006 + ent.z * 5) * 3.5) * sc;
+        var rad = Math.max(3.5, 15 * sc);
+        ctx.fillStyle = 'rgba(34, 211, 238, 0.22)';
         ctx.beginPath();
-        ctx.ellipse(ep.x, ep.y, rad * 0.85, rad * 0.32, 0, 0, Math.PI * 2);
+        ctx.ellipse(ep.x, ep.y, rad * 0.85, rad * 0.3, 0, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.save();
@@ -4910,25 +5212,24 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         ctx.fillStyle = orbG;
         ctx.fill();
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-        ctx.lineWidth = Math.max(1, 1.5 * sc);
+        ctx.lineWidth = Math.max(1, 1.4 * sc);
         ctx.stroke();
         ctx.restore();
       } else if (ent.type === 'spike') {
-        // Red Floor Telegraph Rail down to player line
         var telBot = ARCADE_RULES.projectHighwayPoint(ent.lane, 0, w, h);
-        ctx.strokeStyle = 'rgba(244, 63, 94, ' + (0.2 + ep.p * 0.45).toFixed(2) + ')';
-        ctx.lineWidth = Math.max(2, 6 * sc);
+        ctx.strokeStyle = 'rgba(244, 63, 94, ' + (0.14 + ep.p * 0.32).toFixed(2) + ')';
+        ctx.lineWidth = Math.max(1.5, 3 * sc);
         ctx.beginPath();
         ctx.moveTo(ep.x, ep.y);
         ctx.lineTo(telBot.x, telBot.y);
         ctx.stroke();
 
-        var sw = Math.max(10, ep.laneW * 0.62);
-        var sh = Math.max(10, 42 * sc);
+        var sw = Math.max(9, ep.laneW * 0.56);
+        var sh = Math.max(9, 40 * sc);
         ctx.beginPath();
         ctx.moveTo(ep.x, ep.y - sh);
         ctx.lineTo(ep.x + sw * 0.5, ep.y);
-        ctx.lineTo(ep.x, ep.y + sh * 0.18);
+        ctx.lineTo(ep.x, ep.y + sh * 0.16);
         ctx.lineTo(ep.x - sw * 0.5, ep.y);
         ctx.closePath();
         var spG = ctx.createLinearGradient(ep.x, ep.y - sh, ep.x, ep.y);
@@ -4938,24 +5239,23 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         ctx.fillStyle = spG;
         ctx.fill();
         ctx.strokeStyle = 'rgba(255, 228, 230, 0.85)';
-        ctx.lineWidth = Math.max(1, 1.5 * sc);
+        ctx.lineWidth = Math.max(1, 1.4 * sc);
         ctx.stroke();
       } else if (ent.type === 'sweeper') {
-        var barH = Math.max(5, 16 * sc);
+        var barH = Math.max(5, 15 * sc);
         var bx = w * 0.5 - ep.width * 0.48;
         var bw = ep.width * 0.96;
-        ctx.fillStyle = 'rgba(244, 63, 94, 0.28)';
-        ctx.fillRect(bx - 3, ep.y - barH - 4, bw + 6, barH + 8);
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.24)';
+        ctx.fillRect(bx - 2, ep.y - barH - 3, bw + 4, barH + 6);
         var swG = ctx.createLinearGradient(bx, ep.y - barH, bx, ep.y);
         swG.addColorStop(0, '#ffe4e6');
         swG.addColorStop(0.4, '#f43f5e');
         swG.addColorStop(1, '#9f1239');
         ctx.fillStyle = swG;
         ctx.fillRect(bx, ep.y - barH, bw, barH);
-        ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+        ctx.strokeStyle = 'rgba(255,255,255,0.82)';
         ctx.lineWidth = 1.2;
         ctx.strokeRect(bx, ep.y - barH, bw, barH);
-        // Upward jump chevron telegraph
         if (sc > 0.35) {
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = 2;
@@ -4974,9 +5274,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var rg = game.rings[rIdx];
       var rp = rg.life / rg.maxLife;
       ctx.beginPath();
-      ctx.ellipse(rg.x, rg.y, 16 + rp * 52, 8 + rp * 22, 0, 0, Math.PI * 2);
+      ctx.ellipse(rg.x, rg.y, 16 + rp * 50, 8 + rp * 20, 0, 0, Math.PI * 2);
       ctx.strokeStyle = rg.color + ((1 - rp) * 0.85).toFixed(2) + ')';
-      ctx.lineWidth = Math.max(1, 3 * (1 - rp));
+      ctx.lineWidth = Math.max(1, 2.8 * (1 - rp));
       ctx.stroke();
     }
 
@@ -4988,7 +5288,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var shScale = Math.max(0.42, 1 - game.jump.height * 0.9);
       ctx.fillStyle = isOd ? 'rgba(244, 114, 182, 0.32)' : 'rgba(34, 211, 238, 0.28)';
       ctx.beginPath();
-      ctx.ellipse(sp.x, sp.y + 4, 28 * shScale, 9 * shScale, 0, 0, Math.PI * 2);
+      ctx.ellipse(sp.x, sp.y + 4, 27 * shScale, 8.5 * shScale, 0, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.save();
@@ -4996,16 +5296,29 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       ctx.rotate(game.shipTilt);
       ctx.scale(game.jump.scaleX, game.jump.scaleY);
 
+      // Smooth thruster flame ribbon behind ship
+      var flameLen = 18 + sb * 12 + (isOd ? 10 : 0);
+      var flameG = ctx.createLinearGradient(0, 8, 0, 8 + flameLen);
+      flameG.addColorStop(0, isOd ? 'rgba(254, 240, 138, 0.9)' : 'rgba(103, 232, 249, 0.85)');
+      flameG.addColorStop(1, 'rgba(168, 85, 247, 0)');
+      ctx.fillStyle = flameG;
+      ctx.beginPath();
+      ctx.moveTo(-6, 9);
+      ctx.lineTo(0, 9 + flameLen);
+      ctx.lineTo(6, 9);
+      ctx.closePath();
+      ctx.fill();
+
       if (isOd) {
         ctx.fillStyle = 'rgba(244, 114, 182, 0.35)';
         ctx.beginPath();
-        ctx.moveTo(-42, 14);
+        ctx.moveTo(-40, 14);
         ctx.lineTo(-12, -16);
         ctx.lineTo(-10, 12);
         ctx.closePath();
         ctx.fill();
         ctx.beginPath();
-        ctx.moveTo(42, 14);
+        ctx.moveTo(40, 14);
         ctx.lineTo(12, -16);
         ctx.lineTo(10, 12);
         ctx.closePath();
@@ -5015,19 +5328,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       // Left translucent glass wing
       ctx.beginPath();
       ctx.moveTo(0, -28);
-      ctx.lineTo(-27, 16);
+      ctx.lineTo(-26, 16);
       ctx.lineTo(0, 7);
       ctx.closePath();
-      ctx.fillStyle = game.flashTimer > 0 ? '#ffffff' : 'rgba(34, 211, 238, 0.62)';
+      ctx.fillStyle = game.flashTimer > 0 ? '#ffffff' : 'rgba(34, 211, 238, 0.65)';
       ctx.fill();
 
       // Right translucent glass wing
       ctx.beginPath();
       ctx.moveTo(0, -28);
-      ctx.lineTo(27, 16);
+      ctx.lineTo(26, 16);
       ctx.lineTo(0, 7);
       ctx.closePath();
-      ctx.fillStyle = game.flashTimer > 0 ? '#ffffff' : (isOd ? 'rgba(236, 72, 153, 0.72)' : 'rgba(168, 85, 247, 0.68)');
+      ctx.fillStyle = game.flashTimer > 0 ? '#ffffff' : (isOd ? 'rgba(236, 72, 153, 0.72)' : 'rgba(168, 85, 247, 0.7)');
       ctx.fill();
 
       // Specular highlight spine & outer rim
@@ -5035,9 +5348,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(0, -28);
-      ctx.lineTo(27, 16);
+      ctx.lineTo(26, 16);
       ctx.lineTo(0, 7);
-      ctx.lineTo(-27, 16);
+      ctx.lineTo(-26, 16);
       ctx.closePath();
       ctx.stroke();
 
@@ -5050,7 +5363,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       // Glowing thruster core
       ctx.fillStyle = isOd ? '#fef08a' : '#67e8f9';
       ctx.beginPath();
-      ctx.arc(0, 9, 4.5 + bass * 2.5, 0, Math.PI * 2);
+      ctx.arc(0, 9, 4.2 + sb * 2.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -5098,8 +5411,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     lastGameTime = now;
     var dt = Math.min(0.05, Math.max(0.001, rawDt));
 
-    var analysis = analyzeGameBeat(now);
+    var elapsedSec = game.mode === 'playing' ? (now - game.startedAt) / 1000 : 0;
+    var analysis = analyzeGameBeat(now, elapsedSec);
     var bass = analysis.bass;
+    game.smoothBass += (bass - game.smoothBass) * Math.min(1, dt * 10);
 
     game.trauma = Math.max(0, game.trauma - dt * 1.9);
     game.flashTimer = Math.max(0, game.flashTimer - dt);
@@ -5113,9 +5428,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     if (game.mode === 'title') {
-      game.scrollPhase += dt * 0.42;
-      game.shipLane = 1 + Math.sin(now * 0.0014) * 0.35;
-      game.shipTilt = Math.cos(now * 0.0014) * 0.14;
+      game.scrollPhase += dt * 0.34;
+      game.shipLane = 1 + Math.sin(now * 0.0012) * 0.32;
+      game.shipTilt = Math.cos(now * 0.0012) * 0.11;
       renderArcadeScene(bass, now);
       game.animFrame = requestAnimationFrame(gameLoop);
       return;
@@ -5136,12 +5451,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       return;
     }
 
-    var elapsedSec = (now - game.startedAt) / 1000;
-    if (!game.hintHidden && elapsedSec > 3.2) {
-      game.hintHidden = true;
-      var hintEl = document.getElementById('gameLiveHint');
-      if (hintEl) hintEl.style.opacity = '0';
+    if (audio && typeof audio.duration === 'number' && isFinite(audio.duration) && audio.duration >= 20) {
+      game.songDurationSec = audio.duration;
     }
+    var durSec = game.songDurationSec || 180;
+    var songProgPct = ARCADE_RULES ? (ARCADE_RULES.computeSongProgress(elapsedSec, durSec) * 100) : 0;
+    var trackProgFill = document.getElementById('gameTrackProgFill');
+    if (trackProgFill) trackProgFill.style.width = songProgPct.toFixed(1) + '%';
 
     if (game.invulnTimer > 0) game.invulnTimer = Math.max(0, game.invulnTimer - dt);
     if (game.overdriveTimer > 0) {
@@ -5149,20 +5465,23 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (game.overdriveTimer === 0) updateArcadeHud(false);
     }
 
-    // Smooth Lane Glide & Jump Buffering
-    game.shipLane += (game.targetLane - game.shipLane) * Math.min(1, dt * 19);
-    game.shipTilt *= Math.pow(0.001, dt);
+    // Smooth Lane Glide, Banking Tilt & Jump Buffering
+    var prevLanePos = game.shipLane;
+    game.shipLane += (game.targetLane - game.shipLane) * Math.min(1, dt * 15);
+    var laneVel = (game.shipLane - prevLanePos) / Math.max(0.001, dt);
+    var desiredTilt = Math.max(-0.34, Math.min(0.34, laneVel * 0.065));
+    game.shipTilt += (desiredTilt - game.shipTilt) * Math.min(1, dt * 16);
     if (game.jumpBuffer > 0) {
       game.jumpBuffer = Math.max(0, game.jumpBuffer - dt);
       if (game.jump.height <= 0.02 && game.jump.vy <= 0.01) triggerArcadeJump();
     }
     if (ARCADE_RULES) game.jump = ARCADE_RULES.stepJumpPhysics(game.jump, dt);
 
-    var speed = ARCADE_RULES ? ARCADE_RULES.computeScrollSpeed(game.diff, elapsedSec, bass, game.overdriveTimer > 0) : 0.9;
+    var speed = ARCADE_RULES ? ARCADE_RULES.computeScrollSpeed(game.diff, elapsedSec, bass, game.overdriveTimer > 0, durSec) : 0.65;
     game.scrollPhase += dt * speed;
 
     if (analysis.beat && ARCADE_RULES) {
-      var wave = ARCADE_RULES.generateWaveSpawn(game.diff, elapsedSec, analysis.heavy, game.lastSpawnLane, (elapsedSec - game.lastSweeperAt) >= 3.2);
+      var wave = ARCADE_RULES.generateWaveSpawn(game.diff, elapsedSec, analysis.heavy, game.lastSpawnLane, (elapsedSec - game.lastSweeperAt) >= 3.8, undefined, durSec);
       game.lastSpawnLane = wave.nextLane;
       if (wave.sweeperSpawned) game.lastSweeperAt = elapsedSec;
       for (var wi = 0; wi < wave.items.length; wi++) {
@@ -5280,41 +5599,23 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     game.animFrame = requestAnimationFrame(gameLoop);
   }
 
-  var gameCanvasEl = document.getElementById('gameCanvas');
-  gameCanvasEl.addEventListener('pointerdown', function (e) {
-    if (game.mode !== 'playing') return;
-    arcadePointer = { active: true, id: e.pointerId, startX: e.clientX, startY: e.clientY, swiped: false };
-  });
-  gameCanvasEl.addEventListener('pointermove', function (e) {
-    if (!arcadePointer.active || arcadePointer.id !== e.pointerId || arcadePointer.swiped || game.mode !== 'playing') return;
-    var dx = e.clientX - arcadePointer.startX;
-    var dy = e.clientY - arcadePointer.startY;
-    if (dy < -28 && Math.abs(dy) > Math.abs(dx)) {
-      arcadePointer.swiped = true;
-      triggerArcadeJump();
-    } else if (Math.abs(dx) > 22) {
-      arcadePointer.swiped = true;
-      steerArcadeLane(dx > 0 ? 1 : -1, false);
-    }
-  });
-  gameCanvasEl.addEventListener('pointerup', function (e) {
-    if (!arcadePointer.active || arcadePointer.id !== e.pointerId) return;
-    var wasSwiped = arcadePointer.swiped;
-    arcadePointer.active = false;
-    if (!wasSwiped && game.mode === 'playing') {
-      var rect = gameCanvasEl.getBoundingClientRect();
-      var relX = (e.clientX - rect.left) / Math.max(1, rect.width);
-      var tappedLane = relX < 0.34 ? 0 : (relX > 0.66 ? 2 : 1);
-      steerArcadeLane(tappedLane, true);
-    }
-  });
-  gameCanvasEl.addEventListener('pointercancel', function () { arcadePointer.active = false; });
-
-  document.getElementById('gameJumpBtn').addEventListener('pointerdown', function (e) {
-    e.stopPropagation();
-    e.preventDefault();
-    triggerArcadeJump();
-  });
+  function bindArcadeControlBtn(btnId, onPress) {
+    var btnEl = document.getElementById(btnId);
+    if (!btnEl) return;
+    btnEl.addEventListener('pointerdown', function (e) {
+      e.stopPropagation();
+      e.preventDefault();
+      btnEl.classList.add('pressed');
+      onPress();
+    });
+    function releaseBtn() { btnEl.classList.remove('pressed'); }
+    btnEl.addEventListener('pointerup', releaseBtn);
+    btnEl.addEventListener('pointercancel', releaseBtn);
+    btnEl.addEventListener('pointerleave', releaseBtn);
+  }
+  bindArcadeControlBtn('gameLeftBtn', function () { steerArcadeLane(-1, false); });
+  bindArcadeControlBtn('gameRightBtn', function () { steerArcadeLane(1, false); });
+  bindArcadeControlBtn('gameJumpBtn', triggerArcadeJump);
 
   document.addEventListener('keydown', function (e) {
     if (game.mode === 'title') {
@@ -5356,9 +5657,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       game.jump.vy *= 0.55;
     }
   });
-  window.addEventListener('blur', function () { arcadeHeldKeys.clear(); arcadePointer.active = false; });
+  window.addEventListener('blur', function () {
+    arcadeHeldKeys.clear();
+    document.querySelectorAll('.game-steer-btn.pressed, .game-jump-pad.pressed').forEach(function (b) { b.classList.remove('pressed'); });
+  });
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden) { arcadeHeldKeys.clear(); arcadePointer.active = false; }
+    if (document.hidden) {
+      arcadeHeldKeys.clear();
+      document.querySelectorAll('.game-steer-btn.pressed, .game-jump-pad.pressed').forEach(function (b) { b.classList.remove('pressed'); });
+    }
   });
 
   document.querySelectorAll('.game-diff-btn').forEach(function (btnEl) {
@@ -5745,7 +6052,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     state.shuffle = true;
     syncShuffleUI();
     playSong(first, pl.songs);
-    showToast(t('shuffle'), '🔀');
+    var firstSub = (first.title || '') + (first.artist ? ' · ' + first.artist : '');
+    showToast(t('shuffle'), '🔀', null, { variant: 'shuffle', subtitle: firstSub });
   });
   document.getElementById('plDetailSettingsBtn').addEventListener('click', function () { openSheet('plSettingsSheet'); });
   document.getElementById('plSettingsCloseBtn').addEventListener('click', function () { closeSheet('plSettingsSheet'); });
@@ -6130,6 +6438,62 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     safeStore.set('gm_offline_cache', String(state.offlineCache));
     updateOptionsLabels();
   });
+
+  var cacheLimitSliderEl = document.getElementById('cacheLimitSlider');
+  var cacheLimitBadgeEl = document.getElementById('cacheLimitLiveBadge');
+  var pendingCacheLimitMb = state.cacheLimitMb;
+  function renderCacheLimitSliderState(sliderIdx) {
+    if (!cacheLimitSliderEl || !audioCacheRules) return;
+    var maxIdx = audioCacheRules.CACHE_LIMIT_STEPS_MB.length - 1;
+    var clamped = Math.max(0, Math.min(maxIdx, Math.round(Number(sliderIdx) || 0)));
+    cacheLimitSliderEl.max = String(maxIdx);
+    cacheLimitSliderEl.value = String(clamped);
+    var pct = maxIdx > 0 ? Math.round((clamped / maxIdx) * 1000) / 10 : 0;
+    cacheLimitSliderEl.style.setProperty('--slider-pct', pct + '%');
+    pendingCacheLimitMb = audioCacheRules.sliderIndexToLimitMb(clamped);
+    var label = audioCacheRules.formatCacheLimitLabel(pendingCacheLimitMb, t('unlimited'));
+    if (cacheLimitBadgeEl) {
+      cacheLimitBadgeEl.innerHTML = pendingCacheLimitMb === Infinity
+        ? escapeHtmlLocal(label)
+        : '<bdi dir="ltr">' + escapeHtmlLocal(label) + '</bdi>';
+    }
+  }
+  function openCacheLimitSelector() {
+    if (!audioCacheRules) return;
+    var startIdx = audioCacheRules.limitMbToSliderIndex(state.cacheLimitMb);
+    renderCacheLimitSliderState(startIdx);
+    openSheet('cacheLimitSheet');
+  }
+  document.getElementById('optCacheLimit').addEventListener('click', function () {
+    openCacheLimitSelector();
+  });
+  document.getElementById('cacheLimitTriggerBtn').addEventListener('click', function (e) {
+    e.stopPropagation();
+    openCacheLimitSelector();
+  });
+  if (cacheLimitSliderEl) {
+    cacheLimitSliderEl.addEventListener('input', function () {
+      renderCacheLimitSliderState(cacheLimitSliderEl.value);
+    });
+  }
+  document.getElementById('cacheLimitCloseBtn').addEventListener('click', function () {
+    closeSheet('cacheLimitSheet');
+  });
+  document.getElementById('cacheLimitCancelBtn').addEventListener('click', function () {
+    closeSheet('cacheLimitSheet');
+  });
+  document.getElementById('cacheLimitSaveBtn').addEventListener('click', async function () {
+    if (!audioCacheRules) return;
+    state.cacheLimitMb = audioCacheRules.normalizeCacheLimitMb(pendingCacheLimitMb);
+    safeStore.set('gm_cache_limit_mb', audioCacheRules.serializeCacheLimitStorage(state.cacheLimitMb));
+    updateOptionsLabels();
+    closeSheet('cacheLimitSheet');
+    haptic('light');
+    var label = audioCacheRules.formatCacheLimitLabel(state.cacheLimitMb, t('unlimited'));
+    showToast(t('cacheLimitChanged', { size: label }), '💾');
+    await trimAudioCacheToLimit();
+  });
+
   document.getElementById('optClearAudioCache').addEventListener('click', function () {
     if (cachedAudioStats.count === 0) {
       showToast(t('cacheEmpty'), 'ℹ️');
