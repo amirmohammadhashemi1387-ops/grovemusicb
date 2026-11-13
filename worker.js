@@ -502,20 +502,57 @@ function getSongKey(a, t) {
 const checkMembership = async (id, env) => {
   try {
     const r = await tgApi('getChatMember', { chat_id: CHANNEL_ID, user_id: id }, env);
-    return ['creator', 'administrator', 'member'].includes(r.result.status);
+    return !!(r && r.result && ['creator', 'administrator', 'member'].includes(r.result.status));
   } catch (e) {
     return false;
   }
 };
 
+function buildMiniAppUrl(origin, lang) {
+  const safeLang = ['fa', 'en', 'ru', 'ar'].includes(String(lang || '')) ? lang : 'fa';
+  return origin + '/app?lang=' + encodeURIComponent(safeLang);
+}
+
+const UNCLASSIFIED_GENRE_TOKENS = new Set(['', 'other', 'trend', 'remix', 'bass', 'dance', 'all', 'music', 'audio']);
+
+function inferMultiGenres(artist, title, rawGenres = []) {
+  const out = new Set();
+  for (const raw of rawGenres) {
+    for (const part of String(raw || '').split(/[,/|]+/)) {
+      const trimmed = part.trim();
+      const l = trimmed.toLowerCase();
+      if (!trimmed || UNCLASSIFIED_GENRE_TOKENS.has(l)) continue;
+      if (/phonk|drift/.test(l)) out.add('Phonk');
+      if (/\bfunk\b|baile|brazilian|montagem/.test(l)) out.add('Funk');
+      if (/\brap\b|hip[\s-]?hop|trap|drill|grime|boom bap/.test(l)) out.add('Hip-Hop');
+      if (/\bpop\b|synth[\s-]?pop|indie pop|dream pop|electropop/.test(l)) out.add('Pop');
+      if (/electronic|electro|edm|house|techno|trance|dubstep|dnb|drum and bass|synthwave|synth[\s-]?pop|future bass/.test(l)) out.add('Electronic');
+      if (/\brock\b|metal|punk|alternative|grunge|psychedelic/.test(l)) out.add('Rock');
+      if (/\br\s*&\s*b\b|\brnb\b/.test(l)) out.add('R&B');
+      if (/lo-?fi/.test(l)) out.add('Lofi');
+      if (/persian|iranian|farsi/.test(l)) out.add('Persian');
+      if (!/phonk|drift|funk|baile|brazilian|montagem|\brap\b|hip|trap|drill|grime|\bpop\b|electronic|electro|edm|house|techno|trance|dubstep|dnb|synthwave|\brock\b|metal|punk|alternative|grunge|psychedelic|\brnb\b|lo-?fi|persian|iranian|farsi/.test(l)) {
+        out.add(trimmed.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' '));
+      }
+    }
+  }
+  const v = ((artist || '') + ' ' + (title || '')).toLowerCase();
+  if (/phonk|drift/.test(v)) out.add('Phonk');
+  if (/\bfunk\b|\bmc |\bdj |baile|montagem/.test(v)) out.add('Funk');
+  if (/\brap\b|hip[\s-]?hop|trap|drill/.test(v)) out.add('Hip-Hop');
+  if (/edm|house|techno|dubstep|synthwave/.test(v)) out.add('Electronic');
+  if (/\brock\b|metal|punk|psychedelic/.test(v)) out.add('Rock');
+  if (/[\u0600-\u06FF]/.test(v) && out.size === 0) out.add('Persian');
+  const list = [...out].slice(0, 5);
+  return list.length ? list : ['Other'];
+}
+
 async function saveSongToIndex(fileId, title, artist, msgId, env, album, genre, artwork) {
   const ex = await env.MY_DB.prepare('SELECT channel_msg_id,album,genre,artwork_url FROM songs WHERE file_id=?').bind(fileId).first();
   const al = (album && String(album).trim()) || ((ex && ex.album) || '');
-  let g = (genre && String(genre).trim()) || ((ex && ex.genre) || '');
-  if (!g || g === 'Other') {
-    const v = (artist + ' ' + title).toLowerCase();
-    g = /phonk|drift/.test(v) ? 'Phonk' : /funk|\bmc |\bdj |baile/.test(v) ? 'Funk' : /pop/.test(v) ? 'Pop' : /rock/.test(v) ? 'Rock' : /rap|hip|trap/.test(v) ? 'Hip-Hop' : /remix|edm|electro|house/.test(v) ? 'Electronic' : 'Other';
-  }
+  const rawG = (genre && String(genre).trim()) || ((ex && ex.genre) || '');
+  const inferred = inferMultiGenres(artist, title, rawG ? [rawG] : []);
+  const g = inferred.join(', ');
   const art = artwork || ((ex && ex.artwork_url) || '');
   if (ex) {
     const m = (msgId && msgId > 0) ? msgId : ex.channel_msg_id;
@@ -589,7 +626,7 @@ function welcomeKeyboard(lang, origin) {
   const labels = welcomeMenuTexts(lang);
   return {
     keyboard: [
-      [{ text: t.app_btn, web_app: { url: origin + '/app' } }],
+      [{ text: t.app_btn, web_app: { url: buildMiniAppUrl(origin, lang) } }],
       [{ text: t.search_btn }, { text: labels.random }],
       [{ text: labels.language }]
     ],
@@ -863,16 +900,7 @@ async function handleAudioMessage(m, origin, env) {
       } catch (e) {}
     }
 
-    const uniq = [...new Set(rawGenres.map(g => {
-      let s = String(g).trim(), l = s.toLowerCase();
-      if (l === 'electro' || l === 'electro-pop') return 'Electronic';
-      if (l === 'hip hop' || l === 'hip-hop') return 'Hip-Hop';
-      if (l === 'lo-fi' || l === 'lofi') return 'Lofi';
-      if (l === 'r &b' || l === 'rnb') return 'R&B';
-      if (l === 'dance') return '';
-      return s.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
-    }))].filter(Boolean);
-
+    const uniq = inferMultiGenres(artist, title, rawGenres).filter(g => g !== 'Other');
     uniq.sort((a, b) => ((/phonk|funk|drift/.test(b.toLowerCase()) ? 1 : 0) - (/phonk|funk|drift/.test(a.toLowerCase()) ? 1 : 0)));
     const finalG = uniq.slice(0, 5), genreToSave = finalG.join(', ');
     let tags = [];
@@ -995,30 +1023,47 @@ async function handleTextCommand(m, origin, env) {
   if (text === '/start open_app') {
     const l = await getUserLang(chatId, env);
     const t = T[l] || T.fa;
+    if (!isAdmin) {
+      const isMember = await checkMembership(senderId, env);
+      if (!isMember) return sendForceJoin(chatId, env);
+    }
     return tgApi('sendMessage', {
       chat_id: chatId,
       text: t.player_prompt || '🎧 برای باز کردن Grove Music Player روی دکمه زیر بزنید:',
       parse_mode: 'HTML',
       reply_markup: sanitizeKeyboard({
-        inline_keyboard: [[btn(t.app_btn || '🟣 Open Mini App', { web_app: { url: origin + '/app' } }, 'primary')]]
+        inline_keyboard: [[btn(t.app_btn || '🟣 Open Mini App', { web_app: { url: buildMiniAppUrl(origin, l) } }, 'primary')]]
       }, false)
     }, env);
   }
 
-  // Members get only the public music features. This gate runs before state
-  // handling so an old admin workflow state cannot be used by a regular member.
+  // Members get only the public music features AND must pass a live channel
+  // membership check on every request so leaving the channel re-gates access.
   if (!isAdmin) {
     const l = await getUserLang(chatId, env);
     const t = T[l] || T.fa;
     const labels = welcomeMenuTexts(l);
-    // Admin-only commands are silently ignored for regular members.
+
+    if (text === labels.language) return sendLanguageMenu(chatId, env);
 
     if (text === '/start') {
       const hasLangRow = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id=?').bind(chatId).first();
       if (!hasLangRow || !hasLangRow.lang) return sendLanguageMenu(chatId, env);
+      const isMember = await checkMembership(senderId, env);
+      if (!isMember) return sendForceJoin(chatId, env);
       return sendWelcome(chatId, env, origin);
     }
-    if (text.startsWith('/start ')) return;
+
+    const isMember = await checkMembership(senderId, env);
+    if (!isMember) return sendForceJoin(chatId, env);
+
+    if (text.startsWith('/start ')) {
+      const p = text.split(' ')[1] || '';
+      if (p.startsWith('ver_')) {
+        return sendVersionsToUser(chatId, p.slice(4), env, l);
+      }
+      return sendWelcome(chatId, env, origin);
+    }
     if (text === t.search_btn) return tgApi('sendMessage', { chat_id: chatId, text: t.search_prompt }, env);
     if (text === labels.random || text === '/random') {
       const song = await env.MY_DB.prepare('SELECT * FROM songs WHERE channel_msg_id IS NOT NULL ORDER BY RANDOM() LIMIT 1').first();
@@ -1035,7 +1080,6 @@ async function handleTextCommand(m, origin, env) {
         ] }, false)
       }, env);
     }
-    else if (text === labels.language) return sendLanguageMenu(chatId, env);
     else if (text === '/player') {
       if (m.chat.type !== 'private') return tgApi('sendMessage', { chat_id: chatId, text: t.only_private }, env);
       return tgApi('sendMessage', {
@@ -1043,7 +1087,7 @@ async function handleTextCommand(m, origin, env) {
         text: '🎧 <b>Grove Music Player</b>\n\n' + (t.player_prompt || '🎧 برای اجرای پلیر، روی دکمه زیر بزنید:'),
         parse_mode: 'HTML',
         reply_markup: sanitizeKeyboard({
-          inline_keyboard: [[btn(t.app_btn, { web_app: { url: origin + '/app' } }, 'primary')]]
+          inline_keyboard: [[btn(t.app_btn, { web_app: { url: buildMiniAppUrl(origin, l) } }, 'primary')]]
         }, false)
       }, env);
     } else if (text.startsWith('/')) return;
@@ -1184,7 +1228,7 @@ async function handleTextCommand(m, origin, env) {
       parse_mode: 'HTML',
       reply_markup: sanitizeKeyboard({
         inline_keyboard: [
-          [btn(t.app_btn, { web_app: { url: origin + '/app' } }, 'primary')]
+          [btn(t.app_btn, { web_app: { url: buildMiniAppUrl(origin, l) } }, 'primary')]
         ]
       }, false)
     }, env);
@@ -1285,11 +1329,15 @@ async function handleCallbackQuery(cq, origin, env) {
     const n = data.slice(8);
     await setUserLang(chatId, n, env);
     await ack(T[n].lang_changed);
+    if (!isAdminActor) {
+      const isM = await checkMembership(actorId, env);
+      if (!isM) return sendForceJoin(chatId, env);
+    }
     return sendWelcome(chatId, env, origin);
   }
 
   if (data === 'check_join') {
-    const isM = await checkMembership(chatId, env);
+    const isM = await checkMembership(actorId, env);
     if (isM) {
       await ack(t.joined);
       return sendWelcome(chatId, env, origin);
@@ -1300,6 +1348,14 @@ async function handleCallbackQuery(cq, origin, env) {
   if (data === 'welcome_lang') {
     await ack();
     return sendLanguageMenu(chatId, env);
+  }
+
+  if (!isAdminActor) {
+    const isM = await checkMembership(actorId, env);
+    if (!isM) {
+      await ack(t.not_joined, true);
+      return sendForceJoin(chatId, env);
+    }
   }
 
   if (data === 'start_search') {
@@ -1334,7 +1390,7 @@ async function handleCallbackQuery(cq, origin, env) {
     if (!s) return tgApi('sendMessage', { chat_id: chatId, text: t.no_results }, env);
     const kb = [];
     if (s.channel_msg_id) kb.push([btn(t.link_btn, { url: buildChannelLink(s.channel_msg_id) }, 'primary')]);
-    kb.push([btn(t.app_btn, { web_app: { url: origin + '/app' } }, 'primary')]);
+    kb.push([btn(t.app_btn, { web_app: { url: buildMiniAppUrl(origin, l) } }, 'primary')]);
     return tgApi('sendAudio', {
       chat_id: chatId,
       audio: s.file_id,
