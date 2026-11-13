@@ -4323,11 +4323,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           }
         }
       } else {
-        if (state.queue.length === 0 && state.songs.length > 1) {
-          var libCtx = state.songs.slice();
-          if (!libCtx.some(function (s) { return isSameSong(s, song); })) libCtx.unshift(song);
-          state.queue = libCtx;
-          state.queueIndex = libCtx.findIndex(function (s) { return isSameSong(s, song); });
+        var existingIdx = state.queue.findIndex(function (s) { return isSameSong(s, song); });
+        if (existingIdx !== -1) {
+          state.queueIndex = existingIdx;
         } else {
           state.queue.unshift(song);
           state.queueIndex = 0;
@@ -4510,7 +4508,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       state.shuffle = true;
       syncShuffleUI();
       haptic('light');
-      playSong(first, state.songs);
+      playSong(first);
       var firstSub = (first.title || '') + (first.artist ? ' · ' + first.artist : '');
       showToast(t('shuffle'), '🔀', null, { variant: 'shuffle', subtitle: firstSub });
     });
