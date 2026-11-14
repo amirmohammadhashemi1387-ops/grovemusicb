@@ -2174,17 +2174,17 @@ export function buildMiniAppHTML() {
     .lib-load-newer-btn.visible { display: inline-flex; align-items: center; gap: 6px; }
 
     .list-scrub-wrap { position: relative; padding-right: 22px; }
-    #songList { transition: opacity 0.12s ease; }
-    #songList.scrub-loading { opacity: 0.62; }
-    .fast-scrubber { position: fixed; right: 2px; top: 194px; bottom: calc(var(--safe-bottom) + 142px); width: 22px; z-index: 35; display: none; align-items: center; justify-content: center; touch-action: none; cursor: ns-resize; }
+    #songList { transition: opacity 0.16s ease; }
+    #songList.scrub-loading { opacity: 0.84; }
+    .fast-scrubber { position: fixed; right: 2px; top: 194px; bottom: calc(var(--safe-bottom) + 142px); width: 24px; z-index: 35; display: none; align-items: center; justify-content: center; touch-action: none; cursor: ns-resize; }
     .fast-scrubber.visible { display: flex; }
     .fast-scrubber.contained { position: absolute; top: 8px; bottom: 8px; right: 2px; width: 24px; z-index: 40; }
-    .fast-scrubber-track { position: relative; width: 4px; height: 100%; border-radius: 999px; background: rgba(255, 255, 255, 0.11); transition: width 0.15s ease, background 0.15s ease; }
-    .fast-scrubber.active .fast-scrubber-track { width: 6px; background: rgba(255, 255, 255, 0.22); }
-    .fast-scrubber-thumb { position: absolute; left: 50%; top: 0%; width: 10px; height: 30px; transform: translate(-50%, -50%); border-radius: 999px; background: linear-gradient(180deg, var(--primary), var(--accent)); box-shadow: 0 0 12px color-mix(in srgb, var(--primary) 65%, transparent); transition: transform 0.14s ease, width 0.14s ease; }
-    .fast-scrubber.active .fast-scrubber-thumb { width: 13px; transform: translate(-50%, -50%) scale(1.08); }
-    .fast-scrub-bubble { position: fixed; right: 34px; top: 50%; z-index: 420; padding: 8px 16px; border-radius: 999px; background: linear-gradient(135deg, rgba(24, 16, 44, 0.94), rgba(16, 11, 32, 0.96)); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid color-mix(in srgb, var(--primary) 65%, rgba(255, 255, 255, 0.25)); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65), 0 0 22px color-mix(in srgb, var(--primary) 40%, transparent); color: #fff; font-size: 14px; font-weight: 800; letter-spacing: 0.2px; pointer-events: none; opacity: 0; transform: translateY(-50%) scale(0.84); transition: opacity 0.16s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1); white-space: nowrap; }
-    .fast-scrub-bubble.open { opacity: 1; transform: translateY(-50%) scale(1); }
+    .fast-scrubber-track { position: relative; width: 4px; height: 100%; border-radius: 999px; background: rgba(255, 255, 255, 0.11); transition: width 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease; }
+    .fast-scrubber.active .fast-scrubber-track { width: 6px; background: rgba(255, 255, 255, 0.24); }
+    .fast-scrubber-thumb { position: absolute; left: 50%; top: 0%; width: 10px; height: 32px; transform: translate3d(-50%, -50%, 0); border-radius: 999px; background: linear-gradient(180deg, var(--primary), var(--accent)); box-shadow: 0 0 12px color-mix(in srgb, var(--primary) 65%, transparent); transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), width 0.16s ease, box-shadow 0.18s ease; will-change: top, transform; }
+    .fast-scrubber.active .fast-scrubber-thumb { width: 13px; transform: translate3d(-50%, -50%, 0) scale(1.08); box-shadow: 0 0 18px color-mix(in srgb, var(--primary) 82%, transparent); }
+    .fast-scrub-bubble { position: fixed; right: 34px; top: 50%; z-index: 420; padding: 8px 16px; border-radius: 999px; background: linear-gradient(135deg, rgba(24, 16, 44, 0.94), rgba(16, 11, 32, 0.96)); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid color-mix(in srgb, var(--primary) 65%, rgba(255, 255, 255, 0.25)); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65), 0 0 22px color-mix(in srgb, var(--primary) 40%, transparent); color: #fff; font-size: 14px; font-weight: 800; letter-spacing: 0.2px; pointer-events: none; opacity: 0; transform: translate3d(0, -50%, 0) scale(0.84); transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1); white-space: nowrap; will-change: top, transform, opacity; }
+    .fast-scrub-bubble.open { opacity: 1; transform: translate3d(0, -50%, 0) scale(1); }
 
     .song-item { display: flex; align-items: center; gap: 11px; padding: 8px 6px; border-radius: var(--radius-md); background: transparent; transition: background 0.15s, transform 0.12s; cursor: pointer; position: relative; direction: ltr; }
     .song-item:active { background: rgba(255, 255, 255, 0.04); }
@@ -2246,7 +2246,8 @@ export function buildMiniAppHTML() {
     .nav-item.active { color: var(--primary); font-weight: 700; }
     .nav-item.active .nav-icon-wrap { background: rgba(168, 85, 247, 0.18); color: var(--primary); transform: translateY(-1px); }
 
-    .mini-player { position: fixed; bottom: calc(var(--safe-bottom) + 66px); left: 12px; right: 12px; z-index: 96; height: 62px; background: var(--mini-bg, rgba(20, 14, 34, 0.96)); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-light); border-radius: 16px; padding: 7px 10px 0; display: none; align-items: center; gap: 10px; cursor: pointer; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55); overflow: hidden; touch-action: pan-x; transition: bottom 0.26s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease, transform 0.2s ease; }
+    .mini-player { position: fixed; bottom: calc(var(--safe-bottom) + 66px); left: 12px; right: 12px; z-index: 96; height: 62px; background: var(--mini-bg, rgba(20, 14, 34, 0.96)); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-light); border-radius: 16px; padding: 7px 10px 0; display: none; align-items: center; gap: 10px; cursor: pointer; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55); overflow: hidden; touch-action: pan-x; user-select: none; -webkit-user-select: none; transition: bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; }
+    .mini-player.dragging-player { transition: none !important; }
     .mini-player.active { display: flex; }
     body.pl-detail-open .mini-player { bottom: calc(var(--safe-bottom) + 14px); }
     .mini-wave-bar { position: absolute; top: 0; left: 10px; right: 10px; height: 3.5px; pointer-events: none; overflow: hidden; border-radius: 999px; background: var(--mini-bar-track, rgba(255, 255, 255, 0.12)); }
@@ -2254,11 +2255,11 @@ export function buildMiniAppHTML() {
     .mini-avatar { width: 40px; height: 40px; position: relative; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
     .mini-mode-layer { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity 0.25s ease; pointer-events: none; }
     .mini-mode-layer.visible { opacity: 1; }
-    .mini-cover-img { width: 40px; height: 40px; border-radius: 9px; object-fit: cover; background: var(--surface-3); }
+    .mini-cover-img { width: 40px; height: 40px; border-radius: 9px; object-fit: cover; background: var(--surface-3); -webkit-user-drag: none; user-select: none; }
     .mini-orb { width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, var(--accent), var(--primary) 58%, #3b82f6 100%); box-shadow: 0 0 14px color-mix(in srgb, var(--primary) 65%, transparent); transition: transform 0.1s ease-out; }
     .mini-vinyl { width: 38px; height: 38px; border-radius: 50%; background: repeating-radial-gradient(circle, #0d0d11 0 2px, #25252d 2px 3px); border: 1.5px solid rgba(255, 255, 255, 0.22); display: flex; align-items: center; justify-content: center; animation: spinVinyl 12s linear infinite paused; }
     .mini-vinyl.spinning { animation-play-state: running; }
-    .mini-vinyl img { width: 16px; height: 16px; border-radius: 50%; object-fit: cover; border: 1px solid #000; }
+    .mini-vinyl img { width: 16px; height: 16px; border-radius: 50%; object-fit: cover; border: 1px solid #000; -webkit-user-drag: none; user-select: none; }
     .mini-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
     .mini-title { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .mini-artist { font-size: 11px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2266,9 +2267,9 @@ export function buildMiniAppHTML() {
     .mini-btn { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer; border-radius: var(--radius-full); transition: transform 0.12s, background 0.15s; }
     .mini-btn:active { transform: scale(0.9); background: rgba(255, 255, 255, 0.1); }
 
-    .full-player { position: fixed; inset: 0; z-index: 100; background: #08060d; display: flex; flex-direction: column; padding: calc(var(--safe-top) + 12px) 20px calc(var(--safe-bottom) + 20px); overflow-y: auto; overflow-x: hidden; transform: translateY(100%); visibility: hidden; pointer-events: none; transition: transform 0.34s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.34s; will-change: transform; }
-    .full-player.open { transform: translateY(0); visibility: visible; pointer-events: auto; }
-    .full-player.dragging { visibility: visible; pointer-events: auto; transition: none !important; }
+    .full-player { position: fixed; inset: 0; z-index: 100; background: #08060d; display: flex; flex-direction: column; padding: calc(var(--safe-top) + 12px) 20px calc(var(--safe-bottom) + 20px); overflow-y: auto; overflow-x: hidden; transform: translate3d(0, 100%, 0); visibility: hidden; pointer-events: none; transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.42s; will-change: transform; }
+    .full-player.open { transform: translate3d(0, 0, 0); visibility: visible; pointer-events: auto; }
+    .full-player.dragging, .full-player.spring-anim { visibility: visible; pointer-events: auto; transition: none !important; }
     .liquid-bg { position: fixed; top: 0; left: 0; right: 0; height: 100lvh; min-height: 100vh; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0.9; transition: opacity 0.5s ease; background: linear-gradient(180deg, rgba(20, 14, 34, 0.95), #07050c); }
     .liquid-blob { position: absolute; border-radius: 50%; filter: blur(68px); opacity: 0.62; transition: background-color 0.6s ease, transform 8s ease-in-out; will-change: transform; }
     .liquid-blob.b1 { width: 300px; height: 300px; top: -60px; left: -60px; background: var(--primary); animation: blobDrift1 14s ease-in-out infinite alternate; }
@@ -2297,39 +2298,40 @@ export function buildMiniAppHTML() {
     .vinyl-sheen { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 0deg, transparent 0deg, rgba(255,255,255,0.09) 35deg, transparent 70deg, transparent 180deg, rgba(255,255,255,0.08) 215deg, transparent 255deg); pointer-events: none; }
     .vinyl-dust { position: absolute; inset: 0; border-radius: 50%; background-image: radial-gradient(rgba(255,255,255,0.08) 1px, transparent 0); background-size: 26px 26px; opacity: 0.25; pointer-events: none; }
     .vinyl-label-ring { width: 102px; height: 102px; border-radius: 50%; background: linear-gradient(135deg, var(--primary), var(--accent)); padding: 4px; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px rgba(0,0,0,0.7); position: relative; z-index: 2; }
-    .vinyl-center-art { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; background: #111; }
+    .vinyl-center-art { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; background: #111; -webkit-user-drag: none; user-select: none; }
     .vinyl-center-hole { position: absolute; width: 16px; height: 16px; background: #0b0912; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.45); z-index: 3; }
     .vinyl-tonearm { position: absolute; top: 4px; right: 2px; width: 84px; height: 140px; transform-origin: 64px 18px; transform: rotate(1deg) scale(1.015); transition: transform 0.85s cubic-bezier(0.22, 1, 0.36, 1), filter 0.6s ease; pointer-events: none; z-index: 6; }
     .vinyl-tonearm.engaged { transform: rotate(25deg) scale(1); filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.45)); }
 
-    .cover-glass-stage { position: relative; z-index: 2; width: min(76vw, 296px); height: min(76vw, 296px); border-radius: 28px; padding: 4px; background: linear-gradient(155deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.05) 48%, rgba(255, 255, 255, 0.14) 100%); border: 1px solid rgba(255, 255, 255, 0.2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 28px 64px rgba(0, 0, 0, 0.7), 0 0 54px color-mix(in srgb, var(--primary) 34%, transparent); transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.45s ease; will-change: transform; }
+    .cover-glass-stage { position: relative; z-index: 2; width: min(76vw, 296px); height: min(76vw, 296px); border-radius: 28px; padding: 4px; background: linear-gradient(155deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.05) 48%, rgba(255, 255, 255, 0.14) 100%); border: 1px solid rgba(255, 255, 255, 0.2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 28px 64px rgba(0, 0, 0, 0.7), 0 0 54px color-mix(in srgb, var(--primary) 34%, transparent); transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.45s ease; will-change: transform; user-select: none; -webkit-user-select: none; }
     .cover-art-view { position: relative; width: 100%; height: 100%; border-radius: 24px; overflow: hidden; background: #120e1f; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
     .cover-art-view::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(135deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.03) 26%, transparent 52%); pointer-events: none; }
-    .cover-art-view img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .cover-art-view img { width: 100%; height: 100%; object-fit: cover; display: block; -webkit-user-drag: none; user-select: none; pointer-events: none; }
 
     .player-bottom-dock { display: flex; flex-direction: column; transition: background 0.3s ease, border-color 0.3s ease, padding 0.3s ease; }
     #fullPlayer.cover-mode-active { padding: calc(var(--safe-top) + 8px) 14px 0; }
     #fullPlayer.cover-mode-active .player-fg { justify-content: flex-start; min-height: 100%; }
-    #fullPlayer.cover-mode-active .player-top-bar { position: relative; z-index: 10; padding: 0 2px; margin-bottom: 6px; }
-    #fullPlayer.cover-mode-active .visualizer-area { position: relative; z-index: auto; flex: 0 0 auto; min-height: 0; max-height: none; margin: 0; align-items: flex-start; justify-content: center; padding: 8px 0 0; }
-    #fullPlayer.cover-mode-active .cover-ambient-canvas { z-index: 2; opacity: 1; top: -48px; bottom: -110px; height: calc(100% + 158px); }
-    #fullPlayer.cover-mode-active .cover-glass-stage { position: relative; z-index: 8; width: min(86vw, 41vh, 344px); height: min(86vw, 41vh, 344px); border-radius: 22px; padding: 0; background: #12141e; border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 24px 56px rgba(0, 0, 0, 0.72), 0 0 46px color-mix(in srgb, var(--primary) 26%, transparent); transform: scale(0.985); }
-    #fullPlayer.cover-mode-active.is-playing .cover-glass-stage { transform: scale(1.012); box-shadow: 0 28px 64px rgba(0, 0, 0, 0.78), 0 0 64px color-mix(in srgb, var(--primary) 38%, transparent); }
-    #fullPlayer.cover-mode-active .cover-art-view { border-radius: 21px; background: #12141e; box-shadow: none; }
-    #fullPlayer.cover-mode-active .cover-art-view::after { background: linear-gradient(145deg, rgba(255, 255, 255, 0.10) 0%, transparent 40%); }
-    #fullPlayer.cover-mode-active .player-bottom-dock { position: relative; z-index: 5; flex: 1 1 auto; justify-content: space-evenly; width: calc(100% + 28px); margin: -92px -14px 0; padding: 108px 20px calc(var(--safe-bottom) + 18px); border-radius: 34px 34px 0 0; background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 76%, rgba(30, 34, 48, 0.88)) 0%, rgba(18, 20, 30, 0.95) 55%, rgba(12, 13, 20, 0.98) 100%); backdrop-filter: blur(28px) saturate(1.45); -webkit-backdrop-filter: blur(28px) saturate(1.45); border-top: 1px solid rgba(255, 255, 255, 0.12); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 -12px 36px rgba(0, 0, 0, 0.42); }
-    #fullPlayer.cover-mode-active .player-meta { margin: 0 0 14px; padding: 0; }
-    #fullPlayer.cover-mode-active .player-title { font-size: 21px; font-weight: 800; letter-spacing: -0.25px; line-height: 1.24; }
-    #fullPlayer.cover-mode-active .player-artist { font-size: 14px; color: rgba(255, 255, 255, 0.68); }
-    #fullPlayer.cover-mode-active .player-quick-actions { gap: 8px; margin-bottom: 16px; }
-    #fullPlayer.cover-mode-active .p-action-btn { height: 42px; border-radius: 14px; background: rgba(255, 255, 255, 0.085); border: 1px solid rgba(255, 255, 255, 0.12); }
+    #fullPlayer.cover-mode-active .player-top-bar { position: relative; z-index: 10; padding: 0 4px; margin-bottom: 4px; }
+    #fullPlayer.cover-mode-active .player-close-btn { background: rgba(255, 255, 255, 0.085); border-color: rgba(255, 255, 255, 0.10); width: 36px; height: 36px; }
+    #fullPlayer.cover-mode-active .visualizer-area { position: relative; z-index: auto; flex: 0 0 auto; min-height: 0; max-height: none; margin: 0; align-items: flex-start; justify-content: center; padding: 6px 0 0; }
+    #fullPlayer.cover-mode-active .cover-ambient-canvas { z-index: 2; opacity: 1; top: -54px; bottom: -120px; height: calc(100% + 174px); }
+    #fullPlayer.cover-mode-active .cover-glass-stage { position: relative; z-index: 8; width: min(88vw, 41.5vh, 354px); height: min(88vw, 41.5vh, 354px); border-radius: 22px; padding: 0; background: #141824; border: 1px solid rgba(255, 255, 255, 0.11); box-shadow: 0 24px 58px rgba(0, 0, 0, 0.62), 0 0 48px color-mix(in srgb, var(--primary) 24%, transparent); transform: scale(0.985); }
+    #fullPlayer.cover-mode-active.is-playing .cover-glass-stage { transform: scale(1.01); box-shadow: 0 28px 66px rgba(0, 0, 0, 0.68), 0 0 64px color-mix(in srgb, var(--primary) 36%, transparent); }
+    #fullPlayer.cover-mode-active .cover-art-view { border-radius: 21px; background: #141824; box-shadow: none; }
+    #fullPlayer.cover-mode-active .cover-art-view::after { background: linear-gradient(145deg, rgba(255, 255, 255, 0.09) 0%, transparent 42%); }
+    #fullPlayer.cover-mode-active .player-bottom-dock { position: relative; z-index: 5; flex: 1 1 auto; justify-content: space-evenly; width: calc(100% + 28px); margin: -132px -14px 0; padding: 148px 20px calc(var(--safe-bottom) + 18px); border-radius: 34px 34px 0 0; background: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 48%, rgba(40, 48, 64, 0.78)) 0%, color-mix(in srgb, var(--surface) 66%, rgba(22, 26, 38, 0.91)) 52%, rgba(14, 17, 26, 0.97) 100%); backdrop-filter: blur(32px) saturate(1.45); -webkit-backdrop-filter: blur(32px) saturate(1.45); border-top: 1px solid rgba(255, 255, 255, 0.10); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 -14px 38px rgba(0, 0, 0, 0.38); }
+    #fullPlayer.cover-mode-active .player-meta { margin: 0 0 10px; padding: 0; }
+    #fullPlayer.cover-mode-active .player-title { font-size: 20px; font-weight: 800; letter-spacing: -0.25px; line-height: 1.24; }
+    #fullPlayer.cover-mode-active .player-artist { font-size: 13.5px; color: rgba(255, 255, 255, 0.68); }
+    #fullPlayer.cover-mode-active .player-quick-actions { gap: 8px; margin-bottom: 12px; }
+    #fullPlayer.cover-mode-active .p-action-btn { height: 39px; border-radius: 13px; background: rgba(255, 255, 255, 0.068); border: 1px solid rgba(255, 255, 255, 0.10); }
     #fullPlayer.cover-mode-active .p-action-btn.active { background: color-mix(in srgb, var(--primary) 28%, rgba(255, 255, 255, 0.08)); border-color: color-mix(in srgb, var(--primary) 72%, rgba(255, 255, 255, 0.25)); }
-    #fullPlayer.cover-mode-active .player-seeker { margin-bottom: 14px; }
-    #fullPlayer.cover-mode-active .player-controls { padding: 2px 6px 0; margin-bottom: 0; }
-    #fullPlayer.cover-mode-active .ctrl-step-btn { background: rgba(255, 255, 255, 0.09); border: 1px solid rgba(255, 255, 255, 0.13); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14); }
-    #fullPlayer.cover-mode-active .ctrl-play-btn { background: radial-gradient(circle at 32% 28%, color-mix(in srgb, var(--accent) 55%, rgba(255, 255, 255, 0.35)), color-mix(in srgb, var(--primary) 72%, #334155 28%)) !important; border: 1.5px solid rgba(255, 255, 255, 0.28) !important; box-shadow: 0 0 32px color-mix(in srgb, var(--primary) 42%, transparent), 0 10px 26px rgba(0, 0, 0, 0.5) !important; }
+    #fullPlayer.cover-mode-active .player-seeker { margin-bottom: 10px; }
+    #fullPlayer.cover-mode-active .player-controls { padding: 0 6px; margin-bottom: 0; }
+    #fullPlayer.cover-mode-active .ctrl-step-btn { background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.10); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12); }
+    #fullPlayer.cover-mode-active .ctrl-play-btn { background: radial-gradient(circle at 32% 28%, color-mix(in srgb, var(--accent) 52%, rgba(255, 255, 255, 0.36)), color-mix(in srgb, var(--primary) 70%, #3b82f6 30%)) !important; border: 1.5px solid rgba(255, 255, 255, 0.28) !important; box-shadow: 0 0 34px color-mix(in srgb, var(--primary) 44%, transparent), 0 10px 26px rgba(0, 0, 0, 0.48) !important; }
 
-    .player-meta { margin: 4px 0 14px; display: flex; flex-direction: column; gap: 4px; }
+    .player-meta { margin: 4px 0 14px; display: flex; flex-direction: column; gap: 4px; touch-action: none; user-select: none; -webkit-user-select: none; }
     .player-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
     .player-meta-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
     .player-share-btn { width: 40px; height: 40px; border-radius: 14px; background: rgba(255, 255, 255, 0.1); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.18); display: inline-flex; align-items: center; justify-content: center; color: #fff; cursor: pointer; flex-shrink: 0; transition: transform 0.14s, background 0.15s; }
@@ -2876,7 +2878,7 @@ export function buildMiniAppHTML() {
             <div class="vinyl-sheen"></div>
             <div class="vinyl-dust"></div>
             <div class="vinyl-label-ring">
-              <img id="vinylCenterArt" class="vinyl-center-art" src="" alt="Vinyl">
+              <img id="vinylCenterArt" class="vinyl-center-art" src="" alt="Vinyl" draggable="false">
             </div>
             <div class="vinyl-center-hole"></div>
           </div>
@@ -2888,7 +2890,7 @@ export function buildMiniAppHTML() {
           </svg>
         </div>
         <div id="coverArtWrapper" class="cover-glass-stage">
-          <div class="cover-art-view"><img id="playerCoverImg" src="" alt="Cover Art"></div>
+          <div class="cover-art-view"><img id="playerCoverImg" src="" alt="Cover Art" draggable="false"></div>
         </div>
       </div>
       <div class="player-bottom-dock">
@@ -4868,8 +4870,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!host) return;
     var thumb = host.querySelector('.fast-scrubber-thumb');
     var dragging = false;
-    var pendingRatio = 0;
     var minItems = cfg.minItems || 7;
+    var rafId = 0;
+    var lastFrameAt = 0;
+    var holdEdgeAt = 0;
+    var dragStartPtrRatio = 0;
+    var dragAnchorFloatIdx = 0;
+    var currentPtrRatio = 0;
+    var currentPtrClientY = 0;
+    var displayFloatIdx = 0;
+    var desiredFloatIdx = 0;
+    var visualThumbRatio = 0;
+    var visualBubbleY = 0;
+    var settleRafId = 0;
 
     function getTotalCount() {
       return typeof cfg.getTotal === 'function' ? cfg.getTotal() : 0;
@@ -4883,9 +4896,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       host.setAttribute('aria-hidden', show ? 'false' : 'true');
       return show;
     }
-    function syncThumbFromScroll() {
-      if (dragging || !thumb) return;
-      if (!syncVisibility()) return;
+    function readGlobalRatio() {
       var ratio = 0;
       if (typeof cfg.getScrollRatio === 'function') {
         ratio = cfg.getScrollRatio();
@@ -4896,36 +4907,110 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           ratio = se.scrollTop / maxS;
         }
       }
-      ratio = Math.max(0, Math.min(1, ratio || 0));
+      return Math.max(0, Math.min(1, ratio || 0));
+    }
+    function syncThumbFromScroll() {
+      if (dragging || settleRafId || !thumb) return;
+      if (!syncVisibility()) return;
+      var ratio = readGlobalRatio();
+      visualThumbRatio = ratio;
       thumb.style.top = (ratio * 100).toFixed(2) + '%';
     }
-    function applyDragAtClientY(clientY, commitRemote) {
+    function stopLoops() {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      if (settleRafId) { cancelAnimationFrame(settleRafId); settleRafId = 0; }
+    }
+    function runDragFrame(now) {
+      if (!dragging) { rafId = 0; return; }
+      var dtSec = lastFrameAt ? Math.min(0.05, Math.max(0.004, (now - lastFrameAt) / 1000)) : 0.016;
+      lastFrameAt = now;
+
+      var total = Math.max(1, getTotalCount());
+      var maxIdx = Math.max(0, total - 1);
+      var spanTracks = maxIdx <= 36 ? maxIdx : 36;
+      var deltaRatio = currentPtrRatio - dragStartPtrRatio;
+
+      // Edge-hold auto-scroll when thumb reaches top or bottom while songs still remain
+      var edgeThreshold = 0.11;
+      if (maxIdx > 0 && currentPtrRatio >= (1 - edgeThreshold)) {
+        var curEst = dragAnchorFloatIdx + deltaRatio * spanTracks;
+        if (curEst < maxIdx) {
+          if (!holdEdgeAt) holdEdgeAt = now;
+          var holdSec = Math.max(0, (now - holdEdgeAt) / 1000);
+          var pressure = Math.max(0.25, Math.min(1, (currentPtrRatio - (1 - edgeThreshold)) / edgeThreshold));
+          var speed = (8 + 26 * Math.min(1, holdSec * 0.95)) * pressure;
+          dragAnchorFloatIdx = Math.min(maxIdx - deltaRatio * spanTracks, dragAnchorFloatIdx + speed * dtSec);
+        }
+      } else if (maxIdx > 0 && currentPtrRatio <= edgeThreshold) {
+        var curEstUp = dragAnchorFloatIdx + deltaRatio * spanTracks;
+        if (curEstUp > 0) {
+          if (!holdEdgeAt) holdEdgeAt = now;
+          var holdSecUp = Math.max(0, (now - holdEdgeAt) / 1000);
+          var pressureUp = Math.max(0.25, Math.min(1, (edgeThreshold - currentPtrRatio) / edgeThreshold));
+          var speedUp = (8 + 26 * Math.min(1, holdSecUp * 0.95)) * pressureUp;
+          dragAnchorFloatIdx = Math.max(-deltaRatio * spanTracks, dragAnchorFloatIdx - speedUp * dtSec);
+        }
+      } else {
+        holdEdgeAt = 0;
+      }
+
+      desiredFloatIdx = Math.max(0, Math.min(maxIdx, dragAnchorFloatIdx + deltaRatio * spanTracks));
+      var alpha = 1 - Math.exp(-16 * dtSec);
+      displayFloatIdx += (desiredFloatIdx - displayFloatIdx) * alpha;
+      if (Math.abs(desiredFloatIdx - displayFloatIdx) < 0.01) displayFloatIdx = desiredFloatIdx;
+
+      visualThumbRatio += (currentPtrRatio - visualThumbRatio) * (1 - Math.exp(-22 * dtSec));
+      if (thumb) thumb.style.top = (Math.max(0, Math.min(1, visualThumbRatio)) * 100).toFixed(2) + '%';
+
+      visualBubbleY += (currentPtrClientY - visualBubbleY) * (1 - Math.exp(-20 * dtSec));
+      var info = cfg.onScrub(displayFloatIdx, false, total);
+      if (info && info.label) {
+        showScrubBubble(info.label, visualBubbleY);
+      }
+
+      rafId = requestAnimationFrame(runDragFrame);
+    }
+
+    function updatePointerCoords(clientY) {
       var rect = host.getBoundingClientRect();
       var h = Math.max(24, rect.height || 1);
-      var ratio = Math.max(0, Math.min(1, (clientY - rect.top) / h));
-      pendingRatio = ratio;
-      if (thumb) thumb.style.top = (ratio * 100).toFixed(2) + '%';
-      var info = cfg.onScrub(ratio, Boolean(commitRemote));
-      if (info && info.label) {
-        showScrubBubble(info.label, clientY);
-      }
+      currentPtrRatio = Math.max(0, Math.min(1, (clientY - rect.top) / h));
+      currentPtrClientY = clientY;
     }
+
     host.addEventListener('pointerdown', function (e) {
       if (!syncVisibility()) return;
       e.preventDefault();
       e.stopPropagation();
+      stopLoops();
       dragging = true;
       state.scrubbingActive = true;
       host.classList.add('active');
       if (host.setPointerCapture && e.pointerId != null) {
         try { host.setPointerCapture(e.pointerId); } catch (err) {}
       }
-      applyDragAtClientY(e.clientY, false);
+      var total = Math.max(1, getTotalCount());
+      var maxIdx = Math.max(0, total - 1);
+      var startGlobalRatio = readGlobalRatio();
+      var startFloatIdx = typeof cfg.getCurrentFloatIndex === 'function'
+        ? Math.max(0, Math.min(maxIdx, cfg.getCurrentFloatIndex()))
+        : startGlobalRatio * maxIdx;
+
+      updatePointerCoords(e.clientY);
+      dragStartPtrRatio = currentPtrRatio;
+      dragAnchorFloatIdx = startFloatIdx;
+      displayFloatIdx = startFloatIdx;
+      desiredFloatIdx = startFloatIdx;
+      visualThumbRatio = startGlobalRatio;
+      visualBubbleY = e.clientY;
+      holdEdgeAt = 0;
+      lastFrameAt = performance.now();
+      rafId = requestAnimationFrame(runDragFrame);
     });
     host.addEventListener('pointermove', function (e) {
       if (!dragging) return;
       e.preventDefault();
-      applyDragAtClientY(e.clientY, false);
+      updatePointerCoords(e.clientY);
     });
     function finishDrag(e) {
       if (!dragging) return;
@@ -4933,12 +5018,31 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       state.scrubbingActive = false;
       host.classList.remove('active');
       hideScrubBubble();
-      var cy = (e && typeof e.clientY === 'number' && e.clientY > 0) ? e.clientY : null;
-      if (cy !== null) {
-        var rect = host.getBoundingClientRect();
-        pendingRatio = Math.max(0, Math.min(1, (cy - rect.top) / Math.max(24, rect.height || 1)));
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      if (e && typeof e.clientY === 'number' && e.clientY > 0) {
+        updatePointerCoords(e.clientY);
       }
-      cfg.onScrub(pendingRatio, true);
+      var total = Math.max(1, getTotalCount());
+      var finalIdx = Math.max(0, Math.min(Math.max(0, total - 1), displayFloatIdx));
+      cfg.onScrub(finalIdx, true, total);
+
+      // Smoothly settle thumb from drag spot back to real global scroll position
+      var startThumb = visualThumbRatio;
+      var targetThumb = readGlobalRatio();
+      var settleStart = performance.now();
+      function settleStep(ts) {
+        var p = Math.min(1, (ts - settleStart) / 240);
+        var ease = 1 - Math.pow(1 - p, 3);
+        var cur = startThumb + (targetThumb - startThumb) * ease;
+        if (thumb) thumb.style.top = (Math.max(0, Math.min(1, cur)) * 100).toFixed(2) + '%';
+        if (p < 1 && !dragging) {
+          settleRafId = requestAnimationFrame(settleStep);
+        } else {
+          settleRafId = 0;
+          syncThumbFromScroll();
+        }
+      }
+      settleRafId = requestAnimationFrame(settleStep);
     }
     host.addEventListener('pointerup', finishDrag);
     host.addEventListener('pointercancel', finishDrag);
@@ -4950,66 +5054,108 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     scrubControllers.push({ syncVisibility: syncVisibility, syncThumbFromScroll: syncThumbFromScroll });
   }
 
-  function scrollWindowToRow(containerEl, idx) {
-    if (!containerEl) return;
+  function getFirstVisibleSongFloatIndex(containerEl) {
+    if (!containerEl) return 0;
     var rows = containerEl.querySelectorAll('.song-item');
-    var row = rows[idx];
-    if (!row) return;
-    var topY = row.getBoundingClientRect().top + (window.scrollY || window.pageYOffset || 0) - 135;
-    window.scrollTo({ top: Math.max(0, topY), behavior: 'auto' });
+    if (!rows || rows.length === 0) return 0;
+    var anchorY = 148;
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i].getBoundingClientRect();
+      if (r.bottom >= anchorY) {
+        var frac = Math.max(0, Math.min(0.999, (anchorY - r.top) / Math.max(1, r.height)));
+        return i + frac;
+      }
+    }
+    return Math.max(0, rows.length - 1);
   }
 
-  function scrollBoxToRow(scrollBox, containerEl, idx, ratio) {
-    if (!scrollBox) return;
-    var maxScroll = Math.max(0, scrollBox.scrollHeight - scrollBox.clientHeight);
-    if (typeof ratio === 'number' && isFinite(ratio) && maxScroll > 0) {
-      scrollBox.scrollTop = Math.round(Math.max(0, Math.min(1, ratio)) * maxScroll);
-      return;
-    }
+  function scrollWindowToFloatIndex(containerEl, floatIdx) {
     if (!containerEl) return;
     var rows = containerEl.querySelectorAll('.song-item');
-    var row = rows[idx];
-    if (!row) return;
-    var boxRect = scrollBox.getBoundingClientRect();
-    var rowRect = row.getBoundingClientRect();
-    scrollBox.scrollTop = Math.max(0, scrollBox.scrollTop + (rowRect.top - boxRect.top) - 8);
+    if (!rows || rows.length === 0) return;
+    var clamped = Math.max(0, Math.min(rows.length - 1, floatIdx));
+    var baseIdx = Math.floor(clamped);
+    var frac = clamped - baseIdx;
+    var rowA = rows[baseIdx];
+    var rowB = rows[Math.min(rows.length - 1, baseIdx + 1)];
+    if (!rowA) return;
+    var listDocTop = containerEl.getBoundingClientRect().top + (window.scrollY || window.pageYOffset || 0);
+    var rowSpan = (rowB && rowB !== rowA) ? (rowB.offsetTop - rowA.offsetTop) : (rowA.offsetHeight || 64);
+    var targetY = listDocTop + rowA.offsetTop + rowSpan * frac - 148;
+    window.scrollTo({ top: Math.max(0, targetY), behavior: 'auto' });
+  }
+
+  function scrollBoxToFloatIndex(scrollBox, containerEl, floatIdx) {
+    if (!scrollBox) return;
+    var rows = containerEl ? containerEl.querySelectorAll('.song-item') : null;
+    if (rows && rows.length > 0) {
+      var clamped = Math.max(0, Math.min(rows.length - 1, floatIdx));
+      var baseIdx = Math.floor(clamped);
+      var frac = clamped - baseIdx;
+      var rowA = rows[baseIdx];
+      var rowB = rows[Math.min(rows.length - 1, baseIdx + 1)];
+      if (rowA) {
+        var rowSpan = (rowB && rowB !== rowA) ? (rowB.offsetTop - rowA.offsetTop) : (rowA.offsetHeight || 60);
+        scrollBox.scrollTop = Math.max(0, rowA.offsetTop + rowSpan * frac - 8);
+        return;
+      }
+    }
+    var maxScroll = Math.max(0, scrollBox.scrollHeight - scrollBox.clientHeight);
+    scrollBox.scrollTop = Math.round(Math.max(0, Math.min(1, floatIdx)) * maxScroll);
   }
 
   var scrubJumpTimer = 0;
   var lastScrubJumpAt = 0;
-  var lastScrubTargetOffset = -1;
+  var lastScrubWindowTarget = -1;
+  var activeScrubFloatIdx = 0;
   var libFetchAbortCtrl = null;
   var libFetchSeq = 0;
 
-  function scheduleLiveScrubFetch(targetOffset, commit) {
+  function scheduleLiveScrubFetch(floatIdx, commit) {
+    activeScrubFloatIdx = floatIdx;
+    var targetOffset = Math.max(0, Math.round(floatIdx));
+    var total = Math.max(state.libraryTotal || 0, state.songs.length);
+    var loadedStart = state.libraryOffset;
+    var loadedEnd = loadedStart + state.songs.length;
+    var nearTopEdge = loadedStart > 0 && floatIdx < loadedStart + 8;
+    var nearBotEdge = loadedEnd < total && floatIdx > loadedEnd - 10;
+    var outOfLoaded = targetOffset < loadedStart || targetOffset >= loadedEnd;
+
     if (commit) {
       if (scrubJumpTimer) { clearTimeout(scrubJumpTimer); scrubJumpTimer = 0; }
-      lastScrubJumpAt = performance.now();
-      lastScrubTargetOffset = targetOffset;
-      window.scrollTo({ top: 0, behavior: 'auto' });
-      fetchSongs(true, targetOffset, { fromScrub: false });
+      if (outOfLoaded) {
+        var commitWinStart = Math.max(0, targetOffset - 18);
+        lastScrubJumpAt = performance.now();
+        lastScrubWindowTarget = commitWinStart;
+        fetchSongs(true, commitWinStart, { fromScrub: true, scrubLimit: 50, focusFloatIdx: floatIdx, commitAfter: true });
+      } else {
+        if (libLoadNewerBtn) libLoadNewerBtn.classList.toggle('visible', state.libraryOffset > 0);
+      }
       return;
     }
-    var pageEnd = state.libraryOffset + state.songs.length;
-    var inLoaded = targetOffset >= state.libraryOffset && targetOffset < pageEnd;
-    if (inLoaded) return;
-    if (Math.abs(targetOffset - lastScrubTargetOffset) < 4 && state.loading) return;
-    lastScrubTargetOffset = targetOffset;
+
+    if (!outOfLoaded && !nearTopEdge && !nearBotEdge) return;
+    var winStart = targetOffset <= 18 ? 0 : Math.max(0, targetOffset - 18);
+    if (Math.abs(winStart - lastScrubWindowTarget) < 6 && state.loading) return;
+    lastScrubWindowTarget = winStart;
     var now = performance.now();
-    var fireJump = function (off) {
+    var fireJump = function (startOff) {
       lastScrubJumpAt = performance.now();
-      window.scrollTo({ top: 0, behavior: 'auto' });
-      fetchSongs(true, off, { fromScrub: true });
+      fetchSongs(true, startOff, { fromScrub: true, scrubLimit: 50, focusFloatIdx: activeScrubFloatIdx });
     };
-    if (now - lastScrubJumpAt >= 120) {
+    if (outOfLoaded && now - lastScrubJumpAt >= 110) {
       if (scrubJumpTimer) { clearTimeout(scrubJumpTimer); scrubJumpTimer = 0; }
-      fireJump(targetOffset);
+      fireJump(winStart);
+    } else if (!state.loading && now - lastScrubJumpAt >= 180) {
+      if (scrubJumpTimer) { clearTimeout(scrubJumpTimer); scrubJumpTimer = 0; }
+      fireJump(winStart);
     } else {
       if (scrubJumpTimer) clearTimeout(scrubJumpTimer);
       scrubJumpTimer = setTimeout(function () {
         scrubJumpTimer = 0;
-        fireJump(lastScrubTargetOffset);
-      }, 95);
+        var off = Math.max(0, Math.round(activeScrubFloatIdx));
+        fireJump(off <= 18 ? 0 : Math.max(0, off - 18));
+      }, 110);
     }
   }
 
@@ -5018,27 +5164,29 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     minItems: 8,
     isActive: function () { return state.activeTab === 'tabLibrary'; },
     getTotal: function () { return Math.max(state.libraryTotal || 0, state.songs ? state.songs.length : 0); },
+    getCurrentFloatIndex: function () {
+      var localFloat = getFirstVisibleSongFloatIndex(document.getElementById('songList'));
+      return state.libraryOffset + localFloat;
+    },
     getScrollRatio: function () {
       var total = Math.max(1, Math.max(state.libraryTotal || 0, state.songs.length));
-      var docMax = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-      var localFrac = Math.max(0, Math.min(1, (window.scrollY || 0) / docMax));
-      if (total <= state.songs.length && state.libraryOffset === 0) return localFrac;
-      var approxOffset = state.libraryOffset + localFrac * Math.max(0, state.songs.length - 1);
-      return Math.max(0, Math.min(1, approxOffset / Math.max(1, total - 1)));
+      var localFloat = getFirstVisibleSongFloatIndex(document.getElementById('songList'));
+      var globalFloat = state.libraryOffset + localFloat;
+      return Math.max(0, Math.min(1, globalFloat / Math.max(1, total - 1)));
     },
-    onScrub: function (ratio, commit) {
-      var total = Math.max(state.libraryTotal || 0, state.songs.length);
+    onScrub: function (floatIdx, commit, totalCount) {
+      var total = Math.max(totalCount || 0, state.libraryTotal || 0, state.songs.length);
       if (total <= 0) return null;
-      var targetOffset = Math.max(0, Math.min(total - 1, Math.round(ratio * (total - 1))));
-      var inLoaded = targetOffset >= state.libraryOffset && targetOffset < (state.libraryOffset + state.songs.length);
-      var loadedSong = inLoaded ? state.songs[targetOffset - state.libraryOffset] : null;
+      var clampedFloat = Math.max(0, Math.min(total - 1, floatIdx));
+      var targetOffset = Math.round(clampedFloat);
+      var inLoaded = clampedFloat >= state.libraryOffset && clampedFloat < (state.libraryOffset + state.songs.length - 0.001);
+      var localRounded = Math.max(0, Math.min(state.songs.length - 1, Math.round(clampedFloat - state.libraryOffset)));
+      var loadedSong = inLoaded ? state.songs[localRounded] : null;
       var label = lookupAnchorLabelForOffset(state.libraryIndex, targetOffset, loadedSong);
       if (inLoaded) {
-        if (scrubJumpTimer) { clearTimeout(scrubJumpTimer); scrubJumpTimer = 0; }
-        scrollWindowToRow(document.getElementById('songList'), targetOffset - state.libraryOffset);
-      } else {
-        scheduleLiveScrubFetch(targetOffset, Boolean(commit));
+        scrollWindowToFloatIndex(document.getElementById('songList'), clampedFloat - state.libraryOffset);
       }
+      scheduleLiveScrubFetch(clampedFloat, Boolean(commit));
       return { label: label };
     }
   });
@@ -5048,18 +5196,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     minItems: 7,
     isActive: function () { return state.activeTab === 'tabFavorites'; },
     getTotal: function () {
-      var list = state.favorites.filter(function (s) { return songMatchesQuery(s, state.query); });
-      return list.length;
+      return state.favorites.filter(function (s) { return songMatchesQuery(s, state.query); }).length;
+    },
+    getCurrentFloatIndex: function () {
+      return getFirstVisibleSongFloatIndex(document.getElementById('favSongList'));
     },
     getScrollRatio: function () {
-      var docMax = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-      return (window.scrollY || 0) / docMax;
+      var listLen = Math.max(1, state.favorites.filter(function (s) { return songMatchesQuery(s, state.query); }).length);
+      return Math.max(0, Math.min(1, getFirstVisibleSongFloatIndex(document.getElementById('favSongList')) / Math.max(1, listLen - 1)));
     },
-    onScrub: function (ratio) {
+    onScrub: function (floatIdx) {
       var list = state.favorites.filter(function (s) { return songMatchesQuery(s, state.query); });
       if (list.length === 0) return null;
-      var idx = Math.max(0, Math.min(list.length - 1, Math.round(ratio * (list.length - 1))));
-      scrollWindowToRow(document.getElementById('favSongList'), idx);
+      var idx = Math.max(0, Math.min(list.length - 1, Math.round(floatIdx)));
+      scrollWindowToFloatIndex(document.getElementById('favSongList'), floatIdx);
       return { label: formatClientSongAnchor(list[idx], state.sort, idx) };
     }
   });
@@ -5069,18 +5219,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     minItems: 7,
     isActive: function () { return state.activeTab === 'tabMySongs'; },
     getTotal: function () {
-      var list = (state.mySongs || []).filter(function (s) { return songMatchesQuery(s, state.query); });
-      return list.length;
+      return (state.mySongs || []).filter(function (s) { return songMatchesQuery(s, state.query); }).length;
+    },
+    getCurrentFloatIndex: function () {
+      return getFirstVisibleSongFloatIndex(document.getElementById('mySongsList'));
     },
     getScrollRatio: function () {
-      var docMax = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-      return (window.scrollY || 0) / docMax;
+      var listLen = Math.max(1, (state.mySongs || []).filter(function (s) { return songMatchesQuery(s, state.query); }).length);
+      return Math.max(0, Math.min(1, getFirstVisibleSongFloatIndex(document.getElementById('mySongsList')) / Math.max(1, listLen - 1)));
     },
-    onScrub: function (ratio) {
+    onScrub: function (floatIdx) {
       var list = (state.mySongs || []).filter(function (s) { return songMatchesQuery(s, state.query); });
       if (list.length === 0) return null;
-      var idx = Math.max(0, Math.min(list.length - 1, Math.round(ratio * (list.length - 1))));
-      scrollWindowToRow(document.getElementById('mySongsList'), idx);
+      var idx = Math.max(0, Math.min(list.length - 1, Math.round(floatIdx)));
+      scrollWindowToFloatIndex(document.getElementById('mySongsList'), floatIdx);
       return { label: formatClientSongAnchor(list[idx], state.sort, idx) };
     }
   });
@@ -5097,13 +5249,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       return pl.songs.filter(function (s) { return songMatchesQuery(s, state.query); }).length;
     },
     getScrollEl: function () { return document.getElementById('plDetailScroll'); },
-    onScrub: function (ratio) {
+    onScrub: function (floatIdx) {
       var pl = state.playlists.find(function (p) { return p.id === state.openPlaylistId; });
       if (!pl || !Array.isArray(pl.songs)) return null;
       var list = pl.songs.filter(function (s) { return songMatchesQuery(s, state.query); });
       if (list.length === 0) return null;
-      var idx = Math.max(0, Math.min(list.length - 1, Math.round(ratio * (list.length - 1))));
-      scrollBoxToRow(document.getElementById('plDetailScroll'), document.getElementById('plDetailTracks'), idx, ratio);
+      var idx = Math.max(0, Math.min(list.length - 1, Math.round(floatIdx)));
+      scrollBoxToFloatIndex(document.getElementById('plDetailScroll'), document.getElementById('plDetailTracks'), floatIdx);
       return { label: formatClientSongAnchor(list[idx], state.sort, idx) };
     }
   });
@@ -5121,12 +5273,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       return list.length;
     },
     getScrollEl: function () { return document.getElementById('queueScrollWrap'); },
-    onScrub: function (ratio) {
+    onScrub: function (floatIdx) {
       var qStr = (state.queueSearch || state.query || '').trim();
       var list = qStr ? state.queue.filter(function (s) { return songMatchesQuery(s, qStr); }) : state.queue;
       if (list.length === 0) return null;
-      var idx = Math.max(0, Math.min(list.length - 1, Math.round(ratio * (list.length - 1))));
-      scrollBoxToRow(document.getElementById('queueScrollWrap'), document.getElementById('queueList'), idx, ratio);
+      var idx = Math.max(0, Math.min(list.length - 1, Math.round(floatIdx)));
+      scrollBoxToFloatIndex(document.getElementById('queueScrollWrap'), document.getElementById('queueList'), floatIdx);
       var track = list[idx];
       var lbl = '#' + String(idx + 1) + (track && track.title ? ' · ' + String(track.title).slice(0, 18) : '');
       return { label: lbl };
@@ -5153,6 +5305,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   async function fetchSongs(reset, startOffset, opts) {
     var fromScrub = Boolean(opts && opts.fromScrub);
+    var reqLimit = (opts && opts.scrubLimit) ? Math.min(50, Math.max(20, opts.scrubLimit)) : state.limit;
+    var nextOffset = (typeof startOffset === 'number' && startOffset > 0) ? Math.floor(startOffset) : 0;
     if (!reset && state.loading) return;
     if (reset && libFetchAbortCtrl) {
       try { libFetchAbortCtrl.abort(); } catch (err) {}
@@ -5162,16 +5316,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var songListEl = document.getElementById('songList');
     if (reset) {
       state.page = 0;
-      state.libraryOffset = (typeof startOffset === 'number' && startOffset > 0) ? Math.floor(startOffset) : 0;
-      state.hasMore = true;
       if (!fromScrub) {
+        state.libraryOffset = nextOffset;
         state.songs = [];
         songListEl.innerHTML = '';
         songListEl.classList.remove('scrub-loading');
+        if (libLoadNewerBtn) libLoadNewerBtn.classList.toggle('visible', state.libraryOffset > 0);
       } else {
         songListEl.classList.add('scrub-loading');
       }
-      if (libLoadNewerBtn) libLoadNewerBtn.classList.toggle('visible', state.libraryOffset > 0);
+      state.hasMore = true;
     }
     if (!state.hasMore) return;
     state.loading = true;
@@ -5183,8 +5337,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     libFetchAbortCtrl = ctrl;
     var fetchTimer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (err) {} }, 12000) : null;
     try {
-      var reqOffset = reset ? state.libraryOffset : (state.libraryOffset + state.songs.length);
-      var url = '/api/app/songs?offset=' + reqOffset + '&limit=' + state.limit + '&sort=' + encodeURIComponent(state.sort) + '&genre=' + encodeURIComponent(state.genre);
+      var reqOffset = reset ? nextOffset : (state.libraryOffset + state.songs.length);
+      var url = '/api/app/songs?offset=' + reqOffset + '&limit=' + reqLimit + '&sort=' + encodeURIComponent(state.sort) + '&genre=' + encodeURIComponent(state.genre);
       if (state.query.trim()) url += '&q=' + encodeURIComponent(state.query.trim());
       var res = await fetch(url, ctrl ? { method: 'GET', cache: 'no-store', signal: ctrl.signal } : { method: 'GET', cache: 'no-store' });
       if (mySeq !== libFetchSeq) return;
@@ -5196,17 +5350,29 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       var items = data.songs;
       if (typeof data.total === 'number') state.libraryTotal = data.total;
-      if (reset) state.songs = [];
+      if (reset) {
+        state.libraryOffset = reqOffset;
+        state.songs = [];
+      }
       var baseIdx = state.songs.length;
       state.songs = state.songs.concat(items);
       state.page++;
-      if (items.length < state.limit || (state.libraryTotal > 0 && (state.libraryOffset + state.songs.length) >= state.libraryTotal)) {
+      if (items.length < reqLimit || (state.libraryTotal > 0 && (state.libraryOffset + state.songs.length) >= state.libraryTotal)) {
         state.hasMore = false;
       }
       if (reset) preloadSongCovers(items.slice(0, 12));
       else preloadSongCovers(items.slice(0, 6));
       songListEl.classList.remove('scrub-loading');
       renderSongList(items, reset, baseIdx);
+      if (fromScrub) {
+        var focusFloat = state.scrubbingActive
+          ? activeScrubFloatIdx
+          : ((opts && typeof opts.focusFloatIdx === 'number') ? opts.focusFloatIdx : reqOffset);
+        scrollWindowToFloatIndex(songListEl, focusFloat - state.libraryOffset);
+      }
+      if (libLoadNewerBtn && (!state.scrubbingActive || (opts && opts.commitAfter))) {
+        libLoadNewerBtn.classList.toggle('visible', state.libraryOffset > 0);
+      }
       updateLibraryCount();
       if (reset && !fromScrub) fetchLibraryIndex();
       if (typeof refreshAllScrubbers === 'function') refreshAllScrubbers();
@@ -6484,23 +6650,102 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   setPlayingVisuals(false);
   updateRepeatIcon();
 
-  /* Full Player Open / Close & Shared 1:1 Gesture Engine (Req #5) */
+  /* Full Player Open / Close & Smooth Velocity-Preserving Spring Gesture Engine */
   var fullPlayerEl = document.getElementById('fullPlayer');
   var miniPlayerEl = document.getElementById('miniPlayer');
+  var playerSpringRaf = 0;
+
+  function stopPlayerSpring() {
+    if (playerSpringRaf) {
+      cancelAnimationFrame(playerSpringRaf);
+      playerSpringRaf = 0;
+    }
+    fullPlayerEl.classList.remove('spring-anim');
+    miniPlayerEl.classList.remove('dragging-player');
+  }
+
+  function syncMiniPlayerForFullY(yPx, vh) {
+    if (!miniPlayerEl) return;
+    var prog = Math.max(0, Math.min(1, 1 - (yPx / Math.max(1, vh))));
+    var miniOpacity = Math.max(0, 1 - prog * 1.45);
+    var miniLift = -prog * 14;
+    var miniScale = 1 - prog * 0.03;
+    miniPlayerEl.classList.add('dragging-player');
+    miniPlayerEl.style.opacity = miniOpacity.toFixed(3);
+    miniPlayerEl.style.transform = 'translate3d(0, ' + miniLift.toFixed(2) + 'px, 0) scale(' + miniScale.toFixed(4) + ')';
+  }
+
+  function clearMiniPlayerDragStyles() {
+    if (!miniPlayerEl) return;
+    miniPlayerEl.classList.remove('dragging-player');
+    miniPlayerEl.style.opacity = '';
+    miniPlayerEl.style.transform = '';
+  }
+
+  function animatePlayerSpring(startY, startVelPxPerMs, shouldOpen) {
+    stopPlayerSpring();
+    var vh = window.innerHeight || 800;
+    var y = Math.max(-vh * 0.25, Math.min(vh, startY));
+    var v = Math.max(-4200, Math.min(4200, (startVelPxPerMs || 0) * 1000));
+    var targetY = shouldOpen ? 0 : vh;
+
+    if (shouldOpen) {
+      if (!state.playerOpen) {
+        state.playerOpen = true;
+        pushOverlay('fullPlayer', closeFullPlayer);
+      }
+      fullPlayerEl.classList.add('open');
+    } else {
+      state.playerOpen = false;
+      fullPlayerEl.classList.remove('open');
+      popOverlay('fullPlayer');
+    }
+
+    fullPlayerEl.classList.remove('dragging');
+    fullPlayerEl.classList.add('spring-anim');
+    var stiffness = 360;
+    var damping = 38.5; // critically damped: zero bounce, silky settle
+    var prevTime = performance.now();
+
+    function step(now) {
+      var dtSec = Math.min(0.036, Math.max(0.004, (now - prevTime) / 1000));
+      prevTime = now;
+      var accel = -stiffness * (y - targetY) - damping * v;
+      v += accel * dtSec;
+      y += v * dtSec;
+      if (shouldOpen && y < -4) { y = -4; v = Math.max(0, v); }
+      if (!shouldOpen && y > vh + 2) { y = vh; v = 0; }
+
+      fullPlayerEl.style.transform = 'translate3d(0, ' + y.toFixed(2) + 'px, 0)';
+      syncMiniPlayerForFullY(y, vh);
+
+      if (Math.abs(targetY - y) < 0.8 && Math.abs(v) < 18) {
+        playerSpringRaf = 0;
+        fullPlayerEl.classList.remove('spring-anim');
+        fullPlayerEl.style.transform = '';
+        clearMiniPlayerDragStyles();
+        return;
+      }
+      playerSpringRaf = requestAnimationFrame(step);
+    }
+    playerSpringRaf = requestAnimationFrame(step);
+  }
 
   function openFullPlayer() {
+    stopPlayerSpring();
     state.playerOpen = true;
     fullPlayerEl.classList.remove('dragging');
-    void fullPlayerEl.offsetHeight;
     fullPlayerEl.style.transform = '';
+    clearMiniPlayerDragStyles();
     fullPlayerEl.classList.add('open');
     pushOverlay('fullPlayer', closeFullPlayer);
   }
   function closeFullPlayer() {
+    stopPlayerSpring();
     state.playerOpen = false;
     fullPlayerEl.classList.remove('dragging');
-    void fullPlayerEl.offsetHeight;
     fullPlayerEl.style.transform = '';
+    clearMiniPlayerDragStyles();
     fullPlayerEl.classList.remove('open');
     popOverlay('fullPlayer');
   }
@@ -6511,105 +6756,165 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   });
 
   (function bindPlayerSwipeEngine() {
-    var mpStartY = 0, mpLastY = 0, mpTime = 0, mpDragging = false, mpMoved = false, lastMiniPointerOpen = 0;
-    miniPlayerEl.addEventListener('pointerdown', function (e) {
-      if (e.target.closest('button')) return;
-      mpStartY = e.clientY;
-      mpLastY = mpStartY;
-      mpTime = performance.now();
-      mpDragging = true;
-      mpMoved = false;
-      if (miniPlayerEl.setPointerCapture && e.pointerId != null) {
-        try { miniPlayerEl.setPointerCapture(e.pointerId); } catch (err) {}
-      }
-    });
-    miniPlayerEl.addEventListener('pointermove', function (e) {
+    function createVelTracker() {
+      var samples = [];
+      return {
+        reset: function (y) { samples = [{ y: y, t: performance.now() }]; },
+        push: function (y) {
+          var now = performance.now();
+          samples.push({ y: y, t: now });
+          while (samples.length > 2 && now - samples[0].t > 90) samples.shift();
+        },
+        getVel: function () {
+          if (samples.length < 2) return 0;
+          var a = samples[0], b = samples[samples.length - 1];
+          var dt = Math.max(8, b.t - a.t);
+          return (b.y - a.y) / dt;
+        }
+      };
+    }
+
+    var mpVel = createVelTracker();
+    var mpStartY = 0, mpLastY = 0, mpDragging = false, mpMoved = false, mpPointerId = null, lastMiniPointerOpen = 0;
+    function onMiniWindowMove(e) {
       if (!mpDragging) return;
+      if (mpPointerId != null && e.pointerId != null && e.pointerId !== mpPointerId) return;
       mpLastY = e.clientY;
+      mpVel.push(mpLastY);
       var dy = mpLastY - mpStartY;
-      if (!mpMoved && Math.abs(dy) > 8) {
+      if (!mpMoved && Math.abs(dy) > 6) {
         if (dy < 0) {
           mpMoved = true;
           fullPlayerEl.classList.add('dragging');
         } else {
+          detachMiniWindowListeners();
           mpDragging = false;
+          mpPointerId = null;
           return;
         }
       }
       if (mpMoved) {
         var vh = window.innerHeight || 800;
-        var offset = Math.max(0, vh + dy);
-        fullPlayerEl.style.transform = 'translateY(' + offset + 'px)';
+        var offset = Math.max(0, Math.min(vh, vh + dy));
+        fullPlayerEl.style.transform = 'translate3d(0, ' + offset.toFixed(2) + 'px, 0)';
+        syncMiniPlayerForFullY(offset, vh);
       }
-    });
-    function finishMiniDrag() {
+    }
+    function finishMiniDrag(e) {
       if (!mpDragging) return;
+      if (e && mpPointerId != null && e.pointerId != null && e.pointerId !== mpPointerId) return;
+      detachMiniWindowListeners();
       mpDragging = false;
+      mpPointerId = null;
       if (!mpMoved) {
         lastMiniPointerOpen = Date.now();
         openFullPlayer();
         return;
       }
       var dy = mpLastY - mpStartY;
-      var dt = Math.max(1, performance.now() - mpTime);
-      var vel = Math.abs(dy) / dt;
+      var vel = mpVel.getVel();
       var vh = window.innerHeight || 800;
-      if (Math.abs(dy) > Math.max(80, vh * 0.30) || vel > 0.45) {
+      var currentOffset = Math.max(0, Math.min(vh, vh + dy));
+      var shouldOpen = (-dy > Math.max(68, vh * 0.20) && vel <= 0.15) || vel < -0.35;
+      if (shouldOpen) {
         lastMiniPointerOpen = Date.now();
-        openFullPlayer();
+        animatePlayerSpring(currentOffset, vel, true);
       } else {
-        closeFullPlayer();
+        animatePlayerSpring(currentOffset, vel, false);
       }
     }
-    miniPlayerEl.addEventListener('pointerup', finishMiniDrag);
-    miniPlayerEl.addEventListener('pointercancel', finishMiniDrag);
+    function detachMiniWindowListeners() {
+      window.removeEventListener('pointermove', onMiniWindowMove);
+      window.removeEventListener('pointerup', finishMiniDrag);
+      window.removeEventListener('pointercancel', finishMiniDrag);
+    }
+    miniPlayerEl.addEventListener('pointerdown', function (e) {
+      if (e.target.closest('button')) return;
+      if (e.cancelable) e.preventDefault();
+      stopPlayerSpring();
+      mpStartY = e.clientY;
+      mpLastY = mpStartY;
+      mpVel.reset(mpStartY);
+      mpDragging = true;
+      mpMoved = false;
+      mpPointerId = e.pointerId != null ? e.pointerId : null;
+      window.addEventListener('pointermove', onMiniWindowMove);
+      window.addEventListener('pointerup', finishMiniDrag);
+      window.addEventListener('pointercancel', finishMiniDrag);
+    });
     miniPlayerEl.addEventListener('click', function (e) {
       if (e.target.closest('button')) return;
       if (Date.now() - lastMiniPointerOpen < 320) return;
       openFullPlayer();
     });
 
-    var fpStartY = 0, fpLastY = 0, fpTime = 0, fpDragging = false;
+    var fpVel = createVelTracker();
+    var fpStartY = 0, fpLastY = 0, fpDragging = false, fpMoved = false, fpPointerId = null;
+    function detachFullWindowListeners() {
+      window.removeEventListener('pointermove', moveFullDrag);
+      window.removeEventListener('pointerup', endFullDrag);
+      window.removeEventListener('pointercancel', endFullDrag);
+    }
     function startFullDrag(e) {
-      if (e.target.closest('button') || e.target.closest('input') || e.target.closest('.wavy-seeker')) return;
+      if (e.target.closest('button') || e.target.closest('input') || e.target.closest('.wavy-seeker') || e.target.closest('.player-quick-actions')) return;
       if (fullPlayerEl.scrollTop > 2) return;
+      if (e.cancelable) e.preventDefault();
+      stopPlayerSpring();
       fpStartY = e.clientY;
       fpLastY = fpStartY;
-      fpTime = performance.now();
+      fpVel.reset(fpStartY);
       fpDragging = true;
+      fpMoved = false;
+      fpPointerId = e.pointerId != null ? e.pointerId : null;
       fullPlayerEl.classList.add('dragging');
-      if (e.currentTarget.setPointerCapture && e.pointerId != null) {
-        try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
-      }
+      window.addEventListener('pointermove', moveFullDrag);
+      window.addEventListener('pointerup', endFullDrag);
+      window.addEventListener('pointercancel', endFullDrag);
     }
     function moveFullDrag(e) {
       if (!fpDragging) return;
+      if (fpPointerId != null && e.pointerId != null && e.pointerId !== fpPointerId) return;
       fpLastY = e.clientY;
+      fpVel.push(fpLastY);
       var dy = fpLastY - fpStartY;
-      var rubber = dy < 0 ? dy * 0.2 : dy;
-      fullPlayerEl.style.transform = 'translateY(' + rubber + 'px)';
-    }
-    function endFullDrag() {
-      if (!fpDragging) return;
-      fpDragging = false;
-      var dy = fpLastY - fpStartY;
-      var dt = Math.max(1, performance.now() - fpTime);
-      var vel = dy / dt;
+      if (!fpMoved && Math.abs(dy) > 4) fpMoved = true;
       var vh = window.innerHeight || 800;
-      if (dy > Math.max(80, vh * 0.30) || (vel > 0.45 && dy > 24)) {
-        closeFullPlayer();
-      } else {
+      var rubber = dy < 0 ? dy * 0.16 : Math.min(vh, dy);
+      fullPlayerEl.style.transform = 'translate3d(0, ' + rubber.toFixed(2) + 'px, 0)';
+      if (dy > 0) syncMiniPlayerForFullY(rubber, vh);
+    }
+    function endFullDrag(e) {
+      if (!fpDragging) return;
+      if (e && fpPointerId != null && e.pointerId != null && e.pointerId !== fpPointerId) return;
+      detachFullWindowListeners();
+      fpDragging = false;
+      fpPointerId = null;
+      if (!fpMoved) {
         fullPlayerEl.classList.remove('dragging');
-        void fullPlayerEl.offsetHeight;
         fullPlayerEl.style.transform = '';
+        clearMiniPlayerDragStyles();
+        return;
+      }
+      var dy = fpLastY - fpStartY;
+      var vel = fpVel.getVel();
+      var vh = window.innerHeight || 800;
+      var rubber = dy < 0 ? dy * 0.16 : Math.min(vh, dy);
+      var shouldClose = (dy > Math.max(76, vh * 0.22) && vel >= -0.15) || (vel > 0.35 && dy > 20);
+      if (shouldClose) {
+        animatePlayerSpring(rubber, vel, false);
+      } else {
+        animatePlayerSpring(rubber, vel, true);
       }
     }
-    ['playerTopBar', 'visualizerArea'].forEach(function (id) {
-      var zone = document.getElementById(id);
+    var dragZones = [
+      document.getElementById('playerTopBar'),
+      document.getElementById('visualizerArea'),
+      document.querySelector('#fullPlayer .player-meta')
+    ];
+    dragZones.forEach(function (zone) {
+      if (!zone) return;
       zone.addEventListener('pointerdown', startFullDrag);
-      zone.addEventListener('pointermove', moveFullDrag);
-      zone.addEventListener('pointerup', endFullDrag);
-      zone.addEventListener('pointercancel', endFullDrag);
+      zone.addEventListener('dragstart', function (ev) { ev.preventDefault(); });
     });
   })();
 
