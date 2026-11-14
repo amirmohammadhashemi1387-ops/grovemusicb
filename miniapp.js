@@ -2677,6 +2677,8 @@ export function buildMiniAppHTML() {
     body.pl-detail-open .mini-player { bottom: calc(var(--safe-bottom) + 14px); }
     .mini-wave-bar { position: absolute; top: 0; left: 10px; right: 10px; height: 3.5px; pointer-events: none; overflow: hidden; border-radius: 999px; background: var(--mini-bar-track, rgba(255, 255, 255, 0.12)); }
     .mini-progress-fill { width: 100%; height: 100%; border-radius: 999px; background: var(--mini-bar-fill, linear-gradient(90deg, #c084fc, #f472b6, #22d3ee)); box-shadow: 0 0 10px color-mix(in srgb, var(--primary) 75%, transparent); transform-origin: left center; transform: scaleX(0); transition: transform 0.14s linear; }
+    body.seeking .mini-progress-fill,
+    body.seeking .wavy-thumb { transition: none !important; }
     .mini-avatar { width: 40px; height: 40px; position: relative; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
     .mini-mode-layer { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity 0.25s ease; pointer-events: none; }
     .mini-mode-layer.visible { opacity: 1; }
@@ -2694,6 +2696,8 @@ export function buildMiniAppHTML() {
 
     .full-player { --fp-c1: var(--primary); --fp-c2: var(--accent); --fp-c3: var(--accent-cyan); position: fixed; inset: 0; z-index: 185; background: #07060b; display: flex; flex-direction: column; padding: calc(var(--safe-top) + 12px) 20px calc(var(--safe-bottom) + 20px); overflow: hidden; transform: translate3d(0, 100%, 0); visibility: hidden; pointer-events: none; contain: layout style; transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
     .full-player.open { transform: translate3d(0, 0, 0); visibility: visible; pointer-events: auto; }
+    body.player-open .full-player { z-index: 205 !important; }
+    body.player-open #miniPlayer.active { opacity: 0 !important; pointer-events: none !important; transition: opacity 0.2s ease; }
     .full-player.is-closing { visibility: visible; pointer-events: none !important; }
     .full-player.dragging, .full-player.spring-anim { visibility: visible; will-change: transform; transition: none !important; }
     .full-player.dragging { pointer-events: auto; }
@@ -4773,12 +4777,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         {
           title: 'متن همگام + ترجمه هوشمند',
           desc: 'هنگام پخش، خط‌به‌خط متن آهنگ دقیقاً همزمان با صدا پیش می‌رود و با لمس هر خط به همان لحظه می‌روید.',
-          points: ['ترجمه خودکار متن آهنگ به فارسی و زبان‌های دیگر', 'دکمه تمام‌صفحه در گوشه پایین برای مطالعه راحت‌تر متن', 'تنظیم زبان مبدا و مقصد ترجمه در بخش تنظیمات']
+          points: ['ترجمه خودکار متن آهنگ به فارسی و زبان‌های دیگر', 'اسکرول هوشمند و خودکار متن دقیقاً همگام با پیشرفت آهنگ', 'تنظیم زبان مبدا و مقصد ترجمه در بخش تنظیمات']
         },
         {
           title: 'پلی‌لیست‌ها و «آهنگ‌های من»',
           desc: 'آهنگ‌های مورد علاقه‌تان را دسته‌بندی کنید و حتی موزیک‌های شخصی خودتان را آپلود کنید.',
-          points: ['ساخت پلی‌لیست‌های نامحدود، صف پخش هوشمند و پخش تصادفی', 'بخش «آهنگ‌های من» برای افزودن MP3 و M4A اختصاصی خودتان', 'اسکرول سریع (Fast Scrubber) در لبه راست برای پیدا کردن فوری آهنگ']
+          points: ['ساخت پلی‌لیست‌های نامحدود، صف پخش هوشمند و پخش تصادفی', 'بخش «آهنگ‌های من» برای افزودن MP3 و M4A اختصاصی خودتان', 'امکان آپلود روزانه تا ۱۰ آهنگ شخصی (MP3/M4A) با مدیریت هوشمند سهمیه']
         },
         {
           title: 'بازی ریتمیک NEON PULSE',
@@ -5464,6 +5468,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var threshold = Math.max(80, body.offsetHeight * 0.30);
       // Reset first, so closeSheet and the next tap see a clean hit-test state.
       resetDragState();
+      forceReleasePointers();
       if (!wasDragging) return;
       suppressClickUntil = Date.now() + 220;
       if (!cancelled && (dy > threshold || (velocity > 0.45 && dy > 24))) {
@@ -8177,8 +8182,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     revokeActiveBlobUrl(prevBlobUrl);
     try { audio.load(); } catch (e) {}
     startPlaybackWithAutoplaySupport();
-    /* Avoid a second full download while the same track is streaming. */
-    if (audioCacheRules && cachedAudioKeys.has(cacheKey)) { /* already cached; native stream remains authoritative */ }
+    if (audioCacheRules && !cachedAudioKeys.has(cacheKey)) {
+      scheduleBackgroundAudioCache(song, cacheKey, streamUrl, reqSeq);
+    }
   }
 
   function togglePlayPause() {
@@ -8315,6 +8321,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function handleSeekInput(percent) {
     isUserSeeking = true;
     userSeekTargetPercent = percent;
+    currentProgressPercent = percent;
+    document.body.classList.add('seeking');
     var dur = Number.isFinite(audio.duration) ? audio.duration : 0;
     var previewTime = (percent / 100) * dur;
     var sl = document.getElementById('seekSlider');
@@ -8334,6 +8342,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   function commitSeek(percent) {
     isUserSeeking = false;
+    document.body.classList.remove('seeking');
     var dur = Number.isFinite(audio.duration) ? audio.duration : 0;
     if (!dur) return;
     if (percent >= 98.5) {
@@ -8476,6 +8485,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       requestAnimationFrame(function () {
         void root.offsetHeight;
       });
+    } catch (e) {}
+  }
+
+  function forceReleasePointers() {
+    try {
+      document.body.style.pointerEvents = 'none';
+      if (document.activeElement && typeof document.activeElement.blur === 'function') {
+        document.activeElement.blur();
+      }
+      setTimeout(function () {
+        document.body.style.pointerEvents = '';
+      }, 50);
     } catch (e) {}
   }
 
@@ -8628,6 +8649,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function openFullPlayer() {
     stopPlayerSpring();
     state.playerOpen = true;
+    document.body.classList.add('player-open');
     document.body.classList.add('overlay-scroll-lock');
     if (fullPlayerEl) fullPlayerEl.scrollTop = 0;
     ensurePlayerCoverReady();
@@ -8649,6 +8671,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function closeFullPlayer() {
     stopPlayerSpring();
     state.playerOpen = false;
+    document.body.classList.remove('player-open');
     fullPlayerEl.inert = true;
     fullPlayerEl.classList.remove('dragging', 'spring-anim', 'spring-closing');
     fullPlayerEl.style.transform = '';
@@ -8740,6 +8763,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (e && mpPointerId != null && e.pointerId != null && e.pointerId !== mpPointerId) return;
       var wasMoved = mpMoved;
       detachMiniWindowListeners();
+      forceReleasePointers();
       mpDragging = false;
       mpMoved = false;
       mpPointerId = null;
@@ -8857,6 +8881,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (e && fpPointerId != null && e.pointerId != null && e.pointerId !== fpPointerId) return;
       var wasMoved = fpMoved;
       detachFullWindowListeners();
+      forceReleasePointers();
       fpDragging = false;
       fpMoved = false;
       fpPointerId = null;
