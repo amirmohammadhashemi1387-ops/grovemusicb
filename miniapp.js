@@ -2833,7 +2833,7 @@ export function buildMiniAppHTML() {
     .lyrics-content.has-lines::before { height: var(--lyr-pad-top, 24px); }
     .lyrics-content.has-lines::after { height: var(--lyr-pad-bot, 260px); }
     .lyrics-content::-webkit-scrollbar { display: none; }
-    button.lyrics-line { width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; background: none; border: none; font-family: inherit; text-align: inherit; padding: 4px 14px; font-size: 21px; font-weight: 700; line-height: 1.5; color: rgba(255, 255, 255, 0.36); opacity: 0.56; transform-origin: center center; transform: translate3d(0, 0, 0) scale(0.965); overflow-wrap: break-word; word-break: break-word; transition: color 0.44s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1), transform 0.48s cubic-bezier(0.22, 1, 0.36, 1); cursor: pointer; }
+    button.lyrics-line { width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; background: none; border: none; font-family: inherit; text-align: inherit; padding: 4px 4px; font-size: 21px; font-weight: 700; line-height: 1.5; color: rgba(255, 255, 255, 0.36); opacity: 0.56; transform-origin: center center; transform: translate3d(0, 0, 0) scale(0.965); overflow-wrap: break-word; word-break: break-word; transition: color 0.44s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1), transform 0.48s cubic-bezier(0.22, 1, 0.36, 1); cursor: pointer; }
     .lyrics-line-main { display: block; width: 100%; text-align: start !important; unicode-bidi: plaintext; }
     .lyrics-line-sub { display: block; width: 100%; text-align: start !important; font-size: 14px; font-weight: 500; line-height: 1.45; color: rgba(255, 255, 255, 0.60); opacity: 0.9; unicode-bidi: plaintext; transition: color 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.36s ease, transform 0.42s cubic-bezier(0.22, 1, 0.36, 1); }
     .lyrics-line-sub.rtl { direction: rtl !important; text-align: right !important; }
@@ -2982,6 +2982,9 @@ export function buildMiniAppHTML() {
     #promptSheet { z-index: 208; }
     .full-player { z-index: 185; }
     body.queue-sheet-open.has-mini-player .mini-player { z-index: 196; bottom: calc(var(--safe-bottom) + 12px); }
+    /* Keep the mini player above the Queue sheet so it remains tappable. */
+    body.queue-sheet-open #miniPlayer.active { z-index: 260 !important; pointer-events: auto !important; visibility: visible !important; opacity: 1; bottom: calc(var(--safe-bottom) + 12px); transform: translateZ(0); }
+    body.queue-sheet-open #queueSheet { z-index: 194; }
     body.queue-sheet-open.has-mini-player #queueSheet .sheet-body { padding-bottom: calc(var(--safe-bottom) + 86px); }
     #queueSheet .sheet-body { display: flex; flex-direction: column; overflow: hidden; max-height: 86vh; }
     .queue-sheet-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-shrink: 0; }
@@ -8252,20 +8255,38 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     playSong(state.queue[state.queueIndex], { fromQueueEngine: true });
   }
 
+  var endedTransitionSongKey = '';
   audio.addEventListener('play', function () {
     audio.volume = 1;
     audio.muted = false;
+    endedTransitionSongKey = '';
     setPlayingVisuals(true);
   });
   audio.addEventListener('playing', function () { setPlayingVisuals(true); syncTimeLabels(); });
   audio.addEventListener('pause', function () { setPlayingVisuals(false); });
   audio.addEventListener('ended', function () {
-    if (!state.currentSong) return;
+    var endedSong = state.currentSong;
+    if (!endedSong) return;
+    var endedKey = String(endedSong.id || endedSong.file_id || endedSong.stream_url || 'unknown');
+    // Some Telegram WebViews can emit ended more than once for the same media source.
+    // Advance only once, while still allowing the same track to repeat on the next play.
+    if (endedTransitionSongKey === endedKey) return;
+    endedTransitionSongKey = endedKey;
+
     if (state.repeat === 'one') {
-      audio.currentTime = 0;
-      audio.play().catch(function () {});
-    } else if (state.autoPlay) {
-      playNextSong();
+      try { audio.currentTime = 0; } catch (e) {}
+      var repeatPromise = audio.play();
+      if (repeatPromise && typeof repeatPromise.catch === 'function') repeatPromise.catch(function () { setPlayingVisuals(false); });
+      return;
+    }
+
+    if (state.autoPlay !== false) {
+      // Defer queue advancement one task so the WebView has finished dispatching
+      // the native ended event before playSong replaces the media source.
+      setTimeout(function () {
+        if (!audio.ended || !state.currentSong || String(state.currentSong.id || state.currentSong.file_id || state.currentSong.stream_url || 'unknown') !== endedKey) return;
+        playNextSong();
+      }, 0);
     } else {
       setPlayingVisuals(false);
     }
@@ -8779,6 +8800,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     miniPlayerEl.addEventListener('click', function (e) {
       if (gestureRules.isInteractiveDragTarget(e.target)) return;
       if (Date.now() - lastMiniSwipeEndAt < 220) return;
+      e.preventDefault();
+      e.stopPropagation();
       openFullPlayer();
     });
 
@@ -12246,19 +12269,29 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var isLib = tabId === 'tabLibrary';
     document.getElementById('chipsBar').style.display = isLib ? 'flex' : 'none';
     document.getElementById('libraryToolbar').style.display = isLib ? 'flex' : 'none';
-    if (isLib && state.lastLibraryFetchKey !== (state.query.trim() + '|' + state.genre + '|' + state.sort)) {
-      fetchSongs(true);
-    }
-    if (tabId === 'tabFavorites') renderFavoritesTab();
-    if (tabId === 'tabPlaylists') renderPlaylistsTab();
-    if (tabId === 'tabMySongs') {
-      renderMySongsTab();
-      fetchMySongs();
-    }
-    if (typeof refreshAllScrubbers === 'function') requestAnimationFrame(refreshAllScrubbers);
+    // Paint the selected tab immediately; defer potentially expensive list rendering
+    // so the bottom navigation never feels blocked by a large song list.
+    requestAnimationFrame(function () {
+      if (state.activeTab !== tabId) return;
+      if (isLib && state.lastLibraryFetchKey !== (state.query.trim() + '|' + state.genre + '|' + state.sort)) fetchSongs(true);
+      if (tabId === 'tabFavorites') renderFavoritesTab();
+      if (tabId === 'tabPlaylists') renderPlaylistsTab();
+      if (tabId === 'tabMySongs') { renderMySongsTab(); fetchMySongs(); }
+      if (typeof refreshAllScrubbers === 'function') requestAnimationFrame(refreshAllScrubbers);
+    });
   }
   document.querySelectorAll('.nav-item').forEach(function (nav) {
-    nav.addEventListener('click', function () { switchTab(nav.getAttribute('data-tab')); });
+    var lastPointerActivation = 0;
+    nav.addEventListener('pointerup', function (e) {
+      if (e.isPrimary === false || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      lastPointerActivation = Date.now();
+      switchTab(nav.getAttribute('data-tab'));
+    }, { passive: true });
+    // Keep keyboard/accessibility activation; ignore the synthetic click after pointerup.
+    nav.addEventListener('click', function (e) {
+      if (Date.now() - lastPointerActivation < 700) { e.preventDefault(); return; }
+      if (e.detail === 0) switchTab(nav.getAttribute('data-tab'));
+    });
   });
 
   function applyGlobalSearchUpdate(val) {
