@@ -2,7 +2,7 @@
 // Grove Music Bot — v6.2 "Violet Ultra" (Full Features + Fixes)
 // ============================================================================
 
-import { handleMiniApp } from './miniapp.js';
+import { handleMiniApp, normalizeArtistTitle, scoreLyricsCandidate } from './miniapp.js';
 
 const CHANNEL_ID = '@Grove_street_music';
 const CHANNEL_USERNAME = 'Grove_street_music';
@@ -1253,7 +1253,29 @@ async function handleAudioMessage(m, origin, env) {
     }
     if (!lyrics.trim()) {
       try {
-        const r = await fetch('https://api.lyrics.ovh/v1/' + encodeURIComponent(artist) + '/' + encodeURIComponent(title), { signal: AbortSignal.timeout(5000) });
+        const cleanMeta = normalizeArtistTitle(artist, title);
+        const lrcUrl =
+          'https://lrclib.net/api/get?artist_name=' +
+          encodeURIComponent(cleanMeta.artist || artist) +
+          '&track_name=' +
+          encodeURIComponent(cleanMeta.title || title);
+        const lr = await fetch(lrcUrl, { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'GroveMusicBot/7.0' } });
+        if (lr.ok) {
+          const ld = await lr.json();
+          if (ld && (ld.plainLyrics || ld.syncedLyrics)) {
+            const sc = scoreLyricsCandidate(cleanMeta.artist || artist, cleanMeta.title || title, 0, ld.artistName || '', ld.trackName || '', Number(ld.duration) || 0, { allowDurationShift: true });
+            if (sc >= 45) {
+              const rawTxt = ld.plainLyrics || String(ld.syncedLyrics).replace(/\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]/g, '');
+              lyrics = String(rawTxt).replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+            }
+          }
+        }
+      } catch (e) {}
+    }
+    if (!lyrics.trim()) {
+      try {
+        const cleanMeta = normalizeArtistTitle(artist, title);
+        const r = await fetch('https://api.lyrics.ovh/v1/' + encodeURIComponent(cleanMeta.artist || artist) + '/' + encodeURIComponent(cleanMeta.title || title), { signal: AbortSignal.timeout(5000) });
         if (r.ok) {
           const d = await r.json();
           if (d.lyrics) lyrics = d.lyrics.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
