@@ -663,15 +663,24 @@ export function scaleLrcTimestamps(lrcText, targetDuration, sourceDuration) {
 }
 
 export function getLrcMaxTimestampSec(lrcText) {
-  const re = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+  const lineRe = /^((?:\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\])+)\s*(.*)$/;
+  const tsRe = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
   let maxT = 0;
-  let m;
-  const txt = String(lrcText || '');
-  while ((m = re.exec(txt)) !== null) {
-    const sec = (parseInt(m[1], 10) || 0) * 60 + (parseInt(m[2], 10) || 0) + (m[3] ? parseInt((m[3] + '000').slice(0, 3), 10) / 1000 : 0);
-    if (sec > maxT) maxT = sec;
+  let maxAny = 0;
+  const lines = String(lrcText || '').split(/\r?\n/);
+  for (const rawLine of lines) {
+    const lm = rawLine.trim().match(lineRe);
+    if (!lm) continue;
+    const hasBody = lm[2].trim().length > 0;
+    let m;
+    tsRe.lastIndex = 0;
+    while ((m = tsRe.exec(lm[1])) !== null) {
+      const sec = (parseInt(m[1], 10) || 0) * 60 + (parseInt(m[2], 10) || 0) + (m[3] ? parseInt((m[3] + '000').slice(0, 3), 10) / 1000 : 0);
+      if (sec > maxAny) maxAny = sec;
+      if (hasBody && sec > maxT) maxT = sec;
+    }
   }
-  return maxT;
+  return maxT > 0 ? maxT : maxAny;
 }
 
 export function computeServerLinesHash(lines) {
@@ -739,10 +748,11 @@ export function scoreLyricsCandidate(targetArtist, targetTitle, targetDuration, 
   }
   if (!allowDurationShift && td > 0 && cd > 0) {
     const diff = Math.abs(td - cd);
-    if (diff <= 3) score += 24;
-    else if (diff <= 8) score += 14;
-    else if (diff <= 14) score += 2;
-    else score -= 20;
+    if (diff <= 1.5) score += 32;
+    else if (diff <= 3.5) score += 24;
+    else if (diff <= 6.5) score += 12;
+    else if (diff <= 10.5) score += 2;
+    else score -= 22;
   }
   return Math.round(score);
 }
@@ -1525,21 +1535,26 @@ export async function handleMiniApp(req, env) {
     if (!cleanArtist && !cleanTitle) return json({ notFound: true, message: 'Lyrics not found' });
 
     const durBucket = targetDuration > 0 ? Math.round(targetDuration / 4) * 4 : 0;
-    const lyrCacheKey = 'v2|' + cleanArtist.toLowerCase() + '|' + cleanTitle.toLowerCase() + '|' + durBucket + '|' + (variantInfo.isModifiedSpeed ? 'spd' : 'norm');
+    const lyrCacheKey = 'v3|' + cleanArtist.toLowerCase() + '|' + cleanTitle.toLowerCase() + '|' + durBucket + '|' + (variantInfo.isModifiedSpeed ? 'spd' : 'norm');
 
     if (env && env.MY_DB) {
       try {
         const cachedRow = await env.MY_DB.prepare(
-          'SELECT synced, lyrics FROM lyrics_cache WHERE cache_key=?'
+          'SELECT synced, lyrics, created_at FROM lyrics_cache WHERE cache_key=?'
         ).bind(lyrCacheKey).first();
         if (cachedRow && cachedRow.lyrics) {
-          return json({ ok: true, synced: Boolean(cachedRow.synced), lyrics: cachedRow.lyrics, fromCache: true });
+          const isSyncedCached = Boolean(cachedRow.synced);
+          const ageSec = Math.floor(Date.now() / 1000) - (Number(cachedRow.created_at) || 0);
+          if (isSyncedCached || (durBucket === 0 && ageSec < 300) || (durBucket > 0 && ageSec < 900)) {
+            return json({ ok: true, synced: isSyncedCached, lyrics: cachedRow.lyrics, fromCache: true });
+          }
         }
       } catch (e) {}
     }
 
     const saveLyricsToDb = async (resObj, sourceName) => {
       if (!env || !env.MY_DB || !resObj || !resObj.lyrics) return;
+      if (durBucket === 0 && !resObj.synced) return;
       try {
         await env.MY_DB.prepare(
           'INSERT INTO lyrics_cache(cache_key, song_id, artist, title, duration_bucket, synced, time_scale, lyrics, source, created_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(cache_key) DO UPDATE SET synced=excluded.synced, lyrics=excluded.lyrics, created_at=excluded.created_at'
@@ -1666,7 +1681,7 @@ export async function handleMiniApp(req, env) {
         if (!body) continue;
         scored.push({
           body,
-          score: sc - (isStubLyrics(body) ? 25 : 0) + (syncedValid ? 6 : 0),
+          score: sc - (isStubLyrics(body) ? 25 : 0) + (syncedValid ? 10 : 0),
           synced: chosenSynced,
           dur: candDur,
           len: body.length,
@@ -1674,7 +1689,7 @@ export async function handleMiniApp(req, env) {
       }
       if (scored.length === 0) return null;
       scored.sort((a, b) => {
-        if (Math.abs(a.score - b.score) >= 10) return b.score - a.score;
+        if (Math.abs(a.score - b.score) >= 5) return b.score - a.score;
         if (a.synced !== b.synced) return a.synced ? -1 : 1;
         if (b.score !== a.score) return b.score - a.score;
         return b.len - a.len;
@@ -1697,7 +1712,7 @@ export async function handleMiniApp(req, env) {
             if (!variantInfo.isModifiedSpeed && targetDuration > 0) {
               u += '&duration=' + encodeURIComponent(String(Math.round(targetDuration)));
             }
-            const r = await fetch(u, { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'GroveMusicBot/7.0' } });
+            const r = await fetch(u, { signal: AbortSignal.timeout(5500), headers: { 'User-Agent': 'GroveMusicBot/7.0' } });
             if (r.ok) {
               const d = await r.json();
               if (d && (d.syncedLyrics || d.plainLyrics)) {
@@ -1715,11 +1730,13 @@ export async function handleMiniApp(req, env) {
                   const syncedText = finalizeSyncedText(d.syncedLyrics || '', candDur);
                   const plainText = String(d.plainLyrics || '').trim();
                   const syncedValid = Boolean(syncedText) && isSyncedTimingValid(syncedText, candDur);
-                  if (syncedValid) {
-                    return { ok: true, synced: true, lyrics: syncedText, score: sc };
+                  const isExactDur = variantInfo.isModifiedSpeed || targetDuration <= 0 || (candDur > 0 && Math.abs(candDur - targetDuration) <= 2.5);
+                  if (syncedValid && isExactDur) {
+                    return { ok: true, synced: true, lyrics: syncedText, score: sc + 10 };
                   }
-                  const usePlain = plainText || syncedText;
-                  fallbackExact = { synced: Boolean(!plainText && syncedText && (!targetDuration || candDur <= 0 || Math.abs(candDur - targetDuration) <= 14)), lyrics: usePlain, duration: candDur, score: sc };
+                  const useBody = syncedValid ? syncedText : (plainText || syncedText);
+                  const useSynced = syncedValid || Boolean(!plainText && syncedText && (!targetDuration || candDur <= 0 || Math.abs(candDur - targetDuration) <= 14));
+                  fallbackExact = { synced: useSynced, lyrics: useBody, duration: candDur, score: sc + (syncedValid ? 10 : 0) };
                 }
               }
             }
@@ -1742,31 +1759,29 @@ export async function handleMiniApp(req, env) {
         let bestSearch = null;
         for (const u of searchQueries) {
           try {
-            const r = await fetch(u, { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'GroveMusicBot/7.0' } });
+            const r = await fetch(u, { signal: AbortSignal.timeout(5500), headers: { 'User-Agent': 'GroveMusicBot/7.0' } });
             if (r.ok) {
               const best = pickBestLrclib(await r.json(), targetDuration, pair.artist, pair.title);
               if (best) {
                 if (!bestSearch || best.score > bestSearch.score || (best.score === bestSearch.score && best.synced && !bestSearch.synced)) {
                   bestSearch = best;
                 }
-                if (bestSearch.synced && !isStubLyrics(bestSearch.lyrics) && bestSearch.score >= 76 && (variantInfo.isModifiedSpeed || targetDuration <= 0 || (bestSearch.duration > 0 && Math.abs(bestSearch.duration - targetDuration) <= 6))) {
+                if (bestSearch.synced && !isStubLyrics(bestSearch.lyrics) && bestSearch.score >= 80 && (variantInfo.isModifiedSpeed || targetDuration <= 0 || (bestSearch.duration > 0 && Math.abs(bestSearch.duration - targetDuration) <= 2.5))) {
                   return { ok: true, synced: true, lyrics: bestSearch.lyrics, score: bestSearch.score };
                 }
               }
             }
           } catch (e) {}
         }
-        if (bestSearch && bestSearch.synced && !isStubLyrics(bestSearch.lyrics)) {
-          return { ok: true, synced: true, lyrics: bestSearch.lyrics, score: bestSearch.score };
-        }
-        if (fallbackExact && !isStubLyrics(fallbackExact.lyrics) && (!bestSearch || fallbackExact.score >= bestSearch.score)) {
-          return { ok: true, synced: fallbackExact.synced, lyrics: fallbackExact.lyrics, score: fallbackExact.score };
-        }
-        if (bestSearch) {
-          return { ok: true, synced: bestSearch.synced, lyrics: bestSearch.lyrics, score: bestSearch.score };
-        }
-        if (fallbackExact) {
-          return { ok: true, synced: fallbackExact.synced, lyrics: fallbackExact.lyrics, score: fallbackExact.score };
+        const chooseBetter = (a, b) => {
+          if (!a) return b;
+          if (!b) return a;
+          if (a.synced !== b.synced && Math.abs(a.score - b.score) < 12) return a.synced ? a : b;
+          return a.score >= b.score ? a : b;
+        };
+        const chosen = chooseBetter(bestSearch, fallbackExact);
+        if (chosen) {
+          return { ok: true, synced: Boolean(chosen.synced), lyrics: chosen.lyrics, score: chosen.score };
         }
       }
       return null;
@@ -2472,17 +2487,18 @@ export function buildMiniAppHTML() {
     .mini-btn { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer; border-radius: var(--radius-full); transition: transform 0.12s, background 0.15s; }
     .mini-btn:active { transform: scale(0.9); background: rgba(255, 255, 255, 0.1); }
 
-    .full-player { position: fixed; inset: 0; z-index: 100; background: #08060d; display: flex; flex-direction: column; padding: calc(var(--safe-top) + 12px) 20px calc(var(--safe-bottom) + 20px); overflow-y: auto; overflow-x: hidden; transform: translate3d(0, 100%, 0); visibility: hidden; pointer-events: none; transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.42s; will-change: transform; }
-    .full-player.open { transform: translate3d(0, 0, 0); visibility: visible; pointer-events: auto; }
-    .full-player.dragging, .full-player.spring-anim { visibility: visible; pointer-events: auto; transition: none !important; }
-    .liquid-bg { position: fixed; top: 0; left: 0; right: 0; height: 100lvh; min-height: 100vh; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0.9; transition: opacity 0.5s ease; background: linear-gradient(180deg, rgba(20, 14, 34, 0.95), #07050c); }
-    .liquid-blob { position: absolute; border-radius: 50%; filter: blur(68px); opacity: 0.62; transition: background-color 0.6s ease, transform 8s ease-in-out; will-change: transform; }
-    .liquid-blob.b1 { width: 300px; height: 300px; top: -60px; left: -60px; background: var(--primary); animation: blobDrift1 14s ease-in-out infinite alternate; }
-    .liquid-blob.b2 { width: 280px; height: 280px; top: 18%; right: -70px; background: var(--accent); animation: blobDrift2 18s ease-in-out infinite alternate; }
-    .liquid-blob.b3 { width: 260px; height: 260px; bottom: 8%; left: 15%; background: var(--accent-cyan); animation: blobDrift3 16s ease-in-out infinite alternate; }
-    @keyframes blobDrift1 { from { transform: translate(0, 0) scale(1); } to { transform: translate(45px, 35px) scale(1.16); } }
-    @keyframes blobDrift2 { from { transform: translate(0, 0) scale(1.05); } to { transform: translate(-40px, 50px) scale(0.92); } }
-    @keyframes blobDrift3 { from { transform: translate(0, 0) scale(0.95); } to { transform: translate(30px, -40px) scale(1.12); } }
+    .full-player { position: fixed; inset: 0; z-index: 100; background: #08060d; display: flex; flex-direction: column; padding: calc(var(--safe-top) + 12px) 20px calc(var(--safe-bottom) + 20px); overflow-y: auto; overflow-x: hidden; transform: translate3d(0, 100%, 0); visibility: hidden; pointer-events: none; transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.36s; }
+    .full-player.open { transform: translate3d(0, 0, 0); visibility: visible; pointer-events: auto; will-change: transform; }
+    .full-player.dragging, .full-player.spring-anim { visibility: visible; pointer-events: auto; transition: none !important; will-change: transform; }
+    .liquid-bg { position: absolute; inset: 0; height: 100%; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0.92; background: linear-gradient(180deg, rgba(20, 14, 34, 0.95), #07050c); }
+    .liquid-blob { position: absolute; border-radius: 50%; opacity: 0.68; transition: transform 8s ease-in-out; pointer-events: none; }
+    #fullPlayer:not(.open) .liquid-blob, #fullPlayer.dragging .liquid-blob, #fullPlayer.spring-anim .liquid-blob { animation-play-state: paused !important; }
+    .liquid-blob.b1 { --blob-c: var(--primary); width: 420px; height: 420px; top: -110px; left: -110px; background: radial-gradient(circle, var(--blob-c) 0%, color-mix(in srgb, var(--blob-c) 46%, transparent) 38%, transparent 72%); animation: blobDrift1 14s ease-in-out infinite alternate; }
+    .liquid-blob.b2 { --blob-c: var(--accent); width: 400px; height: 400px; top: 10%; right: -120px; background: radial-gradient(circle, var(--blob-c) 0%, color-mix(in srgb, var(--blob-c) 46%, transparent) 38%, transparent 72%); animation: blobDrift2 18s ease-in-out infinite alternate; }
+    .liquid-blob.b3 { --blob-c: var(--accent-cyan); width: 380px; height: 380px; bottom: 2%; left: 6%; background: radial-gradient(circle, var(--blob-c) 0%, color-mix(in srgb, var(--blob-c) 46%, transparent) 38%, transparent 72%); animation: blobDrift3 16s ease-in-out infinite alternate; }
+    @keyframes blobDrift1 { from { transform: translate(0, 0) scale(1); } to { transform: translate(40px, 30px) scale(1.14); } }
+    @keyframes blobDrift2 { from { transform: translate(0, 0) scale(1.04); } to { transform: translate(-36px, 44px) scale(0.92); } }
+    @keyframes blobDrift3 { from { transform: translate(0, 0) scale(0.95); } to { transform: translate(28px, -36px) scale(1.1); } }
     .player-fg { position: relative; z-index: 2; display: flex; flex-direction: column; flex: 1; }
 
     .player-top-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; touch-action: none; }
@@ -2508,23 +2524,24 @@ export function buildMiniAppHTML() {
     .vinyl-tonearm { position: absolute; top: 4px; right: 2px; width: 84px; height: 140px; transform-origin: 64px 18px; transform: rotate(1deg) scale(1.015); transition: transform 0.85s cubic-bezier(0.22, 1, 0.36, 1), filter 0.6s ease; pointer-events: none; z-index: 6; }
     .vinyl-tonearm.engaged { transform: rotate(25deg) scale(1); filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.45)); }
 
-    .cover-glass-stage { position: relative; z-index: 2; width: min(76vw, 296px); height: min(76vw, 296px); border-radius: 28px; padding: 4px; background: linear-gradient(155deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.05) 48%, rgba(255, 255, 255, 0.14) 100%); border: 1px solid rgba(255, 255, 255, 0.2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 28px 64px rgba(0, 0, 0, 0.7), 0 0 54px color-mix(in srgb, var(--primary) 34%, transparent); transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.45s ease; will-change: transform; user-select: none; -webkit-user-select: none; }
+    .cover-glass-stage { position: relative; z-index: 2; width: min(76vw, 296px); height: min(76vw, 296px); border-radius: 28px; padding: 4px; background: linear-gradient(155deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.05) 48%, rgba(255, 255, 255, 0.14) 100%); border: 1px solid rgba(255, 255, 255, 0.2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 28px 64px rgba(0, 0, 0, 0.7), 0 0 54px color-mix(in srgb, var(--primary) 34%, transparent); transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.38s ease; user-select: none; -webkit-user-select: none; }
     .cover-art-view { position: relative; width: 100%; height: 100%; border-radius: 24px; overflow: hidden; background: #120e1f; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
     .cover-art-view::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(135deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.03) 26%, transparent 52%); pointer-events: none; }
-    .cover-art-view img { width: 100%; height: 100%; object-fit: cover; display: block; -webkit-user-drag: none; user-select: none; pointer-events: none; }
+    .cover-art-view img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 1; -webkit-user-drag: none; user-select: none; pointer-events: none; }
 
     .player-bottom-dock { display: flex; flex-direction: column; transition: background 0.3s ease, border-color 0.3s ease, padding 0.3s ease; }
     #fullPlayer.cover-mode-active { padding: calc(var(--safe-top) + 8px) 14px 0; }
     #fullPlayer.cover-mode-active .player-fg { justify-content: flex-start; min-height: 100%; }
-    #fullPlayer.cover-mode-active .player-top-bar { position: relative; z-index: 10; padding: 0 4px; margin-bottom: 4px; }
+    #fullPlayer.cover-mode-active .player-top-bar { position: relative; z-index: 16; padding: 0 4px; margin-bottom: 4px; }
     #fullPlayer.cover-mode-active .player-close-btn { background: rgba(255, 255, 255, 0.085); border-color: rgba(255, 255, 255, 0.10); width: 36px; height: 36px; }
-    #fullPlayer.cover-mode-active .visualizer-area { position: relative; z-index: auto; flex: 0 0 auto; min-height: 0; max-height: none; margin: 0; align-items: flex-start; justify-content: center; padding: 6px 0 0; }
-    #fullPlayer.cover-mode-active .cover-ambient-canvas { z-index: 2; opacity: 1; top: -54px; bottom: -172px; height: calc(100% + 226px); }
-    #fullPlayer.cover-mode-active .cover-glass-stage { position: relative; z-index: 8; width: min(88vw, 41.5vh, 354px); height: min(88vw, 41.5vh, 354px); border-radius: 22px; padding: 0; background: #141824; border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 24px 58px rgba(0, 0, 0, 0.62), 0 0 48px color-mix(in srgb, var(--primary) 24%, transparent); transform: scale(0.985); }
-    #fullPlayer.cover-mode-active.is-playing .cover-glass-stage { transform: scale(1.01); box-shadow: 0 28px 66px rgba(0, 0, 0, 0.68), 0 0 64px color-mix(in srgb, var(--primary) 36%, transparent); }
+    #fullPlayer.cover-mode-active .visualizer-area { position: relative; z-index: 12; isolation: isolate; flex: 0 0 auto; min-height: 0; max-height: none; margin: 0; align-items: flex-start; justify-content: center; padding: 6px 0 0; }
+    #fullPlayer.cover-mode-active .cover-ambient-canvas { z-index: 2; opacity: 1; top: -32px; bottom: 0; height: calc(100% + 32px); }
+    #fullPlayer.cover-mode-active .cover-glass-stage { position: relative; z-index: 12; width: min(88vw, 41.5vh, 354px); height: min(88vw, 41.5vh, 354px); border-radius: 22px; padding: 0; background: #141824; border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 22px 50px rgba(0, 0, 0, 0.62), 0 0 40px color-mix(in srgb, var(--primary) 24%, transparent); transform: none; }
+    #fullPlayer.cover-mode-active.is-playing .cover-glass-stage { transform: scale(1.015); box-shadow: 0 26px 58px rgba(0, 0, 0, 0.68), 0 0 54px color-mix(in srgb, var(--primary) 34%, transparent); }
     #fullPlayer.cover-mode-active .cover-art-view { border-radius: 21px; background: #141824; box-shadow: none; }
     #fullPlayer.cover-mode-active .cover-art-view::after { background: linear-gradient(145deg, rgba(255, 255, 255, 0.09) 0%, transparent 42%); }
-    #fullPlayer.cover-mode-active .player-bottom-dock { position: relative; z-index: 5; flex: 1 1 auto; justify-content: space-evenly; width: calc(100% + 28px); margin: -132px -14px 0; padding: 148px 20px calc(var(--safe-bottom) + 18px); border-radius: 34px 34px 0 0; overflow: hidden; background: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, color-mix(in srgb, var(--primary) 22%, rgba(220, 232, 255, 0.18)) 18%, color-mix(in srgb, var(--surface-2) 42%, rgba(44, 52, 74, 0.58)) 48%, color-mix(in srgb, var(--surface) 74%, rgba(16, 20, 32, 0.88)) 82%, rgba(11, 13, 21, 0.96) 100%); backdrop-filter: blur(38px) saturate(1.85) brightness(1.12); -webkit-backdrop-filter: blur(38px) saturate(1.85) brightness(1.12); border-top: 1.5px solid rgba(255, 255, 255, 0.36); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.44), inset 0 20px 44px rgba(255, 255, 255, 0.09), 0 -16px 40px rgba(0, 0, 0, 0.36); }
+    #fullPlayer.cover-mode-active .player-bottom-dock { position: relative; z-index: 4; flex: 1 1 auto; justify-content: space-evenly; width: calc(100% + 28px); margin: -132px -14px 0; padding: 148px 20px calc(var(--safe-bottom) + 18px); border-radius: 34px 34px 0 0; overflow: hidden; background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, color-mix(in srgb, var(--primary) 22%, rgba(220, 232, 255, 0.18)) 18%, color-mix(in srgb, var(--surface-2) 48%, rgba(44, 52, 74, 0.68)) 48%, color-mix(in srgb, var(--surface) 78%, rgba(16, 20, 32, 0.92)) 82%, rgba(11, 13, 21, 0.97) 100%); backdrop-filter: blur(10px) saturate(1.35); -webkit-backdrop-filter: blur(10px) saturate(1.35); border-top: 1.5px solid rgba(255, 255, 255, 0.34); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), inset 0 18px 38px rgba(255, 255, 255, 0.08), 0 -14px 36px rgba(0, 0, 0, 0.34); }
+    #fullPlayer.dragging .player-bottom-dock, #fullPlayer.spring-anim .player-bottom-dock { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
     #fullPlayer.cover-mode-active .player-bottom-dock::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 0; background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.08) 22%, rgba(255, 255, 255, 0.01) 50%, transparent 72%); }
     #fullPlayer.cover-mode-active .player-bottom-dock > * { position: relative; z-index: 1; }
     #fullPlayer.cover-mode-active .player-meta { margin: 0 0 10px; padding: 0; }
@@ -3540,7 +3557,7 @@ export function buildMiniAppHTML() {
   <div id="fastScrubBubble" class="fast-scrub-bubble" dir="ltr" aria-hidden="true"></div>
   <div id="toastContainer" class="toast-container"></div>
   <audio id="audioEngine" preload="auto" crossorigin="anonymous"></audio>
-  <script defer src="/app/app.js?v=20261114v2"></script>
+  <script defer src="/app/app.js?v=20261114v3"></script>
 </body>
 </html>`;
 }
@@ -4688,28 +4705,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     grad.appendChild(s2);
     defs.appendChild(grad);
 
-    if (!isStraight) {
-      var glow = document.createElementNS(SVG_NS, 'filter');
-      glow.setAttribute('id', opts.gradId + 'Glow');
-      glow.setAttribute('filterUnits', 'userSpaceOnUse');
-      glow.setAttribute('x', '-10');
-      glow.setAttribute('y', '-12');
-      glow.setAttribute('width', '320');
-      glow.setAttribute('height', String(height + 24));
-      var blur = document.createElementNS(SVG_NS, 'feGaussianBlur');
-      blur.setAttribute('stdDeviation', '1.8');
-      blur.setAttribute('result', 'blurOut');
-      var merge = document.createElementNS(SVG_NS, 'feMerge');
-      var m1 = document.createElementNS(SVG_NS, 'feMergeNode');
-      m1.setAttribute('in', 'blurOut');
-      var m2 = document.createElementNS(SVG_NS, 'feMergeNode');
-      m2.setAttribute('in', 'SourceGraphic');
-      merge.appendChild(m1);
-      merge.appendChild(m2);
-      glow.appendChild(blur);
-      glow.appendChild(merge);
-      defs.appendChild(glow);
-    }
     svg.appendChild(defs);
 
     var midY = height / 2;
@@ -4729,7 +4724,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     wavePath.setAttribute('stroke-width', String(strokeWidth));
     wavePath.setAttribute('stroke-linecap', 'round');
     wavePath.setAttribute('stroke-linejoin', 'round');
-    if (!isStraight) wavePath.setAttribute('filter', 'url(#' + opts.gradId + 'Glow)');
     svg.appendChild(wavePath);
 
     var thumb = null;
@@ -4829,9 +4823,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var b1 = document.getElementById('blob1');
     var b2 = document.getElementById('blob2');
     var b3 = document.getElementById('blob3');
-    if (b1) b1.style.background = c1;
-    if (b2) b2.style.background = c2;
-    if (b3) b3.style.background = c3;
+    if (b1) b1.style.setProperty('--blob-c', c1);
+    if (b2) b2.style.setProperty('--blob-c', c2);
+    if (b3) b3.style.setProperty('--blob-c', c3);
     coverParticleColors = [
       parseColorRgbTriplet(c1, [168, 85, 247]),
       parseColorRgbTriplet(c2, [236, 72, 153]),
@@ -6884,7 +6878,28 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
     }
     updatePlayerUI(song);
-    loadLyricsForSong(song);
+    if (lyricsFetchDelayTimer) {
+      clearTimeout(lyricsFetchDelayTimer);
+      lyricsFetchDelayTimer = 0;
+    }
+    state.lyricsLoadedForSongId = null;
+    state.lyricsLoadedDuration = 0;
+    state.lyrics = [];
+    state.lyricsRawPlain = '';
+    state.lyricsTranslations = [];
+    state.lyricsTranslatedKey = '';
+    state.lyricsTranslating = false;
+    state.lyricsActiveIndex = -1;
+    state.lastLyricsState = 'loading';
+    if (lyricsContentEl) {
+      lyricsContentEl.innerHTML = '<div class="lyrics-empty-state">' + t('loadingLyrics') + '</div>';
+    }
+    lyricsFetchDelayTimer = setTimeout(function () {
+      lyricsFetchDelayTimer = 0;
+      if (state.currentSong && isSameSong(state.currentSong, song)) {
+        loadLyricsForSong(song);
+      }
+    }, 360);
     document.querySelectorAll('.song-item').forEach(function (el) {
       el.classList.toggle('playing', el.dataset.id === String(song.id));
     });
@@ -7017,14 +7032,25 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     syncTimeLabels();
     syncLyricsTime((audio.currentTime || 0) + 0.12);
   });
-  audio.addEventListener('loadedmetadata', function () {
+  function handleAudioDurationResolved() {
     audio.volume = 1;
     audio.muted = false;
     syncTimeLabels();
-    if (state.currentSong && Number.isFinite(audio.duration) && audio.duration > 0 && state.lyricsLoadedDuration === 0) {
+    if (!state.currentSong || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    var resolvedDur = Math.round(audio.duration);
+    if (lyricsFetchDelayTimer) {
+      clearTimeout(lyricsFetchDelayTimer);
+      lyricsFetchDelayTimer = 0;
+    }
+    var needsReload = state.lyricsLoadedForSongId !== state.currentSong.id ||
+      state.lyricsLoadedDuration === 0 ||
+      Math.abs(resolvedDur - state.lyricsLoadedDuration) >= 2;
+    if (needsReload) {
       loadLyricsForSong(state.currentSong, true);
     }
-  });
+  }
+  audio.addEventListener('loadedmetadata', handleAudioDurationResolved);
+  audio.addEventListener('durationchange', handleAudioDurationResolved);
 
   document.getElementById('seekSlider').addEventListener('input', function (e) {
     if (audio.duration) {
@@ -7130,6 +7156,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     miniPlayerEl.style.transform = '';
   }
 
+  function ensurePlayerCoverReady() {
+    var pImg = document.getElementById('playerCoverImg');
+    if (pImg && (!pImg.getAttribute('src') || (pImg.complete && pImg.naturalWidth === 0))) {
+      pImg.src = DEFAULT_COVER;
+    }
+  }
+
   function animatePlayerSpring(startY, startVelPxPerMs, shouldOpen) {
     stopPlayerSpring();
     var vh = window.innerHeight || 800;
@@ -7138,6 +7171,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var targetY = shouldOpen ? 0 : vh;
 
     if (shouldOpen) {
+      if (fullPlayerEl) fullPlayerEl.scrollTop = 0;
+      ensurePlayerCoverReady();
       if (!state.playerOpen) {
         state.playerOpen = true;
         pushOverlay('fullPlayer', closeFullPlayer);
@@ -7153,7 +7188,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     fullPlayerEl.classList.add('spring-anim');
     var stiffness = 360;
     var damping = 38.5; // critically damped: zero bounce, silky settle
-    var prevTime = performance.now();
+    var springStartedAt = performance.now();
+    var prevTime = springStartedAt;
 
     function step(now) {
       var dtSec = Math.min(0.036, Math.max(0.004, (now - prevTime) / 1000));
@@ -7167,9 +7203,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       fullPlayerEl.style.transform = 'translate3d(0, ' + y.toFixed(2) + 'px, 0)';
       syncMiniPlayerForFullY(y, vh);
 
-      if (Math.abs(targetY - y) < 0.8 && Math.abs(v) < 18) {
+      if ((Math.abs(targetY - y) < 0.8 && Math.abs(v) < 18) || (now - springStartedAt) > 480) {
         playerSpringRaf = 0;
         fullPlayerEl.classList.remove('spring-anim');
+        fullPlayerEl.classList.remove('dragging');
         fullPlayerEl.style.transform = '';
         clearMiniPlayerDragStyles();
         return;
@@ -7182,7 +7219,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function openFullPlayer() {
     stopPlayerSpring();
     state.playerOpen = true;
+    if (fullPlayerEl) fullPlayerEl.scrollTop = 0;
+    ensurePlayerCoverReady();
     fullPlayerEl.classList.remove('dragging');
+    fullPlayerEl.classList.remove('spring-anim');
     fullPlayerEl.style.transform = '';
     clearMiniPlayerDragStyles();
     fullPlayerEl.classList.add('open');
@@ -7192,6 +7232,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     stopPlayerSpring();
     state.playerOpen = false;
     fullPlayerEl.classList.remove('dragging');
+    fullPlayerEl.classList.remove('spring-anim');
     fullPlayerEl.style.transform = '';
     clearMiniPlayerDragStyles();
     fullPlayerEl.classList.remove('open');
@@ -7390,24 +7431,52 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     var coverCanvasW = 0;
     var coverCanvasH = 0;
+    var particleSprites = [];
+    var particleSpriteSig = '';
+    var particleAccumulator = 0;
+
+    function getCoverParticleSprites(cols) {
+      var sig = cols.map(function (c) { return c.join(','); }).join('|');
+      if (sig === particleSpriteSig && particleSprites.length === cols.length) {
+        return particleSprites;
+      }
+      particleSpriteSig = sig;
+      particleSprites = cols.map(function (rgb) {
+        var c = document.createElement('canvas');
+        c.width = 24;
+        c.height = 24;
+        var sctx = c.getContext('2d');
+        if (sctx) {
+          var grad = sctx.createRadialGradient(12, 12, 0, 12, 12, 12);
+          grad.addColorStop(0, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',1)');
+          grad.addColorStop(0.5, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',0.32)');
+          grad.addColorStop(1, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',0)');
+          sctx.fillStyle = grad;
+          sctx.fillRect(0, 0, 24, 24);
+        }
+        return c;
+      });
+      return particleSprites;
+    }
+
     function renderCoverParticles(dtSec, pulseVal, playingNow) {
       if (!coverCanvas || !coverCtx) return;
       var rect = coverCanvas.getBoundingClientRect();
       var w = Math.max(120, Math.round(rect.width || 320));
       var h = Math.max(120, Math.round(rect.height || 320));
-      var dpr = Math.min(2, window.devicePixelRatio || 1);
       if (w !== coverCanvasW || h !== coverCanvasH) {
         coverCanvasW = w;
         coverCanvasH = h;
-        coverCanvas.width = Math.round(w * dpr);
-        coverCanvas.height = Math.round(h * dpr);
+        coverCanvas.width = w;
+        coverCanvas.height = h;
       }
-      coverCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      coverCtx.setTransform(1, 0, 0, 1, 0, 0);
       coverCtx.clearRect(0, 0, w, h);
       var speedBoost = playingNow ? (1 + pulseVal * 1.85) : 0.35;
       var cols = coverParticleColors && coverParticleColors.length >= 3
         ? coverParticleColors
         : [[168, 85, 247], [236, 72, 153], [103, 232, 249]];
+      var sprites = getCoverParticleSprites(cols);
       for (var i = 0; i < coverParticles.length; i++) {
         var pt = coverParticles[i];
         pt.phase += dtSec * (playingNow ? (1.8 + pulseVal * 2.2) : 0.7);
@@ -7418,18 +7487,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (pt.x > 1.06) pt.x = -0.05;
         var px = pt.x * w;
         var py = pt.y * h;
-        var rgb = cols[pt.cIdx % cols.length];
-        var radius = pt.r * (1 + (playingNow ? pulseVal * 0.65 : 0));
+        var sprite = sprites[pt.cIdx % sprites.length];
+        var drawRadius = pt.r * (1 + (playingNow ? pulseVal * 0.65 : 0)) * 3.4;
         var op = Math.min(0.85, pt.alpha * (0.7 + 0.3 * Math.sin(pt.phase)) * (playingNow ? (0.85 + pulseVal * 0.45) : 0.45));
-        var grad = coverCtx.createRadialGradient(px, py, 0, px, py, radius * 3.4);
-        grad.addColorStop(0, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + op.toFixed(3) + ')');
-        grad.addColorStop(0.5, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + (op * 0.32).toFixed(3) + ')');
-        grad.addColorStop(1, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',0)');
-        coverCtx.fillStyle = grad;
-        coverCtx.beginPath();
-        coverCtx.arc(px, py, radius * 3.4, 0, Math.PI * 2);
-        coverCtx.fill();
+        coverCtx.globalAlpha = op;
+        coverCtx.drawImage(sprite, px - drawRadius, py - drawRadius, drawRadius * 2, drawRadius * 2);
       }
+      coverCtx.globalAlpha = 1;
     }
 
     var tClock = 0;
@@ -7438,6 +7502,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var vinylAngle = 0;
     var vinylSpeed = 0;
     var lastTick = performance.now();
+    var lyricsViewEl = document.getElementById('lyricsView');
     function tick(now) {
       var dt = Math.min(0.05, Math.max(0.001, ((now || performance.now()) - lastTick) / 1000));
       lastTick = now || performance.now();
@@ -7465,28 +7530,40 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         orbPulse += (0 - orbPulse) * 0.12;
       }
       var scale = state.isPlaying ? (1.0 + orbPulse * 0.34) : (1.0 + Math.sin(tClock * 0.7) * 0.02);
-      if (orbScaleEl) orbScaleEl.style.transform = 'scale(' + scale.toFixed(3) + ')';
-      if (orbGlowEl) {
-        var glowOp = state.isPlaying ? Math.min(1, 0.55 + orbPulse * 0.45) : 0.65;
-        var glowScale = state.isPlaying ? (1.0 + orbPulse * 0.28) : 1.0;
-        orbGlowEl.style.opacity = glowOp.toFixed(2);
-        orbGlowEl.style.transform = 'scale(' + glowScale.toFixed(3) + ')';
+      if (state.playerOpen && state.playerMode === 'orb') {
+        if (orbScaleEl) orbScaleEl.style.transform = 'scale(' + scale.toFixed(3) + ')';
+        if (orbGlowEl) {
+          var glowOp = state.isPlaying ? Math.min(1, 0.55 + orbPulse * 0.45) : 0.65;
+          var glowScale = state.isPlaying ? (1.0 + orbPulse * 0.28) : 1.0;
+          orbGlowEl.style.opacity = glowOp.toFixed(2);
+          orbGlowEl.style.transform = 'scale(' + glowScale.toFixed(3) + ')';
+        }
       }
-      if (miniOrbEl) miniOrbEl.style.transform = 'scale(' + (1.0 + (scale - 1.0) * 0.72).toFixed(3) + ')';
+      if (state.currentSong && !state.playerOpen && state.playerMode === 'orb' && miniOrbEl) {
+        miniOrbEl.style.transform = 'scale(' + (1.0 + (scale - 1.0) * 0.72).toFixed(3) + ')';
+      }
 
       // Smooth turntable angular inertia on Play/Pause
       var targetSpeed = state.isPlaying ? 18.0 : 0;
       vinylSpeed += (targetSpeed - vinylSpeed) * (state.isPlaying ? 0.055 : 0.042);
       if (!state.isPlaying && vinylSpeed < 0.08) vinylSpeed = 0;
-      if (vinylSpeed > 0) {
+      if (vinylSpeed > 0 && state.playerMode === 'vinyl') {
         vinylAngle = (vinylAngle + vinylSpeed * dt) % 360;
         var rotStr = 'rotate(' + vinylAngle.toFixed(2) + 'deg)';
-        if (vinylDiscEl) vinylDiscEl.style.transform = rotStr;
-        if (miniVinylEl) miniVinylEl.style.transform = rotStr;
+        if (state.playerOpen && vinylDiscEl) vinylDiscEl.style.transform = rotStr;
+        if (state.currentSong && !state.playerOpen && miniVinylEl) miniVinylEl.style.transform = rotStr;
       }
 
-      if (state.playerOpen && state.playerMode === 'cover') {
-        renderCoverParticles(dt, orbPulse, state.isPlaying);
+      var isPlayerTransitioning = fullPlayerEl && (fullPlayerEl.classList.contains('dragging') || fullPlayerEl.classList.contains('spring-anim'));
+      if (state.playerOpen && state.playerMode === 'cover' && !isPlayerTransitioning) {
+        particleAccumulator += dt;
+        if (particleAccumulator >= 0.042) {
+          var steppedDt = particleAccumulator;
+          particleAccumulator = 0;
+          renderCoverParticles(steppedDt, orbPulse, state.isPlaying);
+        }
+      } else {
+        particleAccumulator = 0;
       }
 
       if (state.isPlaying) {
@@ -7496,15 +7573,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         waveAmpScale += (0 - waveAmpScale) * 0.11;
         if (waveAmpScale < 0.004) waveAmpScale = 0;
       }
-      var lyricsOpen = document.getElementById('lyricsView').classList.contains('open');
+      var lyricsOpen = Boolean(lyricsViewEl && lyricsViewEl.classList.contains('open'));
       if (lyricsOpen && state.isPlaying && !audio.paused) {
         syncLyricsTime((audio.currentTime || 0) + 0.12);
       }
-      if (state.playerOpen || lyricsOpen) {
+      if (state.playerOpen) {
         renderPlayerWave(currentProgressPercent, wavePhase, waveAmpScale);
+      }
+      if (lyricsOpen) {
         renderLyricsWave(currentProgressPercent, wavePhase, waveAmpScale);
       }
-      renderMiniWave(currentProgressPercent);
+      if (state.currentSong && !state.playerOpen) {
+        renderMiniWave(currentProgressPercent);
+      }
       requestAnimationFrame(tick);
     }
     requestAnimationFrame(tick);
@@ -7538,12 +7619,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   var lyricsLoadSeq = 0;
   var lyricsAbortCtrl = null;
+  var lyricsFetchDelayTimer = 0;
 
   async function loadLyricsForSong(song, forceWithDuration) {
     if (!song) return;
+    if (lyricsFetchDelayTimer) {
+      clearTimeout(lyricsFetchDelayTimer);
+      lyricsFetchDelayTimer = 0;
+    }
     var dur = (Number.isFinite(audio.duration) && audio.duration > 0) ? Math.round(audio.duration) : 0;
     if (!forceWithDuration && state.lyricsLoadedForSongId === song.id) return;
-    if (forceWithDuration && state.lyricsLoadedForSongId === song.id && state.lyricsLoadedDuration > 0) return;
+    if (forceWithDuration && state.lyricsLoadedForSongId === song.id && state.lyricsLoadedDuration > 0 && (dur === 0 || Math.abs(dur - state.lyricsLoadedDuration) < 2)) return;
     var isSameReload = forceWithDuration && state.lyricsLoadedForSongId === song.id;
     state.lyricsLoadedForSongId = song.id;
     state.lyricsLoadedDuration = dur;
@@ -7569,10 +7655,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     lyricsAbortCtrl = ctrl;
     try {
       var durBucket = dur > 0 ? Math.round(dur / 5) * 5 : 0;
-      var lCacheKey = 'lyrics_v2:' + String(song.id != null ? song.id : '') + ':' +
+      var lCacheKey = 'lyrics_v3:' + String(song.id != null ? song.id : '') + ':' +
         String(song.artist || '').toLowerCase().trim() + ':' +
         String(song.title || '').toLowerCase().trim() + ':' + String(durBucket);
       var data = await smartCacheReadJson(lCacheKey, 0);
+      if (data && !data.synced) {
+        data = await smartCacheReadJson(lCacheKey, durBucket > 0 ? 15 * 60 * 1000 : 60 * 1000);
+      }
       if (myLyricsSeq !== lyricsLoadSeq) return;
       if (!data) {
         var lUrl = '/api/app/lyrics?songId=' + encodeURIComponent(song.id != null ? String(song.id) : '') +
@@ -7583,7 +7672,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (myLyricsSeq !== lyricsLoadSeq) return;
         data = await res.json();
         if (myLyricsSeq !== lyricsLoadSeq) return;
-        if (data && (data.lyrics || data.plain)) {
+        if (data && (data.lyrics || data.plain) && (data.synced || durBucket > 0)) {
           smartCacheWriteJson(lCacheKey, data);
         }
       }
