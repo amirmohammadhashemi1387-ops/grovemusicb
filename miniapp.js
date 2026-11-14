@@ -2673,6 +2673,7 @@ export function buildMiniAppHTML() {
 
     .mini-player { position: fixed; bottom: calc(var(--safe-bottom) + 84px); left: 12px; right: 12px; z-index: 96; height: 62px; background: var(--mini-bg, rgba(20, 14, 34, 0.96)); border: 1px solid var(--border-light); border-radius: 16px; padding: 7px 10px 0; display: none; align-items: center; gap: 10px; cursor: pointer; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; transition: bottom 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
     .mini-player.dragging-player { transition: none !important; will-change: transform, opacity; }
+    .sheet-handle-zone, .sheet-header-row, .player-top-bar, .visualizer-area, .player-meta, #miniPlayer { touch-action: none; }
     .mini-player.active { display: flex; }
     body.pl-detail-open .mini-player { bottom: calc(var(--safe-bottom) + 14px); }
     .mini-wave-bar { position: absolute; top: 0; left: 10px; right: 10px; height: 3.5px; pointer-events: none; overflow: hidden; border-radius: 999px; background: var(--mini-bar-track, rgba(255, 255, 255, 0.12)); }
@@ -2696,7 +2697,7 @@ export function buildMiniAppHTML() {
 
     .full-player { --fp-c1: var(--primary); --fp-c2: var(--accent); --fp-c3: var(--accent-cyan); position: fixed; inset: 0; z-index: 185; background: #07060b; display: flex; flex-direction: column; padding: calc(var(--safe-top) + 12px) 20px calc(var(--safe-bottom) + 20px); overflow: hidden; transform: translate3d(0, 100%, 0); visibility: hidden; pointer-events: none; contain: layout style; transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
     .full-player.open { transform: translate3d(0, 0, 0); visibility: visible; pointer-events: auto; }
-    body.player-open .full-player { z-index: 205 !important; }
+    body.player-open .full-player { z-index: 215 !important; }
     body.player-open #miniPlayer.active { opacity: 0 !important; pointer-events: none !important; transition: opacity 0.2s ease; }
     .full-player.is-closing { visibility: visible; pointer-events: none !important; }
     .full-player.dragging, .full-player.spring-anim { visibility: visible; will-change: transform; transition: none !important; }
@@ -5365,6 +5366,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (state.selectMode) exitSelectMode();
     }
     popOverlay(sheetId);
+    // Restore page scrolling only after every overlay has closed.
+    if (overlayStack.length === 0) {
+      document.body.classList.remove('overlay-scroll-lock');
+    }
   }
 
   function bindSheetDragToClose(sheetId) {
@@ -5383,6 +5388,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       window.removeEventListener('pointermove', onMove, true);
       window.removeEventListener('pointerup', onUp, true);
       window.removeEventListener('pointercancel', onCancel, true);
+      window.removeEventListener('touchend', onTouchEnd, true);
+      window.removeEventListener('touchcancel', onCancel, true);
       window.removeEventListener('blur', onCancel, true);
     }
 
@@ -5445,13 +5452,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       window.addEventListener('pointermove', onMove, { capture: true, passive: false });
       window.addEventListener('pointerup', onUp, { capture: true });
       window.addEventListener('pointercancel', onCancel, { capture: true });
+      window.addEventListener('touchend', onTouchEnd, { capture: true, passive: false });
+      window.addEventListener('touchcancel', onCancel, { capture: true, passive: false });
       window.addEventListener('blur', onCancel, { capture: true });
       if (e.cancelable) e.preventDefault();
     }
 
     function onMove(e) {
       if (!armed || (activePointerId != null && e.pointerId !== activePointerId)) return;
-      if (e.cancelable) e.preventDefault();
       lastY = e.clientY;
       var dy = Math.max(0, lastY - startY);
       body.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
@@ -5477,6 +5485,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     function onUp(e) { finishDrag(e, false); }
+    function onTouchEnd(e) {
+      if (armed) {
+        if (e.changedTouches && e.changedTouches.length > 0) lastY = e.changedTouches[0].clientY;
+        finishDrag(e, false);
+      }
+    }
     function onCancel(e) { finishDrag(e, true); }
 
     // Bind to the body, but accept pointerdown only on the visible drag handle/header.
@@ -8096,8 +8110,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           }
         }).catch(function (err) {
           if (reqSeq !== playRequestSeq) return;
+
           if (isDeepLinkAutoplay && err && err.name === 'NotAllowedError') {
-            // Try brief muted start -> immediate unmute (works on WebKit/Chromium WebViews that allow muted start)
             audio.muted = true;
             audio.play().then(function () {
               if (reqSeq !== playRequestSeq) return;
@@ -8126,8 +8140,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             setPlayingVisuals(false);
             armAutoplayRecovery();
           } else {
+            // تلاش خودکار برای پخش در صورت خطای بار اول (AbortError)
             setPlayingVisuals(false);
-            console.warn('Play interrupted', err);
+            if (audio.paused) {
+              var autoRetryPlay = function() {
+                if (reqSeq === playRequestSeq && state.currentSong && isSameSong(state.currentSong, song) && audio.paused) {
+                  var retryP = audio.play();
+                  if (retryP && retryP.catch) retryP.catch(function(){});
+                }
+              };
+              audio.addEventListener('canplay', autoRetryPlay, { once: true });
+              setTimeout(autoRetryPlay, 350);
+            }
           }
         });
       }
@@ -8217,7 +8241,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   function playNextSong() {
     if (playbackQueueRules) {
-      // اگر شافل روشن است و استخر خالی است، استخر را از بخش فعلی بساز
       if (state.shuffle && (!Array.isArray(state.playbackPool) || state.playbackPool.length <= 1) && state.sectionQueue.length > 1) {
         var cur = state.currentSong;
         var rest = state.sectionQueue.filter(function (s) { return !cur || !isSameSong(s, cur); });
@@ -8225,27 +8248,27 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         state.playbackPoolIndex = 0;
       }
 
-      // ۱. ابتدا چک می‌کند آیا آهنگی در صف دستی (Queue) هست یا نه
-      // ۲. اگر صف خالی بود، سراغ آهنگ بعدی در بخش انتخابی کاربر (Section) می‌رود
       var res = playbackQueueRules.advanceNext(state, {
         shuffle: state.shuffle,
         shuffleFn: shufflePlaybackCycle
       });
 
       if (res && res.song) {
-        if (res.restartOnly) audio.currentTime = 0;
+        if (res.restartOnly) {
+          try { audio.currentTime = 0; audio.play().catch(function(){}); } catch (e) {}
+          return;
+        }
         playSong(res.song, { preservePool: true, fromQueueEngine: true });
         return;
       }
     }
-    // فال‌بک در صورت نبود هیچ آهنگی
+
     if (state.queue.length === 0) {
       if (state.songs.length > 0) playSong(state.songs[0], { queueList: state.songs, sectionSource: 'library' });
       return;
     }
     if (state.queue.length === 1) {
-      audio.currentTime = 0;
-      playSong(state.queue[0], { fromQueueEngine: true, preservePool: true });
+      try { audio.currentTime = 0; audio.play().catch(function(){}); } catch (e) {}
       return;
     }
     state.queueIndex = (state.queueIndex + 1) % state.queue.length;
@@ -8279,8 +8302,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var endedSong = state.currentSong;
     if (!endedSong) return;
     var endedKey = String(endedSong.id || endedSong.file_id || endedSong.stream_url || 'unknown');
-    // Some Telegram WebViews can emit ended more than once for the same media source.
-    // Advance only once, while still allowing the same track to repeat on the next play.
     if (endedTransitionSongKey === endedKey) return;
     endedTransitionSongKey = endedKey;
 
@@ -8292,16 +8313,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     if (state.autoPlay !== false) {
-      // Defer queue advancement one task so the WebView has finished dispatching
-      // the native ended event before playSong replaces the media source.
       setTimeout(function () {
-        if (!audio.ended || !state.currentSong || String(state.currentSong.id || state.currentSong.file_id || state.currentSong.stream_url || 'unknown') !== endedKey) return;
+        if (!state.currentSong || String(state.currentSong.id || state.currentSong.file_id || state.currentSong.stream_url || 'unknown') !== endedKey) return;
         playNextSong();
-      }, 0);
+      }, 50);
     } else {
       setPlayingVisuals(false);
     }
   });
+
   audio.addEventListener('timeupdate', function () {
     syncTimeLabels();
     syncLyricsTime((audio.currentTime || 0) + 0.12);
@@ -8592,6 +8612,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         state.playerOpen = true;
         pushOverlay('fullPlayer', closeFullPlayer);
       }
+      document.body.classList.add('player-open');
       fullPlayerEl.inert = false;
       fullPlayerEl.style.pointerEvents = '';
       fullPlayerEl.setAttribute('aria-hidden', 'false');
