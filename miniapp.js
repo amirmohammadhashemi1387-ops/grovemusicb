@@ -2722,6 +2722,8 @@ export function buildMiniAppHTML() {
     .bass-orb-wrapper { position: relative; width: 240px; height: 240px; display: flex; align-items: center; justify-content: center; z-index: 2; }
     .bass-orb-scale { position: relative; width: 184px; height: 184px; display: flex; align-items: center; justify-content: center; will-change: transform; }
     .orb-glow { position: absolute; inset: -36px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--fp-c1, var(--primary)) 68%, transparent) 0%, color-mix(in srgb, var(--fp-c2, var(--accent)) 36%, transparent) 44%, transparent 72%); opacity: 0.72; pointer-events: none; will-change: transform, opacity; transition: background 0.55s ease; }
+    #fullPlayer.is-playing .orb-glow { animation: groveOrbPulse 1.15s ease-in-out infinite; }
+    @keyframes groveOrbPulse { 0%,100% { opacity: .56; transform: scale(.96); } 50% { opacity: 1; transform: scale(1.18); } }
     .bass-orb { width: 184px; height: 184px; border-radius: 50%; background: radial-gradient(circle at 34% 32%, var(--fp-c2, var(--accent)), var(--fp-c1, var(--primary)) 52%, var(--fp-c3, #3b82f6) 95%); box-shadow: inset 0 0 32px rgba(255, 255, 255, 0.34); position: relative; transition: background 0.55s ease; }
 
     .vinyl-wrapper { width: 268px; height: 268px; position: relative; display: flex; align-items: center; justify-content: center; z-index: 2; }
@@ -2832,8 +2834,8 @@ export function buildMiniAppHTML() {
     .lyrics-content.has-lines::after { height: var(--lyr-pad-bot, 260px); }
     .lyrics-content::-webkit-scrollbar { display: none; }
     button.lyrics-line { width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; background: none; border: none; font-family: inherit; text-align: inherit; padding: 4px 14px; font-size: 21px; font-weight: 700; line-height: 1.5; color: rgba(255, 255, 255, 0.36); opacity: 0.56; transform-origin: center center; transform: translate3d(0, 0, 0) scale(0.965); overflow-wrap: break-word; word-break: break-word; transition: color 0.44s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1), transform 0.48s cubic-bezier(0.22, 1, 0.36, 1); cursor: pointer; }
-    .lyrics-line-main { display: block; width: 100%; text-align: start; unicode-bidi: plaintext; }
-    .lyrics-line-sub { display: block; width: 100%; text-align: start; font-size: 14px; font-weight: 500; line-height: 1.45; color: rgba(255, 255, 255, 0.60); opacity: 0.9; unicode-bidi: plaintext; transition: color 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.36s ease, transform 0.42s cubic-bezier(0.22, 1, 0.36, 1); }
+    .lyrics-line-main { display: block; width: 100%; text-align: start !important; unicode-bidi: plaintext; }
+    .lyrics-line-sub { display: block; width: 100%; text-align: start !important; font-size: 14px; font-weight: 500; line-height: 1.45; color: rgba(255, 255, 255, 0.60); opacity: 0.9; unicode-bidi: plaintext; transition: color 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.36s ease, transform 0.42s cubic-bezier(0.22, 1, 0.36, 1); }
     .lyrics-line-sub.rtl { direction: rtl !important; text-align: right !important; }
     .lyrics-line-sub.ltr { direction: ltr !important; text-align: left !important; }
     .lyrics-line-sub.sub-enter { animation: lyricSubReveal 0.34s cubic-bezier(0.22, 1, 0.36, 1) both; }
@@ -5392,9 +5394,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       overlay.classList.remove('dragging');
       body.classList.remove('dragging');
       body.style.touchAction = '';
-      /* Force a synchronous layout pass so mobile WebViews refresh hit-testing. */
+      overlay.style.pointerEvents = '';
+      body.style.pointerEvents = '';
+      /* Commit transform removal and restore hit-testing before the next tap. */
+      void body.offsetHeight;
       void overlay.offsetHeight;
-      if (typeof flushWebViewHitTest === 'function') flushWebViewHitTest();
     }
     sheetResetMap.set(sheetId, resetDragState);
 
@@ -5411,10 +5415,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       armed = true;
       dragging = false;
       activePointerId = e.pointerId != null ? e.pointerId : null;
-      capturedPointerTarget = body;
-      if (activePointerId != null && body.setPointerCapture) {
-        try { body.setPointerCapture(activePointerId); } catch (e) { capturedPointerTarget = null; }
-      }
+      // Do not capture the pointer: Telegram/Android WebViews can retain a stale
+      // hit-test target after a transformed sheet is released. Window listeners track it instead.
+      capturedPointerTarget = null;
       window.addEventListener('pointermove', onMove, { passive: false });
       window.addEventListener('pointerup', onUp, { once: true });
       window.addEventListener('pointercancel', onUp, { once: true });
@@ -7472,6 +7475,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     var miniPlayBtn = document.getElementById('miniPlayBtn');
     if (miniPlayBtn) miniPlayBtn.classList.toggle('is-playing', nextPlaying);
+    var miniVinyl = document.getElementById('miniVinylEl');
+    if (miniVinyl) miniVinyl.classList.toggle('spinning', nextPlaying && state.playerMode === 'vinyl');
     var lyrPlayBtn = document.getElementById('lyrPlayBtn');
     if (lyrPlayBtn) lyrPlayBtn.classList.toggle('is-playing', nextPlaying);
     document.getElementById('vinylTonearm').classList.toggle('engaged', nextPlaying);
@@ -8076,7 +8081,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       state.deepLinkAutoplayPending = isDeepLinkAutoplay;
 
-      setPlayingVisuals(true);
       var playPromise = audio.play();
       if (playPromise && typeof playPromise.then === 'function') {
         playPromise.then(function () {
@@ -8127,6 +8131,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var streamUrl = song.stream_url || ('/audio/' + encodeURIComponent(song.file_id));
     /* Let the media element stream progressively; do not wait for a full-file fetch. */
     audio.preload = 'auto';
+    // A newly selected track always begins at zero; never expose the previous
+    // track's currentTime while the new media metadata is loading.
+    try { audio.pause(); audio.currentTime = 0; } catch (e) {}
+    syncTimeLabels();
     var streamRetryCount = 0;
     var streamRetryTimer = 0;
     var waitingRetryTimer = 0;
@@ -8249,6 +8257,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     audio.muted = false;
     setPlayingVisuals(true);
   });
+  audio.addEventListener('playing', function () { setPlayingVisuals(true); syncTimeLabels(); });
   audio.addEventListener('pause', function () { setPlayingVisuals(false); });
   audio.addEventListener('ended', function () {
     if (!state.currentSong) return;
@@ -9104,7 +9113,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
 
       // Smooth turntable angular inertia on Play/Pause
-      var targetSpeed = state.isPlaying ? 18.0 : 0;
+      var targetSpeed = state.isPlaying && state.playerMode === 'vinyl' ? 18.0 : 0;
       vinylSpeed += (targetSpeed - vinylSpeed) * (state.isPlaying ? 0.055 : 0.042);
       if (!state.isPlaying && vinylSpeed < 0.08) vinylSpeed = 0;
       if (vinylSpeed > 0 && state.playerMode === 'vinyl') {
@@ -9463,7 +9472,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       badge.textContent = badgeText;
       lyricsContentEl.insertBefore(badge, lyricsContentEl.firstChild);
     }
-    var rtlRegex = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
     var newlyAdded = false;
     lyricsContentEl.querySelectorAll('button.lyrics-line').forEach(function (btnEl, idx) {
       var trText = trList[idx] ? String(trList[idx]).trim() : '';
@@ -9482,7 +9490,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           newlyAdded = true;
         }
         subEl.textContent = trText;
-        var subIsRtl = rtlRegex.test(trText);
+        var subIsRtl = getTextDirection(trText) === 'rtl';
         subEl.classList.toggle('rtl', subIsRtl);
         subEl.classList.toggle('ltr', !subIsRtl);
         subEl.dir = subIsRtl ? 'rtl' : 'ltr';
@@ -9654,6 +9662,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
   }
 
+  function getTextDirection(text) {
+    var value = String(text || '');
+    // Unicode script detection covers RTL scripts beyond only Persian/Arabic.
+    var rtlStrong = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}\p{Script=Imperial_Aramaic}\p{Script=Phoenician}\p{Script=Old_South_Arabian}\p{Script=Old_North_Arabian}]/u;
+    var ltrStrong = /[\p{Letter}\p{Number}]/u;
+    for (var i = 0; i < value.length;) {
+      var cp = value.codePointAt(i);
+      var ch = String.fromCodePoint(cp);
+      if (rtlStrong.test(ch)) return 'rtl';
+      if (ltrStrong.test(ch)) return 'ltr';
+      i += ch.length;
+    }
+    return 'ltr';
+  }
+
   function renderLyrics(lines) {
     cancelLyricScrollAnim();
     lyricsContentEl.innerHTML = '';
@@ -9664,15 +9687,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       lyricsContentEl.innerHTML = '<div class="lyrics-empty-state">' + t('lyricsNotFound') + '</div>';
       return;
     }
-    var rtlRegex = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
     lines.forEach(function (item, index) {
       var btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'lyrics-line ' + (rtlRegex.test(item.text) ? 'rtl' : 'ltr');
+      var lineDir = getTextDirection(item.text);
+      btn.className = 'lyrics-line ' + lineDir;
       btn.dataset.index = String(index);
       var mainSpan = document.createElement('span');
       mainSpan.className = 'lyrics-line-main';
-      mainSpan.dir = rtlRegex.test(item.text) ? 'rtl' : 'ltr';
+      mainSpan.dir = lineDir;
       mainSpan.textContent = item.text;
       btn.appendChild(mainSpan);
       btn.addEventListener('click', function () {
@@ -9701,14 +9724,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     lyricsContentEl.innerHTML = '';
     setLyricsScrollTopProgrammatic(0);
     var lines = String(plain || '').split('\n').map(function (ln) { return ln.trim(); }).filter(function (ln) { return ln.length > 0; });
-    var rtlRegex = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
     lines.forEach(function (lineText) {
       var btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'lyrics-line ' + (rtlRegex.test(lineText) ? 'rtl' : 'ltr') + ' active';
+      var lineDir = getTextDirection(lineText);
+      btn.className = 'lyrics-line ' + lineDir + ' active';
       var mainSpan = document.createElement('span');
       mainSpan.className = 'lyrics-line-main';
-      mainSpan.dir = rtlRegex.test(lineText) ? 'rtl' : 'ltr';
+      mainSpan.dir = lineDir;
       mainSpan.textContent = lineText;
       btn.appendChild(mainSpan);
       lyricsContentEl.appendChild(btn);
