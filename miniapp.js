@@ -2663,7 +2663,7 @@ export function buildMiniAppHTML() {
     .ms-btn:disabled { opacity: 0.4; pointer-events: none; }
 
     /* Liquid Glass Floating Pill Bottom Navigation */
-    .bottom-nav { position: fixed; bottom: calc(var(--safe-bottom) + 10px); left: 14px; right: 14px; margin: 0 auto; max-width: 312px; z-index: 50; height: 64px; padding: 5px; border-radius: 999px; background: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(15, 13, 28, 0.72) 40%, rgba(9, 8, 18, 0.84) 100%); backdrop-filter: blur(22px) saturate(165%); -webkit-backdrop-filter: blur(22px) saturate(165%); border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(255, 255, 255, 0.06), 0 14px 36px rgba(0, 0, 0, 0.56); display: flex; align-items: center; justify-content: space-between; gap: 3px; }
+    .bottom-nav { position: fixed; bottom: calc(var(--safe-bottom) + 10px); left: max(14px, env(safe-area-inset-left, 0px)); right: max(14px, env(safe-area-inset-right, 0px)); width: auto; max-width: 312px; box-sizing: border-box; margin: 0 auto; transform: none; z-index: 50; height: 64px; padding: 5px; border-radius: 999px; background: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(15, 13, 28, 0.72) 40%, rgba(9, 8, 18, 0.84) 100%); backdrop-filter: blur(22px) saturate(165%); -webkit-backdrop-filter: blur(22px) saturate(165%); border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(255, 255, 255, 0.06), 0 14px 36px rgba(0, 0, 0, 0.56); display: flex; align-items: center; justify-content: space-between; gap: 3px; }
     .nav-item { flex: 1; height: 100%; min-width: 0; border-radius: 999px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0 3px; color: rgba(255, 255, 255, 0.88); font-size: 10.5px; font-weight: 700; cursor: pointer; position: relative; overflow: hidden; text-decoration: none; border: 1px solid transparent; transition: color 0.2s ease, background 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.24s ease, box-shadow 0.24s ease, transform 0.14s ease; }
     .nav-item span { text-decoration: none; border-bottom: none; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
     .nav-item:active { transform: scale(0.94); }
@@ -2828,12 +2828,14 @@ export function buildMiniAppHTML() {
     .lyrics-content { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; padding: 0 22px; display: flex; flex-direction: column; gap: 20px; -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 6%, #000 90%, transparent 100%); mask-image: linear-gradient(180deg, transparent 0%, #000 6%, #000 90%, transparent 100%); }
     .lyrics-content.has-lines::before,
     .lyrics-content.has-lines::after { content: ''; display: block; flex-shrink: 0; pointer-events: none; }
-    .lyrics-content.has-lines::before { height: var(--lyr-pad-top, 180px); }
+    .lyrics-content.has-lines::before { height: var(--lyr-pad-top, 24px); }
     .lyrics-content.has-lines::after { height: var(--lyr-pad-bot, 260px); }
     .lyrics-content::-webkit-scrollbar { display: none; }
     button.lyrics-line { width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; background: none; border: none; font-family: inherit; text-align: inherit; padding: 4px 14px; font-size: 21px; font-weight: 700; line-height: 1.5; color: rgba(255, 255, 255, 0.36); opacity: 0.56; transform-origin: center center; transform: translate3d(0, 0, 0) scale(0.965); overflow-wrap: break-word; word-break: break-word; transition: color 0.44s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1), transform 0.48s cubic-bezier(0.22, 1, 0.36, 1); cursor: pointer; }
-    .lyrics-line-main { display: block; width: 100%; unicode-bidi: plaintext; }
-    .lyrics-line-sub { display: block; width: 100%; font-size: 14px; font-weight: 500; line-height: 1.45; color: rgba(255, 255, 255, 0.60); opacity: 0.9; unicode-bidi: plaintext; transition: color 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.36s ease, transform 0.42s cubic-bezier(0.22, 1, 0.36, 1); }
+    .lyrics-line-main { display: block; width: 100%; text-align: inherit; unicode-bidi: plaintext; }
+    .lyrics-line-sub { display: block; width: 100%; text-align: start; font-size: 14px; font-weight: 500; line-height: 1.45; color: rgba(255, 255, 255, 0.60); opacity: 0.9; unicode-bidi: plaintext; transition: color 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.36s ease, transform 0.42s cubic-bezier(0.22, 1, 0.36, 1); }
+    .lyrics-line-sub.rtl { direction: rtl !important; text-align: right !important; }
+    .lyrics-line-sub.ltr { direction: ltr !important; text-align: left !important; }
     .lyrics-line-sub.sub-enter { animation: lyricSubReveal 0.34s cubic-bezier(0.22, 1, 0.36, 1) both; }
     @keyframes lyricSubReveal { from { opacity: 0; transform: translate3d(0, 6px, 0); } to { opacity: 0.9; transform: translate3d(0, 0, 0); } }
     button.lyrics-line.active .lyrics-line-sub { color: color-mix(in srgb, var(--accent) 45%, #ffffff); opacity: 0.98; }
@@ -3994,7 +3996,7 @@ export function buildMiniAppHTML() {
 
   <div id="fastScrubBubble" class="fast-scrub-bubble" dir="ltr" aria-hidden="true"></div>
   <div id="toastContainer" class="toast-container"></div>
-  <audio id="audioEngine" preload="auto" playsinline webkit-playsinline crossorigin="anonymous"></audio>
+  <audio id="audioEngine" preload="metadata" playsinline webkit-playsinline crossorigin="anonymous"></audio>
   <script defer src="/app/app.js?v=20261114v7"></script>
 </body>
 </html>`;
@@ -5378,8 +5380,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       armed = false;
       dragging = false;
       activePointerId = null;
+      body.style.transform = '';
+      overlay.style.opacity = '';
+      overlay.style.backgroundColor = '';
       overlay.classList.remove('dragging');
       body.classList.remove('dragging');
+      /* Force a synchronous layout pass so mobile WebViews refresh hit-testing. */
+      void overlay.offsetHeight;
+      if (typeof flushWebViewHitTest === 'function') flushWebViewHitTest();
     }
     sheetResetMap.set(sheetId, resetDragState);
 
@@ -5397,8 +5405,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       dragging = false;
       activePointerId = e.pointerId != null ? e.pointerId : null;
       window.addEventListener('pointermove', onMove, { passive: false });
-      window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onUp);
+      window.addEventListener('pointerup', onUp, { once: true });
+      window.addEventListener('pointercancel', onUp, { once: true });
       if (startFromGrip) {
         dragging = true;
         overlay.classList.add('dragging');
@@ -7028,8 +7036,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (currentIdx !== fromIdx) onReorder(fromIdx, currentIdx);
       }
       window.addEventListener('pointermove', onMove, { passive: true });
-      window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onUp);
+      window.addEventListener('pointerup', onUp, { once: true });
+      window.addEventListener('pointercancel', onUp, { once: true });
     });
   }
 
@@ -7960,7 +7968,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             state.playingFromPriority = true;
             playbackQueueRules.syncDisplayQueue(state);
           } else {
-            state.sectionQueue.unshift(song);
+            /* A direct selection without an explicit collection starts a one-item context. */
+            state.sectionQueue = [song];
+            state.sectionSource = state.sectionSource || 'direct';
             state.sectionIndex = 0;
             state.playingFromPriority = false;
             playbackQueueRules.syncDisplayQueue(state);
@@ -8100,13 +8110,36 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     var streamUrl = song.stream_url || ('/audio/' + encodeURIComponent(song.file_id));
+    /* Let the media element stream progressively; do not wait for a full-file fetch. */
+    audio.preload = 'metadata';
+    var streamRetryCount = 0;
+    var streamRetryTimer = 0;
+    var streamRetryHandler = function () {
+      if (reqSeq !== playRequestSeq || !state.currentSong || !isSameSong(state.currentSong, song)) return;
+      if (streamRetryCount >= 2 || !navigator.onLine) return;
+      streamRetryCount += 1;
+      clearTimeout(streamRetryTimer);
+      streamRetryTimer = setTimeout(function () {
+        if (reqSeq !== playRequestSeq) return;
+        try { audio.load(); } catch (e) {}
+        var retryPlay = audio.play();
+        if (retryPlay && retryPlay.catch) retryPlay.catch(function () {});
+      }, streamRetryCount * 650);
+    };
+    audio.addEventListener('error', streamRetryHandler, { once: true });
+    audio.addEventListener('stalled', streamRetryHandler, { once: true });
+    audio.addEventListener('waiting', function () {
+      if (reqSeq !== playRequestSeq) return;
+      /* Native buffering is allowed to continue; no duplicate fetch is started here. */
+    }, { once: true });
     var cacheKey = audioCacheRules ? audioCacheRules.getAudioCacheKey(song) : '';
     var prevBlobUrl = activeAudioBlobUrl;
     activeAudioBlobUrl = '';
     audio.src = streamUrl;
     revokeActiveBlobUrl(prevBlobUrl);
     startPlaybackWithAutoplaySupport();
-    scheduleBackgroundAudioCache(song, cacheKey, streamUrl, reqSeq);
+    /* Avoid a second full download while the same track is streaming. */
+    if (audioCacheRules && cachedAudioKeys.has(cacheKey)) { /* already cached; native stream remains authoritative */ }
   }
 
   function togglePlayPause() {
@@ -8376,7 +8409,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function flushWebViewHitTest() {
-    // Non-blocking compositor flush
+    /* Commit transform/visibility changes before the next tap in Telegram WebView. */
+    try {
+      var root = document.documentElement;
+      void root.offsetHeight;
+      if (window.getComputedStyle) window.getComputedStyle(root).transform;
+      requestAnimationFrame(function () {
+        void root.offsetHeight;
+      });
+    } catch (e) {}
   }
 
   function finishFullPlayerClose() {
@@ -9294,7 +9335,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var viewH = (lyrView && lyrView.clientHeight > 0) ? lyrView.clientHeight : (window.innerHeight || 760);
     var contentH = (lyricsContentEl.clientHeight > 0) ? lyricsContentEl.clientHeight : viewH;
     var anchor = getLyricsAnchorOffset();
-    var padTop = Math.max(104, anchor);
+    // Keep the first lyric close to the top when the lyrics view opens.
+    // The active-line scrolling still uses the independent anchor offset below.
+    var padTop = Math.max(18, Math.min(38, Math.round(anchor * 0.14)));
     var padBot = Math.max(220, contentH - anchor);
     lyricsContentEl.style.setProperty('--lyr-pad-top', padTop + 'px');
     lyricsContentEl.style.setProperty('--lyr-pad-bot', padBot + 'px');
@@ -9407,7 +9450,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           newlyAdded = true;
         }
         subEl.textContent = trText;
-        subEl.dir = rtlRegex.test(trText) ? 'rtl' : 'ltr';
+        var subIsRtl = rtlRegex.test(trText);
+        subEl.classList.toggle('rtl', subIsRtl);
+        subEl.classList.toggle('ltr', !subIsRtl);
+        subEl.dir = subIsRtl ? 'rtl' : 'ltr';
+        subEl.style.direction = subIsRtl ? 'rtl' : 'ltr';
+        subEl.style.textAlign = subIsRtl ? 'right' : 'left';
       } else if (subEl) {
         subEl.remove();
       }
@@ -9592,6 +9640,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       btn.dataset.index = String(index);
       var mainSpan = document.createElement('span');
       mainSpan.className = 'lyrics-line-main';
+      mainSpan.dir = rtlRegex.test(item.text) ? 'rtl' : 'ltr';
       mainSpan.textContent = item.text;
       btn.appendChild(mainSpan);
       btn.addEventListener('click', function () {
@@ -9627,6 +9676,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       btn.className = 'lyrics-line ' + (rtlRegex.test(lineText) ? 'rtl' : 'ltr') + ' active';
       var mainSpan = document.createElement('span');
       mainSpan.className = 'lyrics-line-main';
+      mainSpan.dir = rtlRegex.test(lineText) ? 'rtl' : 'ltr';
       mainSpan.textContent = lineText;
       btn.appendChild(mainSpan);
       lyricsContentEl.appendChild(btn);
