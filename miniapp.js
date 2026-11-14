@@ -2697,6 +2697,7 @@ export function buildMiniAppHTML() {
 
     .full-player { --fp-c1: var(--primary); --fp-c2: var(--accent); --fp-c3: var(--accent-cyan); position: fixed; inset: 0; z-index: 185; background: #07060b; display: flex; flex-direction: column; padding: calc(var(--safe-top) + 12px) 20px calc(var(--safe-bottom) + 20px); overflow: hidden; transform: translate3d(0, 100%, 0); visibility: hidden; pointer-events: none; contain: layout style; transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
     .full-player.open { transform: translate3d(0, 0, 0); visibility: visible; pointer-events: auto; }
+    .full-player { z-index: 215 !important; }
     body.player-open .full-player { z-index: 215 !important; }
     body.player-open #miniPlayer.active { opacity: 0 !important; pointer-events: none !important; transition: opacity 0.2s ease; }
     .full-player.is-closing { visibility: visible; pointer-events: none !important; }
@@ -5455,7 +5456,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       window.addEventListener('touchend', onTouchEnd, { capture: true, passive: false });
       window.addEventListener('touchcancel', onCancel, { capture: true, passive: false });
       window.addEventListener('blur', onCancel, { capture: true });
-      if (e.cancelable) e.preventDefault();
     }
 
     function onMove(e) {
@@ -8255,7 +8255,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
       if (res && res.song) {
         if (res.restartOnly) {
-          try { audio.currentTime = 0; audio.play().catch(function(){}); } catch (e) {}
+          try { audio.currentTime = 0; audio.play().catch(function(){}); } catch(e){}
           return;
         }
         playSong(res.song, { preservePool: true, fromQueueEngine: true });
@@ -8263,16 +8263,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
     }
 
-    if (state.queue.length === 0) {
-      if (state.songs.length > 0) playSong(state.songs[0], { queueList: state.songs, sectionSource: 'library' });
-      return;
+    // پشتیبان در صورتی که صف خالی بود
+    if (state.queue.length > 1) {
+      state.queueIndex = (state.queueIndex + 1) % state.queue.length;
+      playSong(state.queue[state.queueIndex], { fromQueueEngine: true, preservePool: true });
+    } else if (state.songs.length > 0) {
+      var nextIdx = state.songs.findIndex(function(s) { return isSameSong(s, state.currentSong); }) + 1;
+      if (nextIdx >= state.songs.length) nextIdx = 0;
+      playSong(state.songs[nextIdx], { queueList: state.songs, sectionSource: 'library' });
     }
-    if (state.queue.length === 1) {
-      try { audio.currentTime = 0; audio.play().catch(function(){}); } catch (e) {}
-      return;
-    }
-    state.queueIndex = (state.queueIndex + 1) % state.queue.length;
-    playSong(state.queue[state.queueIndex], { fromQueueEngine: true, preservePool: true });
   }
 
   function playPrevSong() {
@@ -8298,6 +8297,32 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   });
   audio.addEventListener('playing', function () { setPlayingVisuals(true); syncTimeLabels(); });
   audio.addEventListener('pause', function () { setPlayingVisuals(false); });
+  // جایگزین رویداد timeupdate
+  audio.addEventListener('timeupdate', function () {
+    syncTimeLabels();
+    syncLyricsTime((audio.currentTime || 0) + 0.12);
+
+    // پشتیبان برای تلگرام: اگر آهنگ به ثانیه‌های آخر رسید و رویداد ended اجرا نشد
+    if (audio.duration > 0 && audio.currentTime >= audio.duration - 0.45 && !audio.paused) {
+      var endedSong = state.currentSong;
+      if (!endedSong) return;
+      var endedKey = String(endedSong.id || endedSong.file_id || endedSong.stream_url || 'unknown');
+      if (endedTransitionSongKey === endedKey) return;
+      endedTransitionSongKey = endedKey;
+
+      if (state.repeat === 'one') {
+        try { audio.currentTime = 0; audio.play().catch(function(){}); } catch(e){}
+        return;
+      }
+      if (state.autoPlay !== false) {
+        setTimeout(playNextSong, 50);
+      } else {
+        setPlayingVisuals(false);
+      }
+    }
+  });
+
+  // جایگزین رویداد ended
   audio.addEventListener('ended', function () {
     var endedSong = state.currentSong;
     if (!endedSong) return;
@@ -8314,7 +8339,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
     if (state.autoPlay !== false) {
       setTimeout(function () {
-        if (!state.currentSong || String(state.currentSong.id || state.currentSong.file_id || state.currentSong.stream_url || 'unknown') !== endedKey) return;
         playNextSong();
       }, 50);
     } else {
@@ -8322,10 +8346,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
   });
 
-  audio.addEventListener('timeupdate', function () {
-    syncTimeLabels();
-    syncLyricsTime((audio.currentTime || 0) + 0.12);
-  });
   function handleAudioDurationResolved() {
     audio.volume = 1;
     audio.muted = false;
@@ -8751,7 +8771,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     var mpVel = createVelTracker();
-    var miniPlayerMoved = false;
+    var miniPlayerWasDragged = false;
     var mpStartX = 0, mpStartY = 0, mpLastY = 0, mpDragging = false, mpMoved = false, mpPointerId = null;
     function onMiniWindowMove(e) {
       if (!mpDragging) return;
@@ -8770,7 +8790,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (gestureRules.shouldStartDrag(dx, dy, gestureRules.MIN_DRAG_THRESHOLD_PX)) {
           if (dy < 0) {
             mpMoved = true;
-            miniPlayerMoved = true;
             fullPlayerEl.inert = false;
             fullPlayerEl.classList.add('dragging');
           } else {
@@ -8797,8 +8816,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       mpDragging = false;
       mpMoved = false;
       mpPointerId = null;
+      if (wasMoved) miniPlayerWasDragged = true;
       if (!wasMoved) {
-        miniPlayerMoved = false;
         fullPlayerEl.classList.remove('dragging');
         if (!state.playerOpen) {
           fullPlayerEl.style.transform = '';
@@ -8850,8 +8869,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
     miniPlayerEl.addEventListener('click', function (e) {
       if (gestureRules.isInteractiveDragTarget(e.target)) return;
-      if (miniPlayerMoved) {
-        miniPlayerMoved = false;
+
+      if (miniPlayerWasDragged) {
+        miniPlayerWasDragged = false;
         return;
       }
       e.preventDefault();
