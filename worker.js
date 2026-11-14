@@ -593,9 +593,6 @@ function ensureSchema(env) {
           }
         }
       }
-      try {
-        await env.MY_DB.prepare("UPDATE songs SET created_at = CAST(strftime('%s','now') AS INTEGER) WHERE created_at IS NULL OR created_at <= 0").run();
-      } catch (e) {}
 
       // Unify user_upload_quota schema if created earlier with (user_id, day_key, count)
       try {
@@ -889,7 +886,8 @@ async function handleMySongsIncomingAudio(m, env) {
     fileId: media.file_id,
     title: parsedMeta.title,
     artist: parsedMeta.artist,
-    album: parsedMeta.album
+    album: parsedMeta.album,
+    date: resolveMessageTimestamp(m)
   });
   await setState(chatId, 'mysongs_upload', JSON.stringify(payload), env);
 
@@ -909,6 +907,16 @@ async function handleMySongsIncomingAudio(m, env) {
   }, env);
 }
 
+function resolveMessageTimestamp(msg) {
+  const raw =
+    (msg && msg.forward_origin && msg.forward_origin.date) ||
+    (msg && msg.forward_date) ||
+    (msg && msg.date) ||
+    0;
+  const n = Number(raw) || 0;
+  return n > 0 ? Math.round(n) : Math.floor(Date.now() / 1000);
+}
+
 async function saveSongToIndex(fileId, title, artist, msgId, env, album, genre, artwork, opts = {}) {
   const ex = await env.MY_DB.prepare('SELECT rowid AS id,channel_msg_id,album,genre,artwork_url,source,owner_id,created_at FROM songs WHERE file_id=?').bind(fileId).first();
   const al = (album && String(album).trim()) || ((ex && ex.album) || '');
@@ -918,9 +926,9 @@ async function saveSongToIndex(fileId, title, artist, msgId, env, album, genre, 
   const art = artwork || ((ex && ex.artwork_url) || '');
   const src = (opts && opts.source) || (ex && ex.source) || 'channel';
   const ownerId = (opts && opts.ownerId != null) ? Number(opts.ownerId) : (ex && ex.owner_id != null ? Number(ex.owner_id) : null);
-  const createdAt = (opts && opts.createdAt != null)
-    ? Number(opts.createdAt)
-    : ((ex && Number(ex.created_at) > 0) ? Number(ex.created_at) : Math.floor(Date.now() / 1000));
+  const explicitTs = (opts && opts.createdAt != null && Number(opts.createdAt) > 0) ? Math.round(Number(opts.createdAt)) : 0;
+  const existingTs = (ex && Number(ex.created_at) > 0) ? Math.round(Number(ex.created_at)) : 0;
+  const createdAt = existingTs > 0 ? existingTs : (explicitTs > 0 ? explicitTs : Math.floor(Date.now() / 1000));
   if (ex) {
     const m = (msgId && msgId > 0) ? msgId : ex.channel_msg_id;
     await env.MY_DB.prepare('UPDATE songs SET title=?,artist=?,channel_msg_id=?,album=?,genre=?,artwork_url=?,source=?,owner_id=?,created_at=? WHERE file_id=?')
@@ -1363,7 +1371,8 @@ async function handleAudioMessage(m, origin, env) {
       caption2 = shortLy + genreBlock + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
     }
 
-    const postData = { fileId, artist, title, album, releaseDate, genre: genreToSave, artworkUrl, caption1, caption2, origin };
+    const msgCreatedAt = resolveMessageTimestamp(m);
+    const postData = { fileId, artist, title, album, releaseDate, genre: genreToSave, artworkUrl, caption1, caption2, origin, createdAt: msgCreatedAt };
     const pid = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     await env.MY_DB.prepare('INSERT INTO pending_posts(post_id,data) VALUES(?,?)').bind(pid, JSON.stringify(postData)).run();
 
@@ -1401,7 +1410,7 @@ async function handleAudioMessage(m, origin, env) {
       }, false)
     }, env);
 
-    const rowId = await saveSongToIndex(fileId, title, artist, null, env, album, genreToSave, artworkUrl);
+    const rowId = await saveSongToIndex(fileId, title, artist, null, env, album, genreToSave, artworkUrl, { createdAt: msgCreatedAt });
     postData.rowId = rowId;
     postData.origAudioMsgId = audRes.result && audRes.result.message_id;
     await env.MY_DB.prepare('UPDATE pending_posts SET data=? WHERE post_id=?').bind(JSON.stringify(postData), pid).run();
@@ -1429,9 +1438,10 @@ async function publishPending(postData, env) {
   const rV = await env.MY_DB.prepare('SELECT COUNT(*) AS c FROM versions WHERE song_key=?').bind(songKey).first();
   const hasV = rV && rV.c > 0;
   let songRowId = postData.rowId || null;
+  const fallbackCreatedAt = Number(postData.createdAt) > 0 ? Number(postData.createdAt) : Math.floor(Date.now() / 1000);
   if (!songRowId) {
     const existing = await env.MY_DB.prepare('SELECT rowid AS id FROM songs WHERE file_id=?').bind(fileId).first();
-    songRowId = (existing && existing.id) || await saveSongToIndex(fileId, title, artist, null, env, album, genre, artworkUrl);
+    songRowId = (existing && existing.id) || await saveSongToIndex(fileId, title, artist, null, env, album, genre, artworkUrl, { createdAt: fallbackCreatedAt });
   }
 
   const coverMsgId = await sendCoverPhoto(CHANNEL_ID, artist, title, artworkUrl, caption1, env, targetMsgId);
@@ -1448,7 +1458,7 @@ async function publishPending(postData, env) {
   
   const ar = await tgApi('sendAudio', ap, env);
   if (ar.result && ar.result.message_id) {
-    await saveSongToIndex(fileId, title, artist, ar.result.message_id, env, album, genre, artworkUrl);
+    await saveSongToIndex(fileId, title, artist, ar.result.message_id, env, album, genre, artworkUrl, { createdAt: fallbackCreatedAt });
   }
 }
 
@@ -2079,7 +2089,7 @@ async function handleCallbackQuery(cq, origin, env) {
           item.album || meta.album || '',
           meta.genre || '',
           meta.artworkUrl || '',
-          { source: 'user', ownerId: actorId }
+          { source: 'user', ownerId: actorId, createdAt: Number(item.date) || Math.floor(Date.now() / 1000) }
         );
         savedCount++;
       } catch (e) {}
@@ -2380,7 +2390,7 @@ async function handleBotRequest(req, env) {
             cpArt = await findArtworkFallback(cpArtist, cpTitle);
           }
         } catch (e) {}
-        await saveSongToIndex(cp.audio.file_id, cpTitle, cpArtist, cp.message_id, env, cp.audio.album || '', '', cpArt);
+        await saveSongToIndex(cp.audio.file_id, cpTitle, cpArtist, cp.message_id, env, cp.audio.album || '', '', cpArt, { createdAt: resolveMessageTimestamp(cp) });
       }
       return new Response('OK', { status: 200 });
     }
@@ -2430,7 +2440,7 @@ async function handleBotRequest(req, env) {
           const isAudioDocument = /^audio\//i.test(m.document.mime_type || '') || /\.(mp3|m4a|ogg|wav|flac|aac)$/i.test(docName);
           if (currentState && currentState.state_type === 'version' && isAudioDocument) {
             // Telegram may deliver an MP3 sent as a document instead of m.audio.
-            await handleAudioMessage({ chat: m.chat, audio: m.document, from: m.from }, origin, env);
+            await handleAudioMessage({ chat: m.chat, audio: m.document, from: m.from, date: m.date, forward_date: m.forward_date, forward_origin: m.forward_origin }, origin, env);
           } else {
             await tgApi('sendMessage', {
               chat_id: chatId,
