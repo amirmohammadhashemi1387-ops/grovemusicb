@@ -2348,7 +2348,7 @@ export function buildMiniAppHTML() {
     button, input, select { font-family: inherit; border: none; outline: none !important; background: none; color: inherit; }
     input, textarea { user-select: text; -webkit-user-select: text; }
 
-    .top-header { position: sticky; top: 0; z-index: 40; background: rgba(14, 10, 24, 0.85); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border-bottom: 1px solid var(--border); padding: calc(var(--safe-top) + 10px) 16px 10px; display: flex; flex-direction: column; gap: 10px; }
+    .top-header { position: sticky; top: 0; z-index: 40; background: rgba(14, 10, 24, 0.95); border-bottom: 1px solid var(--border); padding: calc(var(--safe-top) + 10px) 16px 10px; display: flex; flex-direction: column; gap: 10px; }
     .header-row { display: flex; align-items: center; justify-content: space-between; }
     .header-brand { display: flex; align-items: center; gap: 10px; }
     .brand-logo { width: 36px; height: 36px; border-radius: var(--radius-md); background: linear-gradient(135deg, var(--primary), var(--accent)); display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 18px; color: #fff; box-shadow: 0 4px 14px rgba(168, 85, 247, 0.3); }
@@ -2356,7 +2356,7 @@ export function buildMiniAppHTML() {
     .header-actions { display: flex; align-items: center; gap: 8px; }
     .icon-btn { width: 38px; height: 38px; border-radius: var(--radius-full); background: var(--surface); border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; color: var(--text); cursor: pointer; transition: transform 0.15s, background 0.15s; flex-shrink: 0; }
     .icon-btn:active { transform: scale(0.92); background: var(--surface-2); }
-    .settings-icon-btn { width: 44px; height: 44px; background: linear-gradient(145deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.04)); backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4); border: 1px solid rgba(255, 255, 255, 0.22); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 6px 18px rgba(0, 0, 0, 0.32); }
+    .settings-icon-btn { width: 44px; height: 44px; background: linear-gradient(145deg, rgba(255, 255, 255, 0.15), rgba(28, 22, 46, 0.92)); border: 1px solid rgba(255, 255, 255, 0.22); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 6px 18px rgba(0, 0, 0, 0.32); }
     .settings-icon-btn:active { transform: scale(0.92) rotate(18deg); }
 
     .search-box { position: relative; width: 100%; }
@@ -2378,7 +2378,7 @@ export function buildMiniAppHTML() {
     .lib-shuffle-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border-light); font-size: 12px; font-weight: 700; color: var(--text); cursor: pointer; transition: transform 0.14s, border-color 0.18s, background 0.18s, color 0.18s; }
     .lib-shuffle-btn:active { transform: scale(0.95); }
     .lib-shuffle-btn.active { background: rgba(168, 85, 247, 0.22); border-color: var(--primary); color: #fff; box-shadow: 0 2px 12px rgba(168, 85, 247, 0.25); }
-    .sort-popup { position: absolute; top: calc(100% + 6px); inset-inline-start: 0; min-width: 170px; max-width: calc(100vw - 32px); background: rgba(22, 16, 36, 0.94); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-light); border-radius: 16px; padding: 6px; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65); z-index: 60; opacity: 0; pointer-events: none; transform: scale(0.88); transform-origin: top left; transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.15s ease; }
+    .sort-popup { position: absolute; top: calc(100% + 6px); inset-inline-start: 0; min-width: 170px; max-width: calc(100vw - 32px); background: rgba(22, 16, 36, 0.98); border: 1px solid var(--border-light); border-radius: 16px; padding: 6px; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65); z-index: 60; opacity: 0; pointer-events: none; transform: scale(0.88); transform-origin: top left; transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.15s ease; }
     [dir="rtl"] .sort-popup { transform-origin: top right; }
     .sort-popup.open { opacity: 1; pointer-events: auto; transform: scale(1); }
     .sort-option { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--text-dim); cursor: pointer; transition: background 0.15s, color 0.15s; text-align: start; }
@@ -2403,7 +2403,7 @@ export function buildMiniAppHTML() {
     .fast-scrubber.active .fast-scrubber-track { width: 6px; background: rgba(255, 255, 255, 0.24); }
     .fast-scrubber-thumb { position: absolute; left: 50%; top: 0%; width: 10px; height: 32px; transform: translate3d(-50%, -50%, 0); border-radius: 999px; background: linear-gradient(180deg, var(--primary), var(--accent)); box-shadow: 0 0 12px color-mix(in srgb, var(--primary) 65%, transparent); transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), width 0.16s ease, box-shadow 0.18s ease; will-change: top, transform; }
     .fast-scrubber.active .fast-scrubber-thumb { width: 13px; transform: translate3d(-50%, -50%, 0) scale(1.08); box-shadow: 0 0 18px color-mix(in srgb, var(--primary) 82%, transparent); }
-    .fast-scrub-bubble { position: fixed; right: 34px; top: 50%; z-index: 420; padding: 8px 16px; border-radius: 999px; background: linear-gradient(135deg, rgba(24, 16, 44, 0.94), rgba(16, 11, 32, 0.96)); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid color-mix(in srgb, var(--primary) 65%, rgba(255, 255, 255, 0.25)); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65), 0 0 22px color-mix(in srgb, var(--primary) 40%, transparent); color: #fff; font-size: 14px; font-weight: 800; letter-spacing: 0.2px; pointer-events: none; opacity: 0; transform: translate3d(0, -50%, 0) scale(0.86); transition: opacity 0.14s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1); white-space: nowrap; will-change: transform, opacity; }
+    .fast-scrub-bubble { position: fixed; right: 34px; top: 50%; z-index: 420; padding: 8px 16px; border-radius: 999px; background: linear-gradient(135deg, rgba(24, 16, 44, 0.97), rgba(16, 11, 32, 0.98)); border: 1px solid color-mix(in srgb, var(--primary) 65%, rgba(255, 255, 255, 0.25)); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65), 0 0 22px color-mix(in srgb, var(--primary) 40%, transparent); color: #fff; font-size: 14px; font-weight: 800; letter-spacing: 0.2px; pointer-events: none; opacity: 0; transform: translate3d(0, -50%, 0) scale(0.86); transition: opacity 0.14s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1); white-space: nowrap; will-change: transform, opacity; }
     .fast-scrub-bubble.open { opacity: 1; transform: translate3d(0, -50%, 0) scale(1); }
 
     .song-item { display: flex; align-items: center; gap: 11px; padding: 8px 6px; border-radius: var(--radius-md); background: transparent; transition: background 0.15s, transform 0.12s; cursor: pointer; position: relative; direction: ltr; }
@@ -2443,7 +2443,7 @@ export function buildMiniAppHTML() {
     .song-checkbox.checked { background: var(--primary); border-color: var(--primary); color: #fff; }
     .track-index { width: 20px; font-size: 12px; font-weight: 700; color: var(--text-muted); text-align: center; flex-shrink: 0; font-variant-numeric: tabular-nums; }
 
-    .multiselect-bar { position: fixed; bottom: calc(var(--safe-bottom) + 68px); left: 12px; right: 12px; z-index: 98; background: rgba(22, 16, 36, 0.97); backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px); border: 1px solid var(--border-light); border-radius: 18px; padding: 10px 12px; display: none; align-items: center; justify-content: space-between; gap: 8px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65); flex-wrap: wrap; }
+    .multiselect-bar { position: fixed; bottom: calc(var(--safe-bottom) + 68px); left: 12px; right: 12px; z-index: 98; background: rgba(22, 16, 36, 0.98); border: 1px solid var(--border-light); border-radius: 18px; padding: 10px 12px; display: none; align-items: center; justify-content: space-between; gap: 8px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65); flex-wrap: wrap; }
     #plMultiselectBar { flex-direction: column; align-items: stretch; gap: 9px; padding: 11px 12px; }
     .pl-ms-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
     .pl-ms-actions { display: grid; grid-template-columns: 44px 44px 1fr 1fr; gap: 7px; }
@@ -2459,19 +2459,19 @@ export function buildMiniAppHTML() {
     .ms-btn.danger { background: rgba(220, 38, 38, 0.85); }
     .ms-btn:disabled { opacity: 0.4; pointer-events: none; }
 
-    .bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 50; background: rgba(14, 10, 24, 0.94); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top: 1px solid var(--border); height: calc(var(--safe-bottom) + 62px); padding-bottom: var(--safe-bottom); display: flex; align-items: center; justify-content: space-around; }
+    .bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 50; background: rgba(14, 10, 24, 0.96); border-top: 1px solid var(--border); height: calc(var(--safe-bottom) + 62px); padding-bottom: var(--safe-bottom); display: flex; align-items: center; justify-content: space-around; }
     .nav-item { flex: 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--text-dim); font-size: 11px; font-weight: 600; cursor: pointer; transition: color 0.18s, transform 0.12s; }
     .nav-item:active { transform: scale(0.92); }
     .nav-icon-wrap { width: 42px; height: 26px; border-radius: 13px; display: inline-flex; align-items: center; justify-content: center; transition: background-color 0.2s, transform 0.2s, color 0.2s; }
     .nav-item.active { color: var(--primary); font-weight: 700; }
     .nav-item.active .nav-icon-wrap { background: rgba(168, 85, 247, 0.18); color: var(--primary); transform: translateY(-1px); }
 
-    .mini-player { position: fixed; bottom: calc(var(--safe-bottom) + 66px); left: 12px; right: 12px; z-index: 96; height: 62px; background: var(--mini-bg, rgba(20, 14, 34, 0.96)); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-light); border-radius: 16px; padding: 7px 10px 0; display: none; align-items: center; gap: 10px; cursor: pointer; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55); overflow: hidden; touch-action: pan-x; user-select: none; -webkit-user-select: none; transition: bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; }
+    .mini-player { position: fixed; bottom: calc(var(--safe-bottom) + 66px); left: 12px; right: 12px; z-index: 96; height: 62px; background: var(--mini-bg, rgba(20, 14, 34, 0.96)); border: 1px solid var(--border-light); border-radius: 16px; padding: 7px 10px 0; display: none; align-items: center; gap: 10px; cursor: pointer; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; transition: bottom 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; }
     .mini-player.dragging-player { transition: none !important; }
     .mini-player.active { display: flex; }
     body.pl-detail-open .mini-player { bottom: calc(var(--safe-bottom) + 14px); }
     .mini-wave-bar { position: absolute; top: 0; left: 10px; right: 10px; height: 3.5px; pointer-events: none; overflow: hidden; border-radius: 999px; background: var(--mini-bar-track, rgba(255, 255, 255, 0.12)); }
-    .mini-progress-fill { width: 0%; height: 100%; border-radius: 999px; background: var(--mini-bar-fill, linear-gradient(90deg, #c084fc, #f472b6, #22d3ee)); box-shadow: 0 0 10px color-mix(in srgb, var(--primary) 75%, transparent); transition: width 0.16s linear; }
+    .mini-progress-fill { width: 100%; height: 100%; border-radius: 999px; background: var(--mini-bar-fill, linear-gradient(90deg, #c084fc, #f472b6, #22d3ee)); box-shadow: 0 0 10px color-mix(in srgb, var(--primary) 75%, transparent); transform-origin: left center; transform: scaleX(0); transition: transform 0.14s linear; will-change: transform; }
     .mini-avatar { width: 40px; height: 40px; position: relative; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
     .mini-mode-layer { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity 0.25s ease; pointer-events: none; }
     .mini-mode-layer.visible { opacity: 1; }
@@ -2484,15 +2484,16 @@ export function buildMiniAppHTML() {
     .mini-title { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .mini-artist { font-size: 11px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .mini-controls { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
-    .mini-btn { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer; border-radius: var(--radius-full); transition: transform 0.12s, background 0.15s; }
+    .mini-btn { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer; border-radius: var(--radius-full); touch-action: manipulation; transition: transform 0.12s, background 0.15s; }
     .mini-btn:active { transform: scale(0.9); background: rgba(255, 255, 255, 0.1); }
 
-    .full-player { position: fixed; inset: 0; z-index: 100; background: #08060d; display: flex; flex-direction: column; padding: calc(var(--safe-top) + 12px) 20px calc(var(--safe-bottom) + 20px); overflow-y: auto; overflow-x: hidden; transform: translate3d(0, 100%, 0); visibility: hidden; pointer-events: none; transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.36s; }
-    .full-player.open { transform: translate3d(0, 0, 0); visibility: visible; pointer-events: auto; will-change: transform; }
-    .full-player.dragging, .full-player.spring-anim { visibility: visible; pointer-events: auto; transition: none !important; will-change: transform; }
+    .full-player { position: fixed; inset: 0; z-index: 100; background: #08060d; display: flex; flex-direction: column; padding: calc(var(--safe-top) + 12px) 20px calc(var(--safe-bottom) + 20px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; transform: translate3d(0, 100%, 0); visibility: hidden; pointer-events: none; transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.26s; will-change: transform; }
+    .full-player.open { transform: translate3d(0, 0, 0); visibility: visible; pointer-events: auto; transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s; }
+    .full-player.dragging, .full-player.spring-anim { visibility: visible; pointer-events: auto; transition: none !important; }
+    .full-player.spring-closing { pointer-events: none !important; }
     .liquid-bg { position: absolute; inset: 0; height: 100%; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0.92; background: linear-gradient(180deg, rgba(20, 14, 34, 0.95), #07050c); }
     .liquid-blob { position: absolute; border-radius: 50%; opacity: 0.68; transition: transform 8s ease-in-out; pointer-events: none; }
-    #fullPlayer:not(.open) .liquid-blob, #fullPlayer.dragging .liquid-blob, #fullPlayer.spring-anim .liquid-blob { animation-play-state: paused !important; }
+    #fullPlayer:not(.open) .liquid-blob, #fullPlayer.fp-sliding .liquid-blob, #fullPlayer.dragging .liquid-blob, #fullPlayer.spring-anim .liquid-blob { animation-play-state: paused !important; }
     .liquid-blob.b1 { --blob-c: var(--primary); width: 420px; height: 420px; top: -110px; left: -110px; background: radial-gradient(circle, var(--blob-c) 0%, color-mix(in srgb, var(--blob-c) 46%, transparent) 38%, transparent 72%); animation: blobDrift1 14s ease-in-out infinite alternate; }
     .liquid-blob.b2 { --blob-c: var(--accent); width: 400px; height: 400px; top: 10%; right: -120px; background: radial-gradient(circle, var(--blob-c) 0%, color-mix(in srgb, var(--blob-c) 46%, transparent) 38%, transparent 72%); animation: blobDrift2 18s ease-in-out infinite alternate; }
     .liquid-blob.b3 { --blob-c: var(--accent-cyan); width: 380px; height: 380px; bottom: 2%; left: 6%; background: radial-gradient(circle, var(--blob-c) 0%, color-mix(in srgb, var(--blob-c) 46%, transparent) 38%, transparent 72%); animation: blobDrift3 16s ease-in-out infinite alternate; }
@@ -2510,7 +2511,7 @@ export function buildMiniAppHTML() {
     #fullPlayer.cover-mode-active .cover-ambient-canvas { opacity: 1; }
     .bass-orb-wrapper { position: relative; width: 240px; height: 240px; display: flex; align-items: center; justify-content: center; z-index: 2; }
     .bass-orb-scale { position: relative; width: 184px; height: 184px; display: flex; align-items: center; justify-content: center; will-change: transform; }
-    .orb-glow { position: absolute; inset: -36px; border-radius: 50%; background: radial-gradient(circle, var(--primary) 0%, var(--accent) 44%, transparent 72%); filter: blur(26px); mix-blend-mode: screen; opacity: 0.72; pointer-events: none; will-change: transform, opacity; }
+    .orb-glow { position: absolute; inset: -36px; border-radius: 50%; background: radial-gradient(circle, var(--primary) 0%, var(--accent) 44%, transparent 72%); filter: blur(14px); mix-blend-mode: screen; opacity: 0.72; pointer-events: none; will-change: transform, opacity; }
     .bass-orb { width: 184px; height: 184px; border-radius: 50%; background: radial-gradient(circle at 34% 32%, var(--accent), var(--primary) 52%, #3b82f6 95%); box-shadow: inset 0 0 32px rgba(255, 255, 255, 0.34); position: relative; }
 
     .vinyl-wrapper { width: 268px; height: 268px; position: relative; display: flex; align-items: center; justify-content: center; z-index: 2; }
@@ -2535,13 +2536,14 @@ export function buildMiniAppHTML() {
     #fullPlayer.cover-mode-active .player-top-bar { position: relative; z-index: 16; padding: 0 4px; margin-bottom: 4px; }
     #fullPlayer.cover-mode-active .player-close-btn { background: rgba(255, 255, 255, 0.085); border-color: rgba(255, 255, 255, 0.10); width: 36px; height: 36px; }
     #fullPlayer.cover-mode-active .visualizer-area { position: relative; z-index: 12; isolation: isolate; flex: 0 0 auto; min-height: 0; max-height: none; margin: 0; align-items: flex-start; justify-content: center; padding: 6px 0 0; }
-    #fullPlayer.cover-mode-active .cover-ambient-canvas { z-index: 2; opacity: 1; top: -32px; bottom: 0; height: calc(100% + 32px); }
+    #fullPlayer.cover-mode-active .liquid-blob { animation: none !important; transition: none !important; }
+    #fullPlayer.cover-mode-active .cover-ambient-canvas { z-index: 2; opacity: 1; top: -28px; bottom: 120px; height: calc(100% - 92px); }
     #fullPlayer.cover-mode-active .cover-glass-stage { position: relative; z-index: 12; width: min(88vw, 41.5vh, 354px); height: min(88vw, 41.5vh, 354px); border-radius: 22px; padding: 0; background: #141824; border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 22px 50px rgba(0, 0, 0, 0.62), 0 0 40px color-mix(in srgb, var(--primary) 24%, transparent); transform: none; }
     #fullPlayer.cover-mode-active.is-playing .cover-glass-stage { transform: scale(1.015); box-shadow: 0 26px 58px rgba(0, 0, 0, 0.68), 0 0 54px color-mix(in srgb, var(--primary) 34%, transparent); }
     #fullPlayer.cover-mode-active .cover-art-view { border-radius: 21px; background: #141824; box-shadow: none; }
     #fullPlayer.cover-mode-active .cover-art-view::after { background: linear-gradient(145deg, rgba(255, 255, 255, 0.09) 0%, transparent 42%); }
-    #fullPlayer.cover-mode-active .player-bottom-dock { position: relative; z-index: 4; flex: 1 1 auto; justify-content: space-evenly; width: calc(100% + 28px); margin: -132px -14px 0; padding: 148px 20px calc(var(--safe-bottom) + 18px); border-radius: 34px 34px 0 0; overflow: hidden; background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, color-mix(in srgb, var(--primary) 22%, rgba(220, 232, 255, 0.18)) 18%, color-mix(in srgb, var(--surface-2) 48%, rgba(44, 52, 74, 0.68)) 48%, color-mix(in srgb, var(--surface) 78%, rgba(16, 20, 32, 0.92)) 82%, rgba(11, 13, 21, 0.97) 100%); backdrop-filter: blur(10px) saturate(1.35); -webkit-backdrop-filter: blur(10px) saturate(1.35); border-top: 1.5px solid rgba(255, 255, 255, 0.34); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), inset 0 18px 38px rgba(255, 255, 255, 0.08), 0 -14px 36px rgba(0, 0, 0, 0.34); }
-    #fullPlayer.dragging .player-bottom-dock, #fullPlayer.spring-anim .player-bottom-dock { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+    #fullPlayer.cover-mode-active .player-bottom-dock { position: relative; z-index: 4; flex: 1 1 auto; justify-content: space-evenly; width: calc(100% + 28px); margin: -132px -14px 0; padding: 148px 20px calc(var(--safe-bottom) + 18px); border-radius: 34px 34px 0 0; overflow: hidden; background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, color-mix(in srgb, var(--primary) 22%, rgba(220, 232, 255, 0.18)) 18%, color-mix(in srgb, var(--surface-2) 48%, rgba(44, 52, 74, 0.68)) 48%, color-mix(in srgb, var(--surface) 78%, rgba(16, 20, 32, 0.92)) 82%, rgba(11, 13, 21, 0.97) 100%); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border-top: 1.5px solid rgba(255, 255, 255, 0.34); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), inset 0 18px 38px rgba(255, 255, 255, 0.08), 0 -14px 36px rgba(0, 0, 0, 0.34); }
+    #fullPlayer:not(.open) .player-bottom-dock, #fullPlayer.fp-sliding .player-bottom-dock, #fullPlayer.dragging .player-bottom-dock, #fullPlayer.spring-anim .player-bottom-dock { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
     #fullPlayer.cover-mode-active .player-bottom-dock::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 0; background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.08) 22%, rgba(255, 255, 255, 0.01) 50%, transparent 72%); }
     #fullPlayer.cover-mode-active .player-bottom-dock > * { position: relative; z-index: 1; }
     #fullPlayer.cover-mode-active .player-meta { margin: 0 0 10px; padding: 0; }
@@ -2558,12 +2560,12 @@ export function buildMiniAppHTML() {
     .player-meta { margin: 4px 0 14px; display: flex; flex-direction: column; gap: 4px; touch-action: none; user-select: none; -webkit-user-select: none; }
     .player-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
     .player-meta-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-    .player-share-btn { width: 40px; height: 40px; border-radius: 14px; background: rgba(255, 255, 255, 0.1); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.18); display: inline-flex; align-items: center; justify-content: center; color: #fff; cursor: pointer; flex-shrink: 0; transition: transform 0.14s, background 0.15s; }
+    .player-share-btn { width: 40px; height: 40px; border-radius: 14px; background: rgba(255, 255, 255, 0.11); border: 1px solid rgba(255, 255, 255, 0.18); display: inline-flex; align-items: center; justify-content: center; color: #fff; cursor: pointer; flex-shrink: 0; transition: transform 0.14s, background 0.15s; }
     .player-share-btn:active { transform: scale(0.92); background: rgba(255, 255, 255, 0.18); }
     .player-title { font-size: 20px; font-weight: 800; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .player-artist { font-size: 14px; color: rgba(255, 255, 255, 0.72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .player-quick-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; }
-    .p-action-btn { flex: 1; height: 42px; border-radius: var(--radius-md); background: rgba(255, 255, 255, 0.09); border: 1px solid rgba(255, 255, 255, 0.14); display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; font-weight: 700; color: #fff; cursor: pointer; transition: background 0.15s, transform 0.1s; backdrop-filter: blur(10px); touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; position: relative; z-index: 3; }
+    .p-action-btn { flex: 1; height: 42px; border-radius: var(--radius-md); background: rgba(255, 255, 255, 0.09); border: 1px solid rgba(255, 255, 255, 0.14); display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; font-weight: 700; color: #fff; cursor: pointer; transition: background 0.15s, transform 0.1s; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; position: relative; z-index: 3; }
     .p-action-btn > * { pointer-events: none; }
     .p-action-btn.icon-only { flex: 0 0 46px; padding: 0; }
     .p-action-btn:active { transform: scale(0.95); background: rgba(255, 255, 255, 0.16); }
@@ -2600,7 +2602,7 @@ export function buildMiniAppHTML() {
 
     .lyrics-view { position: fixed; inset: 0; z-index: 200; background: linear-gradient(180deg, #1b1629 0%, #09070f 100%); display: none; flex-direction: column; overflow: hidden; width: 100%; height: 100vh; height: 100dvh; max-height: 100dvh; padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); }
     .lyrics-view.open { display: flex; }
-    .lyrics-top-bar { position: relative; z-index: 12; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 18px; background: rgba(16, 12, 26, 0.72); backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4); border-bottom: 1px solid rgba(255, 255, 255, 0.12); flex-shrink: 0; touch-action: none; }
+    .lyrics-top-bar { position: relative; z-index: 12; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 18px; background: rgba(16, 12, 26, 0.95); border-bottom: 1px solid rgba(255, 255, 255, 0.12); flex-shrink: 0; touch-action: none; }
     .lyrics-track-info { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
     .lyrics-thumb { width: 44px; height: 44px; border-radius: 10px; object-fit: cover; background: #222; flex-shrink: 0; }
     .lyrics-track-meta { display: flex; flex-direction: column; min-width: 0; }
@@ -2624,7 +2626,7 @@ export function buildMiniAppHTML() {
     button.lyrics-line.active { color: #ffffff !important; opacity: 1; font-weight: 700; transform: translate3d(0, 0, 0) scale(1.035); text-shadow: 0 0 18px rgba(255, 255, 255, 0.34); }
     .lyrics-translate-badge { align-self: center; font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.76); background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); padding: 4px 12px; border-radius: 999px; animation: lyricSubReveal 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
     .lyrics-empty-state { margin: auto; text-align: center; color: rgba(255, 255, 255, 0.6); font-size: 15px; line-height: 1.7; padding: 20px; }
-    .lyrics-bottom-bar { flex-shrink: 0; position: relative; z-index: 12; background: rgba(12, 9, 20, 0.8); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); padding: 10px 20px 16px; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid rgba(255, 255, 255, 0.09); touch-action: none; }
+    .lyrics-bottom-bar { flex-shrink: 0; position: relative; z-index: 12; background: rgba(12, 9, 20, 0.96); padding: 10px 20px 16px; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid rgba(255, 255, 255, 0.09); touch-action: none; }
     .lyrics-controls-row { display: flex; align-items: center; justify-content: center; gap: 32px; direction: ltr; }
     .lyrics-ctrl-btn { width: 42px; height: 42px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer; background: rgba(255, 255, 255, 0.08); transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
     .lyrics-ctrl-btn:active { transform: scale(0.9); }
@@ -2720,7 +2722,7 @@ export function buildMiniAppHTML() {
     .playlist-detail-view { position: fixed; inset: 0; z-index: 80; background: var(--bg); display: flex; flex-direction: column; overflow: hidden; transform: translateX(100%); transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1); }
     [dir="rtl"] .playlist-detail-view { transform: translateX(-100%); }
     .playlist-detail-view.open { transform: translateX(0); }
-    .pl-detail-header { position: relative; z-index: 10; flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: calc(var(--safe-top) + 12px) 16px 12px; background: rgba(14, 10, 24, 0.84); backdrop-filter: blur(18px); border-bottom: 1px solid var(--border); direction: ltr; }
+    .pl-detail-header { position: relative; z-index: 10; flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: calc(var(--safe-top) + 12px) 16px 12px; background: rgba(14, 10, 24, 0.95); border-bottom: 1px solid var(--border); direction: ltr; }
     .pl-detail-body-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
     .pl-detail-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: calc(var(--safe-bottom) + 115px); padding-right: 26px; position: relative; scrollbar-width: none; }
     .pl-detail-scroll::-webkit-scrollbar { display: none; }
@@ -2771,7 +2773,7 @@ export function buildMiniAppHTML() {
     .lyrics-lang-option.selected .lyrics-lang-radio { border-color: var(--primary); background: var(--primary); box-shadow: 0 0 10px color-mix(in srgb, var(--primary) 45%, transparent); }
     .lyrics-lang-option.selected .lyrics-lang-radio::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #fff; }
 
-    .sheet-overlay { position: fixed; inset: 0; z-index: 150; background: rgba(5, 3, 12, 0.68); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); display: flex; align-items: flex-end; justify-content: center; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.34s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.34s; will-change: opacity; }
+    .sheet-overlay { position: fixed; inset: 0; z-index: 150; background: rgba(5, 3, 12, 0.78); display: flex; align-items: flex-end; justify-content: center; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.28s; will-change: opacity; }
     .sheet-overlay.open { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s; }
     .sheet-body { width: 100%; max-width: 540px; background: #140e24; border-top: 1px solid var(--border-light); border-radius: 24px 24px 0 0; padding: 12px 20px calc(var(--safe-bottom) + 24px); max-height: 85vh; overflow-y: auto; transform: translate3d(0, 100%, 0); opacity: 0.96; transition: transform 0.36s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.28s ease; will-change: transform, opacity; overscroll-behavior: contain; }
     .sheet-overlay.open .sheet-body { transform: translate3d(0, 0, 0); opacity: 1; transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease; }
@@ -2842,7 +2844,7 @@ export function buildMiniAppHTML() {
     .cache-limit-save-btn { flex: 1.25; height: 44px; border-radius: 14px; background: linear-gradient(135deg, var(--primary), var(--accent)); box-shadow: 0 6px 18px color-mix(in srgb, var(--primary) 38%, transparent); color: #fff; font-size: 13px; font-weight: 800; cursor: pointer; transition: transform 0.12s; }
     .cache-limit-save-btn:active { transform: scale(0.97); }
 
-    .confirm-dialog { position: fixed; inset: 0; z-index: 300; background: rgba(0, 0, 0, 0.76); backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center; padding: 20px; }
+    .confirm-dialog { position: fixed; inset: 0; z-index: 300; background: rgba(0, 0, 0, 0.8); display: none; align-items: center; justify-content: center; padding: 20px; }
     .confirm-dialog.open { display: flex; }
     .confirm-box { width: 100%; max-width: 340px; background: #191228; border: 1px solid var(--border-light); border-radius: var(--radius-lg); padding: 20px; text-align: center; }
     .confirm-title { font-size: 16px; font-weight: 800; margin-bottom: 8px; }
@@ -2865,7 +2867,7 @@ export function buildMiniAppHTML() {
       from { transform: scaleX(1); }
       to { transform: scaleX(0); }
     }
-    .toast-card { background: rgba(24, 18, 42, 0.96); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid var(--border-light); border-radius: var(--radius-md); padding: 11px 14px; color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: space-between; gap: 10px; pointer-events: auto; touch-action: none; animation: toastEnter 0.34s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s ease-out; }
+    .toast-card { background: rgba(24, 18, 42, 0.98); border: 1px solid var(--border-light); border-radius: var(--radius-md); padding: 11px 14px; color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: space-between; gap: 10px; pointer-events: auto; touch-action: none; animation: toastEnter 0.34s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s ease-out; }
     .toast-card.toast-shuffle { position: relative; overflow: hidden; padding: 10px 14px 12px; background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 22%, rgba(19, 13, 35, 0.97)), rgba(17, 11, 31, 0.97) 58%, color-mix(in srgb, var(--accent) 18%, rgba(19, 13, 35, 0.97))); border: 1px solid color-mix(in srgb, var(--primary) 50%, rgba(255, 255, 255, 0.16)); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.64), 0 0 24px color-mix(in srgb, var(--primary) 26%, transparent); }
     .toast-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
     .toast-shuffle-badge { width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; color: #fff; background: linear-gradient(135deg, var(--primary), var(--accent)); box-shadow: 0 4px 14px color-mix(in srgb, var(--primary) 42%, transparent); }
@@ -3557,7 +3559,7 @@ export function buildMiniAppHTML() {
   <div id="fastScrubBubble" class="fast-scrub-bubble" dir="ltr" aria-hidden="true"></div>
   <div id="toastContainer" class="toast-container"></div>
   <audio id="audioEngine" preload="auto" crossorigin="anonymous"></audio>
-  <script defer src="/app/app.js?v=20261114v3"></script>
+  <script defer src="/app/app.js?v=20261114v4"></script>
 </body>
 </html>`;
 }
@@ -4735,10 +4737,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     hostEl.insertBefore(svg, hostEl.firstChild);
     if (thumb) hostEl.appendChild(thumb);
 
+    var lastStaticKey = '';
     return function renderWave(percent, phase, ampScale) {
       var clamped = Math.max(0, Math.min(100, percent || 0));
       var endX = (clamped / 100) * 300;
       var effAmp = isStraight ? 0 : baseAmp * (typeof ampScale === 'number' ? ampScale : 1);
+      var isFlat = isStraight || effAmp < 0.03;
+      if (isFlat) {
+        var staticKey = endX.toFixed(1) + ':' + (endX < 0.8 ? '0' : '1');
+        if (staticKey === lastStaticKey) return;
+        lastStaticKey = staticKey;
+      } else {
+        lastStaticKey = '';
+      }
 
       if (endX >= 299.5) {
         bgLine.setAttribute('x1', '300');
@@ -4757,7 +4768,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         return;
       }
 
-      if (isStraight || effAmp < 0.03) {
+      if (isFlat) {
         wavePath.setAttribute('d', 'M 0 ' + midY + ' L ' + endX.toFixed(1) + ' ' + midY);
         if (thumb) {
           thumb.style.left = clamped.toFixed(2) + '%';
@@ -4766,7 +4777,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         return;
       }
 
-      var step = 3.5;
+      var step = 6;
       var freq = 0.125;
       var startY = midY + Math.sin(-phase) * effAmp;
       var d = 'M 0 ' + startY.toFixed(2);
@@ -4789,11 +4800,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   var renderPlayerWave = buildWavyWidget(document.getElementById('playerWavyHost'), { gradId: 'waveGradPlayer', height: 18, amp: 1.65, strokeWidth: 3.1, showThumb: true });
   var renderLyricsWave = buildWavyWidget(document.getElementById('lyricsWavyHost'), { gradId: 'waveGradLyrics', height: 18, amp: 1.45, strokeWidth: 2.9, showThumb: true });
+  var lastMiniWavePct = -1;
   function renderMiniWave(percent) {
     var fill = document.getElementById('miniProgressFill');
     if (!fill) return;
     var clamped = Math.max(0, Math.min(100, percent || 0));
-    fill.style.width = clamped.toFixed(2) + '%';
+    if (Math.abs(clamped - lastMiniWavePct) < 0.08) return;
+    lastMiniWavePct = clamped;
+    fill.style.transform = 'scaleX(' + (clamped / 100).toFixed(4) + ')';
   }
 
   var currentProgressPercent = 0;
@@ -7128,14 +7142,31 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var fullPlayerEl = document.getElementById('fullPlayer');
   var miniPlayerEl = document.getElementById('miniPlayer');
   var playerSpringRaf = 0;
+  var fpSlideTimer = 0;
+  var resetPlayerSwipeState = function () {};
+
+  function markPlayerSliding(ms) {
+    if (!fullPlayerEl) return;
+    if (fpSlideTimer) clearTimeout(fpSlideTimer);
+    fullPlayerEl.classList.add('fp-sliding');
+    fpSlideTimer = setTimeout(function () {
+      fpSlideTimer = 0;
+      if (fullPlayerEl) fullPlayerEl.classList.remove('fp-sliding');
+    }, ms || 280);
+  }
 
   function stopPlayerSpring() {
     if (playerSpringRaf) {
       cancelAnimationFrame(playerSpringRaf);
       playerSpringRaf = 0;
     }
-    fullPlayerEl.classList.remove('spring-anim');
+    if (fpSlideTimer) {
+      clearTimeout(fpSlideTimer);
+      fpSlideTimer = 0;
+    }
+    fullPlayerEl.classList.remove('spring-anim', 'spring-closing', 'fp-sliding');
     miniPlayerEl.classList.remove('dragging-player');
+    resetPlayerSwipeState();
   }
 
   function syncMiniPlayerForFullY(yPx, vh) {
@@ -7177,9 +7208,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         state.playerOpen = true;
         pushOverlay('fullPlayer', closeFullPlayer);
       }
+      fullPlayerEl.style.pointerEvents = '';
+      fullPlayerEl.classList.remove('spring-closing');
       fullPlayerEl.classList.add('open');
     } else {
       state.playerOpen = false;
+      fullPlayerEl.style.pointerEvents = 'none';
+      fullPlayerEl.classList.add('spring-closing');
       fullPlayerEl.classList.remove('open');
       popOverlay('fullPlayer');
     }
@@ -7205,9 +7240,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
       if ((Math.abs(targetY - y) < 0.8 && Math.abs(v) < 18) || (now - springStartedAt) > 480) {
         playerSpringRaf = 0;
-        fullPlayerEl.classList.remove('spring-anim');
-        fullPlayerEl.classList.remove('dragging');
+        fullPlayerEl.classList.remove('spring-anim', 'spring-closing', 'dragging');
         fullPlayerEl.style.transform = '';
+        fullPlayerEl.style.pointerEvents = shouldOpen ? '' : 'none';
         clearMiniPlayerDragStyles();
         return;
       }
@@ -7221,20 +7256,22 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     state.playerOpen = true;
     if (fullPlayerEl) fullPlayerEl.scrollTop = 0;
     ensurePlayerCoverReady();
-    fullPlayerEl.classList.remove('dragging');
-    fullPlayerEl.classList.remove('spring-anim');
+    fullPlayerEl.classList.remove('dragging', 'spring-anim', 'spring-closing');
     fullPlayerEl.style.transform = '';
+    fullPlayerEl.style.pointerEvents = '';
     clearMiniPlayerDragStyles();
+    markPlayerSliding(280);
     fullPlayerEl.classList.add('open');
     pushOverlay('fullPlayer', closeFullPlayer);
   }
   function closeFullPlayer() {
     stopPlayerSpring();
     state.playerOpen = false;
-    fullPlayerEl.classList.remove('dragging');
-    fullPlayerEl.classList.remove('spring-anim');
+    fullPlayerEl.classList.remove('dragging', 'spring-anim', 'spring-closing');
     fullPlayerEl.style.transform = '';
+    fullPlayerEl.style.pointerEvents = 'none';
     clearMiniPlayerDragStyles();
+    markPlayerSliding(280);
     fullPlayerEl.classList.remove('open');
     popOverlay('fullPlayer');
   }
@@ -7292,10 +7329,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     function finishMiniDrag(e) {
       if (!mpDragging) return;
       if (e && mpPointerId != null && e.pointerId != null && e.pointerId !== mpPointerId) return;
+      var wasMoved = mpMoved;
       detachMiniWindowListeners();
       mpDragging = false;
+      mpMoved = false;
       mpPointerId = null;
-      if (!mpMoved) {
+      if (e && e.type === 'pointercancel') {
+        fullPlayerEl.classList.remove('dragging');
+        if (!state.playerOpen) fullPlayerEl.style.transform = '';
+        clearMiniPlayerDragStyles();
+        return;
+      }
+      if (!wasMoved) {
         lastMiniPointerOpen = Date.now();
         openFullPlayer();
         return;
@@ -7345,6 +7390,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       window.removeEventListener('pointercancel', endFullDrag);
     }
     function startFullDrag(e) {
+      if (!state.playerOpen) return;
       if (e.target.closest('button') || e.target.closest('input') || e.target.closest('.wavy-seeker') || e.target.closest('.player-quick-actions')) return;
       if (fullPlayerEl.scrollTop > 2) return;
       if (e.cancelable) e.preventDefault();
@@ -7375,17 +7421,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     function endFullDrag(e) {
       if (!fpDragging) return;
       if (e && fpPointerId != null && e.pointerId != null && e.pointerId !== fpPointerId) return;
+      var wasMoved = fpMoved;
       detachFullWindowListeners();
       fpDragging = false;
+      fpMoved = false;
       fpPointerId = null;
-      if (!fpMoved) {
+      if (!wasMoved) {
         fullPlayerEl.classList.remove('dragging');
         fullPlayerEl.style.transform = '';
         clearMiniPlayerDragStyles();
         return;
       }
       var dy = fpLastY - fpStartY;
-      var vel = fpVel.getVel();
+      var vel = (e && e.type === 'pointercancel') ? 0 : fpVel.getVel();
       var vh = window.innerHeight || 800;
       var rubber = dy < 0 ? dy * 0.16 : Math.min(vh, dy);
       var shouldClose = (dy > Math.max(76, vh * 0.22) && vel >= -0.15) || (vel > 0.35 && dy > 20);
@@ -7395,6 +7443,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         animatePlayerSpring(rubber, vel, true);
       }
     }
+    resetPlayerSwipeState = function () {
+      detachMiniWindowListeners();
+      detachFullWindowListeners();
+      mpDragging = false;
+      mpMoved = false;
+      mpPointerId = null;
+      fpDragging = false;
+      fpMoved = false;
+      fpPointerId = null;
+    };
     var dragZones = [
       document.getElementById('playerTopBar'),
       document.getElementById('visualizerArea'),
@@ -7417,13 +7475,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var coverCanvas = document.getElementById('coverAmbientCanvas');
     var coverCtx = coverCanvas ? coverCanvas.getContext('2d') : null;
     var coverParticles = [];
-    for (var cpIdx = 0; cpIdx < 28; cpIdx++) {
+    for (var cpIdx = 0; cpIdx < 14; cpIdx++) {
       coverParticles.push({
         x: ((cpIdx * 37 + 13) % 100) / 100,
         y: ((cpIdx * 61 + 29) % 100) / 100,
         vx: (((cpIdx % 7) - 3) * 0.012),
         vy: -0.018 - ((cpIdx % 5) * 0.008),
-        r: 1.8 + (cpIdx % 4) * 1.15,
+        r: 2.0 + (cpIdx % 4) * 1.15,
         cIdx: cpIdx % 3,
         phase: cpIdx * 0.85,
         alpha: 0.25 + (cpIdx % 4) * 0.14
@@ -7434,6 +7492,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var particleSprites = [];
     var particleSpriteSig = '';
     var particleAccumulator = 0;
+    var waveAccumulator = 0;
 
     function getCoverParticleSprites(cols) {
       var sig = cols.map(function (c) { return c.join(','); }).join('|');
@@ -7462,16 +7521,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     function renderCoverParticles(dtSec, pulseVal, playingNow) {
       if (!coverCanvas || !coverCtx) return;
       var rect = coverCanvas.getBoundingClientRect();
-      var w = Math.max(120, Math.round(rect.width || 320));
-      var h = Math.max(120, Math.round(rect.height || 320));
-      if (w !== coverCanvasW || h !== coverCanvasH) {
-        coverCanvasW = w;
-        coverCanvasH = h;
-        coverCanvas.width = w;
-        coverCanvas.height = h;
+      var cssW = Math.max(120, Math.round(rect.width || 320));
+      var cssH = Math.max(120, Math.round(rect.height || 260));
+      var bufW = Math.max(80, Math.round(cssW * 0.5));
+      var bufH = Math.max(80, Math.round(cssH * 0.5));
+      if (bufW !== coverCanvasW || bufH !== coverCanvasH) {
+        coverCanvasW = bufW;
+        coverCanvasH = bufH;
+        coverCanvas.width = bufW;
+        coverCanvas.height = bufH;
       }
       coverCtx.setTransform(1, 0, 0, 1, 0, 0);
-      coverCtx.clearRect(0, 0, w, h);
+      coverCtx.clearRect(0, 0, bufW, bufH);
+      coverCtx.setTransform(0.5, 0, 0, 0.5, 0, 0);
       var speedBoost = playingNow ? (1 + pulseVal * 1.85) : 0.35;
       var cols = coverParticleColors && coverParticleColors.length >= 3
         ? coverParticleColors
@@ -7485,8 +7547,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (pt.y < -0.06) { pt.y = 1.06; pt.x = ((i * 53 + Math.floor(tClock * 11)) % 100) / 100; }
         if (pt.x < -0.06) pt.x = 1.05;
         if (pt.x > 1.06) pt.x = -0.05;
-        var px = pt.x * w;
-        var py = pt.y * h;
+        var px = pt.x * cssW;
+        var py = pt.y * cssH;
         var sprite = sprites[pt.cIdx % sprites.length];
         var drawRadius = pt.r * (1 + (playingNow ? pulseVal * 0.65 : 0)) * 3.4;
         var op = Math.min(0.85, pt.alpha * (0.7 + 0.3 * Math.sin(pt.phase)) * (playingNow ? (0.85 + pulseVal * 0.45) : 0.45));
@@ -7554,10 +7616,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (state.currentSong && !state.playerOpen && miniVinylEl) miniVinylEl.style.transform = rotStr;
       }
 
-      var isPlayerTransitioning = fullPlayerEl && (fullPlayerEl.classList.contains('dragging') || fullPlayerEl.classList.contains('spring-anim'));
+      var isPlayerTransitioning = fullPlayerEl && (fullPlayerEl.classList.contains('dragging') || fullPlayerEl.classList.contains('spring-anim') || fullPlayerEl.classList.contains('fp-sliding'));
       if (state.playerOpen && state.playerMode === 'cover' && !isPlayerTransitioning) {
         particleAccumulator += dt;
-        if (particleAccumulator >= 0.042) {
+        if (particleAccumulator >= 0.066) {
           var steppedDt = particleAccumulator;
           particleAccumulator = 0;
           renderCoverParticles(steppedDt, orbPulse, state.isPlaying);
@@ -7577,11 +7639,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (lyricsOpen && state.isPlaying && !audio.paused) {
         syncLyricsTime((audio.currentTime || 0) + 0.12);
       }
-      if (state.playerOpen) {
-        renderPlayerWave(currentProgressPercent, wavePhase, waveAmpScale);
-      }
-      if (lyricsOpen) {
-        renderLyricsWave(currentProgressPercent, wavePhase, waveAmpScale);
+      waveAccumulator += dt;
+      if (waveAccumulator >= 0.032) {
+        waveAccumulator = 0;
+        if (state.playerOpen && !isPlayerTransitioning) {
+          renderPlayerWave(currentProgressPercent, wavePhase, waveAmpScale);
+        }
+        if (lyricsOpen) {
+          renderLyricsWave(currentProgressPercent, wavePhase, waveAmpScale);
+        }
       }
       if (state.currentSong && !state.playerOpen) {
         renderMiniWave(currentProgressPercent);
@@ -7594,7 +7660,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   /* Lyrics Engine + Click-to-Seek Single-Jump Fix (Req #9 & #10) */
   var lyricsContentEl = document.getElementById('lyricsContent');
   var isProgrammaticLyricScroll = false;
+  var programmaticScrollUntil = 0;
   var lyricScrollAnimId = 0;
+  function setLyricsScrollTopProgrammatic(topVal) {
+    if (!lyricsContentEl) return;
+    isProgrammaticLyricScroll = true;
+    programmaticScrollUntil = performance.now() + 140;
+    lyricsContentEl.scrollTop = topVal;
+    requestAnimationFrame(function () { isProgrammaticLyricScroll = false; });
+  }
   function cancelLyricScrollAnim() {
     if (lyricScrollAnimId) {
       cancelAnimationFrame(lyricScrollAnimId);
@@ -7605,11 +7679,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   ['wheel', 'touchstart', 'pointerdown'].forEach(function (evtName) {
     lyricsContentEl.addEventListener(evtName, function () {
       cancelLyricScrollAnim();
+      programmaticScrollUntil = 0;
       state.lyricsUserScrollUntil = performance.now() + 2600;
     }, { passive: true });
   });
   lyricsContentEl.addEventListener('scroll', function () {
-    if (!isProgrammaticLyricScroll) state.lyricsUserScrollUntil = performance.now() + 2600;
+    if (!isProgrammaticLyricScroll && performance.now() > programmaticScrollUntil) {
+      state.lyricsUserScrollUntil = performance.now() + 2600;
+    }
   }, { passive: true });
 
   function buildLyricsLinesSignature(lines) {
@@ -7648,6 +7725,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       state.lastLyricsState = 'loading';
       lyricsContentEl.innerHTML = '<div class="lyrics-empty-state">' + t('loadingLyrics') + '</div>';
       isProgrammaticLyricScroll = true;
+      programmaticScrollUntil = performance.now() + 140;
       lyricsContentEl.scrollTop = 0;
       requestAnimationFrame(function () { isProgrammaticLyricScroll = false; });
     }
@@ -7681,16 +7759,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var newParsed = parseLRC(data.lyrics);
         var prevSig = state.lastLyricsState === 'synced' ? buildLyricsLinesSignature(state.lyrics) : '';
         var nextSig = buildLyricsLinesSignature(newParsed);
+        var isLyrOpenNow = Boolean(document.getElementById('lyricsView').classList.contains('open'));
         if (isSameReload && prevSig && prevSig === nextSig) {
           state.lyrics = newParsed;
-          syncLyricsTime((audio.currentTime || 0) + 0.12, false);
+          syncLyricsTime((audio.currentTime || 0) + 0.12, isLyrOpenNow && performance.now() > state.lyricsUserScrollUntil, isLyrOpenNow);
           return;
         }
         state.lastLyricsState = 'synced';
         state.lyrics = newParsed;
         state.lyricsActiveIndex = -1;
         renderLyrics(state.lyrics);
-        syncLyricsTime((audio.currentTime || 0) + 0.12, false);
+        syncLyricsTime((audio.currentTime || 0) + 0.12, isLyrOpenNow, isLyrOpenNow);
         if (state.lyricsTranslateEnabled) requestLyricsTranslation(song);
       } else if (data && (data.lyrics || data.plain)) {
         if (!isSameReload || (state.lyrics.length === 0 && !state.lyricsRawPlain)) {
@@ -7751,9 +7830,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     );
     var dist = Math.abs(targetTop - lyricsContentEl.scrollTop);
     if (instant || dist < 2) {
-      isProgrammaticLyricScroll = true;
-      lyricsContentEl.scrollTop = targetTop;
-      requestAnimationFrame(function () { isProgrammaticLyricScroll = false; });
+      setLyricsScrollTopProgrammatic(targetTop);
       return;
     }
     var startTop = lyricsContentEl.scrollTop;
@@ -7987,9 +8064,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function renderLyrics(lines) {
     cancelLyricScrollAnim();
     lyricsContentEl.innerHTML = '';
-    isProgrammaticLyricScroll = true;
-    lyricsContentEl.scrollTop = 0;
-    requestAnimationFrame(function () { isProgrammaticLyricScroll = false; });
+    setLyricsScrollTopProgrammatic(0);
     if (lines.length === 0) {
       state.lastLyricsState = 'notFound';
       lyricsContentEl.innerHTML = '<div class="lyrics-empty-state">' + t('lyricsNotFound') + '</div>';
@@ -8028,9 +8103,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function renderPlainLyrics(plain) {
     cancelLyricScrollAnim();
     lyricsContentEl.innerHTML = '';
-    isProgrammaticLyricScroll = true;
-    lyricsContentEl.scrollTop = 0;
-    requestAnimationFrame(function () { isProgrammaticLyricScroll = false; });
+    setLyricsScrollTopProgrammatic(0);
     var lines = String(plain || '').split('\n').map(function (ln) { return ln.trim(); }).filter(function (ln) { return ln.length > 0; });
     var rtlRegex = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
     lines.forEach(function (lineText) {
@@ -8049,7 +8122,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
   }
 
-  function syncLyricsTime(currentTime, forceCenter) {
+  function syncLyricsTime(currentTime, forceCenter, instantCenter) {
     if (!state.lyrics || state.lyrics.length === 0) return;
     if (audio.seeking || (!forceCenter && performance.now() < state.lyricsSeekLockUntil)) return;
     var activeIdx = -1;
@@ -8068,24 +8141,31 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (act) targetEl = el;
       });
       if (targetEl && (forceCenter || performance.now() > state.lyricsUserScrollUntil)) {
-        scrollLyricToCenter(targetEl, Boolean(forceCenter));
+        scrollLyricToCenter(targetEl, Boolean(instantCenter));
+      } else if (forceCenter && activeIdx < 0 && lyricsContentEl) {
+        cancelLyricScrollAnim();
+        setLyricsScrollTopProgrammatic(0);
       }
     }
   }
 
   function openLyricsView() {
     cancelLyricScrollAnim();
-    document.getElementById('lyricsView').classList.add('open');
+    state.lyricsUserScrollUntil = 0;
+    state.lyricsSeekLockUntil = 0;
+    var lyrView = document.getElementById('lyricsView');
+    lyrView.classList.add('open');
     pushOverlay('lyricsView', closeLyricsView);
-    isProgrammaticLyricScroll = true;
-    lyricsContentEl.scrollTop = 0;
-    state.lyricsUserScrollUntil = performance.now() + 3000;
-    requestAnimationFrame(function () {
-      isProgrammaticLyricScroll = true;
-      lyricsContentEl.scrollTop = 0;
-      syncLyricsTime((audio.currentTime || 0) + 0.12, false);
-      requestAnimationFrame(function () { isProgrammaticLyricScroll = false; });
-    });
+    if (state.lastLyricsState === 'synced' && state.lyrics && state.lyrics.length > 0) {
+      syncLyricsTime((audio.currentTime || 0) + 0.12, true, true);
+      requestAnimationFrame(function () {
+        if (lyrView.classList.contains('open')) {
+          syncLyricsTime((audio.currentTime || 0) + 0.12, true, true);
+        }
+      });
+    } else {
+      setLyricsScrollTopProgrammatic(0);
+    }
     if (state.lyricsTranslateEnabled && state.currentSong && getActiveLyricsTextLines().length > 0 && !hasNonEmptyTranslations(state.lyricsTranslations) && !state.lyricsTranslating) {
       requestLyricsTranslation(state.currentSong);
     }
