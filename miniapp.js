@@ -199,7 +199,7 @@ export function detectLyricsLang(text) {
   if (!s.trim()) return 'unknown';
   const cyrCount = (s.match(/[\u0400-\u04FF]/g) || []).length;
   const arabCount = (s.match(/[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/g) || []).length;
-  const latCount = (s.match(/[A-Za-z]/g) || []).length;
+  const latCount = (s.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/g) || []).length;
   if (arabCount >= cyrCount && arabCount >= latCount && arabCount > 3) {
     if (/[گچپژی]|(?:^|\s)(?:من|تو|او|ما|شما|این|آن|که|از|به|در|با|برای|عشق|شب|روز|دل|چشم|باران|نیست|هست|شده|می)(?:\s|$)/.test(s)) {
       return 'fa';
@@ -208,7 +208,15 @@ export function detectLyricsLang(text) {
   }
   if (cyrCount >= arabCount && cyrCount >= latCount && cyrCount > 3) return 'ru';
   if (latCount > 3) {
-    const enHits = (s.match(/\b(?:the|and|you|that|for|are|with|this|have|from|but|not|what|all|were|when|your|can|there|she|how|will|about|out|them|these|some|her|would|like|into|time|look|more|see|way|could|people|than|been|now|down|day|did|get|come|love|heart|baby|yeah|know|just|don't|i'm|it's|we're|you're|my|me|is|in|on|to|it|of|be|we|he|so|no|up|go)\b/gi) || []).length;
+    // Check non-English Romance/European markers first so French/Spanish/German aren't mislabeled as English
+    const frHits = (s.match(/\b(?:je|tu|il|elle|nous|vous|ils|elles|les|des|une|dans|pour|avec|sans|sur|sous|qui|que|quand|mais|où|pas|plus|tout|tous|mon|ton|son|mes|tes|ses|moi|toi|lui|c'est|j'ai|n'est|qu'on|d'un|l'amour)\b/gi) || []).length;
+    if (frHits >= 2) return 'fr';
+    const esHits = (s.match(/\b(?:el|los|las|una|por|para|con|sin|pero|como|cuando|donde|todo|nada|mi|tu|su|yo|tú|ella|nosotros|que|más|muy|quiero|amor|corazón)\b/gi) || []).length;
+    if (esHits >= 3 && frHits < 2) return 'es';
+    const deHits = (s.match(/\b(?:ich|du|wir|ihr|sie|der|die|das|ein|eine|und|nicht|mit|für|auf|aus|bei|nach|von|zu|über|aber|wenn|weil|mein|dein|sein)\b/gi) || []).length;
+    if (deHits >= 3) return 'de';
+    // Strictly English indicators (exclude universal 2-letter tokens like "me", "on", "in", "no", "to")
+    const enHits = (s.match(/\b(?:the|and|you|that|for|are|with|this|have|from|but|not|what|all|were|when|your|can|there|she|how|will|about|out|them|these|some|her|would|like|into|time|look|more|see|way|could|people|than|been|now|down|day|did|get|come|love|heart|baby|yeah|know|just|don't|i'm|it's|we're|you're|my|because|through|never|always|feel|night|eyes)\b/gi) || []).length;
     if (enHits >= 2 || (s.length < 40 && enHits >= 1)) return 'en';
     return 'other';
   }
@@ -673,6 +681,12 @@ export function scoreLyricsCandidate(targetArtist, targetTitle, targetDuration, 
   return Math.round(score);
 }
 
+function cleanTranslatedLineArtifact(s) {
+  return String(s || '')
+    .replace(/^(?:\[?\d+\]?\s*\|\|\|\s*|\[\s*#\d+\s*\]\s*|【\s*\d+\s*】\s*)/, '')
+    .trim();
+}
+
 export function parseTranslatedLinesOutput(rawOut, expectedCount) {
   const out = new Array(Math.max(0, Number(expectedCount) || 0)).fill('');
   const txt = String(rawOut || '').trim();
@@ -681,6 +695,8 @@ export function parseTranslatedLinesOutput(rawOut, expectedCount) {
   // 1) Try JSON object or array first (Workers AI json_schema / markdown code block)
   const strippedFence = txt.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
   const jsonCandidates = [strippedFence];
+  const objMatch = strippedFence.match(/\{[\s\S]*\}/);
+  if (objMatch) jsonCandidates.push(objMatch[0]);
   const arrMatch = strippedFence.match(/\[[\s\S]*\]/);
   if (arrMatch) jsonCandidates.push(arrMatch[0]);
   for (const jc of jsonCandidates) {
@@ -691,7 +707,7 @@ export function parseTranslatedLinesOutput(rawOut, expectedCount) {
         : (parsed && Array.isArray(parsed.translations) ? parsed.translations : null);
       if (arr && arr.length > 0) {
         for (let i = 0; i < out.length && i < arr.length; i++) {
-          if (arr[i] != null) out[i] = String(arr[i]).trim();
+          if (arr[i] != null) out[i] = cleanTranslatedLineArtifact(arr[i]);
         }
         if (out.some(Boolean)) return out;
       }
@@ -706,7 +722,7 @@ export function parseTranslatedLinesOutput(rawOut, expectedCount) {
           for (const [k, v] of entries) {
             const targetIdx = oneBased ? parseInt(k, 10) - 1 : parseInt(k, 10);
             if (targetIdx >= 0 && targetIdx < out.length && v != null && !out[targetIdx]) {
-              out[targetIdx] = String(v).trim();
+              out[targetIdx] = cleanTranslatedLineArtifact(v);
             }
           }
           if (out.some(Boolean)) return out;
@@ -715,7 +731,7 @@ export function parseTranslatedLinesOutput(rawOut, expectedCount) {
     } catch (e) {}
   }
 
-  // 2) Indexed lines: supports 0|||text, [0]|||text, 0: text, and 1-based lists (1. text, 2) text)
+  // 2) Indexed lines: supports 0|||text, [0]|||text, 【0】 text, 0: text, and 1-based lists
   const lines = strippedFence.split(/\r?\n/);
   const pairs = [];
   for (const rawLine of lines) {
@@ -723,14 +739,19 @@ export function parseTranslatedLinesOutput(rawOut, expectedCount) {
     if (!ln) continue;
     const pipeMatch = ln.match(/^\[?(\d+)\]?\s*\|\|\|\s*(.+)$/);
     if (pipeMatch) {
-      pairs.push({ idx: parseInt(pipeMatch[1], 10), text: pipeMatch[2].trim() });
+      pairs.push({ idx: parseInt(pipeMatch[1], 10), text: cleanTranslatedLineArtifact(pipeMatch[2]) });
+      continue;
+    }
+    const markerMatch = ln.match(/^(?:【\s*(\d+)\s*】|\[\s*#?(\d+)\s*\])\s*(.+)$/);
+    if (markerMatch) {
+      pairs.push({ idx: parseInt(markerMatch[1] || markerMatch[2], 10), text: cleanTranslatedLineArtifact(markerMatch[3]) });
       continue;
     }
     const colonMatch = ln.match(/^(\d+)\s*[:.)\-]\s+(.+)$/);
     if (colonMatch) {
       pairs.push({
         idx: parseInt(colonMatch[1], 10),
-        text: colonMatch[2].replace(/^["']|["']$/g, '').trim(),
+        text: cleanTranslatedLineArtifact(colonMatch[2].replace(/^["']|["']$/g, '')),
       });
     }
   }
@@ -750,7 +771,7 @@ export function parseTranslatedLinesOutput(rawOut, expectedCount) {
 
   // 3) Plain unnumbered lines fallback
   const plainLines = lines
-    .map((s) => s.replace(/^\d+[.)\-:\s]+/, '').replace(/^["']|["'],?$/g, '').trim())
+    .map((s) => cleanTranslatedLineArtifact(s.replace(/^\d+[.)\-:\s]+/, '').replace(/^["']|["'],?$/g, '')))
     .filter(Boolean);
   for (let i = 0; i < out.length && i < plainLines.length; i++) {
     out[i] = plainLines[i];
@@ -917,54 +938,71 @@ async function translateSingleLineExternal(lineText, targetLang, srcLang) {
 async function translateViaGoogleFallback(lines, targetLang, srcLang = 'auto') {
   const out = new Array(lines.length).fill('');
   if (!Array.isArray(lines) || lines.length === 0) return out;
-  const sl = (srcLang && TRANSLATE_LANGS.has(srcLang) && srcLang !== targetLang) ? srcLang : 'auto';
-  const CHUNK = 10;
-  for (let i = 0; i < lines.length; i += CHUNK) {
+  const sl = (srcLang === 'fa' || srcLang === 'ar' || srcLang === 'ru' || srcLang === 'fr' || srcLang === 'es' || srcLang === 'de')
+    ? srcLang
+    : 'auto';
+  const CHUNK = 12;
+  let extBudget = 16; // Stay well within Cloudflare Worker subrequest limit
+  for (let i = 0; i < lines.length && extBudget > 0; i += CHUNK) {
     const slice = lines.slice(i, i + CHUNK);
-    const joined = slice.join('\n');
+    // Use resilient bracket markers so Google Translate preserves line boundaries across verses
+    const markedJoined = slice.map((ln, idx) => '【' + idx + '】 ' + ln).join('\n');
     let chunkAligned = false;
     try {
+      extBudget--;
       const u =
         'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' +
         encodeURIComponent(sl) +
         '&tl=' +
         encodeURIComponent(targetLang) +
         '&dt=t&q=' +
-        encodeURIComponent(joined);
-      const r = await fetch(u, { signal: AbortSignal.timeout(5000) });
+        encodeURIComponent(markedJoined);
+      const r = await fetch(u, { signal: AbortSignal.timeout(5500) });
       if (r.ok) {
         const d = await r.json();
         if (Array.isArray(d) && Array.isArray(d[0])) {
           const translatedJoined = d[0].map((seg) => (Array.isArray(seg) && seg[0] ? String(seg[0]) : '')).join('');
-          const splitLines = translatedJoined.split(/\r?\n/).map((s) => s.trim());
-          if (splitLines.length === slice.length) {
-            chunkAligned = true;
-            for (let j = 0; j < slice.length; j++) {
-              if (splitLines[j] && isValidTranslationText(slice[j], splitLines[j], targetLang)) {
-                out[i + j] = splitLines[j];
-              } else {
-                chunkAligned = false;
+          const markerRe = /(?:【|\[\s*#?)\s*(\d+)\s*(?:】|\])/g;
+          const matches = [...translatedJoined.matchAll(markerRe)];
+          if (matches.length > 0) {
+            for (let mIdx = 0; mIdx < matches.length; mIdx++) {
+              const idxNum = parseInt(matches[mIdx][1], 10);
+              const segStart = matches[mIdx].index + matches[mIdx][0].length;
+              const segEnd = mIdx + 1 < matches.length ? matches[mIdx + 1].index : translatedJoined.length;
+              const val = translatedJoined.slice(segStart, segEnd).replace(/\s*\n+\s*/g, ' ').trim();
+              if (idxNum >= 0 && idxNum < slice.length && val && isValidTranslationText(slice[idxNum], val, targetLang)) {
+                out[i + idxNum] = val;
               }
             }
-          } else if (splitLines.length > 0 && splitLines.length >= Math.floor(slice.length * 0.7)) {
-            for (let j = 0; j < slice.length && j < splitLines.length; j++) {
-              if (splitLines[j] && isValidTranslationText(slice[j], splitLines[j], targetLang)) {
-                out[i + j] = splitLines[j];
+            chunkAligned = slice.every((_, j) => Boolean(out[i + j]));
+          } else {
+            const splitLines = translatedJoined.split(/\r?\n/).map((s) => cleanTranslatedLineArtifact(s));
+            if (splitLines.length === slice.length) {
+              chunkAligned = true;
+              for (let j = 0; j < slice.length; j++) {
+                if (splitLines[j] && isValidTranslationText(slice[j], splitLines[j], targetLang)) {
+                  out[i + j] = splitLines[j];
+                } else {
+                  chunkAligned = false;
+                }
               }
             }
           }
         }
       }
     } catch (e) {}
-    if (!chunkAligned) {
+
+    if (!chunkAligned && extBudget > 0) {
       const missingInSlice = [];
       for (let j = 0; j < slice.length; j++) {
         if (!out[i + j]) missingInSlice.push(j);
       }
-      if (missingInSlice.length > 0 && missingInSlice.length <= 10) {
+      if (missingInSlice.length > 0 && missingInSlice.length <= extBudget) {
+        const toRun = missingInSlice.slice(0, Math.min(6, extBudget));
+        extBudget -= toRun.length;
         await Promise.all(
-          missingInSlice.map(async (j) => {
-            const tr = await translateSingleLineExternal(slice[j], targetLang, srcLang);
+          toRun.map(async (j) => {
+            const tr = await translateSingleLineExternal(slice[j], targetLang, sl);
             if (tr) out[i + j] = tr;
           })
         );
@@ -1728,10 +1766,109 @@ export async function handleMiniApp(req, env) {
     if (uniqueEntries.length === 0) return json({ ok: true, skipped: true, translations: [] });
 
     const LANG_NAMES = { fa: 'Persian (Farsi)', en: 'English', ru: 'Russian', ar: 'Arabic' };
-    const M2M_NAMES = { fa: 'persian', en: 'english', ru: 'russian', ar: 'arabic' };
+    const M2M_NAMES = {
+      fa: 'persian',
+      en: 'english',
+      ru: 'russian',
+      ar: 'arabic',
+      fr: 'french',
+      es: 'spanish',
+      de: 'german',
+      it: 'italian',
+      pt: 'portuguese',
+    };
     const targetName = LANG_NAMES[targetLang] || 'Persian (Farsi)';
     const uniqueTrs = new Array(uniqueEntries.length).fill('');
-    const BATCH_SIZE = 10;
+    const BATCH_SIZE = 6;
+
+    const runPool = async (tasks, concurrency) => {
+      let nextIdx = 0;
+      const workers = Array.from({ length: Math.min(concurrency, tasks.length) }, async () => {
+        while (nextIdx < tasks.length) {
+          const myIdx = nextIdx++;
+          await tasks[myIdx]();
+        }
+      });
+      await Promise.all(workers);
+    };
+
+    const runLlamaBatch = async (items, assignFn) => {
+      const numberedInput = items.map((ln, idx) => (idx + 1) + '. ' + ln).join('\n');
+      let parsed = [];
+      try {
+        const aiRes = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+          messages: [
+            {
+              role: 'system',
+              content:
+                'You translate song lyrics line-by-line into natural, poetic ' +
+                targetName +
+                '. You MUST return a JSON object with a "translations" array containing EXACTLY ' +
+                items.length +
+                ' strings in the exact same order (one string per numbered input line, without numbering prefixes). Never skip any line.',
+            },
+            { role: 'user', content: numberedInput },
+          ],
+          response_format: {
+            type: 'json_schema',
+            json_schema: {
+              type: 'object',
+              properties: {
+                translations: { type: 'array', items: { type: 'string' } },
+              },
+              required: ['translations'],
+            },
+          },
+          temperature: 0.15,
+          max_tokens: 1800,
+        });
+        const rawVal = aiRes && (aiRes.response !== undefined ? aiRes.response : aiRes.result);
+        const rawOut = typeof rawVal === 'string' ? rawVal.trim() : (rawVal ? JSON.stringify(rawVal) : '');
+        parsed = parseTranslatedLinesOutput(rawOut, items.length);
+      } catch (schemaErr) {}
+
+      // Count how many came back valid; if incomplete, retry cleanly with indexed line format
+      const missingCount = items.reduce((acc, orig, j) => {
+        const tr = parsed[j] ? String(parsed[j]).trim() : '';
+        return acc + (tr && isValidTranslationText(orig, tr, targetLang) ? 0 : 1);
+      }, 0);
+      if (missingCount > 0) {
+        try {
+          const pipedInput = items.map((ln, idx) => idx + '|||' + ln).join('\n');
+          const aiRes2 = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+            messages: [
+              {
+                role: 'system',
+                content:
+                  'Translate EVERY numbered lyric line into natural ' +
+                  targetName +
+                  '. Output ONLY lines formatted as INDEX|||TRANSLATION for indices 0 through ' +
+                  (items.length - 1) +
+                  '.',
+              },
+              { role: 'user', content: pipedInput },
+            ],
+            temperature: 0.15,
+            max_tokens: 1800,
+          });
+          const rawVal2 = aiRes2 && (aiRes2.response !== undefined ? aiRes2.response : aiRes2.result);
+          const rawOut2 = typeof rawVal2 === 'string' ? rawVal2.trim() : (rawVal2 ? JSON.stringify(rawVal2) : '');
+          const parsed2 = parseTranslatedLinesOutput(rawOut2, items.length);
+          for (let j = 0; j < items.length; j++) {
+            const p1 = parsed[j] && isValidTranslationText(items[j], parsed[j], targetLang) ? parsed[j] : '';
+            const p2 = parsed2[j] && isValidTranslationText(items[j], parsed2[j], targetLang) ? parsed2[j] : '';
+            if (!p1 && p2) parsed[j] = p2;
+          }
+        } catch (e2) {}
+      }
+      items.forEach((orig, j) => {
+        const tr = parsed[j] ? String(parsed[j]).trim() : '';
+        if (tr && isValidTranslationText(orig, tr, targetLang)) {
+          assignFn(j, tr);
+        }
+      });
+    };
+
     const batches = [];
     for (let start = 0; start < uniqueEntries.length; start += BATCH_SIZE) {
       batches.push({
@@ -1742,70 +1879,17 @@ export async function handleMiniApp(req, env) {
 
     const hasAi = Boolean(env && env.AI && typeof env.AI.run === 'function');
     if (hasAi && batches.length > 0) {
-      await Promise.all(
-        batches.map(async ({ start, items }) => {
+      await runPool(
+        batches.map(({ start, items }) => async () => {
           try {
-            const numberedInput = items.map((ln, idx) => idx + '|||' + ln).join('\n');
-            let parsed = [];
-            try {
-              const aiRes = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
-                messages: [
-                  {
-                    role: 'system',
-                    content:
-                      'You translate song lyrics line-by-line into natural, poetic ' +
-                      targetName +
-                      '. Return JSON with a "translations" array of the EXACT same length (' +
-                      items.length +
-                      ') and order as the input lines. Do not skip any line, do not merge lines, and do not add commentary.',
-                  },
-                  { role: 'user', content: numberedInput },
-                ],
-                response_format: {
-                  type: 'json_schema',
-                  json_schema: {
-                    type: 'object',
-                    properties: {
-                      translations: { type: 'array', items: { type: 'string' } },
-                    },
-                    required: ['translations'],
-                  },
-                },
-                temperature: 0.15,
-                max_tokens: 1800,
-              });
-              const rawVal = aiRes && (aiRes.response !== undefined ? aiRes.response : aiRes.result);
-              const rawOut = typeof rawVal === 'string' ? rawVal.trim() : (rawVal ? JSON.stringify(rawVal) : '');
-              parsed = parseTranslatedLinesOutput(rawOut, items.length);
-            } catch (schemaErr) {
-              const aiResFallback = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
-                messages: [
-                  {
-                    role: 'system',
-                    content:
-                      'Translate EVERY numbered lyric line into natural ' +
-                      targetName +
-                      '. Output ONLY lines formatted as INDEX|||TRANSLATION.\nExample input:\n0|||Hello world\nExample output:\n0|||سلام دنیا',
-                  },
-                  { role: 'user', content: numberedInput },
-                ],
-                temperature: 0.15,
-                max_tokens: 1800,
-              });
-              const rawVal2 = aiResFallback && (aiResFallback.response !== undefined ? aiResFallback.response : aiResFallback.result);
-              const rawOut2 = typeof rawVal2 === 'string' ? rawVal2.trim() : (rawVal2 ? JSON.stringify(rawVal2) : '');
-              parsed = parseTranslatedLinesOutput(rawOut2, items.length);
-            }
-            items.forEach((orig, j) => {
-              const tr = parsed[j] ? String(parsed[j]).trim() : '';
-              if (tr && isValidTranslationText(orig, tr, targetLang)) {
-                uniqueTrs[start + j] = tr;
-              }
+            await runLlamaBatch(items, (j, tr) => {
+              uniqueTrs[start + j] = tr;
             });
           } catch (e) {
             console.warn('Lyrics AI translate batch error:', e && e.message ? e.message : e);
           }
-        })
+        }),
+        3
       );
     }
 
@@ -1821,7 +1905,7 @@ export async function handleMiniApp(req, env) {
       return { idxList, texts };
     };
 
-    // Fallback Tier 1: Google Translate (source-lang aware chunk + single-line retry)
+    // Pass 1.5: Google Translate indexed-marker batch fallback (supports auto-detect for French/Spanish/etc.)
     let missing = collectMissing();
     if (missing.texts.length > 0) {
       const gTrs = await translateViaGoogleFallback(missing.texts, targetLang, detected);
@@ -1832,31 +1916,29 @@ export async function handleMiniApp(req, env) {
       });
     }
 
-    // Fallback Tier 2: Cloudflare Workers AI dedicated translation model (@cf/meta/m2m100-1.2b)
+    // Tier 2: Cloudflare Workers AI dedicated translation model (@cf/meta/m2m100-1.2b) for any stragglers
     missing = collectMissing();
-    if (hasAi && missing.texts.length > 0) {
-      const m2mSrc = M2M_NAMES[detected] || (targetLang === 'en' ? 'persian' : 'english');
+    const knownM2mSrc = M2M_NAMES[detected];
+    if (hasAi && knownM2mSrc && missing.texts.length > 0) {
       const m2mDst = M2M_NAMES[targetLang] || 'persian';
-      const CHUNK_M2M = 6;
-      for (let c = 0; c < missing.idxList.length; c += CHUNK_M2M) {
-        const subIdx = missing.idxList.slice(c, c + CHUNK_M2M);
-        await Promise.all(
-          subIdx.map(async (uIdx) => {
-            const orig = uniqueEntries[uIdx].text;
-            try {
-              const resM2 = await env.AI.run('@cf/meta/m2m100-1.2b', {
-                text: orig,
-                source_lang: m2mSrc,
-                target_lang: m2mDst,
-              });
-              const tr = resM2 && resM2.translated_text ? String(resM2.translated_text).trim() : '';
-              if (tr && isValidTranslationText(orig, tr, targetLang)) {
-                uniqueTrs[uIdx] = tr;
-              }
-            } catch (e) {}
-          })
-        );
-      }
+      const cappedIdx = missing.idxList.slice(0, 18);
+      await runPool(
+        cappedIdx.map((uIdx) => async () => {
+          const orig = uniqueEntries[uIdx].text;
+          try {
+            const resM2 = await env.AI.run('@cf/meta/m2m100-1.2b', {
+              text: orig,
+              source_lang: knownM2mSrc,
+              target_lang: m2mDst,
+            });
+            const tr = resM2 && resM2.translated_text ? String(resM2.translated_text).trim() : '';
+            if (tr && isValidTranslationText(orig, tr, targetLang)) {
+              uniqueTrs[uIdx] = tr;
+            }
+          } catch (e) {}
+        }),
+        4
+      );
     }
 
     const translations = new Array(rawLines.length).fill('');
@@ -2068,7 +2150,7 @@ export function buildMiniAppHTML() {
     .chip { padding: 6px 14px; border-radius: var(--radius-full); background: var(--surface); border: 1px solid var(--border); color: var(--text-dim); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: all 0.2s; }
     .chip.active { background: var(--primary); color: #fff; border-color: var(--primary); box-shadow: 0 2px 10px rgba(168, 85, 247, 0.3); }
 
-    .library-toolbar { display: flex; align-items: center; justify-content: space-between; padding: 4px 16px 8px; position: relative; z-index: 30; }
+    .library-toolbar { display: flex; align-items: center; justify-content: space-between; padding: 4px 32px 8px 18px; position: relative; z-index: 30; }
     .library-count { font-size: 12px; font-weight: 600; color: var(--text-dim); }
     .sort-wrap { position: relative; }
     .sort-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border-light); font-size: 12px; font-weight: 700; color: var(--text); cursor: pointer; transition: transform 0.14s, border-color 0.18s; }
@@ -2085,14 +2167,16 @@ export function buildMiniAppHTML() {
 
     .tab-view { display: none; padding: 6px 4px 16px; position: relative; }
     .tab-view.active { display: block; }
-    .tab-head-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 6px 0 14px; padding: 0 10px; }
+    .tab-head-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 6px 0 14px; padding: 0 32px 0 12px; }
     .tab-head-title { font-size: 16px; font-weight: 800; }
-    .tab-head-actions { display: flex; align-items: center; gap: 8px; }
+    .tab-head-actions { display: flex; align-items: center; gap: 10px; }
     .lib-load-newer-btn { display: none; margin: 2px auto 10px; padding: 8px 16px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border-light); color: var(--text); font-size: 12px; font-weight: 700; cursor: pointer; }
     .lib-load-newer-btn.visible { display: inline-flex; align-items: center; gap: 6px; }
 
-    .list-scrub-wrap { position: relative; padding-right: 16px; }
-    .fast-scrubber { position: fixed; right: 2px; top: 185px; bottom: calc(var(--safe-bottom) + 142px); width: 22px; z-index: 35; display: none; align-items: center; justify-content: center; touch-action: none; cursor: ns-resize; }
+    .list-scrub-wrap { position: relative; padding-right: 22px; }
+    #songList { transition: opacity 0.12s ease; }
+    #songList.scrub-loading { opacity: 0.62; }
+    .fast-scrubber { position: fixed; right: 2px; top: 194px; bottom: calc(var(--safe-bottom) + 142px); width: 22px; z-index: 35; display: none; align-items: center; justify-content: center; touch-action: none; cursor: ns-resize; }
     .fast-scrubber.visible { display: flex; }
     .fast-scrubber.contained { position: absolute; top: 8px; bottom: 8px; right: 2px; width: 24px; z-index: 40; }
     .fast-scrubber-track { position: relative; width: 4px; height: 100%; border-radius: 999px; background: rgba(255, 255, 255, 0.11); transition: width 0.15s ease, background 0.15s ease; }
@@ -2112,8 +2196,8 @@ export function buildMiniAppHTML() {
     .song-cover.compact { width: 40px; height: 40px; border-radius: 10px; }
     .song-cover img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity 0.2s ease; }
     .song-cover img.loaded { opacity: 1; }
-    .lib-toolbar-right { display: flex; align-items: center; gap: 7px; }
-    .admin-select-btn { display: none; align-items: center; gap: 5px; padding: 6px 11px; border-radius: 12px; background: rgba(220, 38, 38, 0.16); border: 1px solid rgba(248, 113, 113, 0.42); font-size: 12px; font-weight: 700; color: #fecaca; cursor: pointer; transition: transform 0.14s, background 0.18s; }
+    .lib-toolbar-right { display: flex; align-items: center; gap: 12px; margin-inline-end: 6px; }
+    .admin-select-btn { display: none; align-items: center; gap: 5px; padding: 6px 12px; border-radius: 12px; background: rgba(220, 38, 38, 0.16); border: 1px solid rgba(248, 113, 113, 0.42); font-size: 12px; font-weight: 700; color: #fecaca; cursor: pointer; transition: transform 0.14s, background 0.18s; }
     .admin-select-btn:active { transform: scale(0.95); background: rgba(220, 38, 38, 0.28); }
     .song-cover-wave { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.52); display: none; align-items: center; justify-content: center; gap: 2px; }
     .song-item.playing .song-cover-wave { display: flex; }
@@ -2224,22 +2308,26 @@ export function buildMiniAppHTML() {
     .cover-art-view img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
     .player-bottom-dock { display: flex; flex-direction: column; transition: background 0.3s ease, border-color 0.3s ease, padding 0.3s ease; }
-    #fullPlayer.cover-mode-active { padding: calc(var(--safe-top) + 8px) 12px calc(var(--safe-bottom) + 14px); }
-    #fullPlayer.cover-mode-active .player-fg { justify-content: space-between; }
-    #fullPlayer.cover-mode-active .player-top-bar { padding: 0 4px; margin-bottom: 2px; }
-    #fullPlayer.cover-mode-active .visualizer-area { position: relative; z-index: 6; flex: 1 1 auto; min-height: 210px; max-height: none; margin: 0; align-items: flex-start; justify-content: center; padding: 4px 0 12px; }
-    #fullPlayer.cover-mode-active .cover-glass-stage { position: relative; z-index: 8; width: min(89vw, 44.5vh, 360px); height: min(89vw, 44.5vh, 360px); border-radius: 30px; padding: 4.5px; background: linear-gradient(155deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.06) 46%, rgba(255, 255, 255, 0.16) 100%); border: 1px solid rgba(255, 255, 255, 0.24); box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.42), 0 30px 64px rgba(0, 0, 0, 0.76), 0 0 72px color-mix(in srgb, var(--primary) 42%, transparent); transform: scale(0.975); }
-    #fullPlayer.cover-mode-active.is-playing .cover-glass-stage { transform: scale(1.012); box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.46), 0 36px 76px rgba(0, 0, 0, 0.82), 0 0 92px color-mix(in srgb, var(--primary) 54%, transparent); }
-    #fullPlayer.cover-mode-active .cover-art-view { border-radius: 25px; background: #120e1f; }
-    #fullPlayer.cover-mode-active .player-bottom-dock { position: relative; z-index: 8; width: 100%; margin: 6px 0 4px; padding: 19px 16px 18px; border-radius: 30px; background: linear-gradient(168deg, rgba(255, 255, 255, 0.125) 0%, rgba(30, 22, 52, 0.70) 28%, rgba(11, 8, 22, 0.92) 100%); backdrop-filter: blur(34px) saturate(1.6); -webkit-backdrop-filter: blur(34px) saturate(1.6); border: 1px solid rgba(255, 255, 255, 0.18); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.05), 0 24px 54px rgba(0, 0, 0, 0.62); }
-    #fullPlayer.cover-mode-active .player-meta { margin: 0 0 15px; padding: 0 2px; }
-    #fullPlayer.cover-mode-active .player-title { font-size: 21px; letter-spacing: -0.25px; line-height: 1.24; }
+    #fullPlayer.cover-mode-active { padding: calc(var(--safe-top) + 8px) 14px 0; }
+    #fullPlayer.cover-mode-active .player-fg { justify-content: flex-start; min-height: 100%; }
+    #fullPlayer.cover-mode-active .player-top-bar { position: relative; z-index: 10; padding: 0 2px; margin-bottom: 6px; }
+    #fullPlayer.cover-mode-active .visualizer-area { position: relative; z-index: auto; flex: 0 0 auto; min-height: 0; max-height: none; margin: 0; align-items: flex-start; justify-content: center; padding: 8px 0 0; }
+    #fullPlayer.cover-mode-active .cover-ambient-canvas { z-index: 2; opacity: 1; top: -48px; bottom: -110px; height: calc(100% + 158px); }
+    #fullPlayer.cover-mode-active .cover-glass-stage { position: relative; z-index: 8; width: min(86vw, 41vh, 344px); height: min(86vw, 41vh, 344px); border-radius: 22px; padding: 0; background: #12141e; border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 24px 56px rgba(0, 0, 0, 0.72), 0 0 46px color-mix(in srgb, var(--primary) 26%, transparent); transform: scale(0.985); }
+    #fullPlayer.cover-mode-active.is-playing .cover-glass-stage { transform: scale(1.012); box-shadow: 0 28px 64px rgba(0, 0, 0, 0.78), 0 0 64px color-mix(in srgb, var(--primary) 38%, transparent); }
+    #fullPlayer.cover-mode-active .cover-art-view { border-radius: 21px; background: #12141e; box-shadow: none; }
+    #fullPlayer.cover-mode-active .cover-art-view::after { background: linear-gradient(145deg, rgba(255, 255, 255, 0.10) 0%, transparent 40%); }
+    #fullPlayer.cover-mode-active .player-bottom-dock { position: relative; z-index: 5; flex: 1 1 auto; justify-content: space-evenly; width: calc(100% + 28px); margin: -92px -14px 0; padding: 108px 20px calc(var(--safe-bottom) + 18px); border-radius: 34px 34px 0 0; background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 76%, rgba(30, 34, 48, 0.88)) 0%, rgba(18, 20, 30, 0.95) 55%, rgba(12, 13, 20, 0.98) 100%); backdrop-filter: blur(28px) saturate(1.45); -webkit-backdrop-filter: blur(28px) saturate(1.45); border-top: 1px solid rgba(255, 255, 255, 0.12); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 -12px 36px rgba(0, 0, 0, 0.42); }
+    #fullPlayer.cover-mode-active .player-meta { margin: 0 0 14px; padding: 0; }
+    #fullPlayer.cover-mode-active .player-title { font-size: 21px; font-weight: 800; letter-spacing: -0.25px; line-height: 1.24; }
+    #fullPlayer.cover-mode-active .player-artist { font-size: 14px; color: rgba(255, 255, 255, 0.68); }
     #fullPlayer.cover-mode-active .player-quick-actions { gap: 8px; margin-bottom: 16px; }
-    #fullPlayer.cover-mode-active .p-action-btn { height: 43px; border-radius: 15px; background: rgba(255, 255, 255, 0.09); border: 1px solid rgba(255, 255, 255, 0.15); }
+    #fullPlayer.cover-mode-active .p-action-btn { height: 42px; border-radius: 14px; background: rgba(255, 255, 255, 0.085); border: 1px solid rgba(255, 255, 255, 0.12); }
     #fullPlayer.cover-mode-active .p-action-btn.active { background: color-mix(in srgb, var(--primary) 28%, rgba(255, 255, 255, 0.08)); border-color: color-mix(in srgb, var(--primary) 72%, rgba(255, 255, 255, 0.25)); }
-    #fullPlayer.cover-mode-active .player-seeker { margin-bottom: 15px; }
-    #fullPlayer.cover-mode-active .player-controls { padding: 2px 6px 2px; margin-bottom: 2px; }
-    #fullPlayer.cover-mode-active .ctrl-step-btn { background: rgba(255, 255, 255, 0.10); border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18); }
+    #fullPlayer.cover-mode-active .player-seeker { margin-bottom: 14px; }
+    #fullPlayer.cover-mode-active .player-controls { padding: 2px 6px 0; margin-bottom: 0; }
+    #fullPlayer.cover-mode-active .ctrl-step-btn { background: rgba(255, 255, 255, 0.09); border: 1px solid rgba(255, 255, 255, 0.13); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14); }
+    #fullPlayer.cover-mode-active .ctrl-play-btn { background: radial-gradient(circle at 32% 28%, color-mix(in srgb, var(--accent) 55%, rgba(255, 255, 255, 0.35)), color-mix(in srgb, var(--primary) 72%, #334155 28%)) !important; border: 1.5px solid rgba(255, 255, 255, 0.28) !important; box-shadow: 0 0 32px color-mix(in srgb, var(--primary) 42%, transparent), 0 10px 26px rgba(0, 0, 0, 0.5) !important; }
 
     .player-meta { margin: 4px 0 14px; display: flex; flex-direction: column; gap: 4px; }
     .player-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -2290,15 +2378,17 @@ export function buildMiniAppHTML() {
     .lyrics-tr-btn.active { background: color-mix(in srgb, var(--primary) 34%, rgba(255, 255, 255, 0.12)); border-color: color-mix(in srgb, var(--primary) 82%, #fff); box-shadow: 0 0 14px color-mix(in srgb, var(--primary) 45%, transparent); }
     .lyrics-content { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; padding: 28vh 24px 36vh; display: flex; flex-direction: column; gap: 20px; -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 10%, #000 90%, transparent 100%); mask-image: linear-gradient(180deg, transparent 0%, #000 10%, #000 90%, transparent 100%); }
     .lyrics-content::-webkit-scrollbar { display: none; }
-    button.lyrics-line { width: 100%; display: flex; flex-direction: column; gap: 4px; background: none; border: none; font-family: inherit; text-align: inherit; padding: 4px 0; font-size: 22px; font-weight: 700; line-height: 1.48; color: rgba(255, 255, 255, 0.38); opacity: 0.72; transform: scale(0.985); transition: color 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.34s ease, transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), text-shadow 0.34s ease; cursor: pointer; will-change: transform, opacity; }
+    button.lyrics-line { width: 100%; display: flex; flex-direction: column; gap: 4px; background: none; border: none; font-family: inherit; text-align: inherit; padding: 4px 0; font-size: 22px; font-weight: 700; line-height: 1.48; color: rgba(255, 255, 255, 0.36); opacity: 0.72; transform: translateZ(0) scale(0.975); transition: color 0.24s cubic-bezier(0.2, 0.9, 0.2, 1), opacity 0.22s ease, transform 0.26s cubic-bezier(0.2, 0.9, 0.2, 1); cursor: pointer; will-change: transform, opacity; }
     .lyrics-line-main { display: block; width: 100%; }
-    .lyrics-line-sub { display: block; width: 100%; font-size: 14px; font-weight: 500; line-height: 1.45; color: rgba(255, 255, 255, 0.62); opacity: 0.94; unicode-bidi: plaintext; }
-    button.lyrics-line.active .lyrics-line-sub { color: color-mix(in srgb, var(--accent) 45%, #ffffff); opacity: 0.95; }
-    button.lyrics-line.near { color: rgba(255, 255, 255, 0.62); opacity: 0.9; transform: scale(1); }
+    .lyrics-line-sub { display: block; width: 100%; font-size: 14px; font-weight: 500; line-height: 1.45; color: rgba(255, 255, 255, 0.60); opacity: 0.9; unicode-bidi: plaintext; transition: color 0.22s ease, opacity 0.22s ease, transform 0.24s cubic-bezier(0.2, 0.9, 0.2, 1); will-change: opacity, transform; }
+    .lyrics-line-sub.sub-enter { animation: lyricSubReveal 0.24s cubic-bezier(0.2, 0.9, 0.2, 1) both; }
+    @keyframes lyricSubReveal { from { opacity: 0; transform: translate3d(0, 5px, 0); } to { opacity: 0.9; transform: translate3d(0, 0, 0); } }
+    button.lyrics-line.active .lyrics-line-sub { color: color-mix(in srgb, var(--accent) 45%, #ffffff); opacity: 0.98; }
+    button.lyrics-line.near { color: rgba(255, 255, 255, 0.62); opacity: 0.9; transform: translateZ(0) scale(1); }
     button.lyrics-line.rtl { direction: rtl !important; text-align: right !important; transform-origin: right center; padding-left: 14px; }
     button.lyrics-line.ltr { direction: ltr !important; text-align: left !important; transform-origin: left center; padding-right: 14px; }
-    button.lyrics-line.active { color: #ffffff !important; opacity: 1; font-weight: 700; transform: scale(1.04); text-shadow: 0 0 22px rgba(255, 255, 255, 0.42); }
-    .lyrics-translate-badge { align-self: center; font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.72); background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); padding: 4px 12px; border-radius: 999px; }
+    button.lyrics-line.active { color: #ffffff !important; opacity: 1; font-weight: 700; transform: translateZ(0) scale(1.035); text-shadow: 0 0 18px rgba(255, 255, 255, 0.34); }
+    .lyrics-translate-badge { align-self: center; font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.76); background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); padding: 4px 12px; border-radius: 999px; animation: lyricSubReveal 0.22s cubic-bezier(0.2, 0.9, 0.2, 1) both; }
     .lyrics-empty-state { margin: auto; text-align: center; color: rgba(255, 255, 255, 0.6); font-size: 15px; line-height: 1.7; padding: 20px; }
     .lyrics-bottom-bar { flex-shrink: 0; position: relative; z-index: 12; background: rgba(12, 9, 20, 0.8); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); padding: 10px 20px 16px; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid rgba(255, 255, 255, 0.09); touch-action: none; }
     .lyrics-controls-row { display: flex; align-items: center; justify-content: center; gap: 32px; direction: ltr; }
@@ -4885,6 +4975,44 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     scrollBox.scrollTop = Math.max(0, scrollBox.scrollTop + (rowRect.top - boxRect.top) - 8);
   }
 
+  var scrubJumpTimer = 0;
+  var lastScrubJumpAt = 0;
+  var lastScrubTargetOffset = -1;
+  var libFetchAbortCtrl = null;
+  var libFetchSeq = 0;
+
+  function scheduleLiveScrubFetch(targetOffset, commit) {
+    if (commit) {
+      if (scrubJumpTimer) { clearTimeout(scrubJumpTimer); scrubJumpTimer = 0; }
+      lastScrubJumpAt = performance.now();
+      lastScrubTargetOffset = targetOffset;
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      fetchSongs(true, targetOffset, { fromScrub: false });
+      return;
+    }
+    var pageEnd = state.libraryOffset + state.songs.length;
+    var inLoaded = targetOffset >= state.libraryOffset && targetOffset < pageEnd;
+    if (inLoaded) return;
+    if (Math.abs(targetOffset - lastScrubTargetOffset) < 4 && state.loading) return;
+    lastScrubTargetOffset = targetOffset;
+    var now = performance.now();
+    var fireJump = function (off) {
+      lastScrubJumpAt = performance.now();
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      fetchSongs(true, off, { fromScrub: true });
+    };
+    if (now - lastScrubJumpAt >= 120) {
+      if (scrubJumpTimer) { clearTimeout(scrubJumpTimer); scrubJumpTimer = 0; }
+      fireJump(targetOffset);
+    } else {
+      if (scrubJumpTimer) clearTimeout(scrubJumpTimer);
+      scrubJumpTimer = setTimeout(function () {
+        scrubJumpTimer = 0;
+        fireJump(lastScrubTargetOffset);
+      }, 95);
+    }
+  }
+
   bindFastScrubber({
     hostId: 'libScrubHost',
     minItems: 8,
@@ -4906,10 +5034,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var loadedSong = inLoaded ? state.songs[targetOffset - state.libraryOffset] : null;
       var label = lookupAnchorLabelForOffset(state.libraryIndex, targetOffset, loadedSong);
       if (inLoaded) {
+        if (scrubJumpTimer) { clearTimeout(scrubJumpTimer); scrubJumpTimer = 0; }
         scrollWindowToRow(document.getElementById('songList'), targetOffset - state.libraryOffset);
-      } else if (commit) {
-        window.scrollTo({ top: 0, behavior: 'auto' });
-        fetchSongs(true, targetOffset);
+      } else {
+        scheduleLiveScrubFetch(targetOffset, Boolean(commit));
       }
       return { label: label };
     }
@@ -5023,39 +5151,52 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
   }
 
-  async function fetchSongs(reset, startOffset) {
-    if (state.loading) return;
+  async function fetchSongs(reset, startOffset, opts) {
+    var fromScrub = Boolean(opts && opts.fromScrub);
+    if (!reset && state.loading) return;
+    if (reset && libFetchAbortCtrl) {
+      try { libFetchAbortCtrl.abort(); } catch (err) {}
+      libFetchAbortCtrl = null;
+    }
+    var mySeq = ++libFetchSeq;
+    var songListEl = document.getElementById('songList');
     if (reset) {
       state.page = 0;
       state.libraryOffset = (typeof startOffset === 'number' && startOffset > 0) ? Math.floor(startOffset) : 0;
-      state.songs = [];
       state.hasMore = true;
-      document.getElementById('songList').innerHTML = '';
+      if (!fromScrub) {
+        state.songs = [];
+        songListEl.innerHTML = '';
+        songListEl.classList.remove('scrub-loading');
+      } else {
+        songListEl.classList.add('scrub-loading');
+      }
       if (libLoadNewerBtn) libLoadNewerBtn.classList.toggle('visible', state.libraryOffset > 0);
     }
     if (!state.hasMore) return;
     state.loading = true;
     state.lastLibraryFetchKey = state.query.trim() + '|' + state.genre + '|' + state.sort;
-    document.getElementById('loadingIndicator').style.display = 'block';
+    if (!fromScrub) {
+      document.getElementById('loadingIndicator').style.display = 'block';
+    }
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    libFetchAbortCtrl = ctrl;
+    var fetchTimer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (err) {} }, 12000) : null;
     try {
-      var reqOffset = state.libraryOffset + state.songs.length;
+      var reqOffset = reset ? state.libraryOffset : (state.libraryOffset + state.songs.length);
       var url = '/api/app/songs?offset=' + reqOffset + '&limit=' + state.limit + '&sort=' + encodeURIComponent(state.sort) + '&genre=' + encodeURIComponent(state.genre);
       if (state.query.trim()) url += '&q=' + encodeURIComponent(state.query.trim());
-      var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      var fetchTimer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (err) {} }, 12000) : null;
-      var res;
-      try {
-        res = await fetch(url, ctrl ? { method: 'GET', cache: 'no-store', signal: ctrl.signal } : { method: 'GET', cache: 'no-store' });
-      } finally {
-        if (fetchTimer) clearTimeout(fetchTimer);
-      }
+      var res = await fetch(url, ctrl ? { method: 'GET', cache: 'no-store', signal: ctrl.signal } : { method: 'GET', cache: 'no-store' });
+      if (mySeq !== libFetchSeq) return;
       if (!res.ok) throw new Error('Songs API HTTP ' + res.status);
       var data = await res.json();
+      if (mySeq !== libFetchSeq) return;
       if (!data || data.ok === false || !Array.isArray(data.songs)) {
         throw new Error((data && data.error) || 'Invalid songs response');
       }
       var items = data.songs;
       if (typeof data.total === 'number') state.libraryTotal = data.total;
+      if (reset) state.songs = [];
       var baseIdx = state.songs.length;
       state.songs = state.songs.concat(items);
       state.page++;
@@ -5064,25 +5205,33 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       if (reset) preloadSongCovers(items.slice(0, 12));
       else preloadSongCovers(items.slice(0, 6));
+      songListEl.classList.remove('scrub-loading');
       renderSongList(items, reset, baseIdx);
       updateLibraryCount();
-      if (reset) fetchLibraryIndex();
+      if (reset && !fromScrub) fetchLibraryIndex();
       if (typeof refreshAllScrubbers === 'function') refreshAllScrubbers();
       if (reset && items.length === 0) {
-        document.getElementById('songList').innerHTML =
+        songListEl.innerHTML =
           '<div class="empty-state" style="text-align:center;padding:34px 16px;color:var(--text-dim);font-size:14px;">' + t('noSongs') + '</div>';
       }
     } catch (e) {
+      if ((e && e.name === 'AbortError') || mySeq !== libFetchSeq) return;
       console.error('Grove Mini App load error:', e);
       state.hasMore = false;
-      if (reset) {
-        document.getElementById('songList').innerHTML =
+      songListEl.classList.remove('scrub-loading');
+      if (reset && !fromScrub) {
+        songListEl.innerHTML =
           '<div class="empty-state" style="text-align:center;padding:34px 16px;color:var(--text-dim);font-size:14px;">' + t('loadError') + '</div>';
       }
-      showToast(t('loadError'), '⚠️');
+      if (!fromScrub) showToast(t('loadError'), '⚠️');
     } finally {
-      state.loading = false;
-      document.getElementById('loadingIndicator').style.display = 'none';
+      if (fetchTimer) clearTimeout(fetchTimer);
+      if (mySeq === libFetchSeq) {
+        libFetchAbortCtrl = null;
+        state.loading = false;
+        songListEl.classList.remove('scrub-loading');
+        document.getElementById('loadingIndicator').style.display = 'none';
+      }
     }
   }
 
@@ -6727,7 +6876,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       0,
       el.offsetTop - (lyricsContentEl.clientHeight / 2) + (el.offsetHeight / 2)
     );
-    if (instant || Math.abs(targetTop - lyricsContentEl.scrollTop) < 2) {
+    var dist = Math.abs(targetTop - lyricsContentEl.scrollTop);
+    if (instant || dist < 2) {
       isProgrammaticLyricScroll = true;
       lyricsContentEl.scrollTop = targetTop;
       requestAnimationFrame(function () { isProgrammaticLyricScroll = false; });
@@ -6736,11 +6886,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var startTop = lyricsContentEl.scrollTop;
     var diff = targetTop - startTop;
     var startTime = performance.now();
-    var duration = 420;
+    var duration = Math.max(180, Math.min(280, 180 + dist * 0.25));
     isProgrammaticLyricScroll = true;
     function stepScroll(now) {
       var progress = Math.min(1, (now - startTime) / duration);
-      var ease = 1 - Math.pow(1 - progress, 3);
+      var ease = 1 - Math.pow(1 - progress, 4);
       lyricsContentEl.scrollTop = startTop + diff * ease;
       if (progress < 1) {
         lyricScrollAnimId = requestAnimationFrame(stepScroll);
@@ -6796,14 +6946,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       lyricsContentEl.insertBefore(badge, lyricsContentEl.firstChild);
     }
     var rtlRegex = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
+    var newlyAdded = false;
     lyricsContentEl.querySelectorAll('button.lyrics-line').forEach(function (btnEl, idx) {
       var trText = trList[idx] ? String(trList[idx]).trim() : '';
       var subEl = btnEl.querySelector('.lyrics-line-sub');
       if (trText) {
         if (!subEl) {
           subEl = document.createElement('span');
-          subEl.className = 'lyrics-line-sub';
+          subEl.className = 'lyrics-line-sub sub-enter';
           btnEl.appendChild(subEl);
+          newlyAdded = true;
+        } else if (subEl.textContent !== trText) {
+          subEl.classList.remove('sub-enter');
+          void subEl.offsetWidth;
+          subEl.classList.add('sub-enter');
+          newlyAdded = true;
         }
         subEl.textContent = trText;
         subEl.dir = rtlRegex.test(trText) ? 'rtl' : 'ltr';
@@ -6811,6 +6968,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         subEl.remove();
       }
     });
+    if (newlyAdded && document.getElementById('lyricsView').classList.contains('open')) {
+      var activeBtn = lyricsContentEl.querySelector('button.lyrics-line.active');
+      if (activeBtn && performance.now() > state.lyricsUserScrollUntil) {
+        requestAnimationFrame(function () { scrollLyricToCenter(activeBtn, false); });
+      }
+    }
   }
   async function requestLyricsTranslation(song, opts) {
     var targetSong = song || state.currentSong;
@@ -6857,10 +7020,56 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         return;
       }
       if (data && data.ok && !data.skipped && hasNonEmptyTranslations(data.translations)) {
-        lyricsTranslateCache.set(cacheKey, data.translations);
-        state.lyricsTranslations = data.translations;
+        var merged = rawLines.map(function (_, idx) {
+          return data.translations[idx] ? String(data.translations[idx]).trim() : '';
+        });
+        state.lyricsTranslations = merged;
         state.lyricsTranslatedKey = cacheKey;
-        applyLyricsTranslationsToDOM(data.translations, t('lyricsTranslatedBadge', { lang: langLabel }), false);
+        applyLyricsTranslationsToDOM(merged, t('lyricsTranslatedBadge', { lang: langLabel }), false);
+
+        // If any lines remained untranslated, auto-complete missing unique lines in background chunks
+        var missingByText = new Map();
+        rawLines.forEach(function (ln, idx) {
+          var clean = String(ln || '').trim();
+          if (clean && !merged[idx]) {
+            if (!missingByText.has(clean)) missingByText.set(clean, []);
+            missingByText.get(clean).push(idx);
+          }
+        });
+        if (missingByText.size > 0) {
+          var missKeys = Array.from(missingByText.keys());
+          for (var ms = 0; ms < missKeys.length && ms < 36; ms += 12) {
+            if (mySeq !== lyricsTransSeq) return;
+            var missSlice = missKeys.slice(ms, ms + 12);
+            try {
+              var res2 = await fetch('/api/app/lyrics/translate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  lines: missSlice,
+                  skipLang: 'none',
+                  targetLang: state.lyricsTargetLang || 'fa',
+                  manual: true
+                })
+              });
+              var d2 = await res2.json();
+              if (mySeq !== lyricsTransSeq) return;
+              if (d2 && d2.ok && Array.isArray(d2.translations)) {
+                missSlice.forEach(function (origTxt, kIdx) {
+                  var tr2 = d2.translations[kIdx] ? String(d2.translations[kIdx]).trim() : '';
+                  if (tr2) {
+                    (missingByText.get(origTxt) || []).forEach(function (pos) {
+                      merged[pos] = tr2;
+                    });
+                  }
+                });
+                state.lyricsTranslations = merged;
+                applyLyricsTranslationsToDOM(merged, t('lyricsTranslatedBadge', { lang: langLabel }), false);
+              }
+            } catch (err2) {}
+          }
+        }
+        lyricsTranslateCache.set(cacheKey, merged);
       } else {
         lyricsTranslateCache.delete(cacheKey);
         state.lyricsTranslations = [];
