@@ -1779,16 +1779,21 @@ async function handleTextCommand(m, origin, env) {
     
     if (text.includes('t.me/')) {
       const mMatch = text.match(/\/(\d+)\/?$/);
-      if (mMatch) targetMsgId = parseInt(mMatch[1]);
+      if (mMatch) {
+        targetMsgId = parseInt(mMatch[1]);
+        song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs WHERE channel_msg_id = ? LIMIT 1').bind(targetMsgId).first();
+      }
       postLink = text.trim();
     }
 
-    if (text.includes('t.me/') || text.length < 3) {
-      song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs ORDER BY rowid DESC LIMIT 1').first();
-    } else {
-      song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs WHERE lower(title) LIKE ? OR lower(artist) LIKE ? LIMIT 1').bind('%' + text.toLowerCase() + '%', '%' + text.toLowerCase() + '%').first();
-      if (!song) {
+    if (!song) {
+      if (text.includes('t.me/') || text.length < 3) {
         song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs ORDER BY rowid DESC LIMIT 1').first();
+      } else {
+        song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs WHERE lower(title) LIKE ? OR lower(artist) LIKE ? LIMIT 1').bind('%' + text.toLowerCase() + '%', '%' + text.toLowerCase() + '%').first();
+        if (!song) {
+          song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs ORDER BY rowid DESC LIMIT 1').first();
+        }
       }
     }
 
@@ -1874,9 +1879,14 @@ async function handleTextCommand(m, origin, env) {
     const mMatch = text.match(/\/(\d+)$/);
     if (mMatch) {
       const msgId = parseInt(mMatch[1]);
-      const latestSong = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs ORDER BY rowid DESC LIMIT 1').first();
-      if (latestSong) {
-        await env.MY_DB.prepare('UPDATE songs SET channel_msg_id=? WHERE file_id=?').bind(msgId, latestSong.file_id).run();
+      let song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs WHERE channel_msg_id = ? LIMIT 1').bind(msgId).first();
+      if (!song) {
+        song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs ORDER BY rowid DESC LIMIT 1').first();
+        if (song) {
+          await env.MY_DB.prepare('UPDATE songs SET channel_msg_id=? WHERE file_id=?').bind(msgId, song.file_id).run();
+        }
+      }
+      if (song) {
         await clearState(chatId, env);
         
         const pendingRow = await env.MY_DB.prepare('SELECT post_id, data FROM pending_posts ORDER BY rowid DESC LIMIT 1').first();
@@ -1886,7 +1896,7 @@ async function handleTextCommand(m, origin, env) {
           
           const postLink = text.trim();
           if (pData.isVideo) {
-             pData.caption = `<blockquote>#edit</blockquote>\n🎵 <a href="${postLink}"><b>Music | ${escapeHtml(latestSong.artist)} - ${escapeHtml(latestSong.title)}</b></a>\n\n🖤 @${CHANNEL_USERNAME}`;
+             pData.caption = `<blockquote>#edit</blockquote>\n🎵 <a href="${postLink}"><b>Music | ${escapeHtml(song.artist)} - ${escapeHtml(song.title)}</b></a>\n\n🖤 @${CHANNEL_USERNAME}`;
           } else {
              if (pData.caption1) {
                 const titleRegex = /(🎵 Title:\s*)<b><u>(.*?)<\/u><\/b>/;
@@ -1898,7 +1908,7 @@ async function handleTextCommand(m, origin, env) {
         }
 
         try {
-          const customCaption = `<blockquote>#edit</blockquote>\n🎵 <a href="${text.trim()}"><b>Music | ${escapeHtml(latestSong.artist)} - ${escapeHtml(latestSong.title)}</b></a>\n\n🖤 @${CHANNEL_USERNAME}`;
+          const customCaption = `<blockquote>#edit</blockquote>\n🎵 <a href="${text.trim()}"><b>Music | ${escapeHtml(song.artist)} - ${escapeHtml(song.title)}</b></a>\n\n🖤 @${CHANNEL_USERNAME}`;
           await tgApi('editMessageCaption', {
             chat_id: CHANNEL_ID,
             message_id: msgId,
@@ -1907,7 +1917,7 @@ async function handleTextCommand(m, origin, env) {
           }, env);
         } catch (e) {}
         
-        return send(t.video_success.replace('{song}', escapeHtml(latestSong.artist) + ' - ' + escapeHtml(latestSong.title)));
+        return send(t.video_success.replace('{song}', escapeHtml(song.artist) + ' - ' + escapeHtml(song.title)));
       }
     }
   }
