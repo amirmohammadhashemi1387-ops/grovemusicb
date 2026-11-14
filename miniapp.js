@@ -2663,7 +2663,7 @@ export function buildMiniAppHTML() {
     .ms-btn:disabled { opacity: 0.4; pointer-events: none; }
 
     /* Liquid Glass Floating Pill Bottom Navigation */
-    .bottom-nav { position: fixed; bottom: calc(var(--safe-bottom) + 10px); left: max(14px, env(safe-area-inset-left, 0px)); right: max(14px, env(safe-area-inset-right, 0px)); width: auto; max-width: 312px; box-sizing: border-box; margin: 0 auto; transform: none; z-index: 50; height: 64px; padding: 5px; border-radius: 999px; background: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(15, 13, 28, 0.72) 40%, rgba(9, 8, 18, 0.84) 100%); backdrop-filter: blur(22px) saturate(165%); -webkit-backdrop-filter: blur(22px) saturate(165%); border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(255, 255, 255, 0.06), 0 14px 36px rgba(0, 0, 0, 0.56); display: flex; align-items: center; justify-content: space-between; gap: 3px; }
+    .bottom-nav { position: fixed; bottom: calc(var(--safe-bottom) + 10px); left: 50%; right: auto; width: min(312px, calc(100vw - 28px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))); max-width: calc(100vw - 28px); box-sizing: border-box; margin: 0; transform: translateX(-50%); z-index: 50; height: 64px; padding: 5px; border-radius: 999px; background: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(15, 13, 28, 0.72) 40%, rgba(9, 8, 18, 0.84) 100%); backdrop-filter: blur(22px) saturate(165%); -webkit-backdrop-filter: blur(22px) saturate(165%); border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(255, 255, 255, 0.06), 0 14px 36px rgba(0, 0, 0, 0.56); display: flex; align-items: center; justify-content: space-between; gap: 3px; }
     .nav-item { flex: 1; height: 100%; min-width: 0; border-radius: 999px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0 3px; color: rgba(255, 255, 255, 0.88); font-size: 10.5px; font-weight: 700; cursor: pointer; position: relative; overflow: hidden; text-decoration: none; border: 1px solid transparent; transition: color 0.2s ease, background 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.24s ease, box-shadow 0.24s ease, transform 0.14s ease; }
     .nav-item span { text-decoration: none; border-bottom: none; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
     .nav-item:active { transform: scale(0.94); }
@@ -2832,7 +2832,7 @@ export function buildMiniAppHTML() {
     .lyrics-content.has-lines::after { height: var(--lyr-pad-bot, 260px); }
     .lyrics-content::-webkit-scrollbar { display: none; }
     button.lyrics-line { width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; background: none; border: none; font-family: inherit; text-align: inherit; padding: 4px 14px; font-size: 21px; font-weight: 700; line-height: 1.5; color: rgba(255, 255, 255, 0.36); opacity: 0.56; transform-origin: center center; transform: translate3d(0, 0, 0) scale(0.965); overflow-wrap: break-word; word-break: break-word; transition: color 0.44s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1), transform 0.48s cubic-bezier(0.22, 1, 0.36, 1); cursor: pointer; }
-    .lyrics-line-main { display: block; width: 100%; text-align: inherit; unicode-bidi: plaintext; }
+    .lyrics-line-main { display: block; width: 100%; text-align: start; unicode-bidi: plaintext; }
     .lyrics-line-sub { display: block; width: 100%; text-align: start; font-size: 14px; font-weight: 500; line-height: 1.45; color: rgba(255, 255, 255, 0.60); opacity: 0.9; unicode-bidi: plaintext; transition: color 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.36s ease, transform 0.42s cubic-bezier(0.22, 1, 0.36, 1); }
     .lyrics-line-sub.rtl { direction: rtl !important; text-align: right !important; }
     .lyrics-line-sub.ltr { direction: ltr !important; text-align: left !important; }
@@ -2841,7 +2841,9 @@ export function buildMiniAppHTML() {
     button.lyrics-line.active .lyrics-line-sub { color: color-mix(in srgb, var(--accent) 45%, #ffffff); opacity: 0.98; }
     button.lyrics-line.near { color: rgba(255, 255, 255, 0.64); opacity: 0.84; transform: translate3d(0, 0, 0) scale(0.99); }
     button.lyrics-line.rtl { direction: rtl !important; text-align: right !important; }
+    button.lyrics-line.rtl .lyrics-line-main { direction: rtl !important; text-align: right !important; }
     button.lyrics-line.ltr { direction: ltr !important; text-align: left !important; }
+    button.lyrics-line.ltr .lyrics-line-main { direction: ltr !important; text-align: left !important; }
     button.lyrics-line.active { color: #ffffff !important; opacity: 1; font-weight: 700; transform: translate3d(0, 0, 0) scale(1.02); text-shadow: 0 0 18px rgba(255, 255, 255, 0.34); }
     .lyrics-translate-badge { align-self: center; font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.76); background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); padding: 4px 12px; border-radius: 999px; animation: lyricSubReveal 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
     .lyrics-empty-state { margin: auto; text-align: center; color: rgba(255, 255, 255, 0.6); font-size: 15px; line-height: 1.7; padding: 20px; }
@@ -5367,12 +5369,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (e.target === overlay) closeSheet(sheetId);
     });
     var startX = 0, startY = 0, lastY = 0, startTime = 0;
-    var armed = false, dragging = false, startFromGrip = false, activePointerId = null;
+    var armed = false, dragging = false, startFromGrip = false, activePointerId = null, capturedPointerTarget = null;
 
     function detachListeners() {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      if (capturedPointerTarget && activePointerId != null) {
+        try { if (capturedPointerTarget.hasPointerCapture && capturedPointerTarget.hasPointerCapture(activePointerId)) capturedPointerTarget.releasePointerCapture(activePointerId); } catch (e) {}
+      }
+      capturedPointerTarget = null;
     }
 
     function resetDragState() {
@@ -5385,6 +5391,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       overlay.style.backgroundColor = '';
       overlay.classList.remove('dragging');
       body.classList.remove('dragging');
+      body.style.touchAction = '';
       /* Force a synchronous layout pass so mobile WebViews refresh hit-testing. */
       void overlay.offsetHeight;
       if (typeof flushWebViewHitTest === 'function') flushWebViewHitTest();
@@ -5404,11 +5411,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       armed = true;
       dragging = false;
       activePointerId = e.pointerId != null ? e.pointerId : null;
+      capturedPointerTarget = body;
+      if (activePointerId != null && body.setPointerCapture) {
+        try { body.setPointerCapture(activePointerId); } catch (e) { capturedPointerTarget = null; }
+      }
       window.addEventListener('pointermove', onMove, { passive: false });
       window.addEventListener('pointerup', onUp, { once: true });
       window.addEventListener('pointercancel', onUp, { once: true });
       if (startFromGrip) {
         dragging = true;
+        body.style.touchAction = 'none';
         overlay.classList.add('dragging');
         body.classList.add('dragging');
       }
@@ -5426,6 +5438,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
         if (rawDy > 8 && body.scrollTop <= 0) {
           dragging = true;
+          body.style.touchAction = 'none';
           startY = curY;
           overlay.classList.add('dragging');
           body.classList.add('dragging');
@@ -7569,6 +7582,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var audioDbPromise = null;
   var playRequestSeq = 0;
   var activeAudioBlobUrl = '';
+  var activeStreamCleanup = null;
   var activeCacheDelayTimer = null;
   var activeCacheAbortCtrl = null;
   var inFlightCacheKeys = new Set();
@@ -8109,34 +8123,51 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
     }
 
+    if (typeof activeStreamCleanup === 'function') { activeStreamCleanup(); activeStreamCleanup = null; }
     var streamUrl = song.stream_url || ('/audio/' + encodeURIComponent(song.file_id));
     /* Let the media element stream progressively; do not wait for a full-file fetch. */
-    audio.preload = 'metadata';
+    audio.preload = 'auto';
     var streamRetryCount = 0;
     var streamRetryTimer = 0;
+    var waitingRetryTimer = 0;
     var streamRetryHandler = function () {
       if (reqSeq !== playRequestSeq || !state.currentSong || !isSameSong(state.currentSong, song)) return;
       if (streamRetryCount >= 2 || !navigator.onLine) return;
       streamRetryCount += 1;
       clearTimeout(streamRetryTimer);
       streamRetryTimer = setTimeout(function () {
-        if (reqSeq !== playRequestSeq) return;
+        if (reqSeq !== playRequestSeq || !state.currentSong || !isSameSong(state.currentSong, song)) return;
         try { audio.load(); } catch (e) {}
-        var retryPlay = audio.play();
-        if (retryPlay && retryPlay.catch) retryPlay.catch(function () {});
-      }, streamRetryCount * 650);
+        if (audio.paused) {
+          var retryPlay = audio.play();
+          if (retryPlay && retryPlay.catch) retryPlay.catch(function () {});
+        }
+      }, streamRetryCount * 700);
     };
-    audio.addEventListener('error', streamRetryHandler, { once: true });
-    audio.addEventListener('stalled', streamRetryHandler, { once: true });
+    var clearWaitingRetry = function () { clearTimeout(waitingRetryTimer); waitingRetryTimer = 0; };
+    audio.addEventListener('error', streamRetryHandler);
+    audio.addEventListener('stalled', streamRetryHandler);
     audio.addEventListener('waiting', function () {
       if (reqSeq !== playRequestSeq) return;
-      /* Native buffering is allowed to continue; no duplicate fetch is started here. */
-    }, { once: true });
+      clearWaitingRetry();
+      waitingRetryTimer = setTimeout(streamRetryHandler, 4500);
+    });
+    audio.addEventListener('playing', clearWaitingRetry);
+    audio.addEventListener('canplay', clearWaitingRetry);
+    activeStreamCleanup = function () {
+      clearTimeout(streamRetryTimer);
+      clearWaitingRetry();
+      audio.removeEventListener('error', streamRetryHandler);
+      audio.removeEventListener('stalled', streamRetryHandler);
+      audio.removeEventListener('playing', clearWaitingRetry);
+      audio.removeEventListener('canplay', clearWaitingRetry);
+    };
     var cacheKey = audioCacheRules ? audioCacheRules.getAudioCacheKey(song) : '';
     var prevBlobUrl = activeAudioBlobUrl;
     activeAudioBlobUrl = '';
     audio.src = streamUrl;
     revokeActiveBlobUrl(prevBlobUrl);
+    try { audio.load(); } catch (e) {}
     startPlaybackWithAutoplaySupport();
     /* Avoid a second full download while the same track is streaming. */
     if (audioCacheRules && cachedAudioKeys.has(cacheKey)) { /* already cached; native stream remains authoritative */ }
@@ -8220,6 +8251,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   });
   audio.addEventListener('pause', function () { setPlayingVisuals(false); });
   audio.addEventListener('ended', function () {
+    if (!state.currentSong) return;
     if (state.repeat === 'one') {
       audio.currentTime = 0;
       audio.play().catch(function () {});
@@ -9337,7 +9369,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var anchor = getLyricsAnchorOffset();
     // Keep the first lyric close to the top when the lyrics view opens.
     // The active-line scrolling still uses the independent anchor offset below.
-    var padTop = Math.max(18, Math.min(38, Math.round(anchor * 0.14)));
+    var padTop = 12;
     var padBot = Math.max(220, contentH - anchor);
     lyricsContentEl.style.setProperty('--lyr-pad-top', padTop + 'px');
     lyricsContentEl.style.setProperty('--lyr-pad-bot', padBot + 'px');
