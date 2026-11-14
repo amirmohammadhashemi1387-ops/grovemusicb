@@ -4,6 +4,12 @@
 
 export const ADMIN_IDS = [1113439693, 8480671643];
 export const isAdminUser = (id) => ADMIN_IDS.includes(Number(id));
+const CHANNEL_ID = '@Grove_street_music';
+const CHANNEL_URL = 'https://t.me/Grove_street_music';
+
+export function isChannelMemberStatus(status) {
+  return ['creator', 'administrator', 'member'].includes(String(status || '').toLowerCase());
+}
 
 function escapeHtml(s) {
   return String(s == null ? '' : s)
@@ -379,6 +385,39 @@ async function resolveAuthenticatedUserId(req, bodyObj, urlObj, env) {
     return claimedId;
   }
   return '';
+}
+
+async function checkChannelMembership(userId, env) {
+  const cleanUid = String(userId || '').trim();
+  if (!cleanUid || cleanUid === 'guest') return false;
+  if (isAdminUser(cleanUid)) return true;
+  if (!env || !env.BOT_TOKEN) return false;
+  try {
+    const r = await tgApiLocal('getChatMember', { chat_id: CHANNEL_ID, user_id: Number(cleanUid) || cleanUid }, env);
+    return Boolean(r && r.result && isChannelMemberStatus(r.result.status));
+  } catch (e) {
+    return false;
+  }
+}
+
+async function requireChannelMember(req, bodyObj, urlObj, env) {
+  const authId = await resolveAuthenticatedUserId(req, bodyObj, urlObj, env);
+  if (!authId) {
+    return {
+      ok: false,
+      authId: '',
+      response: json({ ok: false, error: 'NOT_CHANNEL_MEMBER', channelUsername: 'Grove_street_music', channelUrl: CHANNEL_URL }, 403),
+    };
+  }
+  const member = await checkChannelMembership(authId, env);
+  if (!member) {
+    return {
+      ok: false,
+      authId,
+      response: json({ ok: false, error: 'NOT_CHANNEL_MEMBER', channelUsername: 'Grove_street_music', channelUrl: CHANNEL_URL }, 403),
+    };
+  }
+  return { ok: true, authId };
 }
 
 function isBlockedArtHost(hostname) {
@@ -1126,17 +1165,25 @@ export async function handleMiniApp(req, env) {
       try { bodyObj = await req.json(); } catch (e) {}
     }
     const authId = await resolveAuthenticatedUserId(req, bodyObj, url, env);
+    const isMember = authId ? await checkChannelMembership(authId, env) : false;
     const quota = authId ? await getUserDailyQuota(authId, env) : { used: 0, limit: 10, remaining: 10, isAdmin: false, dayKey: getTehranDayKey() };
-    return json({ ok: true, userId: authId || 'guest', isAdmin: Boolean(authId && isAdminUser(authId)), quota });
+    return json({
+      ok: true,
+      userId: authId || 'guest',
+      isAdmin: Boolean(authId && isAdminUser(authId)),
+      isMember,
+      channelUsername: 'Grove_street_music',
+      channelUrl: CHANNEL_URL,
+      quota,
+    });
   }
 
   if (p === '/api/app/songs/delete' || (p === '/api/app/songs' && req.method === 'DELETE')) {
     let bodyObj = null;
     try { bodyObj = await req.json(); } catch (e) { bodyObj = {}; }
-    const authId = await resolveAuthenticatedUserId(req, bodyObj, url, env);
-    if (!authId) {
-      return json({ ok: false, error: 'Authentication required' }, 403);
-    }
+    const gate = await requireChannelMember(req, bodyObj, url, env);
+    if (!gate.ok) return gate.response;
+    const authId = gate.authId;
     const rawIds = Array.isArray(bodyObj && bodyObj.ids) ? bodyObj.ids : [];
     const cleanIds = rawIds.map((x) => parseInt(x, 10)).filter((n) => Number.isFinite(n) && n > 0).slice(0, 100);
     if (cleanIds.length === 0) {
@@ -1166,10 +1213,9 @@ export async function handleMiniApp(req, env) {
   }
 
   if (p === '/api/app/mysongs' && req.method === 'GET') {
-    const authId = await resolveAuthenticatedUserId(req, null, url, env);
-    if (!authId) {
-      return json({ ok: true, songs: [], quota: { used: 0, limit: 10, remaining: 10, isAdmin: false, dayKey: getTehranDayKey() } });
-    }
+    const gate = await requireChannelMember(req, null, url, env);
+    if (!gate.ok) return gate.response;
+    const authId = gate.authId;
     try {
       const quota = await getUserDailyQuota(authId, env);
       const { results } = await env.MY_DB.prepare(
@@ -1184,8 +1230,9 @@ export async function handleMiniApp(req, env) {
   if (p === '/api/app/mysongs/start' && req.method === 'POST') {
     let bodyObj = {};
     try { bodyObj = await req.json(); } catch (e) {}
-    const authId = await resolveAuthenticatedUserId(req, bodyObj, url, env);
-    if (!authId) return json({ ok: false, error: 'NO_USER_ID' }, 400);
+    const gate = await requireChannelMember(req, bodyObj, url, env);
+    if (!gate.ok) return gate.response;
+    const authId = gate.authId;
     try {
       const dbUid = /^\d+$/.test(authId) ? Number(authId) : authId;
       await env.MY_DB.prepare(
@@ -1373,6 +1420,8 @@ export async function handleMiniApp(req, env) {
   }
 
   if (p === '/api/app/song' && req.method === 'GET') {
+    const gate = await requireChannelMember(req, null, url, env);
+    if (!gate.ok) return gate.response;
     const id = parseInt(url.searchParams.get('id') || '0', 10) || 0;
     if (id <= 0) return json({ ok: false, error: 'Invalid id' }, 400);
     try {
@@ -1387,6 +1436,8 @@ export async function handleMiniApp(req, env) {
   }
 
   if (p === '/api/app/songs' && req.method === 'GET') {
+    const gate = await requireChannelMember(req, null, url, env);
+    if (!gate.ok) return gate.response;
     const page = Math.max(0, parseInt(url.searchParams.get('page') || '0', 10) || 0);
     const limit = Math.min(50, Math.max(1, parseInt(url.searchParams.get('limit') || '20', 10) || 20));
     const offsetParam = url.searchParams.get('offset');
@@ -1434,6 +1485,8 @@ export async function handleMiniApp(req, env) {
   }
 
   if (p === '/api/app/songs/index' && req.method === 'GET') {
+    const gate = await requireChannelMember(req, null, url, env);
+    if (!gate.ok) return gate.response;
     const genre = (url.searchParams.get('genre') || 'channel').trim();
     const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
     const sort = sanitizeSortMode(url.searchParams.get('sort'));
@@ -1482,6 +1535,8 @@ export async function handleMiniApp(req, env) {
   }
 
   if (p === '/api/app/genres') {
+    const gate = await requireChannelMember(req, null, url, env);
+    if (!gate.ok) return gate.response;
     try {
       const { results } = await env.MY_DB.prepare(
         "SELECT title, artist, genre FROM songs WHERE file_id IS NOT NULL AND (source IS NULL OR source != 'user') AND channel_msg_id IS NOT NULL AND channel_msg_id > 0"
@@ -1524,6 +1579,8 @@ export async function handleMiniApp(req, env) {
   }
 
   if (p === '/api/app/lyrics') {
+    const gate = await requireChannelMember(req, null, url, env);
+    if (!gate.ok) return gate.response;
     const rawArtist = url.searchParams.get('artist') || '';
     const rawTitle = url.searchParams.get('title') || '';
     const songIdParam = (url.searchParams.get('songId') || '').trim().slice(0, 64);
@@ -1900,6 +1957,8 @@ export async function handleMiniApp(req, env) {
   if (p === '/api/app/lyrics/translate' && req.method === 'POST') {
     let b = {};
     try { b = await req.json(); } catch (e) {}
+    const gate = await requireChannelMember(req, b, url, env);
+    if (!gate.ok) return gate.response;
     const rawLines = Array.isArray(b.lines) ? b.lines.map((x) => String(x || '').trim()).slice(0, 180) : [];
     const targetLang = TRANSLATE_LANGS.has(String(b.targetLang || '').toLowerCase()) ? String(b.targetLang).toLowerCase() : 'fa';
     const rawSkip = String(b.skipLang || 'none').toLowerCase();
@@ -2216,12 +2275,9 @@ export async function handleMiniApp(req, env) {
   if (p === '/api/app/send') {
     try {
       const b = await req.json();
-      const verifiedId = await resolveAuthenticatedUserId(req, b, url, env);
-      const fromInit = extractUserIdFromInitData(b.initData || req.headers.get('x-telegram-init-data') || '');
-      const rawCandidate = [verifiedId, fromInit, b.chatId, b.uid, b.userId]
-        .map((v) => String(v || '').trim())
-        .find((v) => v && v !== 'guest' && v !== 'null' && v !== 'undefined');
-      const chatId = rawCandidate ? (/^-?\d+$/.test(rawCandidate) ? Number(rawCandidate) : rawCandidate) : '';
+      const gate = await requireChannelMember(req, b, url, env);
+      if (!gate.ok) return gate.response;
+      const chatId = /^-?\d+$/.test(gate.authId) ? Number(gate.authId) : gate.authId;
       const fileId = b.fileId;
       if (!chatId) return json({ ok: false, error: 'NO_USER_ID' }, 400);
       if (!fileId) return json({ ok: false, error: 'Missing fileId' }, 400);
@@ -2487,9 +2543,10 @@ export function buildMiniAppHTML() {
     .mini-btn { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer; border-radius: var(--radius-full); touch-action: manipulation; transition: transform 0.12s, background 0.15s; }
     .mini-btn:active { transform: scale(0.9); background: rgba(255, 255, 255, 0.1); }
 
-    .full-player { position: fixed; inset: 0; z-index: 100; background: #08060d; display: flex; flex-direction: column; padding: calc(var(--safe-top) + 12px) 20px calc(var(--safe-bottom) + 20px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; transform: translate3d(0, 100%, 0); visibility: hidden; pointer-events: none; transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.26s; will-change: transform; }
-    .full-player.open { transform: translate3d(0, 0, 0); visibility: visible; pointer-events: auto; transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s; }
-    .full-player.dragging, .full-player.spring-anim { visibility: visible; pointer-events: auto; transition: none !important; }
+    .full-player { position: fixed; inset: 0; z-index: 100; background: #08060d; display: flex; flex-direction: column; padding: calc(var(--safe-top) + 12px) 20px calc(var(--safe-bottom) + 20px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; transform: translate3d(0, 100%, 0); opacity: 0; pointer-events: none; transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease; will-change: transform, opacity; }
+    .full-player.open { transform: translate3d(0, 0, 0); opacity: 1; pointer-events: auto; }
+    .full-player:not(.open):not(.dragging):not(.spring-anim) { pointer-events: none !important; }
+    .full-player.dragging, .full-player.spring-anim { opacity: 1; pointer-events: auto; transition: none !important; }
     .full-player.spring-closing { pointer-events: none !important; }
     .liquid-bg { position: absolute; inset: 0; height: 100%; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0.92; background: linear-gradient(180deg, rgba(20, 14, 34, 0.95), #07050c); }
     .liquid-blob { position: absolute; border-radius: 50%; opacity: 0.68; transition: transform 8s ease-in-out; pointer-events: none; }
@@ -2511,7 +2568,7 @@ export function buildMiniAppHTML() {
     #fullPlayer.cover-mode-active .cover-ambient-canvas { opacity: 1; }
     .bass-orb-wrapper { position: relative; width: 240px; height: 240px; display: flex; align-items: center; justify-content: center; z-index: 2; }
     .bass-orb-scale { position: relative; width: 184px; height: 184px; display: flex; align-items: center; justify-content: center; will-change: transform; }
-    .orb-glow { position: absolute; inset: -36px; border-radius: 50%; background: radial-gradient(circle, var(--primary) 0%, var(--accent) 44%, transparent 72%); filter: blur(14px); mix-blend-mode: screen; opacity: 0.72; pointer-events: none; will-change: transform, opacity; }
+    .orb-glow { position: absolute; inset: -36px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--primary) 68%, transparent) 0%, color-mix(in srgb, var(--accent) 36%, transparent) 44%, transparent 72%); opacity: 0.72; pointer-events: none; will-change: transform, opacity; }
     .bass-orb { width: 184px; height: 184px; border-radius: 50%; background: radial-gradient(circle at 34% 32%, var(--accent), var(--primary) 52%, #3b82f6 95%); box-shadow: inset 0 0 32px rgba(255, 255, 255, 0.34); position: relative; }
 
     .vinyl-wrapper { width: 268px; height: 268px; position: relative; display: flex; align-items: center; justify-content: center; z-index: 2; }
@@ -2542,9 +2599,8 @@ export function buildMiniAppHTML() {
     #fullPlayer.cover-mode-active.is-playing .cover-glass-stage { transform: scale(1.015); box-shadow: 0 26px 58px rgba(0, 0, 0, 0.68), 0 0 54px color-mix(in srgb, var(--primary) 34%, transparent); }
     #fullPlayer.cover-mode-active .cover-art-view { border-radius: 21px; background: #141824; box-shadow: none; }
     #fullPlayer.cover-mode-active .cover-art-view::after { background: linear-gradient(145deg, rgba(255, 255, 255, 0.09) 0%, transparent 42%); }
-    #fullPlayer.cover-mode-active .player-bottom-dock { position: relative; z-index: 4; flex: 1 1 auto; justify-content: space-evenly; width: calc(100% + 28px); margin: -132px -14px 0; padding: 148px 20px calc(var(--safe-bottom) + 18px); border-radius: 34px 34px 0 0; overflow: hidden; background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, color-mix(in srgb, var(--primary) 22%, rgba(220, 232, 255, 0.18)) 18%, color-mix(in srgb, var(--surface-2) 48%, rgba(44, 52, 74, 0.68)) 48%, color-mix(in srgb, var(--surface) 78%, rgba(16, 20, 32, 0.92)) 82%, rgba(11, 13, 21, 0.97) 100%); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border-top: 1.5px solid rgba(255, 255, 255, 0.34); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), inset 0 18px 38px rgba(255, 255, 255, 0.08), 0 -14px 36px rgba(0, 0, 0, 0.34); }
-    #fullPlayer:not(.open) .player-bottom-dock, #fullPlayer.fp-sliding .player-bottom-dock, #fullPlayer.dragging .player-bottom-dock, #fullPlayer.spring-anim .player-bottom-dock { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
-    #fullPlayer.cover-mode-active .player-bottom-dock::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 0; background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.08) 22%, rgba(255, 255, 255, 0.01) 50%, transparent 72%); }
+    #fullPlayer.cover-mode-active .player-bottom-dock { position: relative; z-index: 4; flex: 1 1 auto; justify-content: space-evenly; width: calc(100% + 28px); margin: -132px -14px 0; padding: 148px 20px calc(var(--safe-bottom) + 18px); border-radius: 34px 34px 0 0; overflow: hidden; background: linear-gradient(180deg, rgba(36, 30, 56, 0.86) 0%, color-mix(in srgb, var(--primary) 22%, rgba(28, 22, 46, 0.92)) 22%, color-mix(in srgb, var(--surface-2) 55%, rgba(22, 18, 36, 0.96)) 52%, color-mix(in srgb, var(--surface) 82%, rgba(14, 12, 24, 0.98)) 82%, rgba(11, 13, 21, 0.99) 100%); border-top: 1.5px solid rgba(255, 255, 255, 0.3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), inset 0 18px 38px rgba(255, 255, 255, 0.06), 0 -14px 36px rgba(0, 0, 0, 0.34); }
+    #fullPlayer.cover-mode-active .player-bottom-dock::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 0; background: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.06) 22%, rgba(255, 255, 255, 0.01) 50%, transparent 72%); }
     #fullPlayer.cover-mode-active .player-bottom-dock > * { position: relative; z-index: 1; }
     #fullPlayer.cover-mode-active .player-meta { margin: 0 0 10px; padding: 0; }
     #fullPlayer.cover-mode-active .player-title { font-size: 20px; font-weight: 800; letter-spacing: -0.25px; line-height: 1.24; }
@@ -2883,9 +2939,42 @@ export function buildMiniAppHTML() {
     .tg-guard-screen { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 28px; background: radial-gradient(circle at top, #1f1438 0%, #08060d 72%); gap: 18px; }
     .tg-guard-logo { width: 72px; height: 72px; border-radius: 22px; background: linear-gradient(135deg, #a855f7, #ec4899); display: flex; align-items: center; justify-content: center; font-size: 34px; font-weight: 900; color: #fff; box-shadow: 0 12px 34px rgba(168, 85, 247, 0.45); }
     .tg-guard-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 48px; padding: 0 26px; border-radius: 16px; background: linear-gradient(135deg, #a855f7, #ec4899); color: #fff; font-weight: 800; font-size: 14px; text-decoration: none; box-shadow: 0 8px 24px rgba(168, 85, 247, 0.4); }
+
+    body.channel-checking, body.channel-locked { overflow: hidden !important; }
+    body.channel-checking .top-header,
+    body.channel-checking .chips-row,
+    body.channel-checking .library-toolbar,
+    body.channel-checking .tab-view,
+    body.channel-checking .bottom-nav,
+    body.channel-checking .mini-player,
+    body.channel-checking .full-player,
+    body.channel-checking .playlist-detail-view,
+    body.channel-checking .lyrics-view,
+    body.channel-checking .game-view,
+    body.channel-checking .multiselect-bar,
+    body.channel-locked .top-header,
+    body.channel-locked .chips-row,
+    body.channel-locked .library-toolbar,
+    body.channel-locked .tab-view,
+    body.channel-locked .bottom-nav,
+    body.channel-locked .mini-player,
+    body.channel-locked .full-player,
+    body.channel-locked .playlist-detail-view,
+    body.channel-locked .lyrics-view,
+    body.channel-locked .game-view,
+    body.channel-locked .multiselect-bar { display: none !important; }
+    .channel-gate { position: fixed; inset: 0; z-index: 600; display: none; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 28px 22px; background: radial-gradient(circle at top, #221642 0%, #090710 74%); gap: 16px; }
+    body.channel-locked .channel-gate { display: flex; }
+    .channel-gate-card { width: 100%; max-width: 340px; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 22px 18px; border-radius: 22px; background: linear-gradient(155deg, rgba(168, 85, 247, 0.22), rgba(24, 16, 44, 0.96)); border: 1.5px solid rgba(168, 85, 247, 0.48); box-shadow: 0 18px 46px rgba(0, 0, 0, 0.62); color: #fff; text-decoration: none; cursor: pointer; }
+    .channel-gate-card:active { transform: scale(0.98); }
+    .channel-gate-title { font-size: 18px; font-weight: 800; color: #fff; line-height: 1.5; }
+    .channel-gate-handle { display: inline-flex; align-items: center; padding: 4px 12px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); font-size: 12px; font-weight: 700; color: #c4b5fd; direction: ltr; }
+    .channel-gate-btn { width: 100%; max-width: 340px; height: 48px; border-radius: 16px; background: linear-gradient(135deg, var(--primary), var(--accent)); color: #fff; font-size: 14px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; box-shadow: 0 10px 26px rgba(168, 85, 247, 0.42); cursor: pointer; }
+    .channel-gate-check-btn { width: 100%; max-width: 340px; height: 44px; border-radius: 14px; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.18); color: #fff; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+    .channel-gate-check-btn:active { transform: scale(0.98); }
   </style>
 </head>
-<body>
+<body class="channel-checking">
   <header class="top-header">
     <div class="header-row">
       <div class="header-brand">
@@ -3556,10 +3645,21 @@ export function buildMiniAppHTML() {
     </div>
   </div>
 
+  <div id="channelGate" class="channel-gate" aria-hidden="true">
+    <div class="tg-guard-logo">G</div>
+    <h2 style="font-size:21px;font-weight:900;color:#fff;">Grove Music</h2>
+    <a id="channelGateCard" class="channel-gate-card" href="https://t.me/Grove_street_music" target="_blank" rel="noopener">
+      <div id="channelGateTitle" class="channel-gate-title" data-i18n="joinChannelMsg">لطفا در کانال عضو شوید</div>
+      <div class="channel-gate-handle">@Grove_street_music</div>
+    </a>
+    <a id="channelJoinBtn" class="channel-gate-btn" href="https://t.me/Grove_street_music" target="_blank" rel="noopener" data-i18n="joinChannelBtn">لطفا در کانال عضو شوید</a>
+    <button id="channelCheckBtn" class="channel-gate-check-btn" type="button" data-i18n="checkJoinBtn">✅ عضو شدم / ورود به برنامه</button>
+  </div>
+
   <div id="fastScrubBubble" class="fast-scrub-bubble" dir="ltr" aria-hidden="true"></div>
   <div id="toastContainer" class="toast-container"></div>
   <audio id="audioEngine" preload="auto" crossorigin="anonymous"></audio>
-  <script defer src="/app/app.js?v=20261114v4"></script>
+  <script defer src="/app/app.js?v=20261114v5"></script>
 </body>
 </html>`;
 }
@@ -3843,11 +3943,39 @@ export function createAudioCacheRules() {
   };
 }
 
+export function createPlayerGestureRules() {
+  var MIN_DRAG_THRESHOLD_PX = 10;
+  function shouldStartDrag(dx, dy, threshold) {
+    var th = typeof threshold === 'number' && threshold > 0 ? threshold : MIN_DRAG_THRESHOLD_PX;
+    return Math.abs(dy) >= th && Math.abs(dy) >= Math.abs(dx) * 1.1;
+  }
+  function shouldOpenFromDrag(dy, velPxPerMs, viewportHeight) {
+    var vh = viewportHeight || 800;
+    return (-dy > Math.max(68, vh * 0.20) && velPxPerMs <= 0.15) || velPxPerMs < -0.35;
+  }
+  function shouldCloseFromDrag(dy, velPxPerMs, viewportHeight) {
+    var vh = viewportHeight || 800;
+    return (dy > Math.max(76, vh * 0.22) && velPxPerMs >= -0.15) || (velPxPerMs > 0.35 && dy > 20);
+  }
+  function isInteractiveDragTarget(target) {
+    if (!target || typeof target.closest !== 'function') return false;
+    return Boolean(target.closest('button, a, input, select, textarea, .wavy-seeker, .player-quick-actions'));
+  }
+  return {
+    MIN_DRAG_THRESHOLD_PX: MIN_DRAG_THRESHOLD_PX,
+    shouldStartDrag: shouldStartDrag,
+    shouldOpenFromDrag: shouldOpenFromDrag,
+    shouldCloseFromDrag: shouldCloseFromDrag,
+    isInteractiveDragTarget: isInteractiveDragTarget
+  };
+}
+
 export function buildMiniAppJS() {
   return (
     'var __name = function (target, value) { return target; };\n' +
     'var __createArcadeRules = ' + createArcadeEngineRules.toString() + ';\n' +
     'var __createAudioCacheRules = ' + createAudioCacheRules.toString() + ';\n' +
+    'var __createPlayerGestureRules = ' + createPlayerGestureRules.toString() + ';\n' +
     MINIAPP_CLIENT_JS
   );
 }
@@ -4029,7 +4157,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       plEmptyWarn: 'این پلی‌لیست خالی است', selectSongFirst: 'ابتدا یک آهنگ انتخاب کنید',
       sendingTg: 'در حال ارسال...', sentTg: 'به پی‌وی تلگرام ارسال شد', sendTgErr: 'خطا در ارسال', openFromBotErr: 'برای ارسال آهنگ، مینی‌اپ را از داخل ربات تلگرام باز کنید', connErr: 'خطای اتصال',
       themeChanged: 'پوسته تغییر یافت', playerModeChanged: 'حالت نمایش پلیر تغییر یافت', langChanged: 'زبان به فارسی تغییر یافت',
-      selectedCount: '{n} انتخاب شده', songsCount: '{n} آهنگ', songSingle: '۱ آهنگ', plNamePrompt: 'نام پلی‌لیست را وارد کنید', refreshing: 'در حال بروزرسانی...'
+      selectedCount: '{n} انتخاب شده', songsCount: '{n} آهنگ', songSingle: '۱ آهنگ', plNamePrompt: 'نام پلی‌لیست را وارد کنید', refreshing: 'در حال بروزرسانی...',
+      joinChannelMsg: 'لطفا در کانال عضو شوید', joinChannelBtn: '📢 لطفا در کانال عضو شوید', checkJoinBtn: '✅ عضو شدم / ورود به برنامه', notMemberYet: '❌ هنوز عضو کانال @Grove_street_music نشده‌اید'
     },
     en: {
       refresh: 'Refresh', settings: 'Settings', searchPlaceholder: 'Search song, artist or genre...',
@@ -4073,7 +4202,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       plEmptyWarn: 'Playlist is empty', selectSongFirst: 'Select a song first',
       sendingTg: 'Sending...', sentTg: 'Sent to Telegram', sendTgErr: 'Error sending', openFromBotErr: 'Open Mini App from the Telegram bot chat first', connErr: 'Connection error',
       themeChanged: 'Theme changed', playerModeChanged: 'Player mode changed', langChanged: 'Language changed to English',
-      selectedCount: '{n} Selected', songsCount: '{n} songs', songSingle: '1 song', plNamePrompt: 'Enter playlist name', refreshing: 'Refreshing...'
+      selectedCount: '{n} Selected', songsCount: '{n} songs', songSingle: '1 song', plNamePrompt: 'Enter playlist name', refreshing: 'Refreshing...',
+      joinChannelMsg: 'Please join the channel to continue', joinChannelBtn: '📢 Join @Grove_street_music', checkJoinBtn: '✅ I Joined / Open Mini App', notMemberYet: '❌ You have not joined @Grove_street_music yet'
     },
     ru: {
       refresh: 'Обновить', settings: 'Настройки', searchPlaceholder: 'Поиск трека, артиста или жанра...',
@@ -4117,7 +4247,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       plEmptyWarn: 'Плейлист пуст', selectSongFirst: 'Сначала выберите трек',
       sendingTg: 'Отправка...', sentTg: 'Отправлено в Telegram', sendTgErr: 'Ошибка отправки', openFromBotErr: 'Откройте Mini App через чат бота Telegram', connErr: 'Ошибка сети',
       themeChanged: 'Тема изменена', playerModeChanged: 'Режим плеера изменён', langChanged: 'Язык: Русский',
-      selectedCount: 'Выбрано: {n}', songsCount: '{n} треков', songSingle: '1 трек', plNamePrompt: 'Введите название плейлиста', refreshing: 'Обновление...'
+      selectedCount: 'Выбрано: {n}', songsCount: '{n} треков', songSingle: '1 трек', plNamePrompt: 'Введите название плейлиста', refreshing: 'Обновление...',
+      joinChannelMsg: 'Пожалуйста, подпишитесь на канал', joinChannelBtn: '📢 Подписаться на канал', checkJoinBtn: '✅ Я подписался / Войти', notMemberYet: '❌ Вы ещё не подписались на @Grove_street_music'
     },
     ar: {
       refresh: 'تحديث', settings: 'الإعدادات', searchPlaceholder: 'ابحث عن أغنية أو فنان...',
@@ -4161,7 +4292,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       plEmptyWarn: 'القائمة فارغة', selectSongFirst: 'اختر أغنية أولاً',
       sendingTg: 'جارٍ الإرسال...', sentTg: 'تم الإرسال إلى تيليغرام', sendTgErr: 'خطأ في الإرسال', openFromBotErr: 'افتح التطبيق المصغر من محادثة البوت أولاً', connErr: 'خطأ في الاتصال',
       themeChanged: 'تم تغيير السمة', playerModeChanged: 'تم تغيير وضع المشغل', langChanged: 'تم تغيير اللغة للعربية',
-      selectedCount: '{n} محدد', songsCount: '{n} أغنية', songSingle: 'أغنية واحدة', plNamePrompt: 'أدخل اسم القائمة', refreshing: 'جارٍ التحديث...'
+      selectedCount: '{n} محدد', songsCount: '{n} أغنية', songSingle: 'أغنية واحدة', plNamePrompt: 'أدخل اسم القائمة', refreshing: 'جارٍ التحديث...',
+      joinChannelMsg: 'يرجى الانضمام إلى القناة أولاً', joinChannelBtn: '📢 الانضمام إلى القناة', checkJoinBtn: '✅ تم الانضمام / فتح التطبيق', notMemberYet: '❌ لم تنضم إلى القناة @Grove_street_music بعد'
     }
   };
 
@@ -4205,6 +4337,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return uid || 'guest';
   }
   var currentUserId = resolveClientUserId();
+  function buildAuthHeaders(extra) {
+    currentUserId = resolveClientUserId();
+    var h = Object.assign({}, extra || {});
+    var initStr = (TG && typeof TG.initData === 'string') ? TG.initData : '';
+    if (initStr) h['x-telegram-init-data'] = initStr;
+    if (currentUserId && currentUserId !== 'guest') h['x-gm-uid'] = currentUserId;
+    if (currentUserSig) h['x-gm-sig'] = currentUserSig;
+    return h;
+  }
 
   var state = {
     songs: [], page: 0, limit: 20, hasMore: true, loading: false, genre: 'channel', query: '', lastLibraryFetchKey: '',
@@ -4236,7 +4377,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     selectedSongs: new Set(), selectMode: false, selectedPlaylists: new Set(), plSelectMode: false,
     sheetTargetSong: null, sheetSourcePlaylistId: null, shareTargetSong: null, queueSearch: '',
     dialogCallback: null, promptCallback: null, playerOpen: false, lastLyricsState: 'empty',
-    isAdmin: false
+    isAdmin: false, channelChecked: false, isMember: false
   };
   if (!['newest', 'title', 'artist'].includes(state.sort)) state.sort = 'newest';
 
@@ -4370,7 +4511,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var q = '/api/app/lang?userId=' + encodeURIComponent(currentUserId) +
         (currentUserSig ? ('&sig=' + encodeURIComponent(currentUserSig)) : '') +
         (initStr ? ('&initData=' + encodeURIComponent(initStr)) : '');
-      var res = await fetch(q, { cache: 'no-store' });
+      var res = await fetch(q, { cache: 'no-store', headers: buildAuthHeaders() });
       if (!res.ok) return;
       var data = await res.json();
       if (data && data.exists && data.lang && I18N[data.lang] && data.lang !== currentLang) {
@@ -4385,7 +4526,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     try {
       await fetch('/api/app/lang', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           userId: currentUserId,
           uid: currentUserId,
@@ -4448,7 +4589,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       body.style.transform = '';
       body.style.transition = '';
     }
-    if (!overlay.classList.contains('open')) void overlay.offsetHeight;
     overlay.classList.add('open');
     pushOverlay(sheetId, function () { closeSheet(sheetId); });
   }
@@ -4457,10 +4597,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var overlay = document.getElementById(sheetId);
     if (!overlay) return;
     var body = overlay.querySelector('.sheet-body');
-    var wasDragging = overlay.classList.contains('dragging') || (body && body.classList.contains('dragging'));
     overlay.classList.remove('dragging');
     if (body) body.classList.remove('dragging');
-    if (wasDragging && body) void body.offsetHeight;
     overlay.style.opacity = '';
     overlay.style.backgroundColor = '';
     if (body) {
@@ -4546,7 +4684,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       } else {
         overlay.classList.remove('dragging');
         body.classList.remove('dragging');
-        void body.offsetHeight;
         body.style.transform = '';
         overlay.style.opacity = '';
         overlay.style.backgroundColor = '';
@@ -4595,7 +4732,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     function removeCard(dir) {
       if (dismissed) return;
       dismissed = true;
-      void card.offsetWidth;
       card.style.transition = 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease-out';
       card.style.transform = dir ? ('translateX(' + (dir < 0 ? '-150%' : '150%') + ')') : 'translateY(-14px) scale(0.94)';
       card.style.opacity = '0';
@@ -4656,7 +4792,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (dX < -50) removeCard(-1);
       else if (dX > 50) removeCard(1);
       else {
-        void card.offsetWidth;
         card.style.transition = 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease-out';
         card.style.transform = 'translateX(0)';
         card.style.opacity = '1';
@@ -5129,12 +5264,24 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return hay.indexOf(needle) !== -1;
   }
 
+  function handleApiMembershipDenied(res, data) {
+    if (res && res.status === 403 && data && data.error === 'NOT_CHANNEL_MEMBER') {
+      if (typeof showChannelGate === 'function') showChannelGate();
+      return true;
+    }
+    return false;
+  }
+
   async function refreshGenreChips(opts) {
     try {
       var forceNet = Boolean(opts && opts.forceNetwork);
       var data = !forceNet ? await smartCacheReadJson('genres_v1', 6 * 3600 * 1000) : null;
       if (!data) {
-        var res = await fetch('/api/app/genres', { cache: 'no-store' });
+        var res = await fetch('/api/app/genres', { cache: 'no-store', headers: buildAuthHeaders() });
+        if (res.status === 403) {
+          var errData = await res.json().catch(function () { return null; });
+          if (handleApiMembershipDenied(res, errData)) return;
+        }
         if (!res.ok) return;
         data = await res.json();
         if (data && data.ok) smartCacheWriteJson('genres_v1', data);
@@ -5209,7 +5356,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (!data) {
         var url = '/api/app/songs/index?sort=' + encodeURIComponent(state.sort) + '&genre=' + encodeURIComponent(state.genre);
         if (state.query.trim()) url += '&q=' + encodeURIComponent(state.query.trim());
-        var res = await fetch(url, { cache: 'no-store' });
+        var res = await fetch(url, { cache: 'no-store', headers: buildAuthHeaders() });
+        if (res.status === 403) {
+          var errIdx = await res.json().catch(function () { return null; });
+          if (handleApiMembershipDenied(res, errIdx)) return;
+        }
         if (!res.ok) return;
         data = await res.json();
         if (data && data.ok) smartCacheWriteJson(cacheKey, data);
@@ -5750,8 +5901,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (!data) {
         var url = '/api/app/songs?offset=' + reqOffset + '&limit=' + reqLimit + '&sort=' + encodeURIComponent(state.sort) + '&genre=' + encodeURIComponent(state.genre);
         if (queryClean) url += '&q=' + encodeURIComponent(queryClean);
-        var res = await fetch(url, ctrl ? { method: 'GET', cache: 'no-store', signal: ctrl.signal } : { method: 'GET', cache: 'no-store' });
+        var fetchOpts = { method: 'GET', cache: 'no-store', headers: buildAuthHeaders() };
+        if (ctrl) fetchOpts.signal = ctrl.signal;
+        var res = await fetch(url, fetchOpts);
         if (mySeq !== libFetchSeq) return;
+        if (res.status === 403) {
+          var errSongs = await res.json().catch(function () { return null; });
+          if (handleApiMembershipDenied(res, errSongs)) return;
+        }
         if (!res.ok) throw new Error('Songs API HTTP ' + res.status);
         data = await res.json();
         if (mySeq !== libFetchSeq) return;
@@ -6140,7 +6297,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     try {
       var res = await fetch('/api/app/songs/delete', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           ids: cleanIds,
           uid: currentUserId,
@@ -6150,6 +6307,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         })
       });
       var d = await res.json();
+      if (handleApiMembershipDenied(res, d)) return false;
       if (!res.ok || !d || !d.ok) {
         showToast(t('deleteDbErr'), '⚠️');
         return false;
@@ -6379,8 +6537,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       ctrlPlay.classList.toggle('is-playing', nextPlaying);
       if (changed) {
         ctrlPlay.classList.remove('toggled');
-        void ctrlPlay.offsetWidth;
-        ctrlPlay.classList.add('toggled');
+        requestAnimationFrame(function () {
+          ctrlPlay.classList.add('toggled');
+        });
       }
     }
     var miniPlayBtn = document.getElementById('miniPlayBtn');
@@ -7141,6 +7300,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   /* Full Player Open / Close & Smooth Velocity-Preserving Spring Gesture Engine */
   var fullPlayerEl = document.getElementById('fullPlayer');
   var miniPlayerEl = document.getElementById('miniPlayer');
+  var gestureRules = typeof __createPlayerGestureRules === 'function'
+    ? __createPlayerGestureRules()
+    : {
+        MIN_DRAG_THRESHOLD_PX: 10,
+        shouldStartDrag: function (dx, dy) { return Math.abs(dy) >= 10 && Math.abs(dy) >= Math.abs(dx) * 1.1; },
+        shouldOpenFromDrag: function (dy, velPxPerMs, vh) { return (-dy > Math.max(68, (vh || 800) * 0.20) && velPxPerMs <= 0.15) || velPxPerMs < -0.35; },
+        shouldCloseFromDrag: function (dy, velPxPerMs, vh) { return (dy > Math.max(76, (vh || 800) * 0.22) && velPxPerMs >= -0.15) || (velPxPerMs > 0.35 && dy > 20); },
+        isInteractiveDragTarget: function (target) { return Boolean(target && target.closest && target.closest('button, a, input, select, textarea, .wavy-seeker, .player-quick-actions')); }
+      };
   var playerSpringRaf = 0;
   var fpSlideTimer = 0;
   var resetPlayerSwipeState = function () {};
@@ -7152,7 +7320,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     fpSlideTimer = setTimeout(function () {
       fpSlideTimer = 0;
       if (fullPlayerEl) fullPlayerEl.classList.remove('fp-sliding');
-    }, ms || 280);
+    }, ms || 220);
   }
 
   function stopPlayerSpring() {
@@ -7164,8 +7332,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       clearTimeout(fpSlideTimer);
       fpSlideTimer = 0;
     }
-    fullPlayerEl.classList.remove('spring-anim', 'spring-closing', 'fp-sliding');
-    miniPlayerEl.classList.remove('dragging-player');
+    if (fullPlayerEl) fullPlayerEl.classList.remove('spring-anim', 'spring-closing', 'fp-sliding', 'dragging');
+    if (miniPlayerEl) miniPlayerEl.classList.remove('dragging-player');
     resetPlayerSwipeState();
   }
 
@@ -7209,11 +7377,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         pushOverlay('fullPlayer', closeFullPlayer);
       }
       fullPlayerEl.style.pointerEvents = '';
+      fullPlayerEl.setAttribute('aria-hidden', 'false');
       fullPlayerEl.classList.remove('spring-closing');
       fullPlayerEl.classList.add('open');
     } else {
       state.playerOpen = false;
       fullPlayerEl.style.pointerEvents = 'none';
+      fullPlayerEl.setAttribute('aria-hidden', 'true');
       fullPlayerEl.classList.add('spring-closing');
       fullPlayerEl.classList.remove('open');
       popOverlay('fullPlayer');
@@ -7221,8 +7391,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
     fullPlayerEl.classList.remove('dragging');
     fullPlayerEl.classList.add('spring-anim');
-    var stiffness = 360;
-    var damping = 38.5; // critically damped: zero bounce, silky settle
+    var stiffness = 420;
+    var damping = 41;
     var springStartedAt = performance.now();
     var prevTime = springStartedAt;
 
@@ -7238,11 +7408,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       fullPlayerEl.style.transform = 'translate3d(0, ' + y.toFixed(2) + 'px, 0)';
       syncMiniPlayerForFullY(y, vh);
 
-      if ((Math.abs(targetY - y) < 0.8 && Math.abs(v) < 18) || (now - springStartedAt) > 480) {
+      if ((Math.abs(targetY - y) < 1.0 && Math.abs(v) < 22) || (now - springStartedAt) > 260) {
         playerSpringRaf = 0;
         fullPlayerEl.classList.remove('spring-anim', 'spring-closing', 'dragging');
         fullPlayerEl.style.transform = '';
         fullPlayerEl.style.pointerEvents = shouldOpen ? '' : 'none';
+        fullPlayerEl.setAttribute('aria-hidden', shouldOpen ? 'false' : 'true');
         clearMiniPlayerDragStyles();
         return;
       }
@@ -7259,8 +7430,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     fullPlayerEl.classList.remove('dragging', 'spring-anim', 'spring-closing');
     fullPlayerEl.style.transform = '';
     fullPlayerEl.style.pointerEvents = '';
+    fullPlayerEl.setAttribute('aria-hidden', 'false');
     clearMiniPlayerDragStyles();
-    markPlayerSliding(280);
+    markPlayerSliding(220);
     fullPlayerEl.classList.add('open');
     pushOverlay('fullPlayer', closeFullPlayer);
   }
@@ -7270,8 +7442,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     fullPlayerEl.classList.remove('dragging', 'spring-anim', 'spring-closing');
     fullPlayerEl.style.transform = '';
     fullPlayerEl.style.pointerEvents = 'none';
+    fullPlayerEl.setAttribute('aria-hidden', 'true');
     clearMiniPlayerDragStyles();
-    markPlayerSliding(280);
+    markPlayerSliding(220);
     fullPlayerEl.classList.remove('open');
     popOverlay('fullPlayer');
   }
@@ -7301,22 +7474,31 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     var mpVel = createVelTracker();
-    var mpStartY = 0, mpLastY = 0, mpDragging = false, mpMoved = false, mpPointerId = null, lastMiniPointerOpen = 0;
+    var mpStartX = 0, mpStartY = 0, mpLastY = 0, mpDragging = false, mpMoved = false, mpPointerId = null, lastMiniSwipeEndAt = 0;
     function onMiniWindowMove(e) {
       if (!mpDragging) return;
       if (mpPointerId != null && e.pointerId != null && e.pointerId !== mpPointerId) return;
       mpLastY = e.clientY;
       mpVel.push(mpLastY);
+      var dx = (e.clientX || 0) - mpStartX;
       var dy = mpLastY - mpStartY;
-      if (!mpMoved && Math.abs(dy) > 6) {
-        if (dy < 0) {
-          mpMoved = true;
-          fullPlayerEl.classList.add('dragging');
-        } else {
+      if (!mpMoved) {
+        if (Math.abs(dx) > Math.abs(dy) + 8 && Math.abs(dx) >= gestureRules.MIN_DRAG_THRESHOLD_PX) {
           detachMiniWindowListeners();
           mpDragging = false;
           mpPointerId = null;
           return;
+        }
+        if (gestureRules.shouldStartDrag(dx, dy, gestureRules.MIN_DRAG_THRESHOLD_PX)) {
+          if (dy < 0) {
+            mpMoved = true;
+            fullPlayerEl.classList.add('dragging');
+          } else {
+            detachMiniWindowListeners();
+            mpDragging = false;
+            mpPointerId = null;
+            return;
+          }
         }
       }
       if (mpMoved) {
@@ -7334,28 +7516,31 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       mpDragging = false;
       mpMoved = false;
       mpPointerId = null;
-      if (e && e.type === 'pointercancel') {
+      if (!wasMoved) {
         fullPlayerEl.classList.remove('dragging');
-        if (!state.playerOpen) fullPlayerEl.style.transform = '';
+        if (!state.playerOpen) {
+          fullPlayerEl.style.transform = '';
+          fullPlayerEl.style.pointerEvents = 'none';
+        }
         clearMiniPlayerDragStyles();
         return;
       }
-      if (!wasMoved) {
-        lastMiniPointerOpen = Date.now();
-        openFullPlayer();
+      lastMiniSwipeEndAt = Date.now();
+      if (e && e.type === 'pointercancel') {
+        fullPlayerEl.classList.remove('dragging');
+        if (!state.playerOpen) {
+          fullPlayerEl.style.transform = '';
+          fullPlayerEl.style.pointerEvents = 'none';
+        }
+        clearMiniPlayerDragStyles();
         return;
       }
       var dy = mpLastY - mpStartY;
       var vel = mpVel.getVel();
       var vh = window.innerHeight || 800;
       var currentOffset = Math.max(0, Math.min(vh, vh + dy));
-      var shouldOpen = (-dy > Math.max(68, vh * 0.20) && vel <= 0.15) || vel < -0.35;
-      if (shouldOpen) {
-        lastMiniPointerOpen = Date.now();
-        animatePlayerSpring(currentOffset, vel, true);
-      } else {
-        animatePlayerSpring(currentOffset, vel, false);
-      }
+      var shouldOpen = gestureRules.shouldOpenFromDrag(dy, vel, vh);
+      animatePlayerSpring(currentOffset, vel, shouldOpen);
     }
     function detachMiniWindowListeners() {
       window.removeEventListener('pointermove', onMiniWindowMove);
@@ -7363,10 +7548,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       window.removeEventListener('pointercancel', finishMiniDrag);
     }
     miniPlayerEl.addEventListener('pointerdown', function (e) {
-      if (e.target.closest('button')) return;
-      if (e.cancelable) e.preventDefault();
+      if (gestureRules.isInteractiveDragTarget(e.target)) return;
       stopPlayerSpring();
-      mpStartY = e.clientY;
+      mpStartX = e.clientX || 0;
+      mpStartY = e.clientY || 0;
       mpLastY = mpStartY;
       mpVel.reset(mpStartY);
       mpDragging = true;
@@ -7377,13 +7562,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       window.addEventListener('pointercancel', finishMiniDrag);
     });
     miniPlayerEl.addEventListener('click', function (e) {
-      if (e.target.closest('button')) return;
-      if (Date.now() - lastMiniPointerOpen < 320) return;
+      if (gestureRules.isInteractiveDragTarget(e.target)) return;
+      if (Date.now() - lastMiniSwipeEndAt < 280) return;
       openFullPlayer();
     });
 
     var fpVel = createVelTracker();
-    var fpStartY = 0, fpLastY = 0, fpDragging = false, fpMoved = false, fpPointerId = null;
+    var fpStartX = 0, fpStartY = 0, fpLastY = 0, fpDragging = false, fpMoved = false, fpPointerId = null;
     function detachFullWindowListeners() {
       window.removeEventListener('pointermove', moveFullDrag);
       window.removeEventListener('pointerup', endFullDrag);
@@ -7391,17 +7576,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     function startFullDrag(e) {
       if (!state.playerOpen) return;
-      if (e.target.closest('button') || e.target.closest('input') || e.target.closest('.wavy-seeker') || e.target.closest('.player-quick-actions')) return;
+      if (gestureRules.isInteractiveDragTarget(e.target)) return;
       if (fullPlayerEl.scrollTop > 2) return;
-      if (e.cancelable) e.preventDefault();
       stopPlayerSpring();
-      fpStartY = e.clientY;
+      fpStartX = e.clientX || 0;
+      fpStartY = e.clientY || 0;
       fpLastY = fpStartY;
       fpVel.reset(fpStartY);
       fpDragging = true;
       fpMoved = false;
       fpPointerId = e.pointerId != null ? e.pointerId : null;
-      fullPlayerEl.classList.add('dragging');
       window.addEventListener('pointermove', moveFullDrag);
       window.addEventListener('pointerup', endFullDrag);
       window.addEventListener('pointercancel', endFullDrag);
@@ -7409,10 +7593,24 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     function moveFullDrag(e) {
       if (!fpDragging) return;
       if (fpPointerId != null && e.pointerId != null && e.pointerId !== fpPointerId) return;
-      fpLastY = e.clientY;
+      fpLastY = e.clientY || 0;
       fpVel.push(fpLastY);
+      var dx = (e.clientX || 0) - fpStartX;
       var dy = fpLastY - fpStartY;
-      if (!fpMoved && Math.abs(dy) > 4) fpMoved = true;
+      if (!fpMoved) {
+        if (Math.abs(dx) > Math.abs(dy) + 8 && Math.abs(dx) >= gestureRules.MIN_DRAG_THRESHOLD_PX) {
+          detachFullWindowListeners();
+          fpDragging = false;
+          fpPointerId = null;
+          return;
+        }
+        if (gestureRules.shouldStartDrag(dx, dy, gestureRules.MIN_DRAG_THRESHOLD_PX)) {
+          fpMoved = true;
+          fullPlayerEl.classList.add('dragging');
+        } else {
+          return;
+        }
+      }
       var vh = window.innerHeight || 800;
       var rubber = dy < 0 ? dy * 0.16 : Math.min(vh, dy);
       fullPlayerEl.style.transform = 'translate3d(0, ' + rubber.toFixed(2) + 'px, 0)';
@@ -7429,6 +7627,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (!wasMoved) {
         fullPlayerEl.classList.remove('dragging');
         fullPlayerEl.style.transform = '';
+        fullPlayerEl.style.pointerEvents = state.playerOpen ? '' : 'none';
         clearMiniPlayerDragStyles();
         return;
       }
@@ -7436,12 +7635,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var vel = (e && e.type === 'pointercancel') ? 0 : fpVel.getVel();
       var vh = window.innerHeight || 800;
       var rubber = dy < 0 ? dy * 0.16 : Math.min(vh, dy);
-      var shouldClose = (dy > Math.max(76, vh * 0.22) && vel >= -0.15) || (vel > 0.35 && dy > 20);
-      if (shouldClose) {
-        animatePlayerSpring(rubber, vel, false);
-      } else {
-        animatePlayerSpring(rubber, vel, true);
-      }
+      var shouldClose = gestureRules.shouldCloseFromDrag(dy, vel, vh);
+      animatePlayerSpring(rubber, vel, !shouldClose);
     }
     resetPlayerSwipeState = function () {
       detachMiniWindowListeners();
@@ -7453,6 +7648,26 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       fpMoved = false;
       fpPointerId = null;
     };
+    window.addEventListener('blur', function () {
+      if (mpDragging || fpDragging || playerSpringRaf) {
+        stopPlayerSpring();
+        if (fullPlayerEl) {
+          fullPlayerEl.style.transform = '';
+          fullPlayerEl.style.pointerEvents = state.playerOpen ? '' : 'none';
+        }
+        clearMiniPlayerDragStyles();
+      }
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden' && (mpDragging || fpDragging || playerSpringRaf)) {
+        stopPlayerSpring();
+        if (fullPlayerEl) {
+          fullPlayerEl.style.transform = '';
+          fullPlayerEl.style.pointerEvents = state.playerOpen ? '' : 'none';
+        }
+        clearMiniPlayerDragStyles();
+      }
+    });
     var dragZones = [
       document.getElementById('playerTopBar'),
       document.getElementById('visualizerArea'),
@@ -7746,9 +7961,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           '&artist=' + encodeURIComponent(song.artist || '') +
           '&title=' + encodeURIComponent(song.title || '');
         if (dur > 0) lUrl += '&duration=' + encodeURIComponent(String(dur));
-        var res = await fetch(lUrl, ctrl ? { signal: ctrl.signal } : undefined);
+        var lFetchOpts = { headers: buildAuthHeaders() };
+        if (ctrl) lFetchOpts.signal = ctrl.signal;
+        var res = await fetch(lUrl, lFetchOpts);
         if (myLyricsSeq !== lyricsLoadSeq) return;
         data = await res.json();
+        if (handleApiMembershipDenied(res, data)) return;
         if (myLyricsSeq !== lyricsLoadSeq) return;
         if (data && (data.lyrics || data.plain) && (data.synced || durBucket > 0)) {
           smartCacheWriteJson(lCacheKey, data);
@@ -7910,8 +8128,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           newlyAdded = true;
         } else if (subEl.textContent !== trText) {
           subEl.classList.remove('sub-enter');
-          void subEl.offsetWidth;
-          subEl.classList.add('sub-enter');
+          requestAnimationFrame(function () {
+            if (subEl.parentNode) subEl.classList.add('sub-enter');
+          });
           newlyAdded = true;
         }
         subEl.textContent = trText;
@@ -7967,7 +8186,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     try {
       var res = await fetch('/api/app/lyrics/translate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           songId: targetSong.id != null ? String(targetSong.id) : '',
           artist: targetSong.artist || '',
@@ -7979,6 +8198,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         })
       });
       var data = await res.json();
+      if (handleApiMembershipDenied(res, data)) return;
       if (mySeq !== lyricsTransSeq) return;
       if (!state.currentSong || String(state.currentSong.id) !== String(targetSong.id) || !state.lyricsTranslateEnabled) {
         applyLyricsTranslationsToDOM([], '', false);
@@ -8009,7 +8229,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             try {
               var res2 = await fetch('/api/app/lyrics/translate', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({
                   songId: targetSong.id != null ? String(targetSong.id) : '',
                   artist: targetSong.artist || '',
@@ -8022,6 +8242,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
                 })
               });
               var d2 = await res2.json();
+              if (handleApiMembershipDenied(res2, d2)) return;
               if (mySeq !== lyricsTransSeq) return;
               if (d2 && d2.ok && Array.isArray(d2.translations)) {
                 missSlice.forEach(function (origTxt, kIdx) {
@@ -8336,8 +8557,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       valEl.textContent = String(Math.round(game.score));
       if (animateScore) {
         valEl.classList.remove('pop');
-        void valEl.offsetWidth;
-        valEl.classList.add('pop');
+        requestAnimationFrame(function () {
+          valEl.classList.add('pop');
+        });
         clearTimeout(scorePopTimer);
         scorePopTimer = setTimeout(function () { valEl.classList.remove('pop'); }, 130);
       }
@@ -9291,6 +9513,24 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (game.shields <= 0) finishArcadeGameOver();
     }
   };
+  window.__groveDebug = {
+    getState: function () {
+      return {
+        channelChecked: state.channelChecked,
+        isMember: state.isMember,
+        playerOpen: state.playerOpen,
+        isPlaying: state.isPlaying,
+        activeTab: state.activeTab,
+        songsCount: (state.songs || []).length,
+        dragging: Boolean(fullPlayerEl && fullPlayerEl.classList.contains('dragging')),
+        springAnim: Boolean(fullPlayerEl && fullPlayerEl.classList.contains('spring-anim')),
+        fpSliding: Boolean(fullPlayerEl && fullPlayerEl.classList.contains('fp-sliding'))
+      };
+    },
+    openFullPlayer: function () { openFullPlayer(); },
+    closeFullPlayer: function () { closeFullPlayer(); },
+    verifyMembership: function (opts) { return verifyMembershipAndBoot(opts); }
+  };
 
   /* Favorites + Undo (Req #4) */
   function toggleFavorite(song) {
@@ -9431,7 +9671,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var u = '/api/app/mysongs?userId=' + encodeURIComponent(currentUserId) +
           (currentUserSig ? ('&sig=' + encodeURIComponent(currentUserSig)) : '') +
           (initStr ? ('&initData=' + encodeURIComponent(initStr)) : '');
-        var res = await fetch(u, { cache: 'no-store' });
+        var res = await fetch(u, { cache: 'no-store', headers: buildAuthHeaders() });
+        if (res.status === 403) {
+          var errMy = await res.json().catch(function () { return null; });
+          if (handleApiMembershipDenied(res, errMy)) return;
+        }
         if (!res.ok) return;
         d = await res.json();
         if (d && d.ok) smartCacheWriteJson(myKey, d);
@@ -9462,7 +9706,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     try {
       var res = await fetch('/api/app/mysongs/start', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           userId: currentUserId,
           uid: currentUserId,
@@ -9471,6 +9715,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         })
       });
       var d = await res.json();
+      if (handleApiMembershipDenied(res, d)) return;
       if (d && d.quota) {
         state.mySongsQuota = d.quota;
         updateMySongsQuotaBadges();
@@ -10253,10 +10498,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     try {
       var res = await fetch('/api/app/send', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ userId: currentUserId, uid: currentUserId, sig: currentUserSig, initData: initStr, fileId: song.file_id })
       });
       var d = await res.json();
+      if (handleApiMembershipDenied(res, d)) return;
       if (d && d.ok) showToast(t('sentTg'), '✅');
       else if (d && d.error === 'NO_USER_ID') showToast(t('openFromBotErr'), '⚠️');
       else showToast(t('sendTgErr'), '⚠️');
@@ -10578,29 +10824,27 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   });
 
   async function fetchAdminStatus(opts) {
-    var forceNet = Boolean(opts && opts.forceNetwork);
     currentUserId = resolveClientUserId();
     var initStr = (TG && typeof TG.initData === 'string') ? TG.initData : '';
     try {
-      var meKey = 'me:' + String(currentUserId || 'guest');
-      var d = !forceNet ? await smartCacheReadJson(meKey, 5 * 60 * 1000) : null;
-      if (!d) {
-        var res = await fetch('/api/app/me', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            uid: currentUserId,
-            userId: currentUserId,
-            sig: currentUserSig,
-            initData: initStr
-          })
-        });
-        if (!res.ok) return;
-        d = await res.json();
-        if (d && d.ok) smartCacheWriteJson(meKey, d);
-      }
-      state.isAdmin = Boolean(d && d.ok && d.isAdmin);
-      if (d && d.quota) {
+      var res = await fetch('/api/app/me', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          uid: currentUserId,
+          userId: currentUserId,
+          sig: currentUserSig,
+          initData: initStr
+        })
+      });
+      if (!res.ok) return null;
+      var d = await res.json();
+      if (!d || !d.ok) return null;
+      state.isAdmin = Boolean(d.isAdmin);
+      state.isMember = Boolean(d.isMember);
+      state.channelChecked = true;
+      if (d.quota) {
         state.mySongsQuota = d.quota;
         updateMySongsQuotaBadges();
       }
@@ -10611,7 +10855,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var delGlobalEl = document.getElementById('actionDeleteGlobal');
         if (delGlobalEl) delGlobalEl.style.display = canDeleteSong(state.sheetTargetSong) ? 'flex' : 'none';
       }
-    } catch (e) {}
+      return d;
+    } catch (e) {
+      return null;
+    }
   }
 
   var adminSelectBtnEl = document.getElementById('adminSelectBtn');
@@ -10648,7 +10895,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var songKey = 'song_detail:' + String(targetSongId);
         var d = await smartCacheReadJson(songKey, 6 * 3600 * 1000);
         if (!d) {
-          var res = await fetch('/api/app/song?id=' + encodeURIComponent(String(targetSongId)), { cache: 'no-store' });
+          var res = await fetch('/api/app/song?id=' + encodeURIComponent(String(targetSongId)), {
+            cache: 'no-store',
+            headers: buildAuthHeaders()
+          });
+          if (res.status === 403) {
+            var errSong = await res.json().catch(function () { return null; });
+            if (handleApiMembershipDenied(res, errSong)) return;
+          }
           if (!res.ok) return;
           d = await res.json();
           if (d && d.ok && d.song) smartCacheWriteJson(songKey, d);
@@ -10661,27 +10915,104 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     } catch (e) {}
   }
 
+  var channelPollTimer = 0;
+  var channelCheckInFlight = false;
+  var appContentBooted = false;
+  var channelGateEl = document.getElementById('channelGate');
+  var channelGateCardEl = document.getElementById('channelGateCard');
+  var channelJoinBtnEl = document.getElementById('channelJoinBtn');
+  var channelCheckBtnEl = document.getElementById('channelCheckBtn');
+
+  function openChannelLink(e) {
+    var href = 'https://t.me/Grove_street_music';
+    if (TG && typeof TG.openTelegramLink === 'function') {
+      if (e) e.preventDefault();
+      try { TG.openTelegramLink(href); } catch (err) {}
+    }
+  }
+  if (channelGateCardEl) channelGateCardEl.addEventListener('click', openChannelLink);
+  if (channelJoinBtnEl) channelJoinBtnEl.addEventListener('click', openChannelLink);
+  if (channelCheckBtnEl) {
+    channelCheckBtnEl.addEventListener('click', function () {
+      verifyMembershipAndBoot({ manual: true });
+    });
+  }
+
+  function showChannelGate() {
+    state.isMember = false;
+    state.channelChecked = true;
+    document.body.classList.remove('channel-checking');
+    document.body.classList.add('channel-locked');
+    if (channelGateEl) channelGateEl.setAttribute('aria-hidden', 'false');
+    if (state.playerOpen) closeFullPlayer();
+    if (!channelPollTimer) {
+      channelPollTimer = setInterval(function () {
+        if (document.visibilityState === 'visible' && !state.isMember) {
+          verifyMembershipAndBoot({ silent: true });
+        }
+      }, 2500);
+    }
+  }
+
+  function hideChannelGate() {
+    if (channelPollTimer) {
+      clearInterval(channelPollTimer);
+      channelPollTimer = 0;
+    }
+    document.body.classList.remove('channel-checking', 'channel-locked');
+    if (channelGateEl) channelGateEl.setAttribute('aria-hidden', 'true');
+  }
+
+  function bootAppContent() {
+    if (appContentBooted) return;
+    appContentBooted = true;
+    hydrateAudioCacheIndex();
+    requestPersistentStorageOnce();
+    refreshGenreChips();
+    var initialLoadPromise = fetchSongs(true);
+    handleStartupDeepLink();
+    if (searchStr.indexOf('autostart=1') !== -1) {
+      Promise.resolve(initialLoadPromise).then(function () {
+        if (state.songs && state.songs.length > 0 && game.mode === 'idle') {
+          beginArcadeRun(false);
+        }
+      }).catch(function () {});
+    }
+    syncLangFromServer();
+  }
+
+  async function verifyMembershipAndBoot(opts) {
+    if (channelCheckInFlight) return state.isMember;
+    channelCheckInFlight = true;
+    try {
+      var me = await fetchAdminStatus({ forceNetwork: true });
+      if (me && me.ok && me.isMember) {
+        state.isMember = true;
+        hideChannelGate();
+        bootAppContent();
+        return true;
+      }
+      showChannelGate();
+      if (opts && opts.manual) {
+        showToast(t('notMemberYet'), '⚠️');
+      }
+      return false;
+    } finally {
+      channelCheckInFlight = false;
+    }
+  }
+
   document.body.setAttribute('data-theme', state.theme);
   applyPlayerMode(state.playerMode);
   applyI18n();
-  hydrateAudioCacheIndex();
-  requestPersistentStorageOnce();
-  fetchAdminStatus();
-  refreshGenreChips();
-  var initialLoadPromise = fetchSongs(true);
-  handleStartupDeepLink();
-  if (searchStr.indexOf('autostart=1') !== -1) {
-    Promise.resolve(initialLoadPromise).then(function () {
-      if (state.songs && state.songs.length > 0 && game.mode === 'idle') {
-        beginArcadeRun(false);
-      }
-    }).catch(function () {});
-  }
-  syncLangFromServer();
+  verifyMembershipAndBoot();
 
   function onAppForegrounded() {
-    syncLangFromServer();
-    if (state.activeTab === 'tabMySongs') fetchMySongs();
+    verifyMembershipAndBoot({ silent: true }).then(function (ok) {
+      if (!ok) return;
+      syncLangFromServer();
+      if (state.activeTab === 'tabMySongs') fetchMySongs();
+    }).catch(function () {});
   }
   window.addEventListener('focus', onAppForegrounded);
   window.addEventListener('pageshow', onAppForegrounded);
@@ -10689,7 +11020,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (document.visibilityState === 'visible') onAppForegrounded();
   });
   setInterval(function () {
-    if (document.visibilityState === 'visible') syncLangFromServer();
+    if (document.visibilityState === 'visible' && state.isMember) syncLangFromServer();
   }, 25000);
 
   window.__groveBootDone = true;
