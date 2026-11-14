@@ -470,14 +470,41 @@ async function resetGroveMenuButton(env) {
 }
 
 async function tgApi(m, p, env) {
-  const r = await fetch('https://api.telegram.org/bot' + cfg(env).BOT_TOKEN + '/' + m, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(p)
-  });
-  const d = await r.json();
-  if (!d.ok) throw new Error('Telegram API ' + m + ' failed (' + r.status + '): ' + (d.description || 'unknown error'));
-  return d;
+  const token = cfg(env).BOT_TOKEN;
+  const doCall = async (payload) => {
+    const r = await fetch('https://api.telegram.org/bot' + token + '/' + m, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const d = await r.json();
+    return { status: r.status, data: d };
+  };
+  let res = await doCall(p);
+  if (!res.data.ok && p && p.reply_markup && Array.isArray(p.reply_markup.inline_keyboard)) {
+    const hasStyledBtn = p.reply_markup.inline_keyboard.some(
+      (row) => Array.isArray(row) && row.some((b) => b && typeof b === 'object' && 'style' in b)
+    );
+    if (hasStyledBtn) {
+      const strippedKb = p.reply_markup.inline_keyboard.map((row) =>
+        Array.isArray(row)
+          ? row.map((b) => {
+              if (!b || typeof b !== 'object') return b;
+              const copy = Object.assign({}, b);
+              delete copy.style;
+              return copy;
+            })
+          : row
+      );
+      res = await doCall(Object.assign({}, p, {
+        reply_markup: Object.assign({}, p.reply_markup, { inline_keyboard: strippedKb })
+      }));
+    }
+  }
+  if (!res.data.ok) {
+    throw new Error('Telegram API ' + m + ' failed (' + res.status + '): ' + (res.data.description || 'unknown error'));
+  }
+  return res.data;
 }
 
 async function tgApiForm(m, fields, fileField, blob, filename, env) {
@@ -566,6 +593,23 @@ function ensureSchema(env) {
           }
         }
       }
+      try {
+        await env.MY_DB.prepare("UPDATE songs SET created_at = CAST(strftime('%s','now') AS INTEGER) WHERE created_at IS NULL OR created_at <= 0").run();
+      } catch (e) {}
+
+      // Unify user_upload_quota schema if created earlier with (user_id, day_key, count)
+      try {
+        const qInfo = await env.MY_DB.prepare("PRAGMA table_info(user_upload_quota)").all();
+        const qCols = new Set(((qInfo && qInfo.results) || []).map(c => c.name));
+        if (qCols.size > 0 && (!qCols.has('chat_id') || !qCols.has('used_count'))) {
+          const srcUidCol = qCols.has('chat_id') ? 'chat_id' : (qCols.has('user_id') ? 'user_id' : 'rowid');
+          const srcCntCol = qCols.has('used_count') ? 'used_count' : (qCols.has('count') ? 'count' : '0');
+          await env.MY_DB.prepare("CREATE TABLE IF NOT EXISTS user_upload_quota_v2(chat_id INTEGER,day_key TEXT,used_count INTEGER DEFAULT 0,PRIMARY KEY(chat_id,day_key))").run();
+          await env.MY_DB.prepare(`INSERT OR IGNORE INTO user_upload_quota_v2(chat_id,day_key,used_count) SELECT ${srcUidCol}, day_key, COALESCE(${srcCntCol},0) FROM user_upload_quota WHERE day_key IS NOT NULL`).run();
+          await env.MY_DB.prepare("DROP TABLE user_upload_quota").run();
+          await env.MY_DB.prepare("ALTER TABLE user_upload_quota_v2 RENAME TO user_upload_quota").run();
+        }
+      } catch (e) {}
     })().catch(error => {
       // Allow a later request to retry schema setup after a transient D1 failure.
       schemaPromise = null;
@@ -704,9 +748,18 @@ function getTehranDayKey() {
 async function getUserDailyQuota(chatId, env) {
   const dayKey = getTehranDayKey();
   const isAdm = isAdminUser(chatId);
-  const row = await env.MY_DB.prepare('SELECT used_count FROM user_upload_quota WHERE chat_id=? AND day_key=?')
-    .bind(Number(chatId), dayKey).first();
-  const used = Math.max(0, Number(row && row.used_count) || 0);
+  let used = 0;
+  try {
+    const row = await env.MY_DB.prepare('SELECT used_count FROM user_upload_quota WHERE chat_id=? AND day_key=?')
+      .bind(Number(chatId), dayKey).first();
+    used = Math.max(0, Number(row && row.used_count) || 0);
+  } catch (e) {
+    try {
+      const legacy = await env.MY_DB.prepare('SELECT count FROM user_upload_quota WHERE user_id=? AND day_key=?')
+        .bind(Number(chatId), dayKey).first();
+      used = Math.max(0, Number(legacy && legacy.count) || 0);
+    } catch (e2) {}
+  }
   return {
     dayKey,
     used,
@@ -719,9 +772,15 @@ async function getUserDailyQuota(chatId, env) {
 async function incrementUserDailyQuota(chatId, env, delta = 1) {
   const dayKey = getTehranDayKey();
   const d = Math.max(1, Number(delta) || 1);
-  await env.MY_DB.prepare(
-    'INSERT INTO user_upload_quota(chat_id, day_key, used_count) VALUES(?,?,?) ON CONFLICT(chat_id, day_key) DO UPDATE SET used_count = used_count + excluded.used_count'
-  ).bind(Number(chatId), dayKey, d).run();
+  try {
+    await env.MY_DB.prepare(
+      'INSERT INTO user_upload_quota(chat_id, day_key, used_count) VALUES(?,?,?) ON CONFLICT(chat_id, day_key) DO UPDATE SET used_count = used_count + excluded.used_count'
+    ).bind(Number(chatId), dayKey, d).run();
+  } catch (e) {
+    await env.MY_DB.prepare(
+      'INSERT INTO user_upload_quota(user_id, day_key, count) VALUES(?,?,?) ON CONFLICT(user_id, day_key) DO UPDATE SET count = count + excluded.count'
+    ).bind(Number(chatId), dayKey, d).run();
+  }
 }
 
 function isAcceptedMySongsAudio(media) {
@@ -1419,7 +1478,7 @@ async function handleTextCommand(m, origin, env) {
     }, env);
   }
 
-  if (text === '/start mysongs') {
+  if (/^\/start(?:@\w+)?\s+mysongs(?:\s|$)/i.test(text)) {
     const l = await getUserLang(chatId, env);
     const t = T[l] || T.fa;
     if (!isAdmin) {
@@ -1433,17 +1492,34 @@ async function handleTextCommand(m, origin, env) {
     }
     await setState(chatId, 'mysongs_upload', JSON.stringify({ draft: [] }), env);
     const remLabel = quota.isAdmin ? '∞' : (quota.remaining + '/' + quota.limit);
-    return tgApi('sendMessage', {
-      chat_id: chatId,
-      text: t.mysongs_prompt.replace('{rem}', remLabel),
-      parse_mode: 'HTML',
-      reply_markup: sanitizeKeyboard({
-        inline_keyboard: [[
-          btn(t.mysongs_save_btn.replace('{count}', '0'), { callback_data: 'mysongs_save' }, 'success'),
-          btn(t.mysongs_cancel_btn, { callback_data: 'mysongs_cancel' }, 'danger')
-        ]]
-      }, false)
-    }, env);
+    const promptText = t.mysongs_prompt.replace('{rem}', remLabel);
+    const saveText = t.mysongs_save_btn.replace('{count}', '0');
+    const cancelText = t.mysongs_cancel_btn;
+    try {
+      return await tgApi('sendMessage', {
+        chat_id: chatId,
+        text: promptText,
+        parse_mode: 'HTML',
+        reply_markup: sanitizeKeyboard({
+          inline_keyboard: [[
+            btn(saveText, { callback_data: 'mysongs_save' }, 'success'),
+            btn(cancelText, { callback_data: 'mysongs_cancel' }, 'danger')
+          ]]
+        }, false)
+      }, env);
+    } catch (sendErr) {
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: promptText,
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[
+            { text: saveText, callback_data: 'mysongs_save' },
+            { text: cancelText, callback_data: 'mysongs_cancel' }
+          ]]
+        }
+      }, env);
+    }
   }
 
   if (/^\/start song_\d+$/i.test(text)) {
@@ -2059,17 +2135,21 @@ async function handleCallbackQuery(cq, origin, env) {
     const s = await env.MY_DB.prepare('SELECT rowid AS id, * FROM songs WHERE rowid=?').bind(rowid).first();
     await ack();
     if (!s) return tgApi('sendMessage', { chat_id: chatId, text: t.no_results, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
-    const hasLink = Number(s.channel_msg_id) > 0;
+    const isUserSong = String(s.source || '').toLowerCase() === 'user';
+    const hasLink = !isUserSong && Number(s.channel_msg_id) > 0;
     const kb = [];
     if (hasLink) kb.push([btn(t.link_btn, { url: buildChannelLink(s.channel_msg_id) }, 'primary')]);
-    if (isAdminActor) {
+    if (isAdminActor && !isUserSong) {
       kb.push([btn(hasLink ? t.change_link_btn : t.add_link_btn, { callback_data: 'chglink-' + s.id }, 'primary')]);
     }
     kb.push([btn(t.app_btn, { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env, s.id) } }, 'primary')]);
+    const caption = isUserSong
+      ? `🎵 <b>${escapeHtml(s.artist)} - ${escapeHtml(s.title)}</b>`
+      : `🎵 <b>${escapeHtml(s.artist)} - ${escapeHtml(s.title)}</b>\n\n🖤 <a href="https://t.me/${CHANNEL_USERNAME}">${CHANNEL_ID}</a>`;
     return tgApi('sendAudio', {
       chat_id: chatId,
       audio: s.file_id,
-      caption: `🎵 <b>${escapeHtml(s.artist)} - ${escapeHtml(s.title)}</b>\n\n🖤 <a href="https://t.me/${CHANNEL_USERNAME}">${CHANNEL_ID}</a>`,
+      caption,
       parse_mode: 'HTML',
       reply_markup: sanitizeKeyboard({ inline_keyboard: kb }, false)
     }, env);
@@ -2379,7 +2459,7 @@ async function handleBotRequest(req, env) {
   return new Response('OK', { status: 200 });
 }
 
-export default {
+const groveMusicWorker = {
   async fetch(req, env, ctx) {
     await ensureSchema(env);
     
@@ -2416,3 +2496,5 @@ export default {
     }
   }
 };
+
+export default groveMusicWorker;
