@@ -3020,9 +3020,9 @@ export function buildMiniAppHTML() {
     .sheet-overlay.dialog-sheet .sheet-body { max-width: 410px; border: 1px solid var(--border-light); border-radius: 24px; padding: 18px 20px 20px; transform: translate3d(0, -10px, 0) scale(0.94); opacity: 0; transition: transform 0.26s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.22s ease; }
     .sheet-overlay.dialog-sheet.open .sheet-body { transform: translate3d(0, 0, 0) scale(1); opacity: 1; transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease; }
     .sheet-overlay.dragging, .sheet-body.dragging { transition: none !important; will-change: transform, opacity; }
-    .sheet-handle-zone { padding: 4px 0 14px; cursor: grab; touch-action: none; }
+    .sheet-handle-zone { padding: 4px 0 14px; cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
     .sheet-handle { width: 42px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.24); margin: 0 auto; }
-    .sheet-header-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; touch-action: none; }
+    .sheet-header-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; touch-action: none; -webkit-user-select: none; user-select: none; }
     .sheet-title { font-size: 16px; font-weight: 800; }
     .sheet-close-btn { width: 32px; height: 32px; border-radius: 50%; background: rgba(255, 255, 255, 0.1); display: flex; align-items: center; justify-content: center; font-size: 14px; cursor: pointer; touch-action: manipulation; }
     .sheet-menu-item { display: flex; align-items: center; gap: 13px; padding: 11px 0; border-bottom: 1px solid var(--border); font-size: 14px; font-weight: 600; color: var(--text); cursor: pointer; transition: opacity 0.14s; }
@@ -5368,22 +5368,28 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!overlay) return;
     var body = overlay.querySelector('.sheet-body');
     if (!body) return;
-    var lastDragEndAt = 0;
-    overlay.addEventListener('click', function (e) {
-      if (Date.now() - lastDragEndAt < 180) return;
-      if (e.target === overlay) closeSheet(sheetId);
-    });
-    var startX = 0, startY = 0, lastY = 0, startTime = 0;
-    var armed = false, dragging = false, startFromGrip = false, activePointerId = null, capturedPointerTarget = null;
 
+    var startY = 0, lastY = 0, startTime = 0;
+    var activePointerId = null;
+    var armed = false, dragging = false;
+    var suppressClickUntil = 0;
+
+    // A completed drag must never leave listeners, inline styles or pointer state behind.
     function detachListeners() {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-      if (capturedPointerTarget && activePointerId != null) {
-        try { if (capturedPointerTarget.hasPointerCapture && capturedPointerTarget.hasPointerCapture(activePointerId)) capturedPointerTarget.releasePointerCapture(activePointerId); } catch (e) {}
-      }
-      capturedPointerTarget = null;
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onCancel, true);
+      window.removeEventListener('blur', onCancel, true);
+    }
+
+    function clearVisualState() {
+      overlay.classList.remove('dragging');
+      body.classList.remove('dragging');
+      body.style.transform = '';
+      overlay.style.opacity = '';
+      overlay.style.backgroundColor = '';
+      body.style.willChange = '';
+      overlay.style.willChange = '';
     }
 
     function resetDragState() {
@@ -5391,94 +5397,85 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       armed = false;
       dragging = false;
       activePointerId = null;
-      body.style.transform = '';
-      overlay.style.opacity = '';
-      overlay.style.backgroundColor = '';
-      overlay.classList.remove('dragging');
-      body.classList.remove('dragging');
-      body.style.touchAction = '';
-      overlay.style.pointerEvents = '';
-      body.style.pointerEvents = '';
-      /* Commit transform removal and restore hit-testing before the next tap. */
+      clearVisualState();
+      // Force WebView to commit the restored hit-test tree before the next tap.
       void body.offsetHeight;
       void overlay.offsetHeight;
+      if (typeof flushWebViewHitTest === 'function') flushWebViewHitTest();
     }
     sheetResetMap.set(sheetId, resetDragState);
 
-    function onDown(e) {
-      if (e.isPrimary === false) return;
-      if (e.target.closest('button, input, textarea, select, a, .wavy-seeker, .queue-action-sm')) return;
-      startFromGrip = Boolean(e.target.closest('.sheet-handle-zone') || e.target.closest('.sheet-header-row'));
-      if (!startFromGrip && body.scrollTop > 0) return;
-      resetDragState();
-      startX = e.clientX;
-      startY = e.clientY;
-      lastY = startY;
-      startTime = performance.now();
-      armed = true;
-      dragging = false;
-      activePointerId = e.pointerId != null ? e.pointerId : null;
-      // Do not capture the pointer: Telegram/Android WebViews can retain a stale
-      // hit-test target after a transformed sheet is released. Window listeners track it instead.
-      capturedPointerTarget = null;
-      window.addEventListener('pointermove', onMove, { passive: false });
-      window.addEventListener('pointerup', onUp, { once: true });
-      window.addEventListener('pointercancel', onUp, { once: true });
-      if (startFromGrip) {
-        dragging = true;
-        body.style.touchAction = 'none';
-        overlay.classList.add('dragging');
-        body.classList.add('dragging');
+    overlay.addEventListener('click', function (e) {
+      if (Date.now() < suppressClickUntil && e.target && e.target.closest && e.target.closest('.sheet-handle-zone, .sheet-header-row')) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
       }
+      if (e.target === overlay) closeSheet(sheetId);
+    }, true);
+
+    function isExcludedTarget(target) {
+      return !!(target && target.closest && target.closest(
+        'button, input, textarea, select, a, .wavy-seeker, .queue-action-sm, [data-no-sheet-drag]'
+      ));
     }
-    function onMove(e) {
-      if (!armed) return;
-      if (activePointerId != null && e.pointerId != null && e.pointerId !== activePointerId) return;
-      var curY = e.clientY;
-      var dx = e.clientX - startX;
-      var rawDy = curY - startY;
-      if (!dragging) {
-        if (rawDy < -6 || Math.abs(dx) > Math.abs(rawDy) + 6) {
-          resetDragState();
-          return;
-        }
-        if (rawDy > 8 && body.scrollTop <= 0) {
-          dragging = true;
-          body.style.touchAction = 'none';
-          startY = curY;
-          overlay.classList.add('dragging');
-          body.classList.add('dragging');
-        } else {
-          return;
-        }
-      }
+
+    function onDown(e) {
+      if (e.isPrimary === false || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      if (isExcludedTarget(e.target)) return;
+      // Drag starts only from the explicit handle/header, never from interactive content.
+      var handle = e.target && e.target.closest && e.target.closest('.sheet-handle-zone, .sheet-header-row');
+      if (!handle || !body.contains(handle)) return;
+
+      resetDragState();
+      armed = true;
+      dragging = true;
+      activePointerId = e.pointerId;
+      startY = lastY = e.clientY;
+      startTime = performance.now();
+      body.style.willChange = 'transform';
+      overlay.style.willChange = 'opacity';
+      overlay.classList.add('dragging');
+      body.classList.add('dragging');
+      // Do not use pointer capture: it can leave stale hit-testing in Android Telegram WebView.
+      window.addEventListener('pointermove', onMove, { capture: true, passive: false });
+      window.addEventListener('pointerup', onUp, { capture: true });
+      window.addEventListener('pointercancel', onCancel, { capture: true });
+      window.addEventListener('blur', onCancel, { capture: true });
       if (e.cancelable) e.preventDefault();
-      lastY = curY;
+    }
+
+    function onMove(e) {
+      if (!armed || (activePointerId != null && e.pointerId !== activePointerId)) return;
+      if (e.cancelable) e.preventDefault();
+      lastY = e.clientY;
       var dy = Math.max(0, lastY - startY);
       body.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
       var ratio = Math.min(1, dy / Math.max(240, body.offsetHeight));
       overlay.style.opacity = String(Math.max(0.25, 1 - ratio * 0.72).toFixed(3));
     }
-    function onUp(e) {
-      if (e && activePointerId != null && e.pointerId != null && e.pointerId !== activePointerId) return;
+
+    function finishDrag(e, cancelled) {
+      if (!armed || (e && activePointerId != null && e.pointerId != null && e.pointerId !== activePointerId)) return;
       var wasDragging = dragging;
-      resetDragState();
-      if (!wasDragging) return;
-      lastDragEndAt = Date.now();
-      var isCancel = Boolean(e && e.type === 'pointercancel');
       var dy = Math.max(0, lastY - startY);
       var dt = Math.max(1, performance.now() - startTime);
-      var vel = dy / dt;
+      var velocity = dy / dt;
       var threshold = Math.max(80, body.offsetHeight * 0.30);
-      if (!isCancel && (dy > threshold || (vel > 0.45 && dy > 24))) {
+      // Reset first, so closeSheet and the next tap see a clean hit-test state.
+      resetDragState();
+      if (!wasDragging) return;
+      suppressClickUntil = Date.now() + 220;
+      if (!cancelled && (dy > threshold || (velocity > 0.45 && dy > 24))) {
         closeSheet(sheetId);
-      } else {
-        body.style.transform = '';
-        overlay.style.opacity = '';
-        overlay.style.backgroundColor = '';
       }
     }
-    body.addEventListener('pointerdown', onDown);
+
+    function onUp(e) { finishDrag(e, false); }
+    function onCancel(e) { finishDrag(e, true); }
+
+    // Bind to the body, but accept pointerdown only on the visible drag handle/header.
+    body.addEventListener('pointerdown', onDown, { passive: false });
   }
   ['dwSheet', 'settingsModal', 'cacheLimitSheet', 'playlistPickerSheet', 'promptSheet', 'plSettingsSheet', 'queueSheet', 'shareSongSheet', 'lyricsLangPickerSheet'].forEach(bindSheetDragToClose);
 
