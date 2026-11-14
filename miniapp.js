@@ -5476,7 +5476,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var threshold = Math.max(80, body.offsetHeight * 0.30);
       // Reset first, so closeSheet and the next tap see a clean hit-test state.
       resetDragState();
-      forceWebViewHitTest();
+      setTimeout(function() { flushWebViewHitTest(); }, 10);
       if (!wasDragging) return;
       suppressClickUntil = Date.now() + 220;
       if (!cancelled && (dy > threshold || (velocity > 0.45 && dy > 24))) {
@@ -8793,7 +8793,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (e && mpPointerId != null && e.pointerId != null && e.pointerId !== mpPointerId) return;
       var wasMoved = mpMoved;
       detachMiniWindowListeners();
-      forceWebViewHitTest();
+      setTimeout(function() { flushWebViewHitTest(); }, 10);
       mpDragging = false;
       mpMoved = false;
       mpPointerId = null;
@@ -8914,7 +8914,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (e && fpPointerId != null && e.pointerId != null && e.pointerId !== fpPointerId) return;
       var wasMoved = fpMoved;
       detachFullWindowListeners();
-      forceWebViewHitTest();
+      setTimeout(function() { flushWebViewHitTest(); }, 10);
       fpDragging = false;
       fpMoved = false;
       fpPointerId = null;
