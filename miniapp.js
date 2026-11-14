@@ -5468,7 +5468,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var threshold = Math.max(80, body.offsetHeight * 0.30);
       // Reset first, so closeSheet and the next tap see a clean hit-test state.
       resetDragState();
-      forceReleasePointers();
+      forceWebViewHitTest();
       if (!wasDragging) return;
       suppressClickUntil = Date.now() + 220;
       if (!cancelled && (dy > threshold || (velocity > 0.45 && dy > 24))) {
@@ -7947,6 +7947,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   async function playSong(song, opts) {
     if (!song) return;
+    endedTransitionSongKey = '';
     var playOpts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
     var explicitQueueList = Array.isArray(playOpts.queueList) ? playOpts.queueList : (Array.isArray(opts) ? opts : null);
     var preservePool = Boolean(playOpts.preservePool);
@@ -8216,34 +8217,41 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   function playNextSong() {
     if (playbackQueueRules) {
+      // اگر شافل روشن است و استخر خالی است، استخر را از بخش فعلی بساز
       if (state.shuffle && (!Array.isArray(state.playbackPool) || state.playbackPool.length <= 1) && state.sectionQueue.length > 1) {
         var cur = state.currentSong;
         var rest = state.sectionQueue.filter(function (s) { return !cur || !isSameSong(s, cur); });
         state.playbackPool = (cur ? [cur] : []).concat(fisherYatesShuffle(rest));
         state.playbackPoolIndex = 0;
       }
+
+      // ۱. ابتدا چک می‌کند آیا آهنگی در صف دستی (Queue) هست یا نه
+      // ۲. اگر صف خالی بود، سراغ آهنگ بعدی در بخش انتخابی کاربر (Section) می‌رود
       var res = playbackQueueRules.advanceNext(state, {
         shuffle: state.shuffle,
         shuffleFn: shufflePlaybackCycle
       });
+
       if (res && res.song) {
         if (res.restartOnly) audio.currentTime = 0;
         playSong(res.song, { preservePool: true, fromQueueEngine: true });
         return;
       }
     }
+    // فال‌بک در صورت نبود هیچ آهنگی
     if (state.queue.length === 0) {
       if (state.songs.length > 0) playSong(state.songs[0], { queueList: state.songs, sectionSource: 'library' });
       return;
     }
     if (state.queue.length === 1) {
       audio.currentTime = 0;
-      playSong(state.queue[0], { fromQueueEngine: true });
+      playSong(state.queue[0], { fromQueueEngine: true, preservePool: true });
       return;
     }
     state.queueIndex = (state.queueIndex + 1) % state.queue.length;
-    playSong(state.queue[state.queueIndex], { fromQueueEngine: true });
+    playSong(state.queue[state.queueIndex], { fromQueueEngine: true, preservePool: true });
   }
+
   function playPrevSong() {
     if (audio.currentTime > 3) { audio.currentTime = 0; return; }
     if (playbackQueueRules) {
@@ -8488,15 +8496,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     } catch (e) {}
   }
 
-  function forceReleasePointers() {
+  function forceWebViewHitTest() {
     try {
-      document.body.style.pointerEvents = 'none';
       if (document.activeElement && typeof document.activeElement.blur === 'function') {
         document.activeElement.blur();
       }
-      setTimeout(function () {
-        document.body.style.pointerEvents = '';
-      }, 50);
+      window.scrollBy(0, 1);
+      setTimeout(function() { window.scrollBy(0, -1); }, 10);
     } catch (e) {}
   }
 
@@ -8593,6 +8599,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       fullPlayerEl.classList.add('open');
     } else {
       state.playerOpen = false;
+      document.body.classList.remove('player-open');
       fullPlayerEl.inert = true;
       fullPlayerEl.style.pointerEvents = '';
       fullPlayerEl.setAttribute('aria-hidden', 'true');
@@ -8723,7 +8730,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     var mpVel = createVelTracker();
-    var mpStartX = 0, mpStartY = 0, mpLastY = 0, mpDragging = false, mpMoved = false, mpPointerId = null, lastMiniSwipeEndAt = 0;
+    var miniPlayerMoved = false;
+    var mpStartX = 0, mpStartY = 0, mpLastY = 0, mpDragging = false, mpMoved = false, mpPointerId = null;
     function onMiniWindowMove(e) {
       if (!mpDragging) return;
       if (mpPointerId != null && e.pointerId != null && e.pointerId !== mpPointerId) return;
@@ -8741,6 +8749,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (gestureRules.shouldStartDrag(dx, dy, gestureRules.MIN_DRAG_THRESHOLD_PX)) {
           if (dy < 0) {
             mpMoved = true;
+            miniPlayerMoved = true;
             fullPlayerEl.inert = false;
             fullPlayerEl.classList.add('dragging');
           } else {
@@ -8763,11 +8772,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (e && mpPointerId != null && e.pointerId != null && e.pointerId !== mpPointerId) return;
       var wasMoved = mpMoved;
       detachMiniWindowListeners();
-      forceReleasePointers();
+      forceWebViewHitTest();
       mpDragging = false;
       mpMoved = false;
       mpPointerId = null;
       if (!wasMoved) {
+        miniPlayerMoved = false;
         fullPlayerEl.classList.remove('dragging');
         if (!state.playerOpen) {
           fullPlayerEl.style.transform = '';
@@ -8777,7 +8787,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         clearMiniPlayerDragStyles();
         return;
       }
-      lastMiniSwipeEndAt = Date.now();
       if (e && (e.type === 'pointercancel' || e.type === 'lostpointercapture')) {
         fullPlayerEl.classList.remove('dragging');
         if (!state.playerOpen) {
@@ -8820,7 +8829,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
     miniPlayerEl.addEventListener('click', function (e) {
       if (gestureRules.isInteractiveDragTarget(e.target)) return;
-      if (Date.now() - lastMiniSwipeEndAt < 220) return;
+      if (miniPlayerMoved) {
+        miniPlayerMoved = false;
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       openFullPlayer();
@@ -8881,7 +8893,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (e && fpPointerId != null && e.pointerId != null && e.pointerId !== fpPointerId) return;
       var wasMoved = fpMoved;
       detachFullWindowListeners();
-      forceReleasePointers();
+      forceWebViewHitTest();
       fpDragging = false;
       fpMoved = false;
       fpPointerId = null;
