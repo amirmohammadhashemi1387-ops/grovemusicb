@@ -28,9 +28,9 @@ const T = {
     welcome_sub: 'از دکمه‌های زیر استفاده کنید:',
     lang_changed: '✅ زبان به فارسی تغییر یافت.',
     language_prompt: '🌐 زبان مورد نظر خود را انتخاب کنید:',
-    join_req: '⚠️ برای استفاده از ربات، ابتدا عضو کانال ما شوید.',
-    join_btn: '📢 عضویت در کانال',
-    check_join: '✅ عضو شدم / بررسی',
+    join_req: '⚠️ لطفا در کانال عضو شوید',
+    join_btn: '📢 لطفا در کانال عضو شوید',
+    check_join: '✅ عضو شدم / ورود به مینی‌اپ',
     joined: '✅ عضویت شما تأیید شد!',
     not_joined: '❌ شما هنوز عضو کانال نشده‌اید!',
     search_btn: '🔍 جستجوی آهنگ',
@@ -139,9 +139,9 @@ const T = {
     welcome_sub: 'Use the buttons below:',
     lang_changed: '✅ Language changed to English.',
     language_prompt: '🌐 Select your language:',
-    join_req: '⚠️ Please join our channel first.',
-    join_btn: '📢 Join Channel',
-    check_join: '✅ Check Membership',
+    join_req: '⚠️ Please join the channel first.',
+    join_btn: '📢 Join Channel (@Grove_street_music)',
+    check_join: '✅ Joined / Open Mini App',
     joined: '✅ Membership confirmed!',
     not_joined: '❌ You have not joined yet!',
     search_btn: '🔍 Search Songs',
@@ -250,9 +250,9 @@ const T = {
     welcome_sub: 'Используйте кнопки ниже:',
     lang_changed: '✅ Язык изменен на Русский.',
     language_prompt: '🌐 Выберите язык:',
-    join_req: '⚠️ Сначала подпишитесь на наш канал.',
-    join_btn: '📢 Подписаться',
-    check_join: '✅ Проверить',
+    join_req: '⚠️ Пожалуйста, сначала подпишитесь на канал.',
+    join_btn: '📢 Подписаться (@Grove_street_music)',
+    check_join: '✅ Подписался / Открыть',
     joined: '✅ Подтверждено!',
     not_joined: '❌ Вы еще не подписались!',
     search_btn: '🔍 Поиск',
@@ -353,9 +353,9 @@ const T = {
     welcome_sub: 'استخدم الأزرار أدناه:',
     lang_changed: '✅ تم تغيير اللغة إلى العربية.',
     language_prompt: '🌐 اختر لغتك المفضلة:',
-    join_req: '⚠️ يرجى الانضمام إلى قناتنا أولاً.',
-    join_btn: '📢 الانضمام للقناة',
-    check_join: '✅ تحقق من الانضمام',
+    join_req: '⚠️ يرجى الانضمام إلى القناة أولاً.',
+    join_btn: '📢 الانضمام للقناة (@Grove_street_music)',
+    check_join: '✅ انضممت / فتح التطبيق',
     joined: '✅ تم تأكيد انضمامك!',
     not_joined: '❌ لم تنضم للقناة بعد!',
     search_btn: '🔍 بحث عن أغنية',
@@ -1065,16 +1065,18 @@ async function sendWelcome(chatId, env, origin) {
   }, env);
 }
 
-const sendForceJoin = async (id, env) => {
+async function sendForceJoin(id, env) {
   await cleanupForceJoinMsg(id, env);
-  const t = T[await getUserLang(id, env)];
+  const t = T[await getUserLang(id, env)] || T.fa;
+  const channelUrl = 'https://t.me/' + CHANNEL_USERNAME;
   const sent = await tgApi('sendMessage', {
     chat_id: id,
-    text: t.join_req,
+    text: '<a href="' + channelUrl + '">' + escapeHtml(t.join_req) + '</a>\n\n🎧 ' + CHANNEL_ID,
     parse_mode: 'HTML',
+    disable_web_page_preview: true,
     reply_markup: sanitizeKeyboard({
       inline_keyboard: [
-        [btn(t.join_btn, { url: 'https://t.me/' + CHANNEL_USERNAME }, 'primary')],
+        [btn(t.join_btn, { url: channelUrl }, 'primary')],
         [btn(t.check_join, { callback_data: 'check_join' }, 'success')]
       ]
     }, false)
@@ -1086,7 +1088,121 @@ const sendForceJoin = async (id, env) => {
         .run();
     } catch (e) {}
   }
-};
+}
+
+async function saveForceJoinPending(chatId, action, env) {
+  try {
+    await env.MY_DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+      .bind('fj_pending_' + String(chatId), JSON.stringify(Object.assign({ ts: Date.now() }, action || {})))
+      .run();
+  } catch (e) {}
+}
+
+async function peekForceJoinPending(chatId, env) {
+  const key = 'fj_pending_' + String(chatId);
+  try {
+    const row = await env.MY_DB.prepare('SELECT value FROM settings WHERE key=?').bind(key).first();
+    if (!row || !row.value) return null;
+    try { return JSON.parse(row.value); } catch (e) { return null; }
+  } catch (e) {
+    return null;
+  }
+}
+
+async function consumeForceJoinPending(chatId, env) {
+  const key = 'fj_pending_' + String(chatId);
+  const parsed = await peekForceJoinPending(chatId, env);
+  try {
+    await env.MY_DB.prepare('DELETE FROM settings WHERE key=?').bind(key).run();
+  } catch (e) {}
+  return parsed;
+}
+
+async function sendMiniAppLaunchMessage(chatId, lang, origin, env, opts = {}) {
+  const t = T[lang] || T.fa;
+  const tab = opts.tab || null;
+  const songId = opts.songId || null;
+  const appUrl = await buildMiniAppUrl(origin, lang, chatId, env, songId, tab);
+  const customText = opts.text || ('🎧 <b>Grove Music Player</b>\n\n' + (t.player_prompt || ''));
+  return tgApi('sendMessage', {
+    chat_id: chatId,
+    text: customText,
+    parse_mode: 'HTML',
+    reply_markup: sanitizeKeyboard({
+      inline_keyboard: [[btn(opts.btnText || t.app_btn || '🟣 Mini Player', { web_app: { url: appUrl } }, 'primary')]]
+    }, false)
+  }, env);
+}
+
+async function sendMySongsUploadPrompt(chatId, senderId, l, env) {
+  const t = T[l] || T.fa;
+  const quota = await getUserDailyQuota(senderId, env);
+  if (!quota.isAdmin && quota.remaining <= 0) {
+    return tgApi('sendMessage', { chat_id: chatId, text: t.mysongs_quota_full, parse_mode: 'HTML' }, env);
+  }
+  await setState(chatId, 'mysongs_upload', JSON.stringify({ draft: [] }), env);
+  const remLabel = quota.isAdmin ? '∞' : (quota.remaining + '/' + quota.limit);
+  const promptText = t.mysongs_prompt.replace('{rem}', remLabel);
+  const saveText = t.mysongs_save_btn.replace('{count}', '0');
+  const cancelText = t.mysongs_cancel_btn;
+  try {
+    return await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: promptText,
+      parse_mode: 'HTML',
+      reply_markup: sanitizeKeyboard({
+        inline_keyboard: [[
+          btn(saveText, { callback_data: 'mysongs_save' }, 'success'),
+          btn(cancelText, { callback_data: 'mysongs_cancel' }, 'danger')
+        ]]
+      }, false)
+    }, env);
+  } catch (sendErr) {
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: promptText,
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: [[
+          { text: saveText, callback_data: 'mysongs_save' },
+          { text: cancelText, callback_data: 'mysongs_cancel' }
+        ]]
+      }
+    }, env);
+  }
+}
+
+async function deliverPendingOrWelcome(chatId, actorId, l, origin, env) {
+  const pending = await consumeForceJoinPending(chatId, env);
+  const effectiveOrigin = (pending && pending.origin) || origin;
+  const t = T[l] || T.fa;
+  if (pending && pending.type === 'open_app') {
+    return sendMiniAppLaunchMessage(chatId, l, effectiveOrigin, env);
+  }
+  if (pending && pending.type === 'mysongs_tab') {
+    return sendMiniAppLaunchMessage(chatId, l, effectiveOrigin, env, {
+      tab: 'mysongs',
+      text: t.my_files_text
+    });
+  }
+  if (pending && pending.type === 'mysongs') {
+    return sendMySongsUploadPrompt(chatId, actorId, l, env);
+  }
+  if (pending && pending.type === 'song' && pending.songId) {
+    const song = await env.MY_DB.prepare('SELECT rowid AS id, artist, title FROM songs WHERE rowid=?').bind(Number(pending.songId)).first();
+    if (!song) {
+      return tgApi('sendMessage', { chat_id: chatId, text: t.song_not_found_db }, env);
+    }
+    return sendMiniAppLaunchMessage(chatId, l, effectiveOrigin, env, {
+      songId: song.id,
+      text: '🎵 <b>' + escapeHtml(song.artist) + ' - ' + escapeHtml(song.title) + '</b>\n\n' + (t.player_prompt || '')
+    });
+  }
+  if (pending && pending.type === 'ver' && pending.key) {
+    return sendVersionsToUser(chatId, pending.key, env, l, effectiveOrigin);
+  }
+  return sendWelcome(chatId, env, effectiveOrigin);
+}
 
 const sendLanguageMenu = async (id, env) => tgApi('sendMessage', {
   chat_id: id,
@@ -1496,64 +1612,30 @@ async function handleTextCommand(m, origin, env) {
   // the bot and presses Start, send a private message with a valid Web App button.
   if (text === '/start open_app') {
     const l = await getUserLang(chatId, env);
-    const t = T[l] || T.fa;
     if (!isAdmin) {
       const isMember = await checkMembership(senderId, env);
-      if (!isMember) return sendForceJoin(chatId, env);
+      if (!isMember) {
+        await saveForceJoinPending(chatId, { type: 'open_app', origin }, env);
+        return sendForceJoin(chatId, env);
+      }
       await cleanupForceJoinMsg(chatId, env);
+      await consumeForceJoinPending(chatId, env);
     }
-    return tgApi('sendMessage', {
-      chat_id: chatId,
-      text: t.player_prompt || '🎧 برای باز کردن Grove Music Player روی دکمه زیر بزنید:',
-      parse_mode: 'HTML',
-      reply_markup: sanitizeKeyboard({
-        inline_keyboard: [[btn(t.app_btn || '🟣 Mini Player', { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env) } }, 'primary')]]
-      }, false)
-    }, env);
+    return sendMiniAppLaunchMessage(chatId, l, origin, env);
   }
 
   if (/^\/start(?:@\w+)?\s+mysongs(?:\s|$)/i.test(text)) {
     const l = await getUserLang(chatId, env);
-    const t = T[l] || T.fa;
     if (!isAdmin) {
       const isMember = await checkMembership(senderId, env);
-      if (!isMember) return sendForceJoin(chatId, env);
+      if (!isMember) {
+        await saveForceJoinPending(chatId, { type: 'mysongs', origin }, env);
+        return sendForceJoin(chatId, env);
+      }
       await cleanupForceJoinMsg(chatId, env);
+      await consumeForceJoinPending(chatId, env);
     }
-    const quota = await getUserDailyQuota(senderId, env);
-    if (!quota.isAdmin && quota.remaining <= 0) {
-      return tgApi('sendMessage', { chat_id: chatId, text: t.mysongs_quota_full, parse_mode: 'HTML' }, env);
-    }
-    await setState(chatId, 'mysongs_upload', JSON.stringify({ draft: [] }), env);
-    const remLabel = quota.isAdmin ? '∞' : (quota.remaining + '/' + quota.limit);
-    const promptText = t.mysongs_prompt.replace('{rem}', remLabel);
-    const saveText = t.mysongs_save_btn.replace('{count}', '0');
-    const cancelText = t.mysongs_cancel_btn;
-    try {
-      return await tgApi('sendMessage', {
-        chat_id: chatId,
-        text: promptText,
-        parse_mode: 'HTML',
-        reply_markup: sanitizeKeyboard({
-          inline_keyboard: [[
-            btn(saveText, { callback_data: 'mysongs_save' }, 'success'),
-            btn(cancelText, { callback_data: 'mysongs_cancel' }, 'danger')
-          ]]
-        }, false)
-      }, env);
-    } catch (sendErr) {
-      return tgApi('sendMessage', {
-        chat_id: chatId,
-        text: promptText,
-        parse_mode: 'HTML',
-        reply_markup: {
-          inline_keyboard: [[
-            { text: saveText, callback_data: 'mysongs_save' },
-            { text: cancelText, callback_data: 'mysongs_cancel' }
-          ]]
-        }
-      }, env);
-    }
+    return sendMySongsUploadPrompt(chatId, senderId, l, env);
   }
 
   if (/^\/start song_\d+$/i.test(text)) {
@@ -1562,8 +1644,12 @@ async function handleTextCommand(m, origin, env) {
     const t = T[l] || T.fa;
     if (!isAdmin) {
       const isMember = await checkMembership(senderId, env);
-      if (!isMember) return sendForceJoin(chatId, env);
+      if (!isMember) {
+        await saveForceJoinPending(chatId, { type: 'song', songId, origin }, env);
+        return sendForceJoin(chatId, env);
+      }
       await cleanupForceJoinMsg(chatId, env);
+      await consumeForceJoinPending(chatId, env);
     }
     const song = songId > 0
       ? await env.MY_DB.prepare('SELECT rowid AS id, artist, title FROM songs WHERE rowid=?').bind(songId).first()
@@ -1571,15 +1657,10 @@ async function handleTextCommand(m, origin, env) {
     if (!song) {
       return tgApi('sendMessage', { chat_id: chatId, text: t.song_not_found_db }, env);
     }
-    const appUrl = await buildMiniAppUrl(origin, l, chatId, env, song.id);
-    return tgApi('sendMessage', {
-      chat_id: chatId,
-      text: '🎵 <b>' + escapeHtml(song.artist) + ' - ' + escapeHtml(song.title) + '</b>\n\n' + (t.player_prompt || ''),
-      parse_mode: 'HTML',
-      reply_markup: sanitizeKeyboard({
-        inline_keyboard: [[btn(t.app_btn || '🟣 Mini Player', { web_app: { url: appUrl } }, 'primary')]]
-      }, false)
-    }, env);
+    return sendMiniAppLaunchMessage(chatId, l, origin, env, {
+      songId: song.id,
+      text: '🎵 <b>' + escapeHtml(song.artist) + ' - ' + escapeHtml(song.title) + '</b>\n\n' + (t.player_prompt || '')
+    });
   }
 
   // Members get only the public music features AND must pass a live channel
@@ -1595,14 +1676,31 @@ async function handleTextCommand(m, origin, env) {
       const hasLangRow = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id=?').bind(chatId).first();
       if (!hasLangRow || !hasLangRow.lang) return sendLanguageMenu(chatId, env);
       const isMember = await checkMembership(senderId, env);
-      if (!isMember) return sendForceJoin(chatId, env);
+      if (!isMember) {
+        await saveForceJoinPending(chatId, { type: 'welcome', origin }, env);
+        return sendForceJoin(chatId, env);
+      }
       await cleanupForceJoinMsg(chatId, env);
+      await consumeForceJoinPending(chatId, env);
       return sendWelcome(chatId, env, origin);
     }
 
     const isMember = await checkMembership(senderId, env);
-    if (!isMember) return sendForceJoin(chatId, env);
+    if (!isMember) {
+      if (text === t.app_btn || text === '/player') {
+        await saveForceJoinPending(chatId, { type: 'open_app', origin }, env);
+      } else if (text === t.my_files || text === '📁 فایل‌های من' || text === '📁 My files' || text === '📁 Мои файлы' || text === '📁 ملفاتي') {
+        await saveForceJoinPending(chatId, { type: 'mysongs_tab', origin }, env);
+      } else if (text.startsWith('/start ')) {
+        const p = text.split(' ')[1] || '';
+        if (p.startsWith('ver_')) {
+          await saveForceJoinPending(chatId, { type: 'ver', key: p.slice(4), origin }, env);
+        }
+      }
+      return sendForceJoin(chatId, env);
+    }
     await cleanupForceJoinMsg(chatId, env);
+    await consumeForceJoinPending(chatId, env);
 
     if (text.startsWith('/start ')) {
       const p = text.split(' ')[1] || '';
@@ -1612,24 +1710,13 @@ async function handleTextCommand(m, origin, env) {
       return sendWelcome(chatId, env, origin);
     }
     if (text === t.app_btn) {
-      return tgApi('sendMessage', {
-        chat_id: chatId,
-        text: '🎧 <b>Grove Music Player</b>\n\n' + (t.player_prompt || '🎧 برای اجرای پلیر، روی دکمه زیر بزنید:'),
-        parse_mode: 'HTML',
-        reply_markup: sanitizeKeyboard({
-          inline_keyboard: [[btn(t.app_btn, { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env) } }, 'primary')]]
-        }, false)
-      }, env);
+      return sendMiniAppLaunchMessage(chatId, l, origin, env);
     }
     if (text === t.my_files || text === '📁 فایل‌های من' || text === '📁 My files' || text === '📁 Мои файлы' || text === '📁 ملفاتي') {
-      return tgApi('sendMessage', {
-        chat_id: chatId,
-        text: t.my_files_text,
-        parse_mode: 'HTML',
-        reply_markup: sanitizeKeyboard({
-          inline_keyboard: [[btn(t.app_btn, { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env) } }, 'primary')]]
-        }, false)
-      }, env);
+      return sendMiniAppLaunchMessage(chatId, l, origin, env, {
+        tab: 'mysongs',
+        text: t.my_files_text
+      });
     }
     if (text === t.support || text === '✉️ پشتیبانی' || text === '✉️ Support' || text === '✉️ Поддержка' || text === '✉️ الدعم') {
       return tgApi('sendMessage', { chat_id: chatId, text: t.support_text, parse_mode: 'HTML', reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
@@ -2040,7 +2127,7 @@ async function handleCallbackQuery(cq, origin, env) {
       if (!isM) return sendForceJoin(chatId, env);
       await cleanupForceJoinMsg(chatId, env);
     }
-    return sendWelcome(chatId, env, origin);
+    return deliverPendingOrWelcome(chatId, actorId, n, origin, env);
   }
 
   if (data === 'check_join') {
@@ -2048,7 +2135,7 @@ async function handleCallbackQuery(cq, origin, env) {
     if (isM) {
       await ack(t.joined);
       await cleanupForceJoinMsg(chatId, env, msgId);
-      return sendWelcome(chatId, env, origin);
+      return deliverPendingOrWelcome(chatId, actorId, l, origin, env);
     }
     return ack(t.not_joined, true);
   }
@@ -2485,6 +2572,11 @@ async function handleBotRequest(req, env) {
       const chatUser = String((cm && cm.chat && cm.chat.username) || '').toLowerCase();
       if (cmUser && cmUser.id && ['member', 'administrator', 'creator'].includes(cmStatus) && (!chatUser || chatUser === CHANNEL_USERNAME.toLowerCase())) {
         await cleanupForceJoinMsg(cmUser.id, env);
+        const pending = await peekForceJoinPending(cmUser.id, env);
+        if (pending) {
+          const l = await getUserLang(cmUser.id, env);
+          await deliverPendingOrWelcome(cmUser.id, cmUser.id, l, (pending && pending.origin) || origin, env);
+        }
       }
     }
   } catch (e) {
