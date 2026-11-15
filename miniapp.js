@@ -915,6 +915,28 @@ export function parseTranslatedLinesOutput(rawOut, expectedCount) {
     } catch (e) {}
   }
 
+  // 1b) Partial JSON array recovery if model truncated mid-JSON
+  if (/^\s*\{?\s*"?translations"?\s*:/i.test(strippedFence) || /^\s*\[/.test(strippedFence)) {
+    const arrBodyMatch = strippedFence.match(/"translations"\s*:\s*\[([\s\S]*)/i) || strippedFence.match(/^\s*\[([\s\S]*)/);
+    if (arrBodyMatch) {
+      const strRe = /"((?:\\.|[^"\\])*)"/g;
+      let sm;
+      let idxPos = 0;
+      while ((sm = strRe.exec(arrBodyMatch[1])) !== null && idxPos < out.length) {
+        try {
+          const decoded = JSON.parse('"' + sm[1] + '"');
+          const cleaned = cleanTranslatedLineArtifact(decoded);
+          if (cleaned) out[idxPos] = cleaned;
+        } catch (e) {
+          const cleaned = cleanTranslatedLineArtifact(sm[1].replace(/\\"/g, '"'));
+          if (cleaned) out[idxPos] = cleaned;
+        }
+        idxPos++;
+      }
+      if (out.some(Boolean)) return out;
+    }
+  }
+
   // 2) Indexed lines: supports 0|||text, [0]|||text, 【0】 text, 0: text, and 1-based lists
   const lines = strippedFence.split(/\r?\n/);
   const pairs = [];
@@ -953,8 +975,9 @@ export function parseTranslatedLinesOutput(rawOut, expectedCount) {
     if (out.some(Boolean)) return out;
   }
 
-  // 3) Plain unnumbered lines fallback
+  // 3) Plain unnumbered lines fallback (skip JSON scaffolding lines)
   const plainLines = lines
+    .filter((s) => !/^\s*(?:\{|\}|\[|\]|"translations"\s*:|```)/.test(s))
     .map((s) => cleanTranslatedLineArtifact(s.replace(/^\d+[.)\-:\s]+/, '').replace(/^["']|["'],?$/g, '')))
     .filter(Boolean);
   for (let i = 0; i < out.length && i < plainLines.length; i++) {
@@ -1121,12 +1144,23 @@ export function normalizeKnownLyricTranslation(orig, translated, targetLang) {
 export function extractWorkersAiText(aiRes) {
   if (!aiRes) return '';
   if (typeof aiRes === 'string') return aiRes.trim();
+  if (Array.isArray(aiRes)) return JSON.stringify(aiRes);
   if (aiRes.response !== undefined && aiRes.response !== null) {
     return typeof aiRes.response === 'string' ? aiRes.response.trim() : JSON.stringify(aiRes.response);
   }
   if (aiRes.result !== undefined && aiRes.result !== null) {
-    return typeof aiRes.result === 'string' ? aiRes.result.trim() : JSON.stringify(aiRes.result);
+    if (typeof aiRes.result === 'string') return aiRes.result.trim();
+    if (aiRes.result && typeof aiRes.result === 'object') {
+      if (aiRes.result.response !== undefined && aiRes.result.response !== null) {
+        return typeof aiRes.result.response === 'string'
+          ? aiRes.result.response.trim()
+          : JSON.stringify(aiRes.result.response);
+      }
+      if (Array.isArray(aiRes.result.translations)) return JSON.stringify(aiRes.result);
+    }
+    return JSON.stringify(aiRes.result);
   }
+  if (Array.isArray(aiRes.translations)) return JSON.stringify(aiRes);
   if (Array.isArray(aiRes.choices) && aiRes.choices[0] && aiRes.choices[0].message && aiRes.choices[0].message.content != null) {
     const c = aiRes.choices[0].message.content;
     return typeof c === 'string' ? c.trim() : JSON.stringify(c);
@@ -1988,7 +2022,7 @@ export async function handleMiniApp(req, env) {
       else if (shouldPreserveLyricText(entry.text, titleMeta, artistMeta)) uniqueTrs[uIdx] = entry.text;
     });
 
-    const BATCH_SIZE = 14;
+    const BATCH_SIZE = 16;
 
     const runPool = async (tasks, concurrency) => {
       let nextIdx = 0;
@@ -2001,14 +2035,33 @@ export async function handleMiniApp(req, env) {
       await Promise.all(workers);
     };
 
+    // Guard against Cloudflare Workers 50-subrequest limit & repeated dead-tier calls
+    let subrequestsUsed = 1; // count initial membership check
+    const MAX_SUBREQUESTS = 32;
+    const takeSubrequestBudget = () => {
+      if (subrequestsUsed >= MAX_SUBREQUESTS) return false;
+      subrequestsUsed++;
+      return true;
+    };
+    let disable70b = false;
+    let disable8bFast = false;
+    let disable8b = false;
+    let disableM2m = false;
+    let disableGoogle = false;
+
+    const isFatalAiError = (err) => {
+      const msg = String((err && err.message) || err || '').toLowerCase();
+      return /quota|neuron|limit|rate|429|unauthorized|forbidden|binding|not found|404|model|unavailable/.test(msg);
+    };
+
     const runLlamaBatch = async (items, sourcePositions, assignFn) => {
       const contextualLines = items.map((lyric, idx) => {
         const pos = Math.max(0, Math.min(rawLines.length - 1, Number(sourcePositions[idx]) || 0));
         return {
           id: idx + 1,
           lyric,
-          before: rawLines.slice(Math.max(0, pos - 2), pos).join('\n'),
-          after: rawLines.slice(pos + 1, Math.min(rawLines.length, pos + 3)).join('\n'),
+          before: pos > 0 ? rawLines[pos - 1] : '',
+          after: pos + 1 < rawLines.length ? rawLines[pos + 1] : '',
         };
       });
       const userPayload = JSON.stringify({
@@ -2018,46 +2071,45 @@ export async function handleMiniApp(req, env) {
       });
       const systemPrompt =
         'You are an expert song-lyrics translator. Translate every lyric into fluent, complete, natural, idiomatic ' + targetName + '. ' +
-        'Use the song title, artist, and neighboring lyric lines to understand slang, metaphors, idioms, references, and the speaker. ' +
-        'Preserve original meaning, emotional tone, profanity, idioms, slang, and wordplay; translate naturally, not word-for-word. ' +
-        'Use the neighboring lines to choose the intended meaning of ambiguous words; never invent a different object, action, or sense just to make the sentence sound natural. ' +
-        (targetLang === 'fa' ? 'For Persian, write in smooth, fluent, natural spoken Persian (فارسی محاوره‌ای و روان امروزی), NEVER bookish, formal, archaic, or stiff textbook prose (هرگز فارسی کتابی، ادبیِ خشک یا رسمی ننویس). Use natural conversational verb forms and phrasing (e.g., نمی‌دونم instead of نمی‌دانم, می‌خوام instead of می‌خواهم, نمی‌تونم instead of نمی‌توانم, می‌گم instead of می‌گویم, برام/برات instead of برایم/برایت, دلم برات تنگ شده instead of مشتاق دیدار تو هستم, می‌شه instead of می‌شود, می‌رم instead of می‌روم). Avoid stiff particles like آیا، همی، گویی، خویش، بدین‌سان، همانا unless the lyric is explicitly classical poetry. Make every line read smoothly like how real Iranians naturally feel and sing lyrics. For example, Guess whos back? means حدس بزن کی برگشته؟; never translate guess as گویی. Translate ordinary interjections too: Yeah = آره, Hey = هی, Oh = اوه. ' : '') +
-        'Do not summarize, omit, censor, explain, or invent content. Do not append labels, ads, download notices, or commentary. ' +
-        'Keep genuine artist/person names unchanged, but translate ordinary lyric words naturally. ' +
-        'Each output must translate the WHOLE corresponding lyric, not just its first phrase. ' +
-        'Return ONLY one valid JSON object: {"translations":[...]} containing exactly ' + items.length +
-        ' strings in order of ids 1 through ' + items.length + '. No markdown fences or extra prose.';
+        'Use the song title, artist, and neighboring lyric lines to understand slang, metaphors, idioms, and tone. ' +
+        'Preserve original meaning, emotional tone, profanity, idioms, and wordplay; translate naturally, not word-for-word. ' +
+        (targetLang === 'fa' ? 'For Persian, write in smooth, fluent, natural spoken Persian (فارسی محاوره‌ای و روان امروزی), NEVER stiff bookish prose. Use natural conversational forms (نمی‌دونم، می‌خوام، نمی‌تونم، می‌گم، برام، می‌شه، می‌رم، آره، اوه، هی). For example, Guess whos back? = حدس بزن کی برگشته؟. ' : '') +
+        'Do not omit, censor, or add commentary. Keep genuine artist/person names unchanged. ' +
+        'Return ONLY valid JSON: {"translations":[...]} containing exactly ' + items.length +
+        ' strings in order of ids 1 through ' + items.length + '. No markdown fences.';
 
       let parsed = [];
-      const invokeModel = async (modelId, useSchema, sysText, usrText, temp) => {
+      const invokeModel = async (modelId, responseFormat, sysText, usrText, temp) => {
+        if (!takeSubrequestBudget()) return [];
         const opts = {
           messages: [
             { role: 'system', content: sysText },
             { role: 'user', content: usrText },
           ],
           temperature: temp,
-          max_tokens: 2600,
+          max_tokens: 1800,
         };
-        if (useSchema) {
-          opts.response_format = {
-            type: 'json_schema',
-            json_schema: {
-              type: 'object',
-              properties: { translations: { type: 'array', items: { type: 'string' } } },
-              required: ['translations'],
-            },
-          };
-        }
+        if (responseFormat) opts.response_format = responseFormat;
         const aiRes = await env.AI.run(modelId, opts);
         const rawOut = extractWorkersAiText(aiRes);
         return parseTranslatedLinesOutput(rawOut, items.length);
       };
 
       // Tier 1A: Primary 70B with json_schema
-      try {
-        parsed = await invokeModel('@cf/meta/llama-3.3-70b-instruct-fp8-fast', true, systemPrompt, userPayload, 0.1);
-      } catch (err70b) {
-        console.warn('Lyrics translate 70B schema attempt failed:', err70b && err70b.message ? err70b.message : err70b);
+      if (!disable70b) {
+        try {
+          parsed = await invokeModel('@cf/meta/llama-3.3-70b-instruct-fp8-fast', {
+            type: 'json_schema',
+            json_schema: {
+              type: 'object',
+              properties: { translations: { type: 'array', items: { type: 'string' } } },
+              required: ['translations'],
+            },
+          }, systemPrompt, userPayload, 0.1);
+        } catch (err70b) {
+          if (isFatalAiError(err70b)) disable70b = true;
+          console.warn('Lyrics translate 70B attempt failed:', err70b && err70b.message ? err70b.message : err70b);
+        }
       }
 
       const countMissing = (arr) => items.reduce((acc, orig, j) => {
@@ -2066,27 +2118,43 @@ export async function handleMiniApp(req, env) {
         return acc + (shouldPreserveLyricText(orig, titleMeta, artistMeta) || (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) ? 0 : 1);
       }, 0);
 
-      // Tier 1B: Fast, reliable 8B model without response_format constraint if 70B failed or missed lines
-      if (countMissing(parsed) > 0) {
-        try {
-          const compactPayload = JSON.stringify({
-            target_language: targetName,
-            lines: contextualLines.map((line) => ({ id: line.id, lyric: line.lyric })),
-          });
-          const compactSystem =
-            'Translate each numbered lyric completely into natural, everyday ' + targetName + '. ' +
-            (targetLang === 'fa' ? 'Use fluent spoken Persian (فارسی محاوره‌ای و روان: می‌خوام، نمی‌دونم، برام، می‌شه، آره، اوه، هی). ' : '') +
-            'Return ONLY valid JSON: {"translations":[...]} with exactly ' + items.length + ' strings in order.';
-          const parsed8b = await invokeModel('@cf/meta/llama-3.1-8b-instruct', false, compactSystem, compactPayload, 0.1);
-          for (let j = 0; j < items.length; j++) {
-            const p1n = parsed[j] ? normalizeKnownLyricTranslation(items[j], parsed[j], targetLang) : '';
-            const p2n = parsed8b[j] ? normalizeKnownLyricTranslation(items[j], parsed8b[j], targetLang) : '';
-            const p1 = p1n && isValidTranslationText(items[j], p1n, targetLang, titleMeta, artistMeta) ? p1n : '';
-            const p2 = p2n && isValidTranslationText(items[j], p2n, targetLang, titleMeta, artistMeta) ? p2n : '';
-            if (!p1 && p2) parsed[j] = p2;
+      // Tier 1B: Fast 8B model fallback if 70B failed, hit quota, or missed lines
+      const mergeAiOut = (cand) => {
+        if (!Array.isArray(cand)) return;
+        for (let j = 0; j < items.length; j++) {
+          const p1n = parsed[j] ? normalizeKnownLyricTranslation(items[j], parsed[j], targetLang) : '';
+          const p2n = cand[j] ? normalizeKnownLyricTranslation(items[j], cand[j], targetLang) : '';
+          const p1 = p1n && isValidTranslationText(items[j], p1n, targetLang, titleMeta, artistMeta) ? p1n : '';
+          const p2 = p2n && isValidTranslationText(items[j], p2n, targetLang, titleMeta, artistMeta) ? p2n : '';
+          if (!p1 && p2) parsed[j] = p2;
+        }
+      };
+
+      if (countMissing(parsed) > 0 && (!disable8bFast || !disable8b)) {
+        const compactPayload = JSON.stringify({
+          target_language: targetName,
+          lines: contextualLines.map((line) => ({ id: line.id, lyric: line.lyric })),
+        });
+        const compactSystem =
+          'Translate each numbered lyric completely into natural, everyday ' + targetName + '. ' +
+          (targetLang === 'fa' ? 'Use fluent spoken Persian (فارسی محاوره‌ای و روان: می‌خوام، نمی‌دونم، برام، می‌شه، آره، اوه، هی). ' : '') +
+          'Return ONLY valid JSON: {"translations":[...]} with exactly ' + items.length + ' strings in order.';
+        if (!disable8bFast) {
+          try {
+            const parsed8bFast = await invokeModel('@cf/meta/llama-3.1-8b-instruct-fast', null, compactSystem, compactPayload, 0.1);
+            mergeAiOut(parsed8bFast);
+          } catch (err8bf) {
+            if (isFatalAiError(err8bf)) disable8bFast = true;
           }
-        } catch (err8b) {
-          console.warn('Lyrics translate 8B fallback failed:', err8b && err8b.message ? err8b.message : err8b);
+        }
+        if (countMissing(parsed) > 0 && !disable8b) {
+          try {
+            const parsed8b = await invokeModel('@cf/meta/llama-3.1-8b-instruct', null, compactSystem, compactPayload, 0.1);
+            mergeAiOut(parsed8b);
+          } catch (err8b) {
+            if (isFatalAiError(err8b)) disable8b = true;
+            console.warn('Lyrics translate 8B fallback failed:', err8b && err8b.message ? err8b.message : err8b);
+          }
         }
       }
 
@@ -2109,9 +2177,10 @@ export async function handleMiniApp(req, env) {
     const hasAi = Boolean(env && env.AI && typeof env.AI.run === 'function');
     const initialMissingCount = uniqueTrs.filter((x) => !x).length;
     if (hasAi && batches.length > 0 && initialMissingCount > 0) {
-      const aiBatches = batches.length <= 12 ? batches : batches.slice(0, 8);
+      const aiBatches = batches.length <= 10 ? batches : batches.slice(0, 6);
       await runPool(
         aiBatches.map(({ start, items, positions }) => async () => {
+          if (disable70b && disable8bFast && disable8b) return;
           const allReady = items.every((_, j) => Boolean(uniqueTrs[start + j]));
           if (allReady) return;
           try {
@@ -2122,7 +2191,7 @@ export async function handleMiniApp(req, env) {
             console.warn('Lyrics AI translate batch error:', e && e.message ? e.message : e);
           }
         }),
-        3
+        2
       );
     }
 
@@ -2138,14 +2207,15 @@ export async function handleMiniApp(req, env) {
       return { idxList, texts };
     };
 
-    // Tier 2: Cloudflare M2M100 fallback (bounded to stay safely below Workers subrequest limit)
+    // Tier 2: Cloudflare M2M100 fallback (bounded & circuit-broken on quota/error)
     let missing = collectMissing();
-    const knownM2mSrc = M2M_NAMES[detected] || (detected === 'other' ? 'en' : '');
-    if (hasAi && knownM2mSrc && missing.texts.length > 0) {
-      const m2mDst = M2M_NAMES[targetLang] || 'fa';
-      const cappedIdx = missing.idxList.slice(0, 14);
+    const knownM2mSrc = M2M_NAMES[detected] || (detected === 'other' || detected === 'unknown' ? 'en' : '');
+    const m2mDst = M2M_NAMES[targetLang] || 'fa';
+    if (hasAi && !disableM2m && knownM2mSrc && knownM2mSrc !== m2mDst && missing.texts.length > 0) {
+      const cappedIdx = missing.idxList.slice(0, 10);
       await runPool(
         cappedIdx.map((uIdx) => async () => {
+          if (disableM2m || !takeSubrequestBudget()) return;
           const orig = uniqueEntries[uIdx].text;
           try {
             const resM2 = await env.AI.run('@cf/meta/m2m100-1.2b', {
@@ -2158,66 +2228,126 @@ export async function handleMiniApp(req, env) {
             if (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) {
               uniqueTrs[uIdx] = tr;
             }
-          } catch (e) {}
+          } catch (e) {
+            if (isFatalAiError(e)) disableM2m = true;
+          }
         }),
-        4
+        3
       );
     }
 
-    // Tier 3: Resilient HTTPS batch translation fallback if Workers AI failed, was rate-limited,
-    // exceeded free Neurons quota, or was unavailable. Translates up to 16 lines per request.
+    // Tier 3: Resilient HTTPS batch translation fallback (preserves 1-to-1 line alignment
+    // with indexed 【i】 markers even when Google Translate merges/splits newlines).
     missing = collectMissing();
     if (missing.idxList.length > 0) {
-      const translateBatchViaHttps = async (indices) => {
-        const textsToTr = indices.map((uIdx) => uniqueEntries[uIdx].text.replace(/\r?\n/g, ' ').trim());
-        const joined = textsToTr.join('\n');
-        try {
-          const gUrl = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' +
-            encodeURIComponent(targetLang) + '&dt=t&q=' + encodeURIComponent(joined);
-          const gRes = await fetch(gUrl, {
-            method: 'GET',
-            headers: { 'User-Agent': 'Mozilla/5.0 GroveMusic/1.0' },
-            signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4500) : undefined,
-          });
-          if (gRes.ok) {
-            const gJson = await gRes.json();
-            if (Array.isArray(gJson) && Array.isArray(gJson[0])) {
-              const combined = gJson[0].map((seg) => (seg && seg[0] ? String(seg[0]) : '')).join('');
-              const splitLines = combined.split(/\r?\n/);
-              if (splitLines.length === indices.length) {
-                indices.forEach((uIdx, pos) => {
-                  const orig = uniqueEntries[uIdx].text;
-                  const tr = normalizeKnownLyricTranslation(orig, splitLines[pos] || '', targetLang);
-                  if (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) {
-                    uniqueTrs[uIdx] = tr;
-                  }
-                });
-                return;
-              }
-            }
+      const browserUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+      const applyGoogleCombinedText = (combinedText, indices) => {
+        const text = String(combinedText || '').trim();
+        if (!text) return 0;
+        let applied = 0;
+        // Extract by explicit 【i】 or [i] markers regardless of wrapped/merged newlines
+        const markerRe = /(?:【\s*(\d+)\s*】|\[\s*(\d+)\s*\])/g;
+        const hits = [];
+        let mm;
+        while ((mm = markerRe.exec(text)) !== null) {
+          const slot = parseInt(mm[1] || mm[2], 10);
+          if (Number.isInteger(slot) && slot >= 0 && slot < indices.length) {
+            hits.push({ slot, bodyStart: markerRe.lastIndex, markerStart: mm.index });
           }
-        } catch (gErr) {
-          console.warn('Lyrics HTTPS batch fallback failed:', gErr && gErr.message ? gErr.message : gErr);
         }
+        const byMarker = new Map();
+        for (let k = 0; k < hits.length; k++) {
+          const endPos = k + 1 < hits.length ? hits[k + 1].markerStart : text.length;
+          const body = text.slice(hits[k].bodyStart, endPos).replace(/\r?\n+/g, ' ').trim();
+          if (body) byMarker.set(hits[k].slot, body);
+        }
+        if (byMarker.size > 0) {
+          byMarker.forEach((rawBody, slot) => {
+            const uIdx = indices[slot];
+            const orig = uniqueEntries[uIdx].text;
+            const tr = normalizeKnownLyricTranslation(orig, rawBody, targetLang);
+            if (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) {
+              uniqueTrs[uIdx] = tr;
+              applied++;
+            }
+          });
+          if (applied > 0) return applied;
+        }
+        const strippedLines = text.split(/\r?\n/).map((ln) => ln.replace(/^(?:【\s*\d+\s*】|\[\s*\d+\s*\])\s*/, '').trim()).filter(Boolean);
+        if (strippedLines.length === indices.length) {
+          indices.forEach((uIdx, pos) => {
+            const orig = uniqueEntries[uIdx].text;
+            const tr = normalizeKnownLyricTranslation(orig, strippedLines[pos] || '', targetLang);
+            if (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) {
+              uniqueTrs[uIdx] = tr;
+              applied++;
+            }
+          });
+        }
+        return applied;
+      };
 
-        // Single-line MyMemory fallback for small remaining batches
-        const pairSrc = knownM2mSrc || 'en';
+      const fetchGoogleBatch = async (indices) => {
+        if (disableGoogle) return false;
+        const tagged = indices.map((uIdx, pos) => '【' + pos + '】 ' + uniqueEntries[uIdx].text.replace(/\r?\n/g, ' ').trim()).join('\n');
+        const endpoints = [
+          'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' + encodeURIComponent(targetLang) + '&dt=t&q=' + encodeURIComponent(tagged),
+          'https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=' + encodeURIComponent(targetLang) + '&q=' + encodeURIComponent(tagged),
+        ];
+        let blockedCount = 0;
+        for (const gUrl of endpoints) {
+          if (!takeSubrequestBudget()) break;
+          try {
+            const gRes = await fetch(gUrl, {
+              method: 'GET',
+              headers: { 'User-Agent': browserUa, 'Accept': 'application/json,text/plain,*/*' },
+              signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4800) : undefined,
+            });
+            if (gRes.status === 429 || gRes.status === 403) {
+              blockedCount++;
+              continue;
+            }
+            if (!gRes.ok) continue;
+            const gJson = await gRes.json();
+            let combined = '';
+            if (Array.isArray(gJson) && Array.isArray(gJson[0])) {
+              combined = gJson[0].map((seg) => (Array.isArray(seg) && seg[0] ? String(seg[0]) : (typeof seg === 'string' ? seg : ''))).join('');
+            } else if (Array.isArray(gJson) && typeof gJson[0] === 'string') {
+              combined = gJson[0];
+            }
+            if (applyGoogleCombinedText(combined, indices) > 0) return true;
+          } catch (gErr) {}
+        }
+        if (blockedCount >= endpoints.length) disableGoogle = true;
+        return false;
+      };
+
+      const translateBatchViaHttps = async (indices) => {
+        const gOk = await fetchGoogleBatch(indices);
+        const remainingInBatch = indices.filter((uIdx) => !uniqueTrs[uIdx]);
+        if (gOk && remainingInBatch.length === 0) return;
+
+        // Bounded MyMemory fallback for unresolved lines within strict subrequest budget
+        const pairSrc = knownM2mSrc && knownM2mSrc !== targetLang ? knownM2mSrc : (targetLang === 'en' ? 'fa' : 'en');
         if (pairSrc !== targetLang) {
           await runPool(
-            indices.slice(0, 8).map((uIdx) => async () => {
-              if (uniqueTrs[uIdx]) return;
+            remainingInBatch.slice(0, 6).map((uIdx) => async () => {
+              if (uniqueTrs[uIdx] || !takeSubrequestBudget()) return;
               const orig = uniqueEntries[uIdx].text;
               try {
                 const mmUrl = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(orig.slice(0, 300)) +
-                  '&langpair=' + encodeURIComponent(pairSrc + '|' + targetLang);
+                  '&langpair=' + encodeURIComponent(pairSrc + '|' + targetLang) +
+                  '&de=support@grovemusic.app';
                 const mmRes = await fetch(mmUrl, {
+                  headers: { 'User-Agent': browserUa, 'Accept': 'application/json' },
                   signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(3500) : undefined,
                 });
                 if (mmRes.ok) {
                   const mmData = await mmRes.json();
                   const rawTr = mmData && mmData.responseData && mmData.responseData.translatedText
                     ? String(mmData.responseData.translatedText).trim() : '';
-                  const tr = rawTr ? normalizeKnownLyricTranslation(orig, rawTr, targetLang) : '';
+                  if (!rawTr || /MYMEMORY WARNING/i.test(rawTr)) return;
+                  const tr = normalizeKnownLyricTranslation(orig, rawTr, targetLang);
                   if (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) {
                     uniqueTrs[uIdx] = tr;
                   }
@@ -2229,7 +2359,7 @@ export async function handleMiniApp(req, env) {
         }
       };
 
-      const chunkSize = 16;
+      const chunkSize = 14;
       const missingChunks = [];
       for (let i = 0; i < missing.idxList.length; i += chunkSize) {
         missingChunks.push(missing.idxList.slice(i, i + chunkSize));
@@ -2248,7 +2378,11 @@ export async function handleMiniApp(req, env) {
 
     const nonEmptyCount = translations.filter((x) => String(x || '').trim().length > 0).length;
     if (nonEmptyCount === 0) {
-      return json({ ok: false, error: hasAi ? 'TRANSLATION_EMPTY' : 'TRANSLATION_UNAVAILABLE', translations: [] }, 502);
+      return json({
+        ok: false,
+        error: hasAi ? 'TRANSLATION_EMPTY' : 'TRANSLATION_UNAVAILABLE',
+        translations: [],
+      }, 502);
     }
     const isMostlyComplete = nonEmptyCount >= nonEmptyRaw.length;
     if (!isChunk && isMostlyComplete && env && env.MY_DB) {
@@ -2724,7 +2858,7 @@ export function buildMiniAppHTML() {
 
     .mini-player { position: fixed; bottom: calc(var(--safe-bottom) + 84px); left: 12px; right: 12px; z-index: 96; height: 62px; background: var(--mini-bg, rgba(20, 14, 34, 0.96)); border: 1px solid var(--border-light); border-radius: 16px; padding: 7px 10px 0; display: none; align-items: center; gap: 10px; cursor: pointer; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; transition: bottom 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
     .mini-player.dragging-player { transition: none !important; will-change: transform, opacity; }
-    .sheet-handle-zone, .sheet-header-row, .player-top-bar, .visualizer-area, .player-meta, #miniPlayer { touch-action: none; }
+    .sheet-handle-zone, .sheet-header-row, .player-top-bar, .visualizer-area, .player-meta, #miniPlayer, #miniPlayer .mini-avatar, #miniPlayer .mini-info, #miniPlayer .mini-title, #miniPlayer .mini-artist, #miniPlayer .mini-controls { touch-action: none; }
     .mini-player.active { display: flex; }
     body.pl-detail-open .mini-player { bottom: calc(var(--safe-bottom) + 14px); }
     .mini-wave-bar { position: absolute; top: 0; left: 10px; right: 10px; height: 3.5px; pointer-events: none; overflow: hidden; border-radius: 999px; background: var(--mini-bar-track, rgba(255, 255, 255, 0.12)); }
@@ -2754,7 +2888,7 @@ export function buildMiniAppHTML() {
     body.player-open .full-player { z-index: 205 !important; }
     body.player-open #miniPlayer.active { opacity: 0 !important; pointer-events: none !important; transition: opacity 0.2s ease; }
     .full-player.is-closing { visibility: visible; pointer-events: none !important; }
-    .full-player.dragging, .full-player.spring-anim { visibility: visible; will-change: transform; transition: none !important; }
+    .full-player.dragging, .full-player.spring-anim { z-index: 205 !important; visibility: visible; will-change: transform; transition: none !important; }
     .full-player.dragging { pointer-events: auto; }
     .full-player.spring-closing { pointer-events: none !important; }
     @media (max-height: 660px) {
@@ -4550,11 +4684,11 @@ export function createAudioCacheRules() {
 }
 
 export function createPlayerGestureRules() {
-  var MIN_DRAG_THRESHOLD_PX = 10;
+  var MIN_DRAG_THRESHOLD_PX = 8;
   var SHEET_DRAG_THRESHOLD_PX = 7;
   function shouldStartDrag(dx, dy, threshold) {
     var th = typeof threshold === 'number' && threshold > 0 ? threshold : MIN_DRAG_THRESHOLD_PX;
-    return Math.abs(dy) >= th && Math.abs(dy) >= Math.abs(dx) * 1.1;
+    return Math.abs(dy) >= th && Math.abs(dy) >= Math.abs(dx) * 0.85;
   }
   function shouldStartSheetDrag(dx, dy, threshold) {
     var th = typeof threshold === 'number' && threshold > 0 ? threshold : SHEET_DRAG_THRESHOLD_PX;
@@ -5036,7 +5170,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var maxRetries = 4;
       function run() {
         return nativeFetch(input, init).then(function (response) {
-          var transientStatus = response.status === 500 || response.status === 502 || response.status === 503 || response.status === 504 || response.status === 520 || response.status === 522 || response.status === 523 || response.status === 524;
+          var isTranslateEndpoint = requestUrl.pathname === '/api/app/lyrics/translate';
+          var ct = String((response.headers && response.headers.get && response.headers.get('content-type')) || '').toLowerCase();
+          var isStructuredTranslateFail = isTranslateEndpoint && response.status === 502 && ct.indexOf('application/json') !== -1;
+          var transientStatus = !isStructuredTranslateFail && (response.status === 500 || response.status === 502 || response.status === 503 || response.status === 504 || response.status === 520 || response.status === 522 || response.status === 523 || response.status === 524);
           if (transientStatus && attempt < maxRetries && !(init && init.signal && init.signal.aborted)) {
             var delays = [350, 700, 1300, 2200];
             var delay = delays[attempt++] || 2200;
@@ -10319,20 +10456,75 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var miniSuppressClickUntil = 0;
     var mpStartX = 0, mpStartY = 0, mpLastY = 0, mpDragging = false, mpMoved = false, mpPointerId = null;
     var mpRenderRaf = 0;
+    var mpLastPointerMoveTs = 0;
+    function renderMiniDragFrame() {
+      if (!mpDragging || !mpMoved || !fullPlayerEl) return;
+      var vh = window.innerHeight || 800;
+      var offset = Math.max(0, Math.min(vh, vh + mpLastY - mpStartY));
+      fullPlayerEl.style.transform = 'translate3d(0, ' + offset.toFixed(1) + 'px, 0)';
+      syncMiniPlayerForFullY(offset, vh);
+    }
     function scheduleMiniDragRender() {
       if (mpRenderRaf) return;
       mpRenderRaf = requestAnimationFrame(function () {
         mpRenderRaf = 0;
-        if (!mpDragging || !mpMoved) return;
-        var vh = window.innerHeight || 800;
-        var offset = Math.max(0, Math.min(vh, vh + mpLastY - mpStartY));
-        fullPlayerEl.style.transform = 'translate3d(0, ' + offset.toFixed(1) + 'px, 0)';
-        syncMiniPlayerForFullY(offset, vh);
+        renderMiniDragFrame();
       });
     }
 
+    function processMiniMove(cx, cy, ev) {
+      if (!mpDragging) return;
+      mpLastY = cy;
+      mpVel.push(mpLastY);
+      var dx = cx - mpStartX;
+      var dy = mpLastY - mpStartY;
+      if (!mpMoved) {
+        if (Math.abs(dx) > Math.abs(dy) + 12 && Math.abs(dx) >= 14) {
+          detachMiniWindowListeners();
+          mpDragging = false;
+          mpPointerId = null;
+          return;
+        }
+        if (gestureRules.shouldStartDrag(dx, dy, gestureRules.MIN_DRAG_THRESHOLD_PX)) {
+          if (dy < 0) {
+            mpMoved = true;
+            ensurePlayerCoverReady();
+            ensurePlayerPaletteReady();
+            if (fullPlayerEl) {
+              fullPlayerEl.style.zIndex = '205';
+              fullPlayerEl.inert = false;
+              fullPlayerEl.classList.add('dragging');
+            }
+            renderMiniDragFrame();
+          } else if (dy >= 14) {
+            detachMiniWindowListeners();
+            mpDragging = false;
+            mpPointerId = null;
+            return;
+          }
+        }
+      }
+      if (mpMoved) {
+        if (ev && ev.cancelable) ev.preventDefault();
+        scheduleMiniDragRender();
+      }
+    }
+
     function onMiniTouchMove(e) {
-      if (mpDragging && mpMoved && e.cancelable) e.preventDefault();
+      if (!mpDragging) return;
+      if (e.touches && e.touches.length > 0) {
+        var t0 = e.touches[0];
+        var tx = t0.clientX || 0;
+        var ty = t0.clientY || 0;
+        if (mpMoved || (Math.abs(ty - mpStartY) >= 2 && Math.abs(ty - mpStartY) >= Math.abs(tx - mpStartX) * 0.75)) {
+          if (e.cancelable) e.preventDefault();
+        }
+        if (performance.now() - mpLastPointerMoveTs > 24) {
+          processMiniMove(tx, ty, e);
+        }
+      } else if (mpMoved && e.cancelable) {
+        e.preventDefault();
+      }
     }
 
     function onMiniTouchEnd(e) {
@@ -10347,37 +10539,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     function onMiniWindowMove(e) {
       if (!mpDragging) return;
       if (mpPointerId != null && e.pointerId != null && e.pointerId !== mpPointerId) return;
-      mpLastY = e.clientY || 0;
-      mpVel.push(mpLastY);
-      var dx = (e.clientX || 0) - mpStartX;
-      var dy = mpLastY - mpStartY;
-      if (!mpMoved) {
-        if (Math.abs(dx) > Math.abs(dy) + 8 && Math.abs(dx) >= gestureRules.MIN_DRAG_THRESHOLD_PX) {
-          detachMiniWindowListeners();
-          mpDragging = false;
-          mpPointerId = null;
-          return;
-        }
-        if (gestureRules.shouldStartDrag(dx, dy, gestureRules.MIN_DRAG_THRESHOLD_PX)) {
-          if (dy < 0) {
-            mpMoved = true;
-            safeSetPointerCapture(miniPlayerEl, mpPointerId);
-            ensurePlayerCoverReady();
-            ensurePlayerPaletteReady();
-            fullPlayerEl.inert = false;
-            fullPlayerEl.classList.add('dragging');
-          } else {
-            detachMiniWindowListeners();
-            mpDragging = false;
-            mpPointerId = null;
-            return;
-          }
-        }
-      }
-      if (mpMoved) {
-        if (e.cancelable) e.preventDefault();
-        scheduleMiniDragRender();
-      }
+      mpLastPointerMoveTs = performance.now();
+      processMiniMove(e.clientX || 0, e.clientY || 0, e);
     }
 
     function finishMiniDrag(e) {
@@ -10388,31 +10551,26 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       mpDragging = false;
       mpMoved = false;
       mpPointerId = null;
-      if (wasMoved) miniSuppressClickUntil = Date.now() + 180;
+      if (wasMoved) miniSuppressClickUntil = Date.now() + 260;
 
       if (!wasMoved) {
         fullPlayerEl.classList.remove('dragging');
         if (!state.playerOpen) {
           fullPlayerEl.style.transform = '';
+          fullPlayerEl.style.zIndex = '';
           fullPlayerEl.style.pointerEvents = 'none';
           fullPlayerEl.inert = true;
         }
         clearMiniPlayerDragStyles();
         return;
       }
-      if (e && (e.type === 'pointercancel' || e.type === 'touchcancel' || e.type === 'lostpointercapture')) {
+      if (e && (e.type === 'pointercancel' || e.type === 'touchcancel')) {
         var cancelDy = mpLastY - mpStartY;
         var cancelVh = window.innerHeight || 800;
-        if (-cancelDy > Math.max(68, cancelVh * 0.25)) {
+        if (-cancelDy > Math.max(56, cancelVh * 0.16)) {
           animatePlayerSpring(Math.max(0, Math.min(cancelVh, cancelVh + cancelDy)), 0, true);
         } else {
-          fullPlayerEl.classList.remove('dragging');
-          if (!state.playerOpen) {
-            fullPlayerEl.style.transform = '';
-            fullPlayerEl.style.pointerEvents = 'none';
-            fullPlayerEl.inert = true;
-          }
-          clearMiniPlayerDragStyles();
+          animatePlayerSpring(Math.max(0, Math.min(cancelVh, cancelVh + cancelDy)), 0, false);
         }
         return;
       }
@@ -10425,7 +10583,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     function detachMiniWindowListeners() {
-      var prevId = mpPointerId;
       if (mpRenderRaf) { cancelAnimationFrame(mpRenderRaf); mpRenderRaf = 0; }
       window.removeEventListener('pointermove', onMiniWindowMove, true);
       window.removeEventListener('pointerup', finishMiniDrag, true);
@@ -10433,32 +10590,43 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       window.removeEventListener('touchmove', onMiniTouchMove, true);
       window.removeEventListener('touchend', onMiniTouchEnd, true);
       window.removeEventListener('touchcancel', finishMiniDrag, true);
-      miniPlayerEl.removeEventListener('lostpointercapture', finishMiniDrag);
-      safeReleasePointerCapture(miniPlayerEl, prevId);
     }
 
-    miniPlayerEl.addEventListener('dragstart', function (ev) { ev.preventDefault(); });
-    miniPlayerEl.addEventListener('pointerdown', function (e) {
-      if (e.isPrimary === false || (e.pointerType === 'mouse' && e.button !== 0)) return;
-      if (gestureRules.isInteractiveDragTarget(e.target)) return;
+    function beginMiniDragSession(startX, startY, pointerId) {
       detachMiniWindowListeners();
       stopPlayerSpring();
       miniSuppressClickUntil = 0;
-      mpStartX = e.clientX || 0;
-      mpStartY = e.clientY || 0;
-      mpLastY = mpStartY;
-      mpVel.reset(mpStartY);
+      mpStartX = startX;
+      mpStartY = startY;
+      mpLastY = startY;
+      mpLastPointerMoveTs = 0;
+      mpVel.reset(startY);
       mpDragging = true;
       mpMoved = false;
-      mpPointerId = e.pointerId != null ? e.pointerId : null;
+      mpPointerId = pointerId != null ? pointerId : null;
       window.addEventListener('pointermove', onMiniWindowMove, { capture: true, passive: false });
       window.addEventListener('pointerup', finishMiniDrag, { capture: true });
       window.addEventListener('pointercancel', finishMiniDrag, { capture: true });
       window.addEventListener('touchmove', onMiniTouchMove, { capture: true, passive: false });
       window.addEventListener('touchend', onMiniTouchEnd, { capture: true, passive: false });
       window.addEventListener('touchcancel', finishMiniDrag, { capture: true, passive: false });
-      miniPlayerEl.addEventListener('lostpointercapture', finishMiniDrag);
+    }
+
+    miniPlayerEl.addEventListener('dragstart', function (ev) { ev.preventDefault(); });
+    miniPlayerEl.addEventListener('pointerdown', function (e) {
+      if (e.isPrimary === false || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      if (gestureRules.isInteractiveDragTarget(e.target)) return;
+      if (mpDragging && e.pointerType === 'touch') {
+        if (mpPointerId == null && e.pointerId != null) mpPointerId = e.pointerId;
+        return;
+      }
+      beginMiniDragSession(e.clientX || 0, e.clientY || 0, e.pointerId);
     });
+    miniPlayerEl.addEventListener('touchstart', function (e) {
+      if (mpDragging || !e.touches || e.touches.length === 0) return;
+      if (gestureRules.isInteractiveDragTarget(e.target)) return;
+      beginMiniDragSession(e.touches[0].clientX || 0, e.touches[0].clientY || 0, null);
+    }, { passive: true });
 
     miniPlayerEl.addEventListener('click', function (e) {
       if (gestureRules.isInteractiveDragTarget(e.target)) return;
@@ -10472,8 +10640,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
 
     var fpVel = createVelTracker();
-    var fpStartX = 0, fpStartY = 0, fpLastY = 0, fpDragging = false, fpMoved = false, fpPointerId = null, fpCaptureZone = null;
+    var fpStartX = 0, fpStartY = 0, fpLastY = 0, fpDragging = false, fpMoved = false, fpPointerId = null;
     var fpRenderRaf = 0;
+    var fpLastPointerMoveTs = 0;
     function scheduleFullDragRender() {
       if (fpRenderRaf) return;
       fpRenderRaf = requestAnimationFrame(function () {
@@ -10488,8 +10657,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     function detachFullWindowListeners() {
-      var prevId = fpPointerId;
-      var prevZone = fpCaptureZone;
       if (fpRenderRaf) { cancelAnimationFrame(fpRenderRaf); fpRenderRaf = 0; }
       window.removeEventListener('pointermove', moveFullDrag, true);
       window.removeEventListener('pointerup', endFullDrag, true);
@@ -10497,15 +10664,47 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       window.removeEventListener('touchmove', onFullTouchMove, true);
       window.removeEventListener('touchend', onFullTouchEnd, true);
       window.removeEventListener('touchcancel', endFullDrag, true);
-      if (prevZone) {
-        prevZone.removeEventListener('lostpointercapture', endFullDrag);
-        safeReleasePointerCapture(prevZone, prevId);
-        fpCaptureZone = null;
+    }
+
+    function processFullMove(cx, cy, ev) {
+      if (!fpDragging) return;
+      fpLastY = cy;
+      fpVel.push(fpLastY);
+      var dx = cx - fpStartX;
+      var dy = fpLastY - fpStartY;
+      if (!fpMoved) {
+        if (Math.abs(dx) > Math.abs(dy) + 12 && Math.abs(dx) >= 14) {
+          detachFullWindowListeners();
+          fpDragging = false;
+          fpPointerId = null;
+          return;
+        }
+        if (gestureRules.shouldStartDrag(dx, dy, gestureRules.MIN_DRAG_THRESHOLD_PX)) {
+          fpMoved = true;
+          fullPlayerEl.classList.add('dragging');
+        } else {
+          return;
+        }
       }
+      if (ev && ev.cancelable) ev.preventDefault();
+      scheduleFullDragRender();
     }
 
     function onFullTouchMove(e) {
-      if (fpDragging && fpMoved && e.cancelable) e.preventDefault();
+      if (!fpDragging) return;
+      if (e.touches && e.touches.length > 0) {
+        var t0 = e.touches[0];
+        var tx = t0.clientX || 0;
+        var ty = t0.clientY || 0;
+        if (fpMoved || (ty - fpStartY >= 3 && Math.abs(ty - fpStartY) >= Math.abs(tx - fpStartX) * 0.8)) {
+          if (e.cancelable) e.preventDefault();
+        }
+        if (performance.now() - fpLastPointerMoveTs > 24) {
+          processFullMove(tx, ty, e);
+        }
+      } else if (fpMoved && e.cancelable) {
+        e.preventDefault();
+      }
     }
 
     function onFullTouchEnd(e) {
@@ -10517,53 +10716,48 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       endFullDrag(e);
     }
 
-    function startFullDrag(e) {
-      if (!state.playerOpen || e.isPrimary === false || (e.pointerType === 'mouse' && e.button !== 0)) return;
-      if (gestureRules.isInteractiveDragTarget(e.target)) return;
-      if (fullPlayerEl.scrollTop > 2) return;
+    function beginFullDragSession(startX, startY, pointerId) {
       detachFullWindowListeners();
       stopPlayerSpring();
-      fpStartX = e.clientX || 0;
-      fpStartY = e.clientY || 0;
-      fpLastY = fpStartY;
-      fpVel.reset(fpStartY);
+      fpStartX = startX;
+      fpStartY = startY;
+      fpLastY = startY;
+      fpLastPointerMoveTs = 0;
+      fpVel.reset(startY);
       fpDragging = true;
       fpMoved = false;
-      fpPointerId = e.pointerId != null ? e.pointerId : null;
-      fpCaptureZone = e.currentTarget || null;
+      fpPointerId = pointerId != null ? pointerId : null;
       window.addEventListener('pointermove', moveFullDrag, { capture: true, passive: false });
       window.addEventListener('pointerup', endFullDrag, { capture: true });
       window.addEventListener('pointercancel', endFullDrag, { capture: true });
       window.addEventListener('touchmove', onFullTouchMove, { capture: true, passive: false });
       window.addEventListener('touchend', onFullTouchEnd, { capture: true, passive: false });
       window.addEventListener('touchcancel', endFullDrag, { capture: true, passive: false });
-      if (fpCaptureZone) fpCaptureZone.addEventListener('lostpointercapture', endFullDrag);
+    }
+
+    function startFullDrag(e) {
+      if (!state.playerOpen || e.isPrimary === false || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      if (gestureRules.isInteractiveDragTarget(e.target)) return;
+      if (fullPlayerEl.scrollTop > 2) return;
+      if (fpDragging && e.pointerType === 'touch') {
+        if (fpPointerId == null && e.pointerId != null) fpPointerId = e.pointerId;
+        return;
+      }
+      beginFullDragSession(e.clientX || 0, e.clientY || 0, e.pointerId);
+    }
+
+    function startFullTouchDrag(e) {
+      if (!state.playerOpen || fpDragging || !e.touches || e.touches.length === 0) return;
+      if (gestureRules.isInteractiveDragTarget(e.target)) return;
+      if (fullPlayerEl.scrollTop > 2) return;
+      beginFullDragSession(e.touches[0].clientX || 0, e.touches[0].clientY || 0, null);
     }
 
     function moveFullDrag(e) {
       if (!fpDragging) return;
       if (fpPointerId != null && e.pointerId != null && e.pointerId !== fpPointerId) return;
-      fpLastY = e.clientY || 0;
-      fpVel.push(fpLastY);
-      var dx = (e.clientX || 0) - fpStartX;
-      var dy = fpLastY - fpStartY;
-      if (!fpMoved) {
-        if (Math.abs(dx) > Math.abs(dy) + 8 && Math.abs(dx) >= gestureRules.MIN_DRAG_THRESHOLD_PX) {
-          detachFullWindowListeners();
-          fpDragging = false;
-          fpPointerId = null;
-          return;
-        }
-        if (gestureRules.shouldStartDrag(dx, dy, gestureRules.MIN_DRAG_THRESHOLD_PX)) {
-          fpMoved = true;
-          safeSetPointerCapture(fpCaptureZone, fpPointerId);
-          fullPlayerEl.classList.add('dragging');
-        } else {
-          return;
-        }
-      }
-      if (e.cancelable) e.preventDefault();
-      scheduleFullDragRender();
+      fpLastPointerMoveTs = performance.now();
+      processFullMove(e.clientX || 0, e.clientY || 0, e);
     }
 
     function endFullDrag(e) {
@@ -10582,7 +10776,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         return;
       }
       var dy = fpLastY - fpStartY;
-      var vel = (e && (e.type === 'pointercancel' || e.type === 'touchcancel' || e.type === 'lostpointercapture')) ? 0 : fpVel.getVel();
+      var vel = (e && (e.type === 'pointercancel' || e.type === 'touchcancel')) ? 0 : fpVel.getVel();
       var vh = window.innerHeight || 800;
       var rubber = dy < 0 ? dy * 0.16 : Math.min(vh, dy);
       var shouldClose = gestureRules.shouldCloseFromDrag(dy, vel, vh);
@@ -10630,6 +10824,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     dragZones.forEach(function (zone) {
       if (!zone) return;
       zone.addEventListener('pointerdown', startFullDrag);
+      zone.addEventListener('touchstart', startFullTouchDrag, { passive: true });
       zone.addEventListener('dragstart', function (ev) { ev.preventDefault(); });
     });
   })();
@@ -11389,83 +11584,118 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     try {
-      var res = await fetch('/api/app/lyrics/translate', {
-        method: 'POST',
-        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          songId: targetSong.id != null ? String(targetSong.id) : '',
-          artist: targetSong.artist || '',
-          title: targetSong.title || '',
-          lines: rawLines,
-          skipLang: state.lyricsSkipLang || 'none',
-          targetLang: state.lyricsTargetLang || 'fa',
-          manual: manualFlag
-        })
-      });
-      var data = await res.json().catch(function () { return null; });
+      var res = null;
+      var data = null;
+      var merged = new Array(rawLines.length).fill('');
+      if (seedPartial) {
+        for (var spIdx = 0; spIdx < rawLines.length; spIdx++) {
+          merged[spIdx] = seedPartial[spIdx] ? String(seedPartial[spIdx]).trim() : '';
+        }
+      }
+      var sendTranslateRequest = async function (linesArr, isChunkFlag, skipLangVal) {
+        var r = await fetch('/api/app/lyrics/translate', {
+          method: 'POST',
+          headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            songId: targetSong.id != null ? String(targetSong.id) : '',
+            artist: targetSong.artist || '',
+            title: targetSong.title || '',
+            lines: linesArr,
+            skipLang: skipLangVal,
+            targetLang: state.lyricsTargetLang || 'fa',
+            manual: manualFlag || Boolean(isChunkFlag),
+            isChunk: Boolean(isChunkFlag)
+          })
+        });
+        var d = await r.json().catch(function () { return null; });
+        return { res: r, data: d };
+      };
+
+      var initialOutcome = await sendTranslateRequest(rawLines, false, state.lyricsSkipLang || 'none');
+      res = initialOutcome.res;
+      data = initialOutcome.data;
       if (handleApiMembershipDenied(res, data)) return;
       if (mySeq !== lyricsTransSeq) return;
       if (!state.currentSong || String(state.currentSong.id) !== String(targetSong.id) || !state.lyricsTranslateEnabled) {
         applyLyricsTranslationsToDOM([], '', false);
         return;
       }
-      if (res.ok && data && data.ok && !data.skipped && (hasNonEmptyTranslations(data.translations) || seedPartial)) {
-        var merged = rawLines.map(function (_, idx) {
-          var fromApi = data.translations && data.translations[idx] ? String(data.translations[idx]).trim() : '';
-          var fromSeed = seedPartial && seedPartial[idx] ? String(seedPartial[idx]).trim() : '';
-          return fromApi || fromSeed || '';
-        });
+
+      if (res && res.ok && data && data.ok && data.skipped) {
+        lyricsTranslateCache.delete(cacheKey);
+        state.lyricsTranslations = [];
+        state.lyricsTranslatedKey = '';
+        applyLyricsTranslationsToDOM([], '', false);
+        if (manualFlag && data.detectedLang === state.lyricsTargetLang) {
+          showToast(t('lyricsAlreadyInTarget'), '🌐');
+        }
+        return;
+      }
+
+      if (res && res.ok && data && data.ok && !data.skipped && Array.isArray(data.translations)) {
+        for (var mIdx = 0; mIdx < rawLines.length; mIdx++) {
+          var fromApi = data.translations[mIdx] ? String(data.translations[mIdx]).trim() : '';
+          if (fromApi) merged[mIdx] = fromApi;
+        }
+      }
+
+      // If whole-song request failed or returned partial/empty, progressively translate missing unique lines in lean chunks
+      var missingByText = new Map();
+      rawLines.forEach(function (ln, idx) {
+        var clean = String(ln || '').trim();
+        if (clean && !merged[idx]) {
+          if (!missingByText.has(clean)) missingByText.set(clean, []);
+          missingByText.get(clean).push(idx);
+        }
+      });
+      if (missingByText.size > 0 && (hasNonEmptyTranslations(merged) || !res || !res.ok || !data || !data.ok)) {
+        if (hasNonEmptyTranslations(merged)) {
+          state.lyricsTranslations = merged;
+          state.lyricsTranslatedKey = cacheKey;
+          applyLyricsTranslationsToDOM(merged, t('lyricsTranslatedBadge', { lang: langLabel }), false);
+        }
+        var missKeys = Array.from(missingByText.keys());
+        var consecutiveChunkFails = 0;
+        for (var ms = 0; ms < missKeys.length; ms += 16) {
+          if (mySeq !== lyricsTransSeq) return;
+          var missSlice = missKeys.slice(ms, ms + 16);
+          try {
+            var chunkOutcome = await sendTranslateRequest(missSlice, true, 'none');
+            if (handleApiMembershipDenied(chunkOutcome.res, chunkOutcome.data)) return;
+            if (mySeq !== lyricsTransSeq) return;
+            if (!state.currentSong || String(state.currentSong.id) !== String(targetSong.id) || !state.lyricsTranslateEnabled) {
+              applyLyricsTranslationsToDOM([], '', false);
+              return;
+            }
+            if (chunkOutcome.res && chunkOutcome.res.ok && chunkOutcome.data && chunkOutcome.data.ok && Array.isArray(chunkOutcome.data.translations)) {
+              var chunkAdded = 0;
+              missSlice.forEach(function (origTxt, kIdx) {
+                var tr2 = chunkOutcome.data.translations[kIdx] ? String(chunkOutcome.data.translations[kIdx]).trim() : '';
+                if (tr2) {
+                  chunkAdded++;
+                  (missingByText.get(origTxt) || []).forEach(function (pos) {
+                    merged[pos] = tr2;
+                  });
+                }
+              });
+              consecutiveChunkFails = chunkAdded > 0 ? 0 : consecutiveChunkFails + 1;
+              state.lyricsTranslations = merged;
+              state.lyricsTranslatedKey = cacheKey;
+              applyLyricsTranslationsToDOM(merged, t('lyricsTranslatedBadge', { lang: langLabel }), false);
+            } else {
+              consecutiveChunkFails++;
+            }
+          } catch (err2) {
+            consecutiveChunkFails++;
+          }
+          if (consecutiveChunkFails >= 2 && !hasNonEmptyTranslations(merged)) break;
+        }
+      }
+
+      if (hasNonEmptyTranslations(merged)) {
         state.lyricsTranslations = merged;
         state.lyricsTranslatedKey = cacheKey;
         applyLyricsTranslationsToDOM(merged, t('lyricsTranslatedBadge', { lang: langLabel }), false);
-
-        // Auto-complete ALL missing unique lines without truncating long songs
-        var missingByText = new Map();
-        rawLines.forEach(function (ln, idx) {
-          var clean = String(ln || '').trim();
-          if (clean && !merged[idx]) {
-            if (!missingByText.has(clean)) missingByText.set(clean, []);
-            missingByText.get(clean).push(idx);
-          }
-        });
-        if (missingByText.size > 0) {
-          var missKeys = Array.from(missingByText.keys());
-          for (var ms = 0; ms < missKeys.length; ms += 18) {
-            if (mySeq !== lyricsTransSeq) return;
-            var missSlice = missKeys.slice(ms, ms + 18);
-            try {
-              var res2 = await fetch('/api/app/lyrics/translate', {
-                method: 'POST',
-                headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-                body: JSON.stringify({
-                  songId: targetSong.id != null ? String(targetSong.id) : '',
-                  artist: targetSong.artist || '',
-                  title: targetSong.title || '',
-                  lines: missSlice,
-                  skipLang: 'none',
-                  targetLang: state.lyricsTargetLang || 'fa',
-                  manual: true,
-                  isChunk: true
-                })
-              });
-              var d2 = await res2.json().catch(function () { return null; });
-              if (handleApiMembershipDenied(res2, d2)) return;
-              if (mySeq !== lyricsTransSeq) return;
-              if (res2.ok && d2 && d2.ok && Array.isArray(d2.translations)) {
-                missSlice.forEach(function (origTxt, kIdx) {
-                  var tr2 = d2.translations[kIdx] ? String(d2.translations[kIdx]).trim() : '';
-                  if (tr2) {
-                    (missingByText.get(origTxt) || []).forEach(function (pos) {
-                      merged[pos] = tr2;
-                    });
-                  }
-                });
-                state.lyricsTranslations = merged;
-                applyLyricsTranslationsToDOM(merged, t('lyricsTranslatedBadge', { lang: langLabel }), false);
-              }
-            } catch (err2) {}
-          }
-        }
         if (isCompleteTranslations(rawLines, merged)) {
           lyricsTranslateCache.set(cacheKey, merged);
           smartCacheWriteJson(persistCacheKey, { translations: merged });
@@ -11475,9 +11705,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         state.lyricsTranslations = [];
         state.lyricsTranslatedKey = '';
         applyLyricsTranslationsToDOM([], '', false);
-        if (manualFlag && data && data.skipped && data.detectedLang === state.lyricsTargetLang) {
-          showToast(t('lyricsAlreadyInTarget'), '🌐');
-        } else if (manualFlag && (!res.ok || !data || data.ok === false)) {
+        if (manualFlag) {
           showToast(t('lyricsTranslateError'), '⚠️');
         }
       }
@@ -14809,54 +15037,37 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var GROVE_REENTRY_RELOAD_KEY = 'gm_webview_reload_at_v1';
   var GROVE_REENTRY_PENDING_KEY = 'gm_webview_reload_pending_v1';
   var GROVE_REENTRY_ATTEMPTS_KEY = 'gm_webview_reload_attempts_v1';
-  function markGroveWebViewInactive() {
-    if (window.__groveResumeReloading) return;
-    try { localStorage.setItem(GROVE_REENTRY_HIDDEN_KEY, String(Date.now())); } catch (e) {}
-  }
-  function recoverGroveTopLevelDocumentIfNeeded() {
-    if (window.__groveResumeReloading) return true;
-    var hiddenAt = 0, lastReloadAt = 0, pendingAt = 0, attempts = 0;
+  function clearStaleReentryFlags() {
     try {
-      hiddenAt = Number(localStorage.getItem(GROVE_REENTRY_HIDDEN_KEY)) || 0;
-      lastReloadAt = Number(localStorage.getItem(GROVE_REENTRY_RELOAD_KEY)) || 0;
-      pendingAt = Number(localStorage.getItem(GROVE_REENTRY_PENDING_KEY)) || 0;
-      attempts = Number(localStorage.getItem(GROVE_REENTRY_ATTEMPTS_KEY)) || 0;
-    } catch (e) {}
-    var now = Date.now();
-    var firstResume = Boolean(hiddenAt && now - hiddenAt >= 1800 && !pendingAt);
-    // If the first top-level navigation itself hit a transient connection reset,
-    // allow one more attempt on the next activation, but never loop indefinitely.
-    var retryFailedResume = Boolean(pendingAt && now - pendingAt >= 15000 && attempts < 2);
-    if (!firstResume && !retryFailedResume) return false;
-    // Telegram may fire focus, pageshow, visibilitychange and activated together.
-    if (lastReloadAt && now - lastReloadAt < 12000) return false;
-    window.__groveResumeReloading = true;
-    try {
-      localStorage.setItem(GROVE_REENTRY_RELOAD_KEY, String(now));
-      localStorage.setItem(GROVE_REENTRY_PENDING_KEY, String(now));
-      localStorage.setItem(GROVE_REENTRY_ATTEMPTS_KEY, String(attempts + 1));
       localStorage.removeItem(GROVE_REENTRY_HIDDEN_KEY);
+      localStorage.removeItem(GROVE_REENTRY_RELOAD_KEY);
+      localStorage.removeItem(GROVE_REENTRY_PENDING_KEY);
+      localStorage.removeItem(GROVE_REENTRY_ATTEMPTS_KEY);
     } catch (e) {}
-    try {
-      var resumeUrl = new URL(window.location.href);
-      resumeUrl.searchParams.set('_gm_resume', String(now));
-      window.location.replace(resumeUrl.toString());
-      return true;
-    } catch (e) {
-      try { window.location.reload(); return true; } catch (reloadErr) {}
-    }
-    window.__groveResumeReloading = false;
-    return false;
   }
+  clearStaleReentryFlags();
+
+  function markGroveWebViewInactive() {
+    // Keep playback and WebView state alive when minimized/deactivated; never force a reload.
+  }
+  var lastForegroundSyncAt = 0;
   var lastForegroundLibraryRefreshAt = 0;
   function onAppForegrounded() {
-    if (recoverGroveTopLevelDocumentIfNeeded()) return;
+    clearStaleReentryFlags();
+    var now = Date.now();
+    if (now - lastForegroundSyncAt < 600) return;
+    lastForegroundSyncAt = now;
+    try { reanchorFixedChrome(); } catch (e) {}
+    try { ensureSwipeLock(true); } catch (e) {}
+    try { wakeVisualLoop(); } catch (e) {}
     verifyMembershipAndBoot({ silent: true }).then(function (ok) {
       if (!ok) return;
       syncLangFromServer();
-      if (state.activeTab === 'tabMySongs') fetchMySongs({ forceNetwork: true });
-      if (state.activeTab === 'tabLibrary' && Date.now() - lastForegroundLibraryRefreshAt > 12000) {
-        lastForegroundLibraryRefreshAt = Date.now();
+      if (state.activeTab === 'tabMySongs' && !state.playerOpen && now - lastForegroundLibraryRefreshAt > 60000) {
+        lastForegroundLibraryRefreshAt = now;
+        fetchMySongs({ forceNetwork: true });
+      } else if (state.activeTab === 'tabLibrary' && !state.playerOpen && (state.songs.length === 0 || now - lastForegroundLibraryRefreshAt > 300000)) {
+        lastForegroundLibraryRefreshAt = now;
         smartCacheDeletePrefix('songs_v2:');
         smartCacheDeletePrefix('songs_index_v2:');
         smartCacheDeletePrefix('genres_v2');
@@ -14868,7 +15079,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   window.addEventListener('focus', onAppForegrounded);
   window.addEventListener('pageshow', onAppForegrounded);
   window.addEventListener('pagehide', markGroveWebViewInactive);
-  window.addEventListener('beforeunload', markGroveWebViewInactive);
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'hidden') markGroveWebViewInactive();
     else if (document.visibilityState === 'visible') onAppForegrounded();
