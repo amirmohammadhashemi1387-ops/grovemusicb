@@ -36,15 +36,16 @@ const VALID_SORTS = new Set(['newest', 'title', 'artist']);
 const VALID_LANGS = new Set(['fa', 'en', 'ru', 'ar']);
 
 const GENRE_ALIAS_MAP = {
-  phonk: ['phonk', 'funk', 'drift', 'baile', 'brazilian', 'cowbell', 'memphis', 'montagem'],
-  rap: ['rap', 'hip-hop', 'hip hop', 'hiphop', 'trap', 'drill', 'grime', 'boom bap'],
-  pop: ['pop', 'synthpop', 'synth-pop', 'indie pop', 'dance pop', 'dream pop', 'electropop', 'electro-pop', 'psychedelic pop'],
-  electronic: ['electronic', 'electro', 'edm', 'house', 'techno', 'trance', 'dubstep', 'dnb', 'drum and bass', 'synthwave', 'synth-pop', 'synthpop', 'electropop', 'electro-pop', 'club', 'future bass'],
-  rock: ['rock', 'metal', 'punk', 'alternative', 'indie rock', 'psychedelic rock', 'neo-psychedelia', 'psychedelic', 'grunge'],
+  // The visible chips are category groups. A track can match more than one group.
+  funkphonk: ['phonk', 'funk', 'drift phonk', 'baile funk', 'brazilian funk', 'montagem', 'memphis funk'],
+  hippoppop: ['hip-hop', 'hip hop', 'hiphop', 'pop', 'synthpop', 'synth-pop', 'indie pop', 'dance pop', 'dream pop', 'electropop', 'electro-pop', 'psychedelic pop'],
+  rap: ['rap', 'trap', 'drill', 'grime', 'boom bap'],
+  electronic: ['electronic', 'electro', 'edm', 'dance', 'house', 'techno', 'trance', 'dubstep', 'dnb', 'drum and bass', 'synthwave', 'future bass'],
+  rock: ['rock', 'metal', 'punk', 'alternative rock', 'alt rock', 'indie rock', 'psychedelic rock', 'neo-psychedelia', 'grunge'],
 };
 
-const GENRE_ORDER = ['phonk', 'rap', 'pop', 'electronic', 'rock'];
-const IGNORED_GENRE_TOKENS = new Set(['trend', 'remix', 'bass', 'other', 'all', 'channel', 'explore', 'dance', 'music', 'audio']);
+const GENRE_ORDER = ['funkphonk', 'hippoppop', 'rap', 'electronic', 'rock'];
+const IGNORED_GENRE_TOKENS = new Set(['trend', 'remix', 'bass', 'other', 'all', 'channel', 'explore', 'music', 'audio']);
 const MONTH_NAMES_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const TRANSLATE_LANGS = new Set(['fa', 'en', 'ru', 'ar']);
 
@@ -264,21 +265,23 @@ function buildGenreWhereClause(rawGenre, params) {
     return " AND (source IS NULL OR source != 'user') AND channel_msg_id IS NOT NULL AND channel_msg_id > 0";
   }
   if (slug === 'explore') {
-    return " AND source = 'user'";
+    return " AND lower(COALESCE(source, '')) = 'user'";
   }
+
   const aliases = GENRE_ALIAS_MAP[slug];
-  const uncatSql = '(genre IS NULL OR trim(genre) = "" OR lower(trim(genre)) IN ("other", "trend", "remix", "bass", "dance"))';
-  const channelOnlyPrefix = " AND (source IS NULL OR source != 'user') AND channel_msg_id IS NOT NULL AND channel_msg_id > 0";
   if (aliases && aliases.length > 0) {
+    const uncatSql = '(genre IS NULL OR trim(genre) = "" OR lower(trim(genre)) IN ("other", "trend", "remix", "bass"))';
     const conds = aliases.map(() => '(lower(COALESCE(genre, "")) LIKE ? OR (' + uncatSql + ' AND (lower(COALESCE(title, "")) LIKE ? OR lower(COALESCE(artist, "")) LIKE ?)))');
     for (const term of aliases) {
       const likeTerm = '%' + term + '%';
       params.push(likeTerm, likeTerm, likeTerm);
     }
-    return channelOnlyPrefix + ' AND (' + conds.join(' OR ') + ')';
+    // Genre tabs are an additional classification layer: include both channel
+    // tracks and user uploads without changing either source's main library tab.
+    return ' AND (' + conds.join(' OR ') + ')';
   }
   params.push('%' + slug + '%');
-  return channelOnlyPrefix + ' AND lower(COALESCE(genre, "")) LIKE ?';
+  return ' AND lower(COALESCE(genre, "")) LIKE ?';
 }
 
 function sanitizeLang(raw, fallback = 'fa') {
@@ -1184,6 +1187,109 @@ function isValidTranslationText(orig, translated, targetLang, songTitle, songArt
   return true;
 }
 
+const ART_ALLOWED_HOST_SUFFIXES = ['mzstatic.com', 'dzcdn.net', 'scdn.co', 'images.genius.com'];
+
+function normalizeArtworkUrl(rawUrl, size = 320) {
+  let u;
+  try { u = new URL(String(rawUrl || '').trim()); } catch (e) { return null; }
+  if (u.protocol !== 'https:' || isBlockedArtHost(u.hostname)) return null;
+  const host = u.hostname.toLowerCase();
+  if (!ART_ALLOWED_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith('.' + suffix))) return null;
+  const px = Math.max(96, Math.min(800, Number(size) || 320));
+  if (host.endsWith('mzstatic.com')) {
+    u.pathname = u.pathname.replace(/\d{2,4}x\d{2,4}bb(?=\.)/i, `${px}x${px}bb`);
+  } else if (host.endsWith('dzcdn.net')) {
+    u.pathname = u.pathname.replace(/\d{2,4}x\d{2,4}(?=-)/i, `${px}x${px}`);
+  }
+  return u;
+}
+
+async function fetchArtworkResponse(rawUrl, size = 320) {
+  const imageUrl = normalizeArtworkUrl(rawUrl, size);
+  if (!imageUrl) return new Response('Invalid artwork source', { status: 400 });
+  try {
+    const upstream = await fetch(imageUrl.toString(), {
+      headers: { Accept: 'image/avif,image/webp,image/*,*/*;q=0.7', 'User-Agent': 'Mozilla/5.0 GroveMusic/1.0' },
+      signal: AbortSignal.timeout(6500),
+      cf: { cacheTtl: 86400, cacheEverything: true }
+    });
+    if (!upstream.ok) return new Response('Artwork not found', { status: upstream.status === 404 ? 404 : 502 });
+    const contentType = String(upstream.headers.get('content-type') || '').toLowerCase();
+    if (!contentType.startsWith('image/')) return new Response('Invalid artwork response', { status: 502 });
+    const contentLength = Number(upstream.headers.get('content-length')) || 0;
+    if (contentLength > 8 * 1024 * 1024) return new Response('Artwork too large', { status: 413 });
+    return new Response(upstream.body, {
+      status: 200,
+      headers: {
+        'Content-Type': contentType,
+        'Cache-Control': 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400',
+        'Access-Control-Allow-Origin': '*',
+        'X-Content-Type-Options': 'nosniff'
+      }
+    });
+  } catch (e) {
+    return new Response('Artwork temporarily unavailable', { status: 502, headers: { 'Cache-Control': 'no-store' } });
+  }
+}
+
+async function lookupArtworkUrl(artist, title) {
+  const query = [artist, title].map((x) => String(x || '').trim()).filter(Boolean).join(' ').slice(0, 240);
+  if (!query) return null;
+  try {
+    const response = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(query) + '&entity=song&limit=1', {
+      signal: AbortSignal.timeout(4500), headers: { Accept: 'application/json' }
+    });
+    if (response.ok) {
+      const data = await response.json();
+      const item = data && data.results && data.results[0];
+      if (item && item.artworkUrl100) return String(item.artworkUrl100).replace(/\d{2,4}x\d{2,4}bb/i, '600x600bb');
+    }
+  } catch (e) {}
+  try {
+    const response = await fetch('https://api.deezer.com/search?q=' + encodeURIComponent(query) + '&limit=1', {
+      signal: AbortSignal.timeout(4500), headers: { Accept: 'application/json' }
+    });
+    if (response.ok) {
+      const data = await response.json();
+      const item = data && data.data && data.data[0];
+      const cover = item && item.album && (item.album.cover_xl || item.album.cover_big || item.album.cover_medium);
+      if (cover) return String(cover);
+    }
+  } catch (e) {}
+  return null;
+}
+
+const TELEGRAM_FILE_PATH_CACHE = new Map();
+
+async function getTelegramFilePath(fileId, env) {
+  const key = String(fileId || '');
+  if (!key) throw new Error('Missing Telegram file id');
+  const now = Date.now();
+  const cached = TELEGRAM_FILE_PATH_CACHE.get(key);
+  if (cached && cached.expiresAt > now) return cached.path;
+  let lastError = null;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      const result = await tgApiLocal('getFile', { file_id: key }, env, { timeoutMs: 6500 });
+      const path = result && result.result && result.result.file_path;
+      if (!path) throw new Error('Telegram did not return file_path');
+      TELEGRAM_FILE_PATH_CACHE.set(key, { path, expiresAt: now + 45 * 60 * 1000 });
+      if (TELEGRAM_FILE_PATH_CACHE.size > 1200) {
+        for (const [cacheKey, value] of TELEGRAM_FILE_PATH_CACHE) {
+          if (!value || value.expiresAt <= now) TELEGRAM_FILE_PATH_CACHE.delete(cacheKey);
+          if (TELEGRAM_FILE_PATH_CACHE.size <= 900) break;
+        }
+      }
+      return path;
+    } catch (error) {
+      lastError = error;
+      if (attempt >= 3) break;
+      await new Promise((resolve) => setTimeout(resolve, [250, 650, 1400][attempt]));
+    }
+  }
+  throw lastError || new Error('Telegram file lookup failed');
+}
+
 export async function handleMiniApp(req, env) {
   const url = new URL(req.url);
   const p = url.pathname;
@@ -1233,27 +1339,102 @@ export async function handleMiniApp(req, env) {
   // needs authenticated membership verification and getUserDailyQuota already
   // safely returns the default quota when its table is not ready. All data,
   // lyrics, and upload routes still initialize the schema before touching D1.
-  if (p !== '/api/app/me') await ensureMiniAppSchema(env);
+  if (p !== '/api/app/me' && p !== '/api/app/art' && !p.startsWith('/audio/')) await ensureMiniAppSchema(env);
+
+  if (p === '/api/app/art' && req.method === 'GET') {
+    const rawUrl = url.searchParams.get('url') || '';
+    const size = Math.max(96, Math.min(800, Number.parseInt(url.searchParams.get('size') || '320', 10) || 320));
+    return fetchArtworkResponse(rawUrl, size);
+  }
+
+  if (p === '/api/app/art-lookup' && req.method === 'GET') {
+    const songId = Math.max(0, Number.parseInt(url.searchParams.get('id') || '0', 10) || 0);
+    let artist = String(url.searchParams.get('artist') || '').trim().slice(0, 180);
+    let title = String(url.searchParams.get('title') || '').trim().slice(0, 220);
+    let existingArtwork = '';
+    if (songId > 0) {
+      try {
+        const row = await env.MY_DB.prepare('SELECT artist,title,artwork_url FROM songs WHERE rowid=? AND file_id IS NOT NULL').bind(songId).first();
+        if (row) {
+          artist = String(row.artist || artist).trim();
+          title = String(row.title || title).trim();
+          existingArtwork = String(row.artwork_url || '').trim();
+        }
+      } catch (e) {}
+    }
+    if (existingArtwork) return fetchArtworkResponse(existingArtwork, Number.parseInt(url.searchParams.get('size') || '320', 10) || 320);
+    const found = await lookupArtworkUrl(artist, title);
+    if (!found) return new Response('Artwork not found', { status: 404, headers: { 'Cache-Control': 'public, max-age=300' } });
+    if (songId > 0) {
+      try {
+        await env.MY_DB.prepare('UPDATE songs SET artwork_url=? WHERE rowid=? AND (artwork_url IS NULL OR trim(artwork_url)="")')
+          .bind(found, songId).run();
+      } catch (e) {}
+    }
+    return fetchArtworkResponse(found, Number.parseInt(url.searchParams.get('size') || '320', 10) || 320);
+  }
 
   if (p.startsWith('/audio/')) {
-    const fileId = decodeURIComponent(p.slice('/audio/'.length));
+    let fileId = '';
+    try { fileId = decodeURIComponent(p.slice('/audio/'.length)); } catch (e) {}
     if (!fileId) return new Response('Missing file id', { status: 400 });
-    try {
-      const g = await tgApiLocal('getFile', { file_id: fileId }, env);
-      if (!g.result || !g.result.file_path) return new Response('Not found', { status: 404 });
-      const fileUrl = 'https://api.telegram.org/file/bot' + env.BOT_TOKEN + '/' + g.result.file_path;
+    const range = req.headers.get('range');
+    const fetchTelegramFile = async (forceRefresh) => {
+      if (forceRefresh) TELEGRAM_FILE_PATH_CACHE.delete(fileId);
+      const filePath = await getTelegramFilePath(fileId, env);
+      const fileUrl = 'https://api.telegram.org/file/bot' + env.BOT_TOKEN + '/' + filePath;
       const headers = {};
-      const range = req.headers.get('range');
-      if (range) headers.range = range;
-      const upstream = await fetch(fileUrl, { headers });
-      const outHeaders = new Headers(upstream.headers);
+      if (range) headers.Range = range;
+      return fetch(fileUrl, { headers, signal: AbortSignal.timeout(18000) });
+    };
+    try {
+      let upstream = null;
+      let lastError = null;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        try {
+          upstream = await fetchTelegramFile(attempt === 2);
+          if (upstream.status === 404 && attempt < 3) {
+            TELEGRAM_FILE_PATH_CACHE.delete(fileId);
+            continue;
+          }
+          if ([429, 500, 502, 503, 504].includes(upstream.status) && attempt < 3) {
+            await new Promise((resolve) => setTimeout(resolve, [300, 750, 1600][attempt]));
+            continue;
+          }
+          break;
+        } catch (error) {
+          lastError = error;
+          if (attempt >= 3) break;
+          await new Promise((resolve) => setTimeout(resolve, [300, 750, 1600][attempt]));
+        }
+      }
+      if (!upstream) throw lastError || new Error('Audio upstream unavailable');
+      if (!upstream.ok && upstream.status !== 206) {
+        const status = upstream.status === 404 || upstream.status === 416 ? upstream.status : (upstream.status === 429 ? 503 : 502);
+        return new Response('Audio source temporarily unavailable', {
+          status,
+          headers: { 'Cache-Control': 'no-store', 'Retry-After': '2', 'Access-Control-Allow-Origin': '*' }
+        });
+      }
+      const outHeaders = new Headers();
+      for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
+        const value = upstream.headers.get(name);
+        if (value) outHeaders.set(name, value);
+      }
+      if (!outHeaders.has('Content-Type')) outHeaders.set('Content-Type', 'audio/mpeg');
       outHeaders.set('Accept-Ranges', 'bytes');
+      outHeaders.set('Vary', 'Range');
       outHeaders.set('Access-Control-Allow-Origin', '*');
-      outHeaders.set('Cache-Control', 'public, max-age=86400');
-      if (!outHeaders.get('Content-Type')) outHeaders.set('Content-Type', 'audio/mpeg');
+      outHeaders.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges, ETag');
+      outHeaders.set('Cache-Control', 'private, max-age=1800, stale-while-revalidate=300');
+      outHeaders.set('X-Content-Type-Options', 'nosniff');
       return new Response(upstream.body, { status: upstream.status, headers: outHeaders });
     } catch (e) {
-      return new Response('Audio stream error', { status: 500 });
+      console.warn('Audio stream proxy failed:', e && e.message ? e.message : e);
+      return new Response('Audio stream temporarily unavailable', {
+        status: 503,
+        headers: { 'Cache-Control': 'no-store', 'Retry-After': '2', 'Access-Control-Allow-Origin': '*' }
+      });
     }
   }
 
@@ -1262,14 +1443,17 @@ export async function handleMiniApp(req, env) {
       const totalRow = await env.MY_DB.prepare(
         'SELECT COUNT(*) AS c FROM songs WHERE file_id IS NOT NULL'
       ).first();
-      const { results } = await env.MY_DB.prepare(
-        'SELECT COALESCE(NULLIF(trim(genre), ""), "Other") AS name, COUNT(*) AS count ' +
-        'FROM songs WHERE file_id IS NOT NULL ' +
-        'GROUP BY COALESCE(NULLIF(trim(genre), ""), "Other") ' +
-        'HAVING name != "Other" ORDER BY count DESC, name'
-      ).all();
-      return json({ ok: true, total: Number(totalRow && totalRow.c) || 0, genres: results || [] });
+      const genreResults = await Promise.all(GENRE_ORDER.map(async (key) => {
+        const params = [];
+        const where = buildGenreWhereClause(key, params);
+        const row = await env.MY_DB.prepare(
+          'SELECT COUNT(*) AS c FROM songs WHERE file_id IS NOT NULL' + where
+        ).bind(...params).first();
+        return { key, count: Number(row && row.c) || 0 };
+      }));
+      return json({ ok: true, total: Number(totalRow && totalRow.c) || 0, genres: genreResults });
     } catch (e) {
+      console.warn('Genre counts failed:', e && e.message ? e.message : e);
       return json({ ok: false, total: 0, genres: [], error: 'GENRES_QUERY_FAILED' }, 500);
     }
   }
@@ -2432,7 +2616,7 @@ export function buildMiniAppHTML() {
     .fast-scrubber { position: fixed; right: 2px; top: 194px; bottom: calc(var(--safe-bottom) + 162px); width: 24px; z-index: 35; display: none; align-items: center; justify-content: center; touch-action: none; cursor: ns-resize; }
     .fast-scrubber.visible { display: flex; }
     .fast-scrubber.contained { position: absolute; top: 8px; bottom: 8px; right: 2px; width: 24px; z-index: 40; }
-    .fast-scrubber-track { position: relative; width: 4px; height: 100%; border-radius: 999px; background: rgba(255, 255, 255, 0.11); transition: width 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease; }
+    .fast-scrubber-track { position: relative; width: 4px; height: calc(100% - 32px); border-radius: 999px; background: rgba(255, 255, 255, 0.11); transition: width 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease; }
     .fast-scrubber.active .fast-scrubber-track { width: 6px; background: rgba(255, 255, 255, 0.24); }
     .fast-scrubber-thumb { position: absolute; left: 50%; top: 0%; width: 10px; height: 32px; transform: translate3d(-50%, -50%, 0); border-radius: 999px; background: linear-gradient(180deg, var(--primary), var(--accent)); box-shadow: 0 0 12px color-mix(in srgb, var(--primary) 65%, transparent); transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), width 0.16s ease, box-shadow 0.18s ease; will-change: top, transform; }
     .fast-scrubber.active .fast-scrubber-thumb { width: 13px; transform: translate3d(-50%, -50%, 0) scale(1.08); box-shadow: 0 0 18px color-mix(in srgb, var(--primary) 82%, transparent); }
@@ -3089,9 +3273,9 @@ export function buildMiniAppHTML() {
     <div id="chipsBar" class="chips-row">
       <button class="chip active" type="button" data-genre="channel" data-i18n="chipChannel">Channel Songs</button>
       <button class="chip" type="button" data-genre="explore" data-i18n="chipExplore">Explore</button>
-      <button class="chip" type="button" data-genre="phonk" data-i18n="chipPhonk">Phonk / Funk</button>
-      <button class="chip" type="button" data-genre="rap" data-i18n="chipRap">Rap &amp; Hip-Hop</button>
-      <button class="chip" type="button" data-genre="pop" data-i18n="chipPop">Pop</button>
+      <button class="chip" type="button" data-genre="funkphonk" data-i18n="chipFunkPhonk">Funk / Phonk</button>
+      <button class="chip" type="button" data-genre="hippoppop" data-i18n="chipHipHopPop">Hip-Hop / Pop</button>
+      <button class="chip" type="button" data-genre="rap" data-i18n="chipRap">Rap</button>
       <button class="chip" type="button" data-genre="electronic" data-i18n="chipElectronic">Electronic</button>
       <button class="chip" type="button" data-genre="rock" data-i18n="chipRock">Rock</button>
     </div>
@@ -3853,7 +4037,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261115v22';
+      var base = '/app/app.js?v=20261115v23';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -4548,20 +4732,33 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   var searchStr = String(window.location.search || '');
   var launchParams = new URLSearchParams(searchStr);
+  var tgHashParams = new URLSearchParams(String(window.location.hash || '').replace(/^#/, ''));
   var TG = window.Telegram && window.Telegram.WebApp;
   var hasPreviewFlag = launchParams.get('tgPreview') === '1';
-  var hasInitData = Boolean(TG && typeof TG.initData === 'string' && TG.initData.trim().length > 0);
-  var hasPlatform = Boolean(TG && typeof TG.platform === 'string' && TG.platform.length > 0 && TG.platform !== 'unknown');
+  var launchInitData = tgHashParams.get('tgWebAppData') || '';
+  var launchPlatform = tgHashParams.get('tgWebAppPlatform') || launchParams.get('tgWebAppPlatform') || '';
+  var launchVersion = tgHashParams.get('tgWebAppVersion') || launchParams.get('tgWebAppVersion') || '';
+  var hasInitData = Boolean((TG && typeof TG.initData === 'string' && TG.initData.trim().length > 0) || launchInitData);
+  var hasPlatform = Boolean((TG && typeof TG.platform === 'string' && TG.platform.length > 0 && TG.platform !== 'unknown') || launchPlatform);
   var hasUserObj = Boolean(TG && TG.initDataUnsafe && TG.initDataUnsafe.user && TG.initDataUnsafe.user.id);
-  // Links generated by the bot include a server-signed user identity. This is
-  // a trusted launch path even when Telegram's SDK is delayed or unavailable
-  // in a particular official Telegram WebView build. API routes still verify
-  // the HMAC signature and channel membership on the server.
+  if (!hasUserObj && launchInitData) {
+    try {
+      var launchUserRaw = new URLSearchParams(launchInitData).get('user');
+      var launchUserObj = launchUserRaw ? JSON.parse(launchUserRaw) : null;
+      hasUserObj = Boolean(launchUserObj && launchUserObj.id);
+    } catch (e) {}
+  }
+  // Telegram's official Main Mini App entry supplies tgWebApp* values in the
+  // URL hash. Some Android builds expose them before telegram-web-app.js has
+  // finished loading, so don't mistake that valid launch for an external browser.
+  var isTelegramWebViewUserAgent = /Telegram(?:Android|Desktop|Web)?/i.test(String(navigator && navigator.userAgent || ''));
+  var hasTelegramLaunchContext = Boolean(launchInitData || launchPlatform || launchVersion ||
+    tgHashParams.has('tgWebAppThemeParams') || tgHashParams.has('tgWebAppBotInline') || isTelegramWebViewUserAgent);
   var signedLaunchUid = String(launchParams.get('uid') || launchParams.get('userId') || '').trim();
   var signedLaunchSig = String(launchParams.get('sig') || '').trim();
   var hasSignedLaunchContext = /^\d{1,20}$/.test(signedLaunchUid) && /^[a-f0-9]{64}$/i.test(signedLaunchSig);
 
-  if (!hasPreviewFlag && !hasSignedLaunchContext && (!TG || (!hasInitData && !hasPlatform && !hasUserObj))) {
+  if (!hasPreviewFlag && !hasSignedLaunchContext && !hasTelegramLaunchContext && (!TG || (!hasInitData && !hasPlatform && !hasUserObj))) {
     var navLang = String((navigator && navigator.language) || 'en').toLowerCase().slice(0, 2);
     var isFa = navLang === 'fa';
     var isAr = navLang === 'ar';
@@ -4587,6 +4784,36 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var errBanner = document.getElementById('groveBootError');
     if (errBanner) errBanner.remove();
     return;
+  }
+
+  // If the Telegram SDK arrives after the application bundle (common on
+  // resumed Android WebViews), adopt it without forcing a full page reload.
+  if (!TG) {
+    var lateTgAdoptCount = 0;
+    var lateTgAdoptTimer = setInterval(function () {
+      lateTgAdoptCount += 1;
+      if (!TG && window.Telegram && window.Telegram.WebApp) {
+        TG = window.Telegram.WebApp;
+        try { if (typeof TG.ready === 'function') TG.ready(); } catch (e) {}
+        try { if (typeof TG.expand === 'function') TG.expand(); } catch (e) {}
+        try { if (typeof ensureSwipeLock === 'function') ensureSwipeLock(true); } catch (e) {}
+        try { if (typeof reanchorFixedChrome === 'function') reanchorFixedChrome(); } catch (e) {}
+        try { if (typeof syncTgSafeAreas === 'function') syncTgSafeAreas(); } catch (e) {}
+        if (TG && typeof TG.onEvent === 'function' && !window.__groveTgLifecycleBound) {
+          window.__groveTgLifecycleBound = true;
+          try { TG.onEvent('deactivated', markGroveWebViewInactive); } catch (e) {}
+          try { TG.onEvent('activated', onAppForegrounded); } catch (e) {}
+        }
+        // Re-run the authenticated bootstrap after the SDK finally provides
+        // initData; the initial request may have happened before Telegram was ready.
+        if (typeof verifyMembershipAndBoot === 'function') {
+          try { verifyMembershipAndBoot({ silent: true }); } catch (e) {}
+        }
+        clearInterval(lateTgAdoptTimer);
+      } else if (lateTgAdoptCount >= 80) {
+        clearInterval(lateTgAdoptTimer);
+      }
+    }, 250);
   }
 
   function ensureExitFullscreen() {
@@ -4762,7 +4989,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var I18N = {
     fa: {
       refresh: 'بروزرسانی', settings: 'تنظیمات', searchPlaceholder: 'جستجوی آهنگ، خواننده یا سبک...',
-      chipAll: 'همه', chipChannel: 'آهنگ‌های کانال', chipExplore: 'اکسپلور', chipPhonk: 'فانک / فونک', chipRap: 'رپ و هیپ‌هاپ', chipPop: 'پاپ', chipElectronic: 'الکترونیک', chipRock: 'راک',
+      chipAll: 'همه', chipChannel: 'آهنگ‌های کانال', chipExplore: 'اکسپلور', chipFunkPhonk: 'فانک / فونک', chipHipHopPop: 'هیپ‌هاپ / پاپ', chipRap: 'رپ', chipElectronic: 'الکترونیک', chipRock: 'راک',
       sortNewest: 'جدیدترین', sortTitle: 'عنوان A-Z', sortArtist: 'خواننده A-Z', trackCount: '{n} آهنگ',
       loadNewer: '↑ بارگذاری آهنگ‌های جدیدتر',
       navLib: 'کتابخانه', navFav: 'علاقه‌ها', navPl: 'پلی‌لیست', navQueue: 'صف پخش', navMySongs: 'آهنگ‌های من',
@@ -4830,7 +5057,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     },
     en: {
       refresh: 'Refresh', settings: 'Settings', searchPlaceholder: 'Search song, artist or genre...',
-      chipAll: 'All', chipChannel: 'Channel Songs', chipExplore: 'Explore', chipPhonk: 'Phonk / Funk', chipRap: 'Rap & Hip-Hop', chipPop: 'Pop', chipElectronic: 'Electronic', chipRock: 'Rock',
+      chipAll: 'All', chipChannel: 'Channel Songs', chipExplore: 'Explore', chipFunkPhonk: 'Funk / Phonk', chipHipHopPop: 'Hip-Hop / Pop', chipRap: 'Rap', chipElectronic: 'Electronic', chipRock: 'Rock',
       sortNewest: 'Newest', sortTitle: 'Title A-Z', sortArtist: 'Artist A-Z', trackCount: '{n} tracks',
       loadNewer: '↑ Load newer tracks',
       navLib: 'Library', navFav: 'Favorites', navPl: 'Playlists', navQueue: 'Queue', navMySongs: 'My Songs',
@@ -4898,7 +5125,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     },
     ru: {
       refresh: 'Обновить', settings: 'Настройки', searchPlaceholder: 'Поиск трека, артиста или жанра...',
-      chipAll: 'Все', chipChannel: 'Треки канала', chipExplore: 'Обзор', chipPhonk: 'Фонк / Фанк', chipRap: 'Рэп и хип-хоп', chipPop: 'Поп', chipElectronic: 'Электроника', chipRock: 'Рок',
+      chipAll: 'Все', chipChannel: 'Треки канала', chipExplore: 'Обзор', chipFunkPhonk: 'Фанк / Фонк', chipHipHopPop: 'Хип-хоп / Поп', chipRap: 'Рэп', chipElectronic: 'Электроника', chipRock: 'Рок',
       sortNewest: 'Сначала новые', sortTitle: 'Название A-Z', sortArtist: 'Исполнитель A-Z', trackCount: '{n} треков',
       loadNewer: '↑ Новые треки',
       navLib: 'Библиотека', navFav: 'Избранное', navPl: 'Плейлисты', navQueue: 'Очередь', navMySongs: 'Мои треки',
@@ -4966,7 +5193,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     },
     ar: {
       refresh: 'تحديث', settings: 'الإعدادات', searchPlaceholder: 'ابحث عن أغنية أو فنان...',
-      chipAll: 'الكل', chipChannel: 'أغاني القناة', chipExplore: 'استكشاف', chipPhonk: 'فونك / فانك', chipRap: 'راب وهيب هوب', chipPop: 'بوب', chipElectronic: 'إلكترونيك', chipRock: 'روك',
+      chipAll: 'الكل', chipChannel: 'أغاني القناة', chipExplore: 'استكشاف', chipFunkPhonk: 'فانك / فونك', chipHipHopPop: 'هيب هوب / بوب', chipRap: 'راب', chipElectronic: 'إلكترونيك', chipRock: 'روك',
       sortNewest: 'الأحدث', sortTitle: 'العنوان A-Z', sortArtist: 'الفنان A-Z', trackCount: '{n} أغنية',
       loadNewer: '↑ تحميل الأغاني الأحدث',
       navLib: 'المكتبة', navFav: 'المفضلة', navPl: 'قوائم التشغيل', navQueue: 'الانتظار', navMySongs: 'أغانيّ',
@@ -6038,7 +6265,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           }
         } catch (e) {}
       }
-      var res = await fetch(rawSrc);
+      var res = await fetch(rawSrc, { cache: 'force-cache', credentials: 'omit', referrerPolicy: 'no-referrer' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       var ct = (res.headers.get('content-type') || '').toLowerCase();
       if (ct && ct.indexOf('image/') !== 0 && ct.indexOf('octet-stream') === -1) {
@@ -6186,7 +6413,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   async function refreshGenreChips(opts) {
     try {
       var forceNet = Boolean(opts && opts.forceNetwork);
-      var data = !forceNet ? await smartCacheReadJson('genres_v1', 6 * 3600 * 1000) : null;
+      var data = !forceNet ? await smartCacheReadJson('genres_v2', 6 * 3600 * 1000) : null;
       if (!data) {
         var res = await fetch('/api/app/genres', { cache: 'no-store', headers: buildAuthHeaders() });
         if (res.status === 403) {
@@ -6195,31 +6422,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
         if (!res.ok) return;
         data = await res.json();
-        if (data && data.ok) smartCacheWriteJson('genres_v1', data);
+        if (data && data.ok) smartCacheWriteJson('genres_v2', data);
       }
-      if (!data || !data.ok || !Array.isArray(data.genres)) return;
-      var available = new Set();
-      data.genres.forEach(function (g) {
-        if (g && g.key && g.count > 0) available.add(String(g.key).toLowerCase());
-      });
-      var resetToChannel = false;
+      if (!data || !data.ok) return;
+      // The five category chips are navigation destinations, not conditional
+      // decorations. Keep them visible even before the first matching song arrives.
       document.querySelectorAll('#chipsBar .chip').forEach(function (ch) {
-        var slug = String(ch.getAttribute('data-genre') || '').toLowerCase();
-        if (slug === 'channel' || slug === 'explore') {
-          ch.style.display = 'inline-flex';
-          return;
-        }
-        var show = available.has(slug);
-        ch.style.display = show ? 'inline-flex' : 'none';
-        if (!show && state.genre === slug) resetToChannel = true;
+        ch.style.display = 'inline-flex';
       });
-      if (resetToChannel) {
-        state.genre = 'channel';
-        document.querySelectorAll('#chipsBar .chip').forEach(function (c) {
-          c.classList.toggle('active', c.getAttribute('data-genre') === 'channel');
-        });
-        fetchSongs(true);
-      }
     } catch (e) {}
   }
 
@@ -6262,7 +6472,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!forceNet && state.libraryIndexKey === key && state.libraryIndex.length > 0) return;
     state.libraryIndexKey = key;
     try {
-      var cacheKey = 'songs_index:' + key;
+      var cacheKey = 'songs_index_v2:' + key;
       var data = !forceNet ? await smartCacheReadJson(cacheKey, 6 * 3600 * 1000) : null;
       if (!data) {
         var url = '/api/app/songs/index?sort=' + encodeURIComponent(state.sort) + '&genre=' + encodeURIComponent(state.genre);
@@ -6811,7 +7021,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     try {
       var reqOffset = reset ? nextOffset : (state.libraryOffset + state.songs.length);
       var queryClean = state.query.trim();
-      var cacheKey = 'songs:' + reqOffset + ':' + reqLimit + ':' + state.sort + ':' + state.genre + ':' + queryClean;
+      var cacheKey = 'songs_v2:' + reqOffset + ':' + reqLimit + ':' + state.sort + ':' + state.genre + ':' + queryClean;
       var data = !forceNet ? await smartCacheReadJson(cacheKey, 6 * 3600 * 1000) : null;
       if (mySeq !== libFetchSeq) return;
       if (!data) {
@@ -6854,8 +7064,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (items.length < reqLimit || (state.libraryTotal > 0 && (state.libraryOffset + state.songs.length) >= state.libraryTotal)) {
         state.hasMore = false;
       }
-      if (reset) preloadSongCovers(items.slice(0, 12));
-      else preloadSongCovers(items.slice(0, 6));
       songListEl.classList.remove('scrub-loading');
       renderSongList(items, reset, baseIdx);
       if (fromScrub) {
@@ -6923,21 +7131,29 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (song.file_id) return 'fid:' + String(song.file_id);
     return (song.artist || '') + '|' + (song.title || '');
   }
-  function resolveSongCoverRawSrc(song) {
+  function resolveSongCoverRawSrc(song, variant) {
     if (!song) return DEFAULT_COVER;
-    var key = songCacheId(song);
-    if (key && resolvedCoverCache.has(key)) return resolvedCoverCache.get(key);
+    var quality = variant === 'player' ? 'player' : 'list';
+    var cacheId = songCacheId(song) + ':' + quality;
+    if (cacheId && resolvedCoverCache.has(cacheId)) return resolvedCoverCache.get(cacheId);
+    var size = quality === 'player' ? 640 : 280;
     var raw = String(song.artwork_url || '').trim();
+    var resolved = '';
     if (raw) {
-      if (/^https?:\/\//i.test(raw)) return '/api/app/art?url=' + encodeURIComponent(raw);
-      return raw;
-    }
-    if (song.title) {
-      return '/api/app/art-lookup?id=' + encodeURIComponent(song.id != null ? String(song.id) : '') +
+      if (/^https?:\/\//i.test(raw)) {
+        resolved = '/api/app/art?size=' + size + '&url=' + encodeURIComponent(raw);
+      } else {
+        resolved = raw;
+      }
+    } else if (song.title) {
+      resolved = '/api/app/art-lookup?size=' + size + '&id=' + encodeURIComponent(song.id != null ? String(song.id) : '') +
         '&artist=' + encodeURIComponent(song.artist || '') +
         '&title=' + encodeURIComponent(song.title || '');
+    } else {
+      resolved = DEFAULT_COVER;
     }
-    return DEFAULT_COVER;
+    if (cacheId && resolved) resolvedCoverCache.set(cacheId, resolved);
+    return resolved;
   }
   function resolveSongCoverSrc(song) {
     var rawSrc = resolveSongCoverRawSrc(song);
@@ -6946,24 +7162,23 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function bindCoverImageFallback(imgEl, song, cacheResolved) {
     if (!imgEl) return;
     var raw = song && song.artwork_url ? String(song.artwork_url).trim() : '';
-    var rawSrc = resolveSongCoverRawSrc(song);
+    var rawSrc = resolveSongCoverRawSrc(song, 'list');
     imgEl.dataset.retriedDirect = '';
     imgEl.dataset.rawCoverSrc = rawSrc;
-    if (isSmartCacheableCoverSrc(rawSrc) && !smartCoverBlobUrls.has(rawSrc)) {
-      smartFetchCoverBlobUrl(rawSrc).then(function (blobUrl) {
-        if (blobUrl && imgEl.dataset.rawCoverSrc === rawSrc && imgEl.getAttribute('src') !== blobUrl) {
-          imgEl.src = blobUrl;
-        }
-      });
-    }
     imgEl.onload = function () {
       imgEl.classList.add('loaded');
       if (cacheResolved && song) {
-        var k = songCacheId(song);
+        var k = songCacheId(song) + ':list';
         var curSrc = imgEl.getAttribute('src') || imgEl.src;
         if (k && curSrc && curSrc.indexOf('data:image/svg+xml') !== 0 && curSrc.indexOf('blob:') !== 0) {
-          resolvedCoverCache.set(k, curSrc);
+          resolvedCoverCache.set(k, rawSrc);
         }
+      }
+      // The <img> request is the primary request. Once it has completed, the
+      // browser HTTP cache can satisfy this optional CacheStorage copy without
+      // competing with the first visible paint.
+      if (state.offlineCache && isSmartCacheableCoverSrc(rawSrc) && !smartCoverBlobUrls.has(rawSrc)) {
+        setTimeout(function () { smartFetchCoverBlobUrl(rawSrc); }, 180);
       }
     };
     imgEl.onerror = function () {
@@ -6980,26 +7195,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (imgEl.complete && imgEl.naturalWidth > 0) imgEl.classList.add('loaded');
     else if (imgEl.getAttribute('src') === DEFAULT_COVER) imgEl.classList.add('loaded');
   }
-  function preloadSongCovers(songs) {
-    if (!Array.isArray(songs)) return;
-    songs.forEach(function (song) {
-      var rawSrc = resolveSongCoverRawSrc(song);
-      if (!rawSrc || rawSrc === DEFAULT_COVER) return;
-      smartFetchCoverBlobUrl(rawSrc).then(function (blobUrl) {
-        var k = songCacheId(song);
-        if (blobUrl) {
-          if (k) resolvedCoverCache.set(k, rawSrc);
-          return;
-        }
-        var raw = song && song.artwork_url ? String(song.artwork_url).trim() : '';
-        if (raw && /^https?:\/\//i.test(raw) && rawSrc !== raw) {
-          smartFetchCoverBlobUrl(raw).then(function (b2) {
-            if (b2 && k) resolvedCoverCache.set(k, raw);
-          });
-        }
-      });
-    });
-  }
+  function preloadSongCovers() { /* Visible <img> elements own cover loading; avoid duplicate speculative fetches. */ }
 
   function createSongElement(song, opts) {
     opts = opts || {};
@@ -7012,9 +7208,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (cacheKey) div.dataset.cacheKey = cacheKey;
     var coverUrl = resolveSongCoverSrc(song);
     var liked = isSongFav(song.id);
-    var itemIdx = typeof opts.itemIndex === 'number' ? opts.itemIndex : 0;
-    var loadMode = itemIdx < 16 ? 'eager' : 'lazy';
-    var prioAttr = itemIdx < 6 ? ' fetchpriority="high"' : '';
+    var itemIdx = typeof opts.itemIndex === 'number' ? opts.itemIndex : (typeof opts.trackIndex === 'number' ? opts.trackIndex : 0);
+    var loadMode = itemIdx < 8 ? 'eager' : 'lazy';
+    var prioAttr = itemIdx < 4 ? ' fetchpriority="high"' : '';
 
     var html = '';
     if (opts.reorderable) {
@@ -7319,10 +7515,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (typeof renderMySongsTab === 'function') renderMySongsTab();
       if (state.openPlaylistId) renderPlaylistDetail();
       state.libraryIndexKey = '';
-      smartCacheDeletePrefix('songs:');
-      smartCacheDeletePrefix('songs_index:');
-      smartCacheDeletePrefix('genres_v1');
-      smartCacheDeletePrefix('mysongs:');
+      await smartCacheDeletePrefix('songs:');
+      await smartCacheDeletePrefix('songs_index:');
+      await smartCacheDeletePrefix('songs_v2:');
+      await smartCacheDeletePrefix('songs_index_v2:');
+      await smartCacheDeletePrefix('genres_v1');
+      await smartCacheDeletePrefix('genres_v2');
+      await smartCacheDeletePrefix('mysongs:');
       refreshGenreChips({ forceNetwork: true });
       showToast(t('deletedFromDb', { n: deletedList.length }), '🗑');
       return true;
@@ -7697,7 +7896,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function updatePlayerUI(song) {
-    var rawCoverUrl = resolveSongCoverRawSrc(song);
+    var rawCoverUrl = resolveSongCoverRawSrc(song, 'player');
     var coverUrl = getBestCoverDisplaySrc(rawCoverUrl);
     ['miniCover', 'miniVinylImg', 'vinylCenterArt', 'playerCoverImg', 'lyricsThumb'].forEach(function (imgId) {
       var imgEl = document.getElementById(imgId);
@@ -7716,16 +7915,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     document.getElementById('lyricsTrackTitle').textContent = song.title;
     document.getElementById('lyricsTrackArtist').textContent = song.artist || 'Grove Music';
     document.getElementById('lyricsThumb').src = coverUrl;
-    if (isSmartCacheableCoverSrc(rawCoverUrl) && !smartCoverBlobUrls.has(rawCoverUrl)) {
-      smartFetchCoverBlobUrl(rawCoverUrl).then(function (blobUrl) {
-        if (!blobUrl || !state.currentSong || !isSameSong(state.currentSong, song)) return;
-        ['miniCover', 'miniVinylImg', 'vinylCenterArt', 'playerCoverImg', 'lyricsThumb'].forEach(function (imgId) {
-          var imgEl = document.getElementById(imgId);
-          if (imgEl && imgEl.getAttribute('src') !== blobUrl) imgEl.src = blobUrl;
-        });
-        extractPaletteFromCover(blobUrl);
-      });
-    }
     updateFavoriteButtonsForSong(song);
     applyPlayerMode(state.playerMode);
     extractPaletteFromCover(rawCoverUrl);
@@ -8397,15 +8586,88 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
     if (typeof activeStreamCleanup === 'function') { activeStreamCleanup(); activeStreamCleanup = null; }
     var streamUrl = song.stream_url || ('/audio/' + encodeURIComponent(song.file_id));
+    var cacheKey = audioCacheRules ? audioCacheRules.getAudioCacheKey(song) : '';
     audio.preload = 'auto';
     try { audio.pause(); audio.currentTime = 0; } catch (e) {}
     syncTimeLabels();
+
+    // Prefer a complete Smart Cache copy when it is already available. The
+    // bounded lookup keeps a slow IndexedDB transaction from blocking streaming.
+    var cachedRecordForPlayback = null;
+    if (state.offlineCache && cacheKey) {
+      try {
+        var cacheReadOutcome = await Promise.race([
+          readCachedAudioRecord(cacheKey).then(function (record) { return { completed: true, record: record }; }),
+          new Promise(function (resolve) { setTimeout(function () { resolve({ completed: false, record: null }); }, 110); })
+        ]);
+        if (cacheReadOutcome && cacheReadOutcome.completed && cacheReadOutcome.record && cacheReadOutcome.record.blob) {
+          cachedRecordForPlayback = cacheReadOutcome.record;
+        }
+      } catch (cacheReadError) {}
+    }
+    if (reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(intentToken, song)) return;
+
+    var selectedPlaybackUrl = streamUrl;
+    var usingCachedAudioBlob = false;
+    if (cachedRecordForPlayback) {
+      try {
+        selectedPlaybackUrl = URL.createObjectURL(cachedRecordForPlayback.blob);
+        usingCachedAudioBlob = true;
+        cachedAudioKeys.add(cacheKey);
+        touchCachedAudioAccess(cacheKey);
+      } catch (cacheUrlError) {
+        selectedPlaybackUrl = streamUrl;
+        usingCachedAudioBlob = false;
+      }
+    }
+
     var streamRetryCount = 0;
     var streamRetryTimer = 0;
     var waitingRetryTimer = 0;
+    var cacheFallbackStarted = Boolean(usingCachedAudioBlob);
+    var cacheFallbackPromise = null;
     var streamRetryHandler = function () {
       if (reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) return;
-      if (streamRetryCount >= 2 || !navigator.onLine) return;
+      if (usingCachedAudioBlob && navigator.onLine) {
+        usingCachedAudioBlob = false;
+        var failedBlobUrl = activeAudioBlobUrl;
+        activeAudioBlobUrl = '';
+        audio.src = streamUrl;
+        if (failedBlobUrl) revokeActiveBlobUrl(failedBlobUrl);
+        try { audio.load(); } catch (e) {}
+        if (audio.paused && isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) {
+          var onlineFallbackPlay = audio.play();
+          if (onlineFallbackPlay && onlineFallbackPlay.catch) onlineFallbackPlay.catch(function () {});
+        }
+        return;
+      }
+      if (streamRetryCount >= 5 || !navigator.onLine) {
+        if (!cacheFallbackStarted && cacheKey) {
+          cacheFallbackStarted = true;
+          cacheFallbackPromise = readCachedAudioRecord(cacheKey).then(function (record) {
+            if (!record || !record.blob || reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) return;
+            var savedTime = Number(audio.currentTime) || 0;
+            var blobUrl = URL.createObjectURL(record.blob);
+            var previous = activeAudioBlobUrl;
+            activeAudioBlobUrl = blobUrl;
+            usingCachedAudioBlob = true;
+            audio.src = blobUrl;
+            try { audio.load(); } catch (e) {}
+            if (previous) revokeActiveBlobUrl(previous);
+            var restore = function () {
+              if (reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) return;
+              try { if (savedTime > 0 && Number.isFinite(audio.duration)) audio.currentTime = Math.min(savedTime, Math.max(0, audio.duration - 0.25)); } catch (e) {}
+              if (playbackWanted && audio.paused) {
+                var p = audio.play();
+                if (p && p.catch) p.catch(function () {});
+              }
+            };
+            audio.addEventListener('canplay', restore, { once: true });
+            setTimeout(restore, 700);
+          }).catch(function () {});
+        }
+        return;
+      }
       streamRetryCount += 1;
       clearTimeout(streamRetryTimer);
       streamRetryTimer = setTimeout(function () {
@@ -8415,7 +8677,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           var retryPlay = audio.play();
           if (retryPlay && retryPlay.catch) retryPlay.catch(function () {});
         }
-      }, streamRetryCount * 700);
+      }, [500, 1100, 2200, 3800, 6000][streamRetryCount - 1] || 6000);
     };
     var clearWaitingRetry = function () { clearTimeout(waitingRetryTimer); waitingRetryTimer = 0; };
     var clearStreamRetryTimers = function () {
@@ -8443,11 +8705,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       audio.removeEventListener('playing', clearWaitingRetry);
       audio.removeEventListener('canplay', clearWaitingRetry);
     };
-    var cacheKey = audioCacheRules ? audioCacheRules.getAudioCacheKey(song) : '';
     var prevBlobUrl = activeAudioBlobUrl;
-    activeAudioBlobUrl = '';
+    activeAudioBlobUrl = usingCachedAudioBlob ? selectedPlaybackUrl : '';
     audioDurationReadyForSong = false;
-    audio.src = streamUrl;
+    audio.src = selectedPlaybackUrl;
     revokeActiveBlobUrl(prevBlobUrl);
     try { audio.load(); } catch (e) {}
     syncTimeLabels();
@@ -11648,8 +11909,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       c.innerHTML = '<div style="text-align:center;color:var(--text-dim);padding:44px 16px;font-size:14px;">' + t('noSongs') + '</div>';
       return;
     }
-    list.forEach(function (s) {
+    list.forEach(function (s, idx) {
       c.appendChild(createSongElement(s, {
+        itemIndex: idx,
         onPlay: function (track) { playSong(track, { queueList: list, sectionSource: 'favorites' }); }
       }));
     });
@@ -11761,8 +12023,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       return;
     }
     try {
-      var res = await fetch('/api/app/mysongs/start', {
+      // Start the one-time prompt request, then use the still-active button
+      // gesture to switch Telegram to the bot chat. The prompt is delivered by
+      // the Worker while the private chat is opening.
+      var startRequest = fetch('/api/app/mysongs/start', {
         method: 'POST',
+        keepalive: true,
         headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           userId: currentUserId,
@@ -11771,6 +12037,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           initData: initStr
         })
       });
+      if (TG && typeof TG.openTelegramLink === 'function') {
+        try { TG.openTelegramLink('https://t.me/grovemusicbot'); } catch (e) {}
+      } else if (TG && typeof TG.openLink === 'function') {
+        try { TG.openLink('https://t.me/grovemusicbot'); } catch (e) {}
+      }
+      var res = await startRequest;
       var d = await res.json().catch(function () { return null; });
       if (handleApiMembershipDenied(res, d)) return;
       if (d && d.quota) {
@@ -11786,8 +12058,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         return;
       }
       haptic('medium');
-      if (TG && typeof TG.openTelegramLink === 'function') TG.openTelegramLink(d.botUrl);
-      else window.open(d.botUrl, '_blank');
+      if (!TG || (typeof TG.openTelegramLink !== 'function' && typeof TG.openLink !== 'function')) {
+        try { window.location.href = d.botUrl; } catch (e) { window.open(d.botUrl, '_blank'); }
+      }
     } catch (e) {
       showToast(t('connErr'), '⚠️');
     }
@@ -12088,6 +12361,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     visibleSongs.forEach(function (song, idx) {
       tracksEl.appendChild(createSongElement(song, {
         compact: true,
+        itemIndex: idx,
         trackIndex: idx,
         reorderable: false,
         playlistId: pl.id,
@@ -12234,6 +12508,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     visibleQueue.forEach(function (s, idx) {
       c.appendChild(createSongElement(s, {
+        itemIndex: idx,
         reorderable: !hasQ,
         trackIndex: idx,
         onPlay: function (track) {
@@ -13005,7 +13280,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     showToast(t('refreshing'), '↻');
     await smartCacheDeletePrefix('songs:');
     await smartCacheDeletePrefix('songs_index:');
+    await smartCacheDeletePrefix('songs_v2:');
+    await smartCacheDeletePrefix('songs_index_v2:');
     await smartCacheDeletePrefix('genres_v1');
+    await smartCacheDeletePrefix('genres_v2');
     await smartCacheDeletePrefix('mysongs:');
     refreshGenreChips({ forceNetwork: true });
     fetchSongs(true, 0, { forceNetwork: true });
@@ -13514,12 +13792,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     window.__groveResumeReloading = false;
     return false;
   }
+  var lastForegroundLibraryRefreshAt = 0;
   function onAppForegrounded() {
     if (recoverGroveTopLevelDocumentIfNeeded()) return;
     verifyMembershipAndBoot({ silent: true }).then(function (ok) {
       if (!ok) return;
       syncLangFromServer();
-      if (state.activeTab === 'tabMySongs') fetchMySongs();
+      if (state.activeTab === 'tabMySongs') fetchMySongs({ forceNetwork: true });
+      if (state.activeTab === 'tabLibrary' && Date.now() - lastForegroundLibraryRefreshAt > 12000) {
+        lastForegroundLibraryRefreshAt = Date.now();
+        smartCacheDeletePrefix('songs_v2:');
+        smartCacheDeletePrefix('songs_index_v2:');
+        smartCacheDeletePrefix('genres_v2');
+        fetchSongs(true, 0, { forceNetwork: true });
+        refreshGenreChips({ forceNetwork: true });
+      }
     }).catch(function () {});
   }
   window.addEventListener('focus', onAppForegrounded);
@@ -13530,7 +13817,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (document.visibilityState === 'hidden') markGroveWebViewInactive();
     else if (document.visibilityState === 'visible') onAppForegrounded();
   });
-  if (TG && typeof TG.onEvent === 'function') {
+  if (TG && typeof TG.onEvent === 'function' && !window.__groveTgLifecycleBound) {
+    window.__groveTgLifecycleBound = true;
     try {
       TG.onEvent('deactivated', markGroveWebViewInactive);
       TG.onEvent('activated', onAppForegrounded);
