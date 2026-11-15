@@ -13414,13 +13414,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     emptyEl.style.display = 'none';
     activeEl.style.display = 'block';
-    listEl.innerHTML = '';
     var visible = getSortedMySongs(false);
     if (visible.length === 0) {
       listEl.innerHTML = '<div style="text-align:center;color:var(--text-dim);padding:40px 16px;font-size:14px;">' + t('noSongs') + '</div>';
       if (typeof refreshAllScrubbers === 'function') refreshAllScrubbers();
       return;
     }
+    var currentIds = Array.from(listEl.querySelectorAll('.song-item')).map(function(el) { return el.dataset.id; }).join(',');
+    var newIds = visible.map(function(s) { return String(s.id); }).join(',');
+    if (currentIds === newIds && listEl.children.length > 0) {
+      return;
+    }
+    listEl.innerHTML = '';
     visible.forEach(function (s, idx) {
       listEl.appendChild(createSongElement(s, {
         itemIndex: idx,
