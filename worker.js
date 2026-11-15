@@ -2597,12 +2597,36 @@ async function handleBotRequest(req, env) {
 
 const groveMusicWorker = {
   async fetch(req, env, ctx) {
-    await ensureSchema(env);
-    
     const url = new URL(req.url);
-    
+
+    // Serve the Mini App shell and JavaScript bundle before touching D1.
+    // The previous order forced every first /app request to wait for all bot
+    // schema migrations; a transient D1 cold-start/reset could therefore make
+    // Telegram's first WebView navigation fail with ERR_CONNECTION_RESET.
     if (url.pathname.startsWith('/app') || url.pathname.startsWith('/api/app') || url.pathname.startsWith('/audio/')) {
-      return handleMiniApp(req, env);
+      try {
+        return await handleMiniApp(req, env);
+      } catch (error) {
+        console.error('Mini App request failed:', error && error.stack ? error.stack : error);
+        return new Response('Grove is temporarily unavailable. Please refresh and try again.', {
+          status: 503,
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'Retry-After': '2',
+          },
+        });
+      }
+    }
+
+    try {
+      await ensureSchema(env);
+    } catch (error) {
+      console.error('Grove schema initialization failed:', error && error.stack ? error.stack : error);
+      return new Response('Grove is temporarily unavailable. Please retry.', {
+        status: 503,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '2' },
+      });
     }
 
     if (req.method === 'POST') {
