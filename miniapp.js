@@ -1279,6 +1279,21 @@ async function lookupArtworkUrl(artist, title) {
   return null;
 }
 
+export function inferAudioMimeFromPath(filePath, upstreamContentType) {
+  const rawCt = String(upstreamContentType || '').split(';')[0].trim().toLowerCase();
+  if (rawCt && rawCt.startsWith('audio/')) return rawCt;
+  const p = String(filePath || '').split('?')[0].toLowerCase();
+  if (p.endsWith('.mp3')) return 'audio/mpeg';
+  if (p.endsWith('.m4a') || p.endsWith('.mp4') || p.endsWith('.m4b')) return 'audio/mp4';
+  if (p.endsWith('.aac')) return 'audio/aac';
+  if (p.endsWith('.ogg') || p.endsWith('.oga') || p.endsWith('.opus')) return 'audio/ogg';
+  if (p.endsWith('.flac')) return 'audio/flac';
+  if (p.endsWith('.wav')) return 'audio/wav';
+  if (p.endsWith('.webm')) return 'audio/webm';
+  if (rawCt && rawCt !== 'application/octet-stream' && rawCt !== 'binary/octet-stream') return rawCt;
+  return 'audio/mpeg';
+}
+
 const TELEGRAM_FILE_PATH_CACHE = new Map();
 
 async function getTelegramFilePath(fileId, env) {
@@ -1393,25 +1408,47 @@ export async function handleMiniApp(req, env) {
     try { fileId = decodeURIComponent(p.slice('/audio/'.length)); } catch (e) {}
     if (!fileId) return new Response('Missing file id', { status: 400 });
     const range = req.headers.get('range');
+    let skipRange = false;
+    let resolvedFilePath = '';
     const fetchTelegramFile = async (forceRefresh) => {
       if (forceRefresh) TELEGRAM_FILE_PATH_CACHE.delete(fileId);
       const filePath = await getTelegramFilePath(fileId, env);
+      resolvedFilePath = filePath;
       const fileUrl = 'https://api.telegram.org/file/bot' + env.BOT_TOKEN + '/' + filePath;
       const headers = {};
-      if (range) headers.Range = range;
-      return fetch(fileUrl, { headers, signal: AbortSignal.timeout(18000) });
+      if (range && !skipRange) headers.Range = range;
+      // Only timeout waiting for upstream headers; never abort an active streaming body.
+      let connectTimer = null;
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      if (ctrl) {
+        connectTimer = setTimeout(() => {
+          try { ctrl.abort(); } catch (e) {}
+        }, 15000);
+      }
+      try {
+        return await fetch(fileUrl, ctrl ? { headers, signal: ctrl.signal } : { headers });
+      } finally {
+        if (connectTimer) clearTimeout(connectTimer);
+      }
     };
     try {
       let upstream = null;
       let lastError = null;
       for (let attempt = 0; attempt < 4; attempt += 1) {
         try {
-          upstream = await fetchTelegramFile(attempt === 2);
-          if (upstream.status === 404 && attempt < 3) {
+          upstream = await fetchTelegramFile(attempt === 2 && !skipRange);
+          if ([400, 401, 403, 404].includes(upstream.status) && attempt < 3) {
             TELEGRAM_FILE_PATH_CACHE.delete(fileId);
+            try { if (upstream.body && upstream.body.cancel) await upstream.body.cancel(); } catch (e) {}
+            continue;
+          }
+          if (upstream.status === 416 && range && !skipRange && attempt < 3) {
+            skipRange = true;
+            try { if (upstream.body && upstream.body.cancel) await upstream.body.cancel(); } catch (e) {}
             continue;
           }
           if ([429, 500, 502, 503, 504].includes(upstream.status) && attempt < 3) {
+            try { if (upstream.body && upstream.body.cancel) await upstream.body.cancel(); } catch (e) {}
             await new Promise((resolve) => setTimeout(resolve, [300, 750, 1600][attempt]));
             continue;
           }
@@ -1424,6 +1461,7 @@ export async function handleMiniApp(req, env) {
       }
       if (!upstream) throw lastError || new Error('Audio upstream unavailable');
       if (!upstream.ok && upstream.status !== 206) {
+        try { if (upstream.body && upstream.body.cancel) await upstream.body.cancel(); } catch (e) {}
         const status = upstream.status === 404 || upstream.status === 416 ? upstream.status : (upstream.status === 429 ? 503 : 502);
         return new Response('Audio source temporarily unavailable', {
           status,
@@ -1435,7 +1473,7 @@ export async function handleMiniApp(req, env) {
         const value = upstream.headers.get(name);
         if (value) outHeaders.set(name, value);
       }
-      if (!outHeaders.has('Content-Type')) outHeaders.set('Content-Type', 'audio/mpeg');
+      outHeaders.set('Content-Type', inferAudioMimeFromPath(resolvedFilePath, upstream.headers.get('content-type')));
       outHeaders.set('Accept-Ranges', 'bytes');
       outHeaders.set('Vary', 'Range');
       outHeaders.set('Access-Control-Allow-Origin', '*');
@@ -3558,8 +3596,10 @@ export function buildMiniAppHTML() {
     body.queue-sheet-open #miniPlayer.active { z-index: 260 !important; pointer-events: auto !important; visibility: visible !important; opacity: 1; bottom: calc(var(--safe-bottom) + 12px); transform: translateZ(0); }
     body.queue-sheet-open.select-mode #miniPlayer.active { opacity: 0 !important; pointer-events: none !important; visibility: hidden !important; transform: translate3d(0, 14px, 0) !important; }
     body.queue-sheet-open #queueSheet { z-index: 194; }
-    /* The Queue mini-player is visible above the Queue sheet, but must leave the
-       full player and its share/send sheets interactive when the full player opens. */
+    /* The Queue mini-player is visible above the Queue sheet, but must hide
+       whenever the full player or fullscreen lyrics view opens. */
+    body.lyrics-open #miniPlayer.active,
+    body.queue-sheet-open.lyrics-open #miniPlayer.active,
     body.queue-sheet-open.player-open #miniPlayer.active { z-index: 90 !important; pointer-events: none !important; visibility: hidden !important; opacity: 0 !important; transform: translate3d(0, 14px, 0) !important; }
     body.queue-sheet-open.has-mini-player #queueSheet .sheet-body { padding-bottom: calc(var(--safe-bottom) + 86px); }
     #queueSheet .sheet-body { display: flex; flex-direction: column; overflow: hidden; max-height: 86vh; }
@@ -5853,7 +5893,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       modeOrb: 'گوی بیس‌محور', modeOrbSub: 'حباب نوری واکنش‌گرا به بیس', modeVinyl: 'صفحه گرامافون', modeVinylSub: 'صفحه وینیل چرخان با سوزن', modeCover: 'کاور شیشه‌ای', modeCoverSub: 'پس‌زمینه ذرات و پنل شیشه‌ای',
       optHaptics: 'لرزش لمسی', optHq: 'صدای باکیفیت', optAutoPlay: 'پخش خودکار بعدی', optOfflineCache: 'ذخیره خودکار آهنگ‌ها (کش آفلاین)', optCacheLimit: 'سقف حجم کش آهنگ', cacheLimitSheetDesc: 'حجم مجاز برای ذخیره خودکار آهنگ‌ها را انتخاب کنید', unlimited: 'نامحدود', optClearCache: 'حافظه کش آهنگ‌ها', cacheCleared: 'کش آهنگ‌ها پاک شد', cacheLimitChanged: 'سقف حجم کش به {size} تغییر یافت', cacheEmpty: 'کش آهنگ‌ها خالی است', clearCacheConfirm: 'همه آهنگ‌های کش‌شده از حافظه دستگاه پاک شوند؟', savedOfflineTitle: 'ذخیره در حافظه (بدون مصرف اینترنت)', enabled: 'فعال ✓', disabled: 'غیرفعال',
       confirmDeleteTitle: 'آیا مطمئن هستید؟', confirmDeleteDesc: 'این مورد برای همیشه حذف خواهد شد.',
-      clearQueueDesc: 'همه آهنگ‌های صف پخش پاک شوند؟', noSongs: 'آهنگی پیدا نشد', loadError: 'خطا در بارگذاری آهنگ‌ها. دکمه بروزرسانی را بزنید.',
+      clearQueueDesc: 'همه آهنگ‌های صف پخش پاک شوند؟', noSongs: 'آهنگی پیدا نشد', loadError: 'خطا در بارگذاری آهنگ‌ها. دکمه بروزرسانی را بزنید.', audioLoadFailed: 'بارگذاری این آهنگ ناموفق بود. لطفاً دوباره امتحان کنید.',
       noFavs: 'هنوز آهنگی به علاقه‌مندی‌ها اضافه نشده است', noPlaylists: 'هنوز پلی‌لیستی نساخته‌اید', emptyQueue: 'صف پخش خالی است',
       emptyPlaylist: 'این پلی‌لیست خالی است', addFromLibrary: 'افزودن از کتابخانه',
       addedFav: 'به علاقه‌مندی‌ها اضافه شد', removedFav: 'از علاقه‌مندی‌ها حذف شد', undo: 'بازگردانی',
@@ -5922,7 +5962,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       modeOrb: 'Organic Bass Orb', modeOrbSub: 'Bass-reactive ambient sphere', modeVinyl: 'Rotating Vinyl', modeVinylSub: 'Spinning LP & tonearm', modeCover: 'Cover Art', modeCoverSub: 'Frameless art & reactive particles',
       optHaptics: 'Haptic Feedback', optHq: 'HQ Audio', optAutoPlay: 'Auto Play Next', optOfflineCache: 'Smart Offline Cache', optCacheLimit: 'Max Cache Limit', cacheLimitSheetDesc: 'Choose how much device storage Smart Cache can use', unlimited: 'Unlimited', optClearCache: 'Cached Audio Storage', cacheCleared: 'Audio cache cleared', cacheLimitChanged: 'Cache limit changed to {size}', cacheEmpty: 'Audio cache is already empty', clearCacheConfirm: 'Remove all cached tracks from device storage?', savedOfflineTitle: 'Cached on device (0 data)', enabled: 'Enabled ✓', disabled: 'Off',
       confirmDeleteTitle: 'Are you sure?', confirmDeleteDesc: 'This item will be permanently deleted.',
-      clearQueueDesc: 'Remove all tracks from queue?', noSongs: 'No songs found', loadError: 'Could not load songs. Tap refresh to retry.',
+      clearQueueDesc: 'Remove all tracks from queue?', noSongs: 'No songs found', loadError: 'Could not load songs. Tap refresh to retry.', audioLoadFailed: 'Could not load this track. Please try again.',
       noFavs: 'No favorite songs yet', noPlaylists: 'No playlists yet', emptyQueue: 'Queue is empty',
       emptyPlaylist: 'This playlist is empty', addFromLibrary: 'Add from Library',
       addedFav: 'Added to favorites', removedFav: 'Removed from favorites', undo: 'Undo',
@@ -5991,7 +6031,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       modeOrb: 'Бас-сфера', modeOrbSub: 'Сфера с реакцией на бас', modeVinyl: 'Винил', modeVinylSub: 'Вращающийся винил и тонарм', modeCover: 'Обложка', modeCoverSub: 'Безрамочный арт и частицы',
       optHaptics: 'Виброотклик', optHq: 'Высокое качество', optAutoPlay: 'Автопереход', optOfflineCache: 'Умный офлайн-кэш', optCacheLimit: 'Лимит кэша', cacheLimitSheetDesc: 'Выберите объём памяти устройства для умного кэша', unlimited: 'Безлимитно', optClearCache: 'Кэш аудио', cacheCleared: 'Кэш аудио очищен', cacheLimitChanged: 'Лимит кэша изменен на {size}', cacheEmpty: 'Кэш пуст', clearCacheConfirm: 'Удалить все кэшированные треки с устройства?', savedOfflineTitle: 'Сохранено в кэше (без трафика)', enabled: 'Вкл ✓', disabled: 'Выкл',
       confirmDeleteTitle: 'Вы уверены?', confirmDeleteDesc: 'Это действие нельзя отменить.',
-      clearQueueDesc: 'Очистить всю очередь?', noSongs: 'Треки не найдены', loadError: 'Ошибка загрузки. Нажмите обновить.',
+      clearQueueDesc: 'Очистить всю очередь?', noSongs: 'Треки не найдены', loadError: 'Ошибка загрузки. Нажмите обновить.', audioLoadFailed: 'Не удалось загрузить этот трек. Попробуйте ещё раз.',
       noFavs: 'Избранных треков пока нет', noPlaylists: 'Плейлистов пока нет', emptyQueue: 'Очередь пуста',
       emptyPlaylist: 'Плейлист пуст', addFromLibrary: 'Добавить из библиотеки',
       addedFav: 'Добавлено в избранное', removedFav: 'Удалено из избранного', undo: 'Отменить',
@@ -6060,7 +6100,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       modeOrb: 'كرة الإيقاع', modeOrbSub: 'كرة متفاعلة مع الإيقاع', modeVinyl: 'اسطوانة فينيل', modeVinylSub: 'أسطوانة دوارة مع ذراع', modeCover: 'غلاف الألبوم', modeCoverSub: 'تصميم بدون إطار مع جزيئات',
       optHaptics: 'الاهتزاز', optHq: 'جودة عالية', optAutoPlay: 'تشغيل تلقائي', optOfflineCache: 'التخزين المؤقت الذكي', optCacheLimit: 'حد الذاكرة المؤقتة', cacheLimitSheetDesc: 'اختر مساحة التخزين المسموحة لحفظ الأغاني تلقائياً', unlimited: 'غير محدود', optClearCache: 'ذاكرة الأغاني المخزنة', cacheCleared: 'تم مسح الذاكرة المؤقتة', cacheLimitChanged: 'تم تغيير حد الذاكرة إلى {size}', cacheEmpty: 'الذاكرة المؤقتة فارغة', clearCacheConfirm: 'هل تريد حذف جميع الأغاني المخزنة مؤقتاً من الجهاز؟', savedOfflineTitle: 'مخزنة على الجهاز (بدون إنترنت)', enabled: 'مفعل ✓', disabled: 'معطل',
       confirmDeleteTitle: 'هل أنت متأكد؟', confirmDeleteDesc: 'سيتم حذف هذا العنصر نهائياً.',
-      clearQueueDesc: 'إزالة كل الأغاني من القائمة؟', noSongs: 'لا توجد أغاني', loadError: 'تعذر التحميل. اضغط تحديث.',
+      clearQueueDesc: 'إزالة كل الأغاني من القائمة؟', noSongs: 'لا توجد أغاني', loadError: 'تعذر التحميل. اضغط تحديث.', audioLoadFailed: 'تعذر تحميل هذه الأغنية. يرجى المحاولة مجدداً.',
       noFavs: 'لا توجد أغاني مفضلة بعد', noPlaylists: 'لا توجد قوائم بعد', emptyQueue: 'قائمة الانتظار فارغة',
       emptyPlaylist: 'هذه القائمة فارغة', addFromLibrary: 'إضافة من المكتبة',
       addedFav: 'تمت الإضافة للمفضلة', removedFav: 'تمت الإزالة من المفضلة', undo: 'تراجع',
@@ -9613,6 +9653,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
   }
 
+  function appendStreamUrlParam(rawUrl, key, val) {
+    var s = String(rawUrl || '').trim();
+    if (!s || s.indexOf('blob:') === 0 || s.indexOf('data:') === 0) return s;
+    var sep = s.indexOf('?') === -1 ? '?' : '&';
+    return s + sep + encodeURIComponent(key) + '=' + encodeURIComponent(String(val));
+  }
+
   function scheduleBackgroundAudioCache(song, cacheKey, streamUrl, reqSeq) {
     clearTimeout(activeCacheDelayTimer);
     if (activeCacheAbortCtrl) {
@@ -9622,16 +9669,23 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!state.offlineCache || !audioCacheRules || !cacheKey || !streamUrl) return;
     if (cachedAudioKeys.has(cacheKey) || inFlightCacheKeys.has(cacheKey)) return;
 
-    activeCacheDelayTimer = setTimeout(async function () {
+    // Partition background download URL from <audio> Range URL so Chromium never stalls on a shared HTTP cache lock,
+    // and wait until initial audio buffering succeeds before claiming background bandwidth.
+    var bgUrl = appendStreamUrlParam(streamUrl, 'bg', '1');
+    var startDownload = async function () {
       if (reqSeq !== playRequestSeq || !state.offlineCache) return;
       if (!state.currentSong || audioCacheRules.getAudioCacheKey(state.currentSong) !== cacheKey) return;
       if (cachedAudioKeys.has(cacheKey) || inFlightCacheKeys.has(cacheKey)) return;
+      if (audio.readyState < 2) {
+        activeCacheDelayTimer = setTimeout(startDownload, 1600);
+        return;
+      }
 
       inFlightCacheKeys.add(cacheKey);
       var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       activeCacheAbortCtrl = ctrl;
       try {
-        var res = await fetch(streamUrl, ctrl ? { signal: ctrl.signal } : undefined);
+        var res = await fetch(bgUrl, ctrl ? { signal: ctrl.signal } : undefined);
         // A 206 body is only a range, not the complete track; never badge it as offline.
         if (!res.ok || res.status === 206 || res.type === 'opaque') return;
         var ct = res.headers.get('content-type') || 'audio/mpeg';
@@ -9642,13 +9696,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (reqSeq !== playRequestSeq) return;
         if (receivedLength < audioCacheRules.MIN_VALID_BYTES || receivedLength > audioCacheRules.MAX_SINGLE_TRACK_BYTES) return;
         if (advertisedLength > 0 && advertisedLength !== receivedLength) return;
-        await writeAudioToCache(song, cacheKey, buf, ct);
+        var normCt = (ct && ct.toLowerCase().indexOf('audio/') === 0) ? ct : 'audio/mpeg';
+        await writeAudioToCache(song, cacheKey, buf, normCt);
       } catch (e) {
       } finally {
         inFlightCacheKeys.delete(cacheKey);
         if (activeCacheAbortCtrl === ctrl) activeCacheAbortCtrl = null;
       }
-    }, 1400);
+    };
+    activeCacheDelayTimer = setTimeout(startDownload, 2400);
   }
 
   function revokeActiveBlobUrl(urlToRevoke) {
@@ -9926,10 +9982,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     if (typeof activeStreamCleanup === 'function') { activeStreamCleanup(); activeStreamCleanup = null; }
+    var hasSource = Boolean(song.stream_url || song.file_id);
+    if (!hasSource) {
+      setPlayingVisuals(false);
+      playbackStartPending = false;
+      if (typeof showToast === 'function') showToast(t('audioLoadFailed'), '⚠️');
+      return;
+    }
     var streamUrl = song.stream_url || ('/audio/' + encodeURIComponent(song.file_id));
     var cacheKey = audioCacheRules ? audioCacheRules.getAudioCacheKey(song) : '';
     audio.preload = 'auto';
-    try { audio.pause(); audio.currentTime = 0; } catch (e) {}
+    try { audio.pause(); } catch (e) {}
     syncTimeLabels();
 
     // Prefer a complete Smart Cache copy when it is already available. The
@@ -9966,28 +10029,81 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var streamRetryTimer = 0;
     var waitingRetryTimer = 0;
     var cacheFallbackStarted = Boolean(usingCachedAudioBlob);
-    var cacheFallbackPromise = null;
-    var streamRetryHandler = function () {
+    var blobRecoveryStarted = false;
+    var lastObservedMediaTime = 0;
+    var lastObservedAdvanceAt = Date.now();
+
+    var restoreTimeAndPlay = function (savedTime) {
       if (reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) return;
-      if (usingCachedAudioBlob && navigator.onLine) {
-        usingCachedAudioBlob = false;
-        var failedBlobUrl = activeAudioBlobUrl;
-        activeAudioBlobUrl = '';
-        audio.src = streamUrl;
-        if (failedBlobUrl) revokeActiveBlobUrl(failedBlobUrl);
-        try { audio.load(); } catch (e) {}
-        if (audio.paused && isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) {
-          var onlineFallbackPlay = audio.play();
-          if (onlineFallbackPlay && onlineFallbackPlay.catch) onlineFallbackPlay.catch(function () {});
+      try {
+        if (savedTime > 0.25 && Number.isFinite(audio.duration) && audio.duration > 1) {
+          audio.currentTime = Math.min(savedTime, Math.max(0, audio.duration - 0.25));
         }
-        return;
+      } catch (e) {}
+      if (playbackWanted && audio.paused) {
+        var p = audio.play();
+        if (p && p.catch) p.catch(function () {});
       }
-      if (streamRetryCount >= 5 || !navigator.onLine) {
-        if (!cacheFallbackStarted && cacheKey) {
-          cacheFallbackStarted = true;
-          cacheFallbackPromise = readCachedAudioRecord(cacheKey).then(function (record) {
-            if (!record || !record.blob || reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) return;
-            var savedTime = Number(audio.currentTime) || 0;
+    };
+
+    var attemptBlobStreamRecovery = async function (savedTime) {
+      if (blobRecoveryStarted || reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) return false;
+      blobRecoveryStarted = true;
+      clearTimeout(activeCacheDelayTimer);
+      if (activeCacheAbortCtrl) {
+        try { activeCacheAbortCtrl.abort(); } catch (e) {}
+        activeCacheAbortCtrl = null;
+      }
+      var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      var fetchTimer = ctrl ? setTimeout(function () {
+        try { ctrl.abort(); } catch (e) {}
+      }, 28000) : 0;
+      try {
+        var fbUrl = appendStreamUrlParam(streamUrl, '_fb', Date.now());
+        var res = await fetch(fbUrl, ctrl ? { signal: ctrl.signal } : undefined);
+        if (!res.ok || res.type === 'opaque') throw new Error('HTTP ' + res.status);
+        var ct = res.headers.get('content-type') || 'audio/mpeg';
+        if (audioCacheRules && !audioCacheRules.isCacheableContentType(ct)) {
+          throw new Error('Non-audio content-type: ' + ct);
+        }
+        var buf = await res.arrayBuffer();
+        if (reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) return false;
+        if (!buf || buf.byteLength < 512) throw new Error('Empty audio payload');
+        var mime = (ct && ct.toLowerCase().indexOf('audio/') === 0) ? ct.split(';')[0].trim() : 'audio/mpeg';
+        var blob = new Blob([buf], { type: mime });
+        var blobUrl = URL.createObjectURL(blob);
+        var previous = activeAudioBlobUrl;
+        activeAudioBlobUrl = blobUrl;
+        usingCachedAudioBlob = true;
+        audio.src = blobUrl;
+        try { audio.load(); } catch (e) {}
+        if (previous) revokeActiveBlobUrl(previous);
+        var restoredOnce = false;
+        var onReady = function () {
+          if (restoredOnce) return;
+          restoredOnce = true;
+          restoreTimeAndPlay(savedTime);
+        };
+        audio.addEventListener('canplay', onReady, { once: true });
+        setTimeout(onReady, 600);
+        if (state.offlineCache && audioCacheRules && cacheKey && res.status !== 206 &&
+            buf.byteLength >= audioCacheRules.MIN_VALID_BYTES &&
+            buf.byteLength <= audioCacheRules.MAX_SINGLE_TRACK_BYTES) {
+          writeAudioToCache(song, cacheKey, buf, mime).catch(function () {});
+        }
+        return true;
+      } catch (fbErr) {
+        return false;
+      } finally {
+        if (fetchTimer) clearTimeout(fetchTimer);
+      }
+    };
+
+    var tryOfflineCacheOrBlobFallback = function (savedTime) {
+      if (!cacheFallbackStarted && cacheKey) {
+        cacheFallbackStarted = true;
+        readCachedAudioRecord(cacheKey).then(function (record) {
+          if (record && record.blob && reqSeq === playRequestSeq && isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) {
             var blobUrl = URL.createObjectURL(record.blob);
             var previous = activeAudioBlobUrl;
             activeAudioBlobUrl = blobUrl;
@@ -9995,56 +10111,157 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             audio.src = blobUrl;
             try { audio.load(); } catch (e) {}
             if (previous) revokeActiveBlobUrl(previous);
-            var restore = function () {
-              if (reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) return;
-              try { if (savedTime > 0 && Number.isFinite(audio.duration)) audio.currentTime = Math.min(savedTime, Math.max(0, audio.duration - 0.25)); } catch (e) {}
-              if (playbackWanted && audio.paused) {
-                var p = audio.play();
-                if (p && p.catch) p.catch(function () {});
+            audio.addEventListener('canplay', function () { restoreTimeAndPlay(savedTime); }, { once: true });
+            setTimeout(function () { restoreTimeAndPlay(savedTime); }, 600);
+            return;
+          }
+          if (navigator.onLine) {
+            attemptBlobStreamRecovery(savedTime).then(function (ok) {
+              if (!ok && reqSeq === playRequestSeq && isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) {
+                playbackStartPending = false;
+                setPlayingVisuals(false);
+                if (typeof showToast === 'function') showToast(t('audioLoadFailed'), '⚠️');
               }
-            };
-            audio.addEventListener('canplay', restore, { once: true });
-            setTimeout(restore, 700);
-          }).catch(function () {});
+            });
+          } else if (reqSeq === playRequestSeq && isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) {
+            playbackStartPending = false;
+            setPlayingVisuals(false);
+            if (typeof showToast === 'function') showToast(t('audioLoadFailed'), '⚠️');
+          }
+        }).catch(function () {
+          if (navigator.onLine) {
+            attemptBlobStreamRecovery(savedTime).then(function (ok) {
+              if (!ok && reqSeq === playRequestSeq && isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) {
+                playbackStartPending = false;
+                setPlayingVisuals(false);
+                if (typeof showToast === 'function') showToast(t('audioLoadFailed'), '⚠️');
+              }
+            });
+          }
+        });
+        return;
+      }
+      if (navigator.onLine && !blobRecoveryStarted) {
+        attemptBlobStreamRecovery(savedTime).then(function (ok) {
+          if (!ok && reqSeq === playRequestSeq && isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) {
+            playbackStartPending = false;
+            setPlayingVisuals(false);
+            if (typeof showToast === 'function') showToast(t('audioLoadFailed'), '⚠️');
+          }
+        });
+      }
+    };
+
+    var streamRetryHandler = function (ev) {
+      if (reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) return;
+      var isMediaError = Boolean((ev && ev.type === 'error') || audio.error);
+      var savedTime = Number(audio.currentTime) || 0;
+      if (usingCachedAudioBlob && navigator.onLine && isMediaError && !blobRecoveryStarted) {
+        usingCachedAudioBlob = false;
+        var failedBlobUrl = activeAudioBlobUrl;
+        activeAudioBlobUrl = '';
+        audio.src = appendStreamUrlParam(streamUrl, '_r', 1);
+        if (failedBlobUrl) revokeActiveBlobUrl(failedBlobUrl);
+        try { audio.load(); } catch (e) {}
+        restoreTimeAndPlay(savedTime);
+        return;
+      }
+      if (blobRecoveryStarted) {
+        if (isMediaError) {
+          playbackStartPending = false;
+          setPlayingVisuals(false);
+          if (typeof showToast === 'function') showToast(t('audioLoadFailed'), '⚠️');
         }
         return;
       }
+      if (streamRetryCount >= 2 || !navigator.onLine) {
+        tryOfflineCacheOrBlobFallback(savedTime);
+        return;
+      }
       streamRetryCount += 1;
+      clearTimeout(activeCacheDelayTimer);
+      if (activeCacheAbortCtrl) {
+        try { activeCacheAbortCtrl.abort(); } catch (e) {}
+        activeCacheAbortCtrl = null;
+      }
       clearTimeout(streamRetryTimer);
+      var delayMs = isMediaError ? ([350, 1000][streamRetryCount - 1] || 1000) : ([900, 1800][streamRetryCount - 1] || 1800);
       streamRetryTimer = setTimeout(function () {
         if (reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) return;
+        var resumePos = Number(audio.currentTime) || savedTime || 0;
+        var nextSrc = appendStreamUrlParam(streamUrl, '_r', streamRetryCount);
+        audio.src = nextSrc;
         try { audio.load(); } catch (e) {}
+        var applied = false;
+        var onRetryCanPlay = function () {
+          if (applied) return;
+          applied = true;
+          restoreTimeAndPlay(resumePos);
+        };
+        audio.addEventListener('canplay', onRetryCanPlay, { once: true });
         if (audio.paused && isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) {
           var retryPlay = audio.play();
           if (retryPlay && retryPlay.catch) retryPlay.catch(function () {});
         }
-      }, [500, 1100, 2200, 3800, 6000][streamRetryCount - 1] || 6000);
+      }, delayMs);
     };
-    var clearWaitingRetry = function () { clearTimeout(waitingRetryTimer); waitingRetryTimer = 0; };
+    var clearWaitingRetry = function () {
+      clearTimeout(waitingRetryTimer);
+      waitingRetryTimer = 0;
+      lastObservedMediaTime = Number(audio.currentTime) || 0;
+      lastObservedAdvanceAt = Date.now();
+    };
     var clearStreamRetryTimers = function () {
       clearTimeout(streamRetryTimer);
       streamRetryTimer = 0;
       clearWaitingRetry();
     };
     activeStreamRetryCancel = clearStreamRetryTimers;
-    var waitingRetryHandler = function () {
+    var armStallOrWaitingWatchdog = function (delayMs) {
       if (reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) return;
-      clearWaitingRetry();
-      waitingRetryTimer = setTimeout(streamRetryHandler, 4500);
+      if (usingCachedAudioBlob || blobRecoveryStarted) return;
+      if (audio.readyState >= 3 && !audio.error) return;
+      if (waitingRetryTimer) return;
+      var baselineTime = Number(audio.currentTime) || 0;
+      waitingRetryTimer = setTimeout(function () {
+        waitingRetryTimer = 0;
+        if (reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) return;
+        if (usingCachedAudioBlob || blobRecoveryStarted) return;
+        var progressed = Math.abs((Number(audio.currentTime) || 0) - baselineTime) > 0.25;
+        if (progressed || audio.readyState >= 3) return;
+        streamRetryHandler({ type: 'stall-timeout' });
+      }, delayMs);
+    };
+    var waitingRetryHandler = function () {
+      armStallOrWaitingWatchdog(6500);
+    };
+    var stalledRetryHandler = function () {
+      if (audio.readyState >= 2) return;
+      armStallOrWaitingWatchdog(5500);
+    };
+    var onProgressAdvance = function () {
+      var cur = Number(audio.currentTime) || 0;
+      if (Math.abs(cur - lastObservedMediaTime) > 0.1 || audio.readyState >= 3) {
+        clearWaitingRetry();
+      }
     };
     audio.addEventListener('error', streamRetryHandler);
-    audio.addEventListener('stalled', streamRetryHandler);
+    audio.addEventListener('stalled', stalledRetryHandler);
     audio.addEventListener('waiting', waitingRetryHandler);
     audio.addEventListener('playing', clearWaitingRetry);
     audio.addEventListener('canplay', clearWaitingRetry);
+    audio.addEventListener('canplaythrough', clearWaitingRetry);
+    audio.addEventListener('timeupdate', onProgressAdvance);
     activeStreamCleanup = function () {
       clearStreamRetryTimers();
       if (activeStreamRetryCancel === clearStreamRetryTimers) activeStreamRetryCancel = null;
       audio.removeEventListener('error', streamRetryHandler);
-      audio.removeEventListener('stalled', streamRetryHandler);
+      audio.removeEventListener('stalled', stalledRetryHandler);
       audio.removeEventListener('waiting', waitingRetryHandler);
       audio.removeEventListener('playing', clearWaitingRetry);
       audio.removeEventListener('canplay', clearWaitingRetry);
+      audio.removeEventListener('canplaythrough', clearWaitingRetry);
+      audio.removeEventListener('timeupdate', onProgressAdvance);
     };
     var prevBlobUrl = activeAudioBlobUrl;
     activeAudioBlobUrl = usingCachedAudioBlob ? selectedPlaybackUrl : '';
@@ -12373,6 +12590,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       lyrView.classList.add('open');
       lyrView.classList.toggle('lyrics-style-classic', state.lyricsStyle === 'classic');
     }
+    document.body.classList.add('lyrics-open');
     pushOverlay('lyricsView', closeLyricsView);
     wakeVisualLoop();
     syncLyricsAnchorPadding();
@@ -12400,6 +12618,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var fsBtn = document.getElementById('lyricsFullscreenBtn');
       if (fsBtn) fsBtn.setAttribute('aria-pressed', 'false');
     }
+    document.body.classList.remove('lyrics-open');
     popOverlay('lyricsView');
   }
   document.getElementById('openLyricsBtn').addEventListener('click', openLyricsView);
