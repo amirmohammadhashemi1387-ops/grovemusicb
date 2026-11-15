@@ -843,7 +843,10 @@ export function scoreLyricsCandidate(targetArtist, targetTitle, targetDuration, 
 }
 
 function cleanTranslatedLineArtifact(s) {
-  return String(s || '')
+  let str = String(s || '');
+  str = str.replace(/^(?:دانلود\s*فیلم|دانلود\s*آهنگ|زیرنویس\s*فارسی|ترجمه\s*:?)\s*/gi, '');
+  str = str.replace(/(?:دانلود\s*فیلم|دانلود\s*آهنگ|زیرنویس\s*فارسی)\s*/gi, '');
+  return str
     .replace(/^(?:\[?\d+\]?\s*\|\|\|\s*|\[\s*#\d+\s*\]\s*|【\s*\d+\s*】\s*)/, '')
     .trim();
 }
@@ -968,13 +971,12 @@ export function isValidTranslationText(orig, translated, targetLang) {
   const origStr = String(orig || '').trim();
   const trStr = String(translated || '').trim();
   if (!trStr) return false;
-  if (/^(?:i cannot translate|i'm sorry,?\s*(?:i\s+)?can(?:not|'t)|sorry,?\s*(?:i\s+)?can(?:not|'t)|here (?:is|are) the translation:|translation:|MYMEMORY WARNING|متأسفانه نمی‌توانم|متاسفانه نمیتوانم|ترجمه[:：]\s*$)/i.test(trStr)) {
+  if (/^(?:دانلود\s*فیلم|دانلود\s*آهنگ|زیرنویس\s*فارسی|ترجمه|Translation|I cannot translate|I'm sorry|Sorry)/i.test(trStr)) {
     return false;
   }
   if (!/\p{L}/u.test(origStr)) return true;
   const scriptRe = TARGET_SCRIPT_RE[targetLang];
   if (scriptRe && !scriptRe.test(trStr)) {
-    // Allow short interjections/ad-libs/brand names (e.g. "Yeah", "Oh", "DJ", "VIP") when translated line is concise
     const origWords = origStr.split(/\s+/).filter(Boolean).length;
     if (origStr.length <= 14 && origWords <= 2 && !/^(?:unknown|error|null|undefined)$/i.test(trStr)) {
       return true;
@@ -986,1034 +988,6 @@ export function isValidTranslationText(orig, translated, targetLang) {
   }
   return true;
 }
-
-function findBalancedTagEnd(html, openTagEnd) {
-  const tagRe = /<\/?div\b[^>]*>/gi;
-  tagRe.lastIndex = openTagEnd;
-  let depth = 1;
-  let m;
-  while ((m = tagRe.exec(html)) !== null) {
-    if (m[0].startsWith('</')) {
-      depth--;
-      if (depth === 0) return m.index;
-    } else if (!m[0].endsWith('/>')) {
-      depth++;
-    }
-  }
-  return -1;
-}
-
-function stripBalancedDivsByAttr(chunk, attrPattern) {
-  let out = chunk;
-  let guard = 0;
-  while (guard++ < 25) {
-    const m = attrPattern.exec(out);
-    attrPattern.lastIndex = 0;
-    if (!m) break;
-    const contentStart = m.index + m[0].length;
-    const endIdx = findBalancedTagEnd(out, contentStart);
-    if (endIdx === -1) break;
-    const closeLen = out.slice(endIdx).match(/^<\/div\s*>/i)?.[0].length || 6;
-    out = out.slice(0, m.index) + '\n' + out.slice(endIdx + closeLen);
-  }
-  return out;
-}
-
-export function extractGeniusLyricsFromHtml(html) {
-  const src = String(html || '');
-  if (!src) return '';
-  const decodeEntities = (s) =>
-    s
-      .replace(/&amp;/g, '&')
-      .replace(/&quot;/g, '"')
-      .replace(/&#x27;|&#39;|&apos;/g, "'")
-      .replace(/&nbsp;/gi, ' ')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
-      .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
-
-  const openRe = /<div\b[^>]*\bdata-lyrics-container=["']true["'][^>]*>/gi;
-  const chunks = [];
-  let match;
-  while ((match = openRe.exec(src)) !== null) {
-    const innerStart = match.index + match[0].length;
-    const endIdx = findBalancedTagEnd(src, innerStart);
-    if (endIdx > innerStart) {
-      let block = src.slice(innerStart, endIdx);
-      block = stripBalancedDivsByAttr(block, /<div\b[^>]*\bdata-exclude-from-selection=["']true["'][^>]*>/i);
-      block = stripBalancedDivsByAttr(block, /<div\b[^>]*class=["'][^"']*LyricsHeader[^"']*["'][^>]*>/i);
-      block = block
-        .replace(/<(script|style|svg|button|noscript|aside)\b[\s\S]*?<\/\1>/gi, '')
-        .replace(/<br\s*\/?>/gi, '\n')
-        .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')
-        .replace(/<[^>]+>/g, '');
-      const cleanBlock = decodeEntities(block)
-        .replace(/\r\n/g, '\n')
-        .replace(/[ \t]+\n/g, '\n')
-        .replace(/\n{3,}/g, '\n\n')
-        .trim();
-      if (cleanBlock) chunks.push(cleanBlock);
-      openRe.lastIndex = endIdx + 6;
-    }
-  }
-  return chunks
-    .join('\n')
-    .replace(/\r?\n*\d*\s*Embed\s*$/i, '')
-    .replace(/^.*?\bYou might also like\b.*?\r?\n/gim, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-async function translateSingleLineExternal(lineText, targetLang, srcLang) {
-  const clean = String(lineText || '').trim();
-  if (!clean) return '';
-  try {
-    const u =
-      'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' +
-      encodeURIComponent(targetLang) +
-      '&dt=t';
-    const r = await fetch(u, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-      body: 'q=' + encodeURIComponent(clean),
-      signal: AbortSignal.timeout(5000),
-    });
-    if (r.ok) {
-      const d = await r.json();
-      if (Array.isArray(d) && Array.isArray(d[0])) {
-        const resText = d[0].map((seg) => (Array.isArray(seg) && seg[0] ? String(seg[0]) : '')).join('').trim();
-        if (resText && isValidTranslationText(clean, resText, targetLang)) return resText;
-      }
-    }
-  } catch (e) {}
-  try {
-    const mmSrc = (srcLang && TRANSLATE_LANGS.has(srcLang) && srcLang !== targetLang) ? srcLang : (targetLang === 'en' ? 'fa' : 'en');
-    const mu =
-      'https://api.mymemory.translated.net/get?q=' +
-      encodeURIComponent(clean) +
-      '&langpair=' +
-      encodeURIComponent(mmSrc + '|' + targetLang);
-    const mr = await fetch(mu, { signal: AbortSignal.timeout(4500) });
-    if (mr.ok) {
-      const md = await mr.json();
-      const tr = md && md.responseData && md.responseData.translatedText ? String(md.responseData.translatedText).trim() : '';
-      if (tr && !/MYMEMORY WARNING/i.test(tr) && isValidTranslationText(clean, tr, targetLang)) return tr;
-    }
-  } catch (e) {}
-  return '';
-}
-
-async function translateViaGoogleFallback(lines, targetLang, srcLang = 'auto') {
-  const out = new Array(lines.length).fill('');
-  if (!Array.isArray(lines) || lines.length === 0) return out;
-  const CHUNK = 18;
-  let extBudget = 32; // Stay comfortably under Cloudflare Worker subrequest cap while finishing long songs
-  for (let i = 0; i < lines.length && extBudget > 0; i += CHUNK) {
-    const slice = lines.slice(i, i + CHUNK);
-    const markedJoined = slice.map((ln, idx) => '[#' + idx + '] ' + ln).join('\n');
-    let chunkAligned = false;
-    try {
-      extBudget--;
-      const u =
-        'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' +
-        encodeURIComponent(targetLang) +
-        '&dt=t';
-      const r = await fetch(u, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-        body: 'q=' + encodeURIComponent(markedJoined),
-        signal: AbortSignal.timeout(6500),
-      });
-      if (r.ok) {
-        const d = await r.json();
-        if (Array.isArray(d) && Array.isArray(d[0])) {
-          const translatedJoined = d[0].map((seg) => (Array.isArray(seg) && seg[0] ? String(seg[0]) : '')).join('');
-          const markerRe = /(?:【|\[\s*#?)\s*(\d+)\s*(?:】|\])/g;
-          const matches = [...translatedJoined.matchAll(markerRe)];
-          if (matches.length > 0) {
-            for (let mIdx = 0; mIdx < matches.length; mIdx++) {
-              const idxNum = parseInt(matches[mIdx][1], 10);
-              const segStart = matches[mIdx].index + matches[mIdx][0].length;
-              const segEnd = mIdx + 1 < matches.length ? matches[mIdx + 1].index : translatedJoined.length;
-              const val = translatedJoined.slice(segStart, segEnd).replace(/\s*\n+\s*/g, ' ').trim();
-              if (idxNum >= 0 && idxNum < slice.length && val && isValidTranslationText(slice[idxNum], val, targetLang)) {
-                out[i + idxNum] = val;
-              }
-            }
-            chunkAligned = slice.every((_, j) => Boolean(out[i + j]));
-          } else {
-            const splitLines = translatedJoined.split(/\r?\n/).map((s) => cleanTranslatedLineArtifact(s));
-            if (splitLines.length === slice.length) {
-              chunkAligned = true;
-              for (let j = 0; j < slice.length; j++) {
-                if (splitLines[j] && isValidTranslationText(slice[j], splitLines[j], targetLang)) {
-                  out[i + j] = splitLines[j];
-                } else {
-                  chunkAligned = false;
-                }
-              }
-            }
-          }
-        }
-      }
-    } catch (e) {}
-
-    if (!chunkAligned && extBudget > 0) {
-      const missingInSlice = [];
-      for (let j = 0; j < slice.length; j++) {
-        if (!out[i + j]) missingInSlice.push(j);
-      }
-      if (missingInSlice.length > 0) {
-        const toRun = missingInSlice.slice(0, Math.min(12, extBudget));
-        extBudget -= toRun.length;
-        await Promise.all(
-          toRun.map(async (j) => {
-            const tr = await translateSingleLineExternal(slice[j], targetLang, srcLang);
-            if (tr) out[i + j] = tr;
-          })
-        );
-      }
-    }
-  }
-  return out;
-}
-
-export async function handleMiniApp(req, env) {
-  const url = new URL(req.url);
-  const p = url.pathname;
-
-  if (p === '/app' || p === '/app/') {
-    return new Response(buildMiniAppHTML(), {
-      headers: {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
-        'Pragma': 'no-cache',
-        'Expires': '0',
-      },
-    });
-  }
-
-  if (p === '/app/app.js') {
-    return new Response(buildMiniAppJS(), {
-      headers: {
-        'Content-Type': 'application/javascript; charset=utf-8',
-        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
-        'Pragma': 'no-cache',
-        'Expires': '0',
-      },
-    });
-  }
-
-  if (p.startsWith('/api/app/') && p !== '/api/app/art' && p !== '/api/app/me') {
-    await ensureMiniAppSchema(env);
-  }
-
-  if (p === '/api/app/me') {
-    let bodyObj = null;
-    if (req.method === 'POST') {
-      try { bodyObj = await req.json(); } catch (e) {}
-    }
-    const authId = await resolveAuthenticatedUserId(req, bodyObj, url, env);
-    const check = authId
-      ? await checkChannelMembershipDetailed(authId, env, { bypassCache: Boolean(bodyObj && bodyObj.manual) })
-      : { member: false, transient: false };
-    if (authId && check.transient) {
-      return json({ ok: false, transient: true, error: 'TG_UNAVAILABLE' }, 503);
-    }
-    const isMember = Boolean(check.member);
-    if (isMember) {
-      await ensureMiniAppSchema(env);
-    }
-    const quota = authId && isMember
-      ? await getUserDailyQuota(authId, env)
-      : { used: 0, limit: 10, remaining: 10, isAdmin: false, dayKey: getTehranDayKey() };
-    return json({
-      ok: true,
-      userId: authId || 'guest',
-      isAdmin: Boolean(authId && isAdminUser(authId)),
-      isMember,
-      channelUsername: 'Grove_street_music',
-      channelUrl: CHANNEL_URL,
-      quota,
-    });
-  }
-
-  if (p === '/api/app/songs/delete' || (p === '/api/app/songs' && req.method === 'DELETE')) {
-    let bodyObj = null;
-    try { bodyObj = await req.json(); } catch (e) { bodyObj = {}; }
-    const gate = await requireChannelMember(req, bodyObj, url, env);
-    if (!gate.ok) return gate.response;
-    const authId = gate.authId;
-    const rawIds = Array.isArray(bodyObj && bodyObj.ids) ? bodyObj.ids : [];
-    const cleanIds = rawIds.map((x) => parseInt(x, 10)).filter((n) => Number.isFinite(n) && n > 0).slice(0, 100);
-    if (cleanIds.length === 0) {
-      return json({ ok: false, error: 'No song IDs provided' }, 400);
-    }
-    try {
-      const placeholders = cleanIds.map(() => '?').join(',');
-      let targetIds = cleanIds;
-      if (!isAdminUser(authId)) {
-        const ownRows = await env.MY_DB.prepare(
-          'SELECT rowid AS id FROM songs WHERE rowid IN (' + placeholders + ") AND source = 'user' AND owner_id = ?"
-        ).bind(...cleanIds, Number(authId)).all();
-        targetIds = (ownRows && Array.isArray(ownRows.results) ? ownRows.results : []).map((r) => Number(r.id)).filter((n) => n > 0);
-        if (targetIds.length === 0) {
-          return json({ ok: false, error: 'Admin or song owner permission required' }, 403);
-        }
-      }
-      const delPlaceholders = targetIds.map(() => '?').join(',');
-      await env.MY_DB.prepare('DELETE FROM songs WHERE rowid IN (' + delPlaceholders + ')').bind(...targetIds).run();
-      try {
-        await env.MY_DB.prepare('DELETE FROM autogenre_jobs WHERE song_rowid IN (' + delPlaceholders + ')').bind(...targetIds).run();
-      } catch (e) {}
-      return json({ ok: true, deletedIds: targetIds });
-    } catch (e) {
-      return json({ ok: false, error: 'Delete failed' }, 500);
-    }
-  }
-
-  if (p === '/api/app/mysongs' && req.method === 'GET') {
-    const gate = await requireChannelMember(req, null, url, env);
-    if (!gate.ok) return gate.response;
-    const authId = gate.authId;
-    try {
-      const quota = await getUserDailyQuota(authId, env);
-      const { results } = await env.MY_DB.prepare(
-        "SELECT rowid AS id, file_id, title, artist, album, genre, channel_msg_id, artwork_url, source, owner_id, created_at FROM songs WHERE file_id IS NOT NULL AND source = 'user' AND owner_id = ? ORDER BY rowid DESC"
-      ).bind(Number(authId)).all();
-      return json({ ok: true, songs: results || [], quota });
-    } catch (e) {
-      return json({ ok: false, songs: [], error: 'Database query failed' }, 500);
-    }
-  }
-
-  if (p === '/api/app/mysongs/start' && req.method === 'POST') {
-    let bodyObj = {};
-    try { bodyObj = await req.json(); } catch (e) {}
-    const gate = await requireChannelMember(req, bodyObj, url, env);
-    if (!gate.ok) return gate.response;
-    const authId = gate.authId;
-    try {
-      const dbUid = /^\d+$/.test(authId) ? Number(authId) : authId;
-      await env.MY_DB.prepare(
-        "INSERT INTO user_states(chat_id, state_type, payload, lang) VALUES(?, 'mysongs_upload', '{\"draft\":[]}', COALESCE((SELECT lang FROM user_states WHERE chat_id=?), 'fa')) ON CONFLICT(chat_id) DO UPDATE SET state_type='mysongs_upload', payload='{\"draft\":[]}'"
-      ).bind(dbUid, dbUid).run();
-      const quota = await getUserDailyQuota(authId, env);
-      return json({ ok: true, botUrl: 'https://t.me/grovemusicbot?start=mysongs', quota });
-    } catch (e) {
-      return json({ ok: false, error: 'Could not start upload flow' }, 500);
-    }
-  }
-
-  if (p === '/api/app/art' && req.method === 'GET') {
-    const rawTarget = (url.searchParams.get('url') || '').trim();
-    if (!rawTarget) return new Response('Missing url', { status: 400 });
-    let target;
-    try {
-      target = new URL(rawTarget);
-    } catch (e) {
-      return new Response('Invalid url', { status: 400 });
-    }
-    if (!['http:', 'https:'].includes(target.protocol) || isBlockedArtHost(target.hostname)) {
-      return new Response('Forbidden url', { status: 403 });
-    }
-    try {
-      const edgeCache = (typeof caches !== 'undefined' && caches.default) ? caches.default : null;
-      const cacheKey = new Request(url.toString(), { method: 'GET' });
-      if (edgeCache) {
-        const cached = await edgeCache.match(cacheKey);
-        if (cached) return cached;
-      }
-      const upstream = await fetch(target.toString(), {
-        signal: AbortSignal.timeout(5000),
-        headers: {
-          'User-Agent': 'GroveMusicBot/7.0',
-          Accept: 'image/*',
-        },
-      });
-      if (!upstream.ok) return new Response('Upstream error', { status: upstream.status });
-      const ct = upstream.headers.get('content-type') || '';
-      if (!/^image\//i.test(ct)) return new Response('Not an image', { status: 415 });
-      const buf = await upstream.arrayBuffer();
-      if (buf.byteLength > 8 * 1024 * 1024) return new Response('Too large', { status: 413 });
-      const artResp = new Response(buf, {
-        status: 200,
-        headers: {
-          'Content-Type': ct,
-          'Access-Control-Allow-Origin': '*',
-          'Cache-Control': 'public, max-age=604800, stale-while-revalidate=86400',
-        },
-      });
-      if (edgeCache) {
-        try { await edgeCache.put(cacheKey, artResp.clone()); } catch (e) {}
-      }
-      return artResp;
-    } catch (e) {
-      return new Response('Art proxy failed', { status: 502 });
-    }
-  }
-
-  if (p === '/api/app/art-lookup' && req.method === 'GET') {
-    const songId = parseInt(url.searchParams.get('id') || '0', 10) || 0;
-    const artistQ = (url.searchParams.get('artist') || '').trim().slice(0, 80);
-    const titleQ = (url.searchParams.get('title') || '').trim().slice(0, 100);
-    let foundUrl = '';
-    if (songId > 0 && env && env.MY_DB) {
-      try {
-        const row = await env.MY_DB.prepare('SELECT artist, title, artwork_url FROM songs WHERE rowid=?').bind(songId).first();
-        if (row && row.artwork_url && /^https?:\/\//i.test(String(row.artwork_url))) {
-          foundUrl = String(row.artwork_url);
-        }
-      } catch (e) {}
-    }
-    const qTerm = (artistQ && artistQ !== 'Unknown Artist' ? artistQ + ' ' : '') + titleQ;
-    if (!foundUrl && qTerm.trim()) {
-      try {
-        const ir = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(qTerm.trim()) + '&entity=song&limit=1', { signal: AbortSignal.timeout(3200) });
-        if (ir.ok) {
-          const idata = await ir.json();
-          const hit = idata && idata.results && idata.results[0];
-          if (hit && hit.artworkUrl100) foundUrl = String(hit.artworkUrl100).replace('100x100bb', '400x400bb');
-        }
-      } catch (e) {}
-    }
-    if (!foundUrl && qTerm.trim()) {
-      try {
-        const dr = await fetch('https://api.deezer.com/search?q=' + encodeURIComponent(qTerm.trim()) + '&limit=1', { signal: AbortSignal.timeout(3200) });
-        if (dr.ok) {
-          const ddata = await dr.json();
-          const hit = ddata && ddata.data && ddata.data[0];
-          if (hit && hit.album) foundUrl = hit.album.cover_big || hit.album.cover_medium || hit.album.cover_xl || '';
-        }
-      } catch (e) {}
-    }
-    if (!foundUrl || isBlockedArtHost((() => { try { return new URL(foundUrl).hostname; } catch (_) { return ''; } })())) {
-      return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'public, max-age=300' } });
-    }
-    if (songId > 0 && env && env.MY_DB) {
-      try {
-        await env.MY_DB.prepare("UPDATE songs SET artwork_url=? WHERE rowid=? AND (artwork_url IS NULL OR trim(artwork_url)='')").bind(foundUrl, songId).run();
-      } catch (e) {}
-    }
-    try {
-      const upstream = await fetch(foundUrl, { signal: AbortSignal.timeout(4500), headers: { 'User-Agent': 'GroveMusicBot/7.0', Accept: 'image/*' } });
-      if (!upstream.ok) return new Response('Upstream error', { status: upstream.status });
-      const ct = upstream.headers.get('content-type') || 'image/jpeg';
-      if (!/^image\//i.test(ct)) return new Response('Not an image', { status: 415 });
-      const buf = await upstream.arrayBuffer();
-      return new Response(buf, {
-        status: 200,
-        headers: {
-          'Content-Type': ct,
-          'Access-Control-Allow-Origin': '*',
-          'Cache-Control': 'public, max-age=604800, stale-while-revalidate=86400',
-        },
-      });
-    } catch (e) {
-      return new Response('Art lookup failed', { status: 502 });
-    }
-  }
-
-  if (p.startsWith('/audio/')) {
-    const fileId = decodeURIComponent(p.slice(7));
-    const isDownload = url.searchParams.get('download') === '1' || url.searchParams.get('dl') === '1';
-    const cleanTag = encodeURIComponent(fileId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
-    const audioEtag = '"gm-' + (cleanTag || 'audio') + '"';
-    if (!isDownload && !req.headers.get('range') && req.headers.get('if-none-match') === audioEtag) {
-      return new Response(null, {
-        status: 304,
-        headers: {
-          'ETag': audioEtag,
-          'Cache-Control': 'public, max-age=604800, stale-while-revalidate=86400',
-          'Access-Control-Allow-Origin': '*',
-        },
-      });
-    }
-    try {
-      const g = await tgApiLocal('getFile', { file_id: fileId }, env);
-      if (!g.result || !g.result.file_path) return new Response('Not found', { status: 404 });
-      const filePath = String(g.result.file_path);
-      const fUrl = 'https://api.telegram.org/file/bot' + env.BOT_TOKEN + '/' + filePath;
-      const h = {};
-      const range = !isDownload ? req.headers.get('range') : null;
-      if (range) h['range'] = range;
-      const upstream = await fetch(fUrl, { headers: h });
-      const upstreamCt = upstream.headers.get('content-type') || 'audio/mpeg';
-      const resHeaders = {
-        'Content-Type': upstreamCt,
-        'Accept-Ranges': 'bytes',
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Expose-Headers': 'Content-Disposition, Content-Length',
-        'Cache-Control': isDownload ? 'no-store' : 'public, max-age=604800, stale-while-revalidate=86400',
-      };
-      if (!isDownload) resHeaders['ETag'] = audioEtag;
-      if (isDownload) {
-        const pathExtMatch = filePath.match(/\.([a-z0-9]{2,5})$/i);
-        const ctLower = upstreamCt.toLowerCase();
-        let ext = pathExtMatch ? ('.' + pathExtMatch[1].toLowerCase()) : '';
-        if (!ext || ext === '.oga') {
-          if (ctLower.includes('mp4') || ctLower.includes('m4a') || ctLower.includes('aac')) ext = '.m4a';
-          else if (ctLower.includes('ogg') || ctLower.includes('opus')) ext = '.ogg';
-          else if (ctLower.includes('flac')) ext = '.flac';
-          else if (ctLower.includes('wav')) ext = '.wav';
-          else ext = '.mp3';
-        }
-        let rawName = (url.searchParams.get('name') || url.searchParams.get('filename') || 'track').trim();
-        rawName = rawName.replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim();
-        if (!rawName) rawName = 'track';
-        if (rawName.length > 100) rawName = rawName.slice(0, 100).trim();
-        const hasAudioExt = /\.(mp3|m4a|aac|ogg|opus|flac|wav|webm)$/i.test(rawName);
-        const utf8Name = hasAudioExt ? rawName : (rawName + ext);
-        const asciiBase = utf8Name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_').replace(/\s+/g, ' ').trim();
-        const asciiName = (asciiBase && !/^[._\s]+$/.test(asciiBase)) ? asciiBase : ('track' + ext);
-        resHeaders['Content-Disposition'] = 'attachment; filename="' + asciiName + '"; filename*=UTF-8\'\'' + encodeURIComponent(utf8Name);
-      }
-      if (upstream.headers.get('content-length')) resHeaders['Content-Length'] = upstream.headers.get('content-length');
-      if (upstream.headers.get('content-range')) resHeaders['Content-Range'] = upstream.headers.get('content-range');
-      return new Response(upstream.body, {
-        status: upstream.status,
-        headers: resHeaders,
-      });
-    } catch (e) {
-      return new Response('Audio stream error', { status: 500 });
-    }
-  }
-
-  if (p === '/api/app/song' && req.method === 'GET') {
-    const gate = await requireChannelMember(req, null, url, env);
-    if (!gate.ok) return gate.response;
-    const id = parseInt(url.searchParams.get('id') || '0', 10) || 0;
-    if (id <= 0) return json({ ok: false, error: 'Invalid id' }, 400);
-    try {
-      const row = await env.MY_DB.prepare(
-        'SELECT rowid AS id, file_id, title, artist, album, genre, channel_msg_id, artwork_url, source, owner_id, created_at FROM songs WHERE rowid=? AND file_id IS NOT NULL'
-      ).bind(id).first();
-      if (!row) return json({ ok: false, error: 'Not found' }, 404);
-      return json({ ok: true, song: row });
-    } catch (e) {
-      return json({ ok: false, error: 'Database query failed' }, 500);
-    }
-  }
-
-  if (p === '/api/app/songs' && req.method === 'GET') {
-    const gate = await requireChannelMember(req, null, url, env);
-    if (!gate.ok) return gate.response;
-    const page = Math.max(0, parseInt(url.searchParams.get('page') || '0', 10) || 0);
-    const limit = Math.min(50, Math.max(1, parseInt(url.searchParams.get('limit') || '20', 10) || 20));
-    const offsetParam = url.searchParams.get('offset');
-    const offset = offsetParam !== null ? Math.max(0, parseInt(offsetParam, 10) || 0) : page * limit;
-    const genre = (url.searchParams.get('genre') || 'channel').trim();
-    const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
-    const sort = sanitizeSortMode(url.searchParams.get('sort'));
-    const params = [];
-    let where = ' WHERE file_id IS NOT NULL';
-    where += buildGenreWhereClause(genre, params);
-    if (q) {
-      where += ' AND (lower(COALESCE(title, "")) LIKE ? OR lower(COALESCE(artist, "")) LIKE ? OR lower(COALESCE(genre, "")) LIKE ?)';
-      const likeQ = '%' + q.toLowerCase() + '%';
-      params.push(likeQ, likeQ, likeQ);
-    }
-    const orderBy = buildOrderByClause(sort);
-
-    try {
-      let total = 0;
-      try {
-        const cntRow = await env.MY_DB.prepare('SELECT COUNT(*) AS cnt FROM songs' + where).bind(...params).first();
-        total = Number(cntRow && cntRow.cnt) || 0;
-      } catch (e) {}
-      let result;
-      try {
-        const sql =
-          'SELECT rowid AS id, file_id, title, artist, album, genre, channel_msg_id, artwork_url, source, owner_id, created_at FROM songs' +
-          where +
-          orderBy +
-          ' LIMIT ? OFFSET ?';
-        result = await env.MY_DB.prepare(sql).bind(...params, limit, offset).all();
-      } catch (columnError) {
-        const sql =
-          'SELECT rowid AS id, file_id, title, artist, album, genre, channel_msg_id, NULL AS artwork_url FROM songs' +
-          where +
-          orderBy +
-          ' LIMIT ? OFFSET ?';
-        result = await env.MY_DB.prepare(sql).bind(...params, limit, offset).all();
-      }
-      return json({ ok: true, page, offset, limit, total, sort, songs: result.results || [] });
-    } catch (e) {
-      console.error('Mini App songs API error:', e && e.message ? e.message : e);
-      return json({ ok: false, page, limit, sort, songs: [], error: 'Database query failed' }, 500);
-    }
-  }
-
-  if (p === '/api/app/songs/index' && req.method === 'GET') {
-    const gate = await requireChannelMember(req, null, url, env);
-    if (!gate.ok) return gate.response;
-    const genre = (url.searchParams.get('genre') || 'channel').trim();
-    const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
-    const sort = sanitizeSortMode(url.searchParams.get('sort'));
-    const params = [];
-    let where = ' WHERE file_id IS NOT NULL';
-    where += buildGenreWhereClause(genre, params);
-    if (q) {
-      where += ' AND (lower(COALESCE(title, "")) LIKE ? OR lower(COALESCE(artist, "")) LIKE ? OR lower(COALESCE(genre, "")) LIKE ?)';
-      const likeQ = '%' + q.toLowerCase() + '%';
-      params.push(likeQ, likeQ, likeQ);
-    }
-    const orderBy = buildOrderByClause(sort);
-    try {
-      const { results } = await env.MY_DB.prepare(
-        'SELECT rowid AS id, title, artist, created_at FROM songs' + where + orderBy
-      ).bind(...params).all();
-      const rows = results || [];
-      const total = rows.length;
-      const resolvedDates = sort === 'newest' ? resolveNewestAnchorDates(rows) : [];
-      const anchors = [];
-      if (total > 0) {
-        const step = Math.max(1, Math.floor(total / 64));
-        for (let i = 0; i < total; i += step) {
-          const r = rows[i];
-          const label = sort === 'title'
-            ? formatAlphaAnchor(r.title)
-            : sort === 'artist'
-              ? formatAlphaAnchor(r.artist)
-              : formatAnchorDateLabel(resolvedDates[i], i + 1, null);
-          anchors.push({ offset: i, id: r.id, label });
-        }
-        if (anchors[anchors.length - 1].offset !== total - 1) {
-          const last = rows[total - 1];
-          const lastLabel = sort === 'title'
-            ? formatAlphaAnchor(last.title)
-            : sort === 'artist'
-              ? formatAlphaAnchor(last.artist)
-              : formatAnchorDateLabel(resolvedDates[total - 1], total, null);
-          anchors.push({ offset: total - 1, id: last.id, label: lastLabel });
-        }
-      }
-      return json({ ok: true, total, sort, bulkBuckets: [], anchors });
-    } catch (e) {
-      return json({ ok: false, total: 0, anchors: [] }, 500);
-    }
-  }
-
-  if (p === '/api/app/genres') {
-    const gate = await requireChannelMember(req, null, url, env);
-    if (!gate.ok) return gate.response;
-    try {
-      const { results } = await env.MY_DB.prepare(
-        "SELECT title, artist, genre FROM songs WHERE file_id IS NOT NULL AND (source IS NULL OR source != 'user') AND channel_msg_id IS NOT NULL AND channel_msg_id > 0"
-      ).all();
-      const counts = new Map();
-      for (const r of results || []) {
-        const rawG = String(r.genre || '');
-        const tokens = rawG.toLowerCase().split(/[,/|]+/).map((s) => s.trim()).filter(Boolean);
-        const meaningful = tokens.filter((tk) => !IGNORED_GENRE_TOKENS.has(tk));
-        const fallbackTxt = (String(r.artist || '') + ' ' + String(r.title || '')).toLowerCase();
-        for (const slug of GENRE_ORDER) {
-          const aliases = GENRE_ALIAS_MAP[slug] || [];
-          const hit = meaningful.some((tk) => aliases.some((a) => tk.includes(a))) || (meaningful.length === 0 && aliases.some((a) => fallbackTxt.includes(a)));
-          if (hit) counts.set(slug, (counts.get(slug) || 0) + 1);
-        }
-        rawG
-          .split(/[,/|]/)
-          .map((s) => s.trim())
-          .filter(Boolean)
-          .forEach((part) => {
-            const pl = part.toLowerCase();
-            if (IGNORED_GENRE_TOKENS.has(pl)) return;
-            const mapped = GENRE_ORDER.some((slug) => (GENRE_ALIAS_MAP[slug] || []).some((a) => pl.includes(a)));
-            if (!mapped) {
-              counts.set(part, (counts.get(part) || 0) + 1);
-            }
-          });
-      }
-      const genres = [];
-      for (const slug of GENRE_ORDER) {
-        if ((counts.get(slug) || 0) > 0) genres.push({ key: slug, count: counts.get(slug) });
-      }
-      for (const [k, v] of counts.entries()) {
-        if (v > 0 && !GENRE_ORDER.includes(k)) genres.push({ key: k, count: v });
-      }
-      return json({ ok: true, genres: genres.slice(0, 20) });
-    } catch (e) {
-      return json({ ok: false, genres: [] });
-    }
-  }
-
-  if (p === '/api/app/lyrics') {
-    const gate = await requireChannelMember(req, null, url, env);
-    if (!gate.ok) return gate.response;
-    const rawArtist = url.searchParams.get('artist') || '';
-    const rawTitle = url.searchParams.get('title') || '';
-    const songIdParam = (url.searchParams.get('songId') || '').trim().slice(0, 64);
-    const targetDuration = Number(url.searchParams.get('duration')) || 0;
-    const variantInfo = extractSongVariantInfo(rawArtist, rawTitle);
-    const normObj = normalizeArtistTitle(rawArtist, rawTitle);
-    const cleanArtist = normObj.artist;
-    const cleanTitle = normObj.title;
-    if (!cleanArtist && !cleanTitle) return json({ notFound: true, message: 'Lyrics not found' });
-
-    const durBucket = targetDuration > 0 ? Math.round(targetDuration / 4) * 4 : 0;
-    const lyrCacheKey = 'v3|' + cleanArtist.toLowerCase() + '|' + cleanTitle.toLowerCase() + '|' + durBucket + '|' + (variantInfo.isModifiedSpeed ? 'spd' : 'norm');
-
-    if (env && env.MY_DB) {
-      try {
-        const cachedRow = await env.MY_DB.prepare(
-          'SELECT synced, lyrics, created_at FROM lyrics_cache WHERE cache_key=?'
-        ).bind(lyrCacheKey).first();
-        if (cachedRow && cachedRow.lyrics) {
-          const isSyncedCached = Boolean(cachedRow.synced);
-          const ageSec = Math.floor(Date.now() / 1000) - (Number(cachedRow.created_at) || 0);
-          if (isSyncedCached || (durBucket === 0 && ageSec < 300) || (durBucket > 0 && ageSec < 900)) {
-            return json({ ok: true, synced: isSyncedCached, lyrics: cachedRow.lyrics, fromCache: true });
-          }
-        }
-      } catch (e) {}
-    }
-
-    const saveLyricsToDb = async (resObj, sourceName) => {
-      if (!env || !env.MY_DB || !resObj || !resObj.lyrics) return;
-      if (durBucket === 0 && !resObj.synced) return;
-      try {
-        await env.MY_DB.prepare(
-          'INSERT INTO lyrics_cache(cache_key, song_id, artist, title, duration_bucket, synced, time_scale, lyrics, source, created_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(cache_key) DO UPDATE SET synced=excluded.synced, lyrics=excluded.lyrics, created_at=excluded.created_at'
-        )
-          .bind(
-            lyrCacheKey,
-            songIdParam,
-            cleanArtist,
-            cleanTitle,
-            durBucket,
-            resObj.synced ? 1 : 0,
-            1,
-            String(resObj.lyrics),
-            String(sourceName || ''),
-            Math.floor(Date.now() / 1000)
-          )
-          .run();
-      } catch (e) {}
-    };
-
-    const scoreOpts = {
-      allowDurationShift: variantInfo.isModifiedSpeed,
-      wantsInstrumental: variantInfo.wantsInstrumental,
-    };
-    const nativePairs = [{ artist: cleanArtist, title: cleanTitle }];
-    const extraPairs = [];
-    const seenPairKeys = new Set([cleanArtist.toLowerCase() + '||' + cleanTitle.toLowerCase()]);
-    const addExtraPair = (a, tStr) => {
-      const ca = String(a || '').trim();
-      const ct = String(tStr || '').trim();
-      if (!ct) return;
-      const k = ca.toLowerCase() + '||' + ct.toLowerCase();
-      if (!seenPairKeys.has(k)) {
-        seenPairKeys.add(k);
-        extraPairs.push({ artist: ca, title: ct });
-      }
-    };
-
-    const resolveCanonicalPairs = async () => {
-      const itTerm = ((cleanArtist ? cleanArtist + ' ' : '') + cleanTitle).trim();
-      if (itTerm) {
-        try {
-          const itRes = await fetch(
-            'https://itunes.apple.com/search?term=' + encodeURIComponent(itTerm) + '&entity=song&limit=5',
-            { signal: AbortSignal.timeout(3500) }
-          );
-          if (itRes.ok) {
-            const itJson = await itRes.json();
-            const results = Array.isArray(itJson && itJson.results) ? itJson.results : [];
-            let bestIt = null;
-            let bestItScore = -999;
-            for (const tr of results) {
-              if (!tr || !tr.trackName) continue;
-              const trDur = tr.trackTimeMillis ? Math.round(tr.trackTimeMillis / 1000) : 0;
-              const sc = scoreLyricsCandidate(cleanArtist, cleanTitle, targetDuration, tr.artistName || '', tr.trackName || '', trDur, scoreOpts);
-              if (sc > bestItScore) {
-                bestItScore = sc;
-                bestIt = tr;
-              }
-            }
-            if (bestIt && bestItScore >= 48) {
-              const normBest = normalizeArtistTitle(bestIt.artistName || cleanArtist, bestIt.trackName || cleanTitle);
-              addExtraPair(normBest.artist || bestIt.artistName || cleanArtist, normBest.title || normalizeLyricsText(bestIt.trackName));
-            }
-          }
-        } catch (e) {}
-      }
-      const tArtist = translitToLatin(cleanArtist);
-      const tTitle = translitToLatin(cleanTitle);
-      if ((tArtist && tArtist !== cleanArtist) || (tTitle && tTitle !== cleanTitle)) {
-        addExtraPair(tArtist || cleanArtist, tTitle || cleanTitle);
-      }
-    };
-
-    const hasNonLatin = /[^\u0000-\u024F\s\-'".,!?()0-9]/.test(cleanArtist + ' ' + cleanTitle);
-    if (hasNonLatin) {
-      await resolveCanonicalPairs();
-    }
-
-    const countNonEmptyLines = (txt) => String(txt || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean).length;
-    const isStubLyrics = (txt) => countNonEmptyLines(txt) < 4 || String(txt || '').trim().length < 48;
-
-    const finalizeSyncedText = (rawSynced, candDur) => {
-      let s = String(rawSynced || '').trim();
-      if (!s) return '';
-      if (variantInfo.isModifiedSpeed && targetDuration > 15 && candDur > 15) {
-        s = scaleLrcTimestamps(s, targetDuration, candDur);
-      }
-      return s;
-    };
-
-    const isSyncedTimingValid = (syncedStr, candDur) => {
-      if (!syncedStr || isStubLyrics(syncedStr)) return false;
-      if (variantInfo.isModifiedSpeed) return true;
-      if (targetDuration > 0) {
-        if (candDur > 0 && Math.abs(candDur - targetDuration) > 12) return false;
-        const maxTs = getLrcMaxTimestampSec(syncedStr);
-        if (maxTs > targetDuration + 10) return false;
-      }
-      return true;
-    };
-
-    const pickBestLrclib = (list, desiredDuration, qArtist, qTitle) => {
-      if (!Array.isArray(list)) return null;
-      const scored = [];
-      for (const item of list) {
-        if (!item || (!item.syncedLyrics && !item.plainLyrics)) continue;
-        const candDur = Number(item.duration) || 0;
-        const sc = scoreLyricsCandidate(
-          qArtist || cleanArtist,
-          qTitle || cleanTitle,
-          desiredDuration,
-          item.artistName || item.artist || '',
-          item.trackName || item.name || item.title || '',
-          candDur,
-          scoreOpts
-        );
-        if (sc < 52) continue;
-        const syncedText = finalizeSyncedText(item.syncedLyrics || '', candDur);
-        const plainText = String(item.plainLyrics || '').trim();
-        const syncedValid = Boolean(syncedText) && isSyncedTimingValid(syncedText, candDur);
-        const chosenSynced = syncedValid || (Boolean(syncedText) && !plainText && (!desiredDuration || candDur <= 0 || Math.abs(candDur - desiredDuration) <= 14));
-        const body = chosenSynced ? syncedText : (plainText || syncedText);
-        if (!body) continue;
-        scored.push({
-          body,
-          score: sc - (isStubLyrics(body) ? 25 : 0) + (syncedValid ? 10 : 0),
-          synced: chosenSynced,
-          dur: candDur,
-          len: body.length,
-        });
-      }
-      if (scored.length === 0) return null;
-      scored.sort((a, b) => {
-        if (Math.abs(a.score - b.score) >= 5) return b.score - a.score;
-        if (a.synced !== b.synced) return a.synced ? -1 : 1;
-        if (b.score !== a.score) return b.score - a.score;
-        return b.len - a.len;
-      });
-      const top = scored[0];
-      return {
-        synced: top.synced,
-        lyrics: top.body,
-        duration: top.dur,
-        score: top.score,
-      };
-    };
-
-    const runLrclibForPairs = async (pairList) => {
-      for (const pair of pairList) {
-        let fallbackExact = null;
-        if (pair.artist && pair.title) {
-          try {
-            let u = 'https://lrclib.net/api/get?artist_name=' + encodeURIComponent(pair.artist) + '&track_name=' + encodeURIComponent(pair.title);
-            if (!variantInfo.isModifiedSpeed && targetDuration > 0) {
-              u += '&duration=' + encodeURIComponent(String(Math.round(targetDuration)));
-            }
-            const r = await fetch(u, { signal: AbortSignal.timeout(5500), headers: { 'User-Agent': 'GroveMusicBot/7.0' } });
-            if (r.ok) {
-              const d = await r.json();
-              if (d && (d.syncedLyrics || d.plainLyrics)) {
-                const candDur = Number(d.duration) || 0;
-                const sc = scoreLyricsCandidate(
-                  pair.artist,
-                  pair.title,
-                  targetDuration,
-                  d.artistName || pair.artist,
-                  d.trackName || pair.title,
-                  candDur,
-                  scoreOpts
-                );
-                if (sc >= 52) {
-                  const syncedText = finalizeSyncedText(d.syncedLyrics || '', candDur);
-                  const plainText = String(d.plainLyrics || '').trim();
-                  const syncedValid = Boolean(syncedText) && isSyncedTimingValid(syncedText, candDur);
-                  const isExactDur = variantInfo.isModifiedSpeed || targetDuration <= 0 || (candDur > 0 && Math.abs(candDur - targetDuration) <= 2.5);
-                  if (syncedValid && isExactDur) {
-                    return { ok: true, synced: true, lyrics: syncedText, score: sc + 10 };
-                  }
-                  const useBody = syncedValid ? syncedText : (plainText || syncedText);
-                  const useSynced = syncedValid || Boolean(!plainText && syncedText && (!targetDuration || candDur <= 0 || Math.abs(candDur - targetDuration) <= 14));
-                  fallbackExact = { synced: useSynced, lyrics: useBody, duration: candDur, score: sc + (syncedValid ? 10 : 0) };
-                }
-              }
-            }
-          } catch (e) {}
-        }
-        const searchQueries = [];
-        if (pair.artist && pair.title) {
-          searchQueries.push(
-            'https://lrclib.net/api/search?artist_name=' +
-              encodeURIComponent(pair.artist) +
-              '&track_name=' +
-              encodeURIComponent(pair.title)
-          );
-        }
-        const qCombined = ((pair.artist ? pair.artist + ' ' : '') + pair.title).trim();
-        if (qCombined) searchQueries.push('https://lrclib.net/api/search?q=' + encodeURIComponent(qCombined));
-        if (!pair.artist && pair.title && pair.title.length >= 2) {
-          searchQueries.push('https://lrclib.net/api/search?track_name=' + encodeURIComponent(pair.title));
-        }
-        let bestSearch = null;
-        for (const u of searchQueries) {
-          try {
-            const r = await fetch(u, { signal: AbortSignal.timeout(5500), headers: { 'User-Agent': 'GroveMusicBot/7.0' } });
-            if (r.ok) {
-              const best = pickBestLrclib(await r.json(), targetDuration, pair.artist, pair.title);
-              if (best) {
-                if (!bestSearch || best.score > bestSearch.score || (best.score === bestSearch.score && best.synced && !bestSearch.synced)) {
-                  bestSearch = best;
-                }
-                if (bestSearch.synced && !isStubLyrics(bestSearch.lyrics) && bestSearch.score >= 80 && (variantInfo.isModifiedSpeed || targetDuration <= 0 || (bestSearch.duration > 0 && Math.abs(bestSearch.duration - targetDuration) <= 2.5))) {
-                  return { ok: true, synced: true, lyrics: bestSearch.lyrics, score: bestSearch.score };
-                }
-              }
-            }
-          } catch (e) {}
-        }
-        const chooseBetter = (a, b) => {
-          if (!a) return b;
-          if (!b) return a;
-          if (a.synced !== b.synced && Math.abs(a.score - b.score) < 12) return a.synced ? a : b;
-          return a.score >= b.score ? a : b;
-        };
-        const chosen = chooseBetter(bestSearch, fallbackExact);
-        if (chosen) {
-          return { ok: true, synced: Boolean(chosen.synced), lyrics: chosen.lyrics, score: chosen.score };
-        }
-      }
-      return null;
-    };
-
-    const runGeniusForPairs = async (pairList) => {
-      const geniusHeaders = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        Accept: 'application/json, text/html, */*',
-        'Accept-Language': 'en-US,en;q=0.9',
-      };
-      for (const pair of pairList) {
-        const qStr = ((pair.artist ? pair.artist + ' ' : '') + pair.title).trim();
-        if (!qStr) continue;
-        try {
-          const gs = await fetch('https://genius.com/api/search/multi?q=' + encodeURIComponent(qStr), {
-            signal: AbortSignal.timeout(4000),
-            headers: geniusHeaders,
-          });
-          if (!gs.ok) continue;
-          const gd = await gs.json();
-          const sections = (gd && gd.response && Array.isArray(gd.response.sections) && gd.response.sections) || [];
-          let bestHitUrl = '';
-          let bestHitScore = -999;
-          for (const sec of sections) {
-            const hits = Array.isArray(sec.hits) ? sec.hits : [];
-            for (const h of hits) {
-              if (!h || h.type !== 'song' || !h.result || !h.result.url) continue;
-              const resObj = h.result;
-              const candArtist = (resObj.primary_artist && resObj.primary_artist.name) || resObj.artist_names || '';
-              const candTitle = resObj.title || resObj.title_with_featured || '';
-              const sc = scoreLyricsCandidate(pair.artist || cleanArtist, pair.title || cleanTitle, 0, candArtist, candTitle, 0, {
-                allowDurationShift: true,
-                wantsInstrumental: variantInfo.wantsInstrumental,
-              });
-              if (sc > bestHitScore) {
-                bestHitScore = sc;
-                bestHitUrl = resObj.url;
-              }
-            }
-          }
-          const minRequired = (pair.artist || cleanArtist) ? 58 : 55;
-          if (bestHitUrl && bestHitScore >= minRequired) {
-            const pageRes = await fetch(bestHitUrl, {
-              signal: AbortSignal.timeout(4800),
-              headers: geniusHeaders,
-            });
-            if (pageRes.ok) {
-              const html = await pageRes.text();
-              const text = extractGeniusLyricsFromHtml(html);
-              if (text.length > 20) {
-                return { ok: true, synced: false, lyrics: text, score: bestHitScore };
-              }
-            }
-          }
-        } catch (e) {}
-      }
-      return null;
-    };
-
-    let bestPartial = null;
-    const nativeLrclib = await runLrclibForPairs(nativePairs);
-    if (nativeLrclib && !isStubLyrics(nativeLrclib.lyrics)) {
-      await saveLyricsToDb(nativeLrclib, 'lrclib');
-      return json({ ok: true, synced: nativeLrclib.synced, lyrics: nativeLrclib.lyrics });
-    }
-    if (nativeLrclib) bestPartial = nativeLrclib;
-
-    const nativeGenius = await runGeniusForPairs(nativePairs);
-    if (nativeGenius && !isStubLyrics(nativeGenius.lyrics)) {
-      await saveLyricsToDb(nativeGenius, 'genius');
-      return json({ ok: true, synced: false, lyrics: nativeGenius.lyrics });
-    }
-    if (!bestPartial && nativeGenius) bestPartial = nativeGenius;
-
-    if (!hasNonLatin && extraPairs.length === 0) {
-      await resolveCanonicalPairs();
-    }
-    if (extraPairs.length > 0) {
-      const extraLrclib = await runLrclibForPairs(extraPairs);
-      if (extraLrclib && !isStubLyrics(extraLrclib.lyrics)) {
-        await saveLyricsToDb(extraLrclib, 'lrclib_extra');
-        return json({ ok: true, synced: extraLrclib.synced, lyrics: extraLrclib.lyrics });
-      }
-      const extraGenius = await runGeniusForPairs(extraPairs);
-      if (extraGenius && !isStubLyrics(extraGenius.lyrics)) {
-        await saveLyricsToDb(extraGenius, 'genius_extra');
-        return json({ ok: true, synced: false, lyrics: extraGenius.lyrics });
-      }
-      if (!bestPartial) bestPartial = extraLrclib || extraGenius;
-    }
-
-    for (const pair of [...nativePairs, ...extraPairs]) {
-      if (!pair.artist || !pair.title) continue;
-      try {
-        const u = 'https://api.lyrics.ovh/v1/' + encodeURIComponent(pair.artist) + '/' + encodeURIComponent(pair.title);
-        const r = await fetch(u, { signal: AbortSignal.timeout(4000) });
-        if (r.ok) {
-          const d = await r.json();
-          if (d && d.lyrics && d.lyrics.trim().length > 20) {
-            const ovhRes = { ok: true, synced: false, lyrics: d.lyrics.trim() };
-            await saveLyricsToDb(ovhRes, 'lyrics_ovh');
-            return json(ovhRes);
-          }
-        }
-      } catch (e) {}
-    }
-
-    if (bestPartial && bestPartial.lyrics) {
-      await saveLyricsToDb(bestPartial, 'partial');
-      return json({ ok: true, synced: Boolean(bestPartial.synced), lyrics: bestPartial.lyrics });
-    }
-    return json({ notFound: true, message: 'Lyrics not found' });
-  }
 
   if (p === '/api/app/lyrics/translate' && req.method === 'POST') {
     let b = {};
@@ -5418,8 +4392,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
     overlay.addEventListener('click', function (e) {
       if (Date.now() < suppressClickUntil && e.target && e.target.closest && e.target.closest('.sheet-handle-zone, .sheet-header-row')) {
-        e.preventDefault();
-        e.stopPropagation();
+          e.stopPropagation();
         return;
       }
       if (e.target === overlay) closeSheet(sheetId);
@@ -5455,7 +4428,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       window.addEventListener('touchend', onTouchEnd, { capture: true, passive: false });
       window.addEventListener('touchcancel', onCancel, { capture: true, passive: false });
       window.addEventListener('blur', onCancel, { capture: true });
-      if (e.cancelable) e.preventDefault();
     }
 
     function onMove(e) {
@@ -8247,12 +7219,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         state.playbackPool = (cur ? [cur] : []).concat(fisherYatesShuffle(rest));
         state.playbackPoolIndex = 0;
       }
-
       var res = playbackQueueRules.advanceNext(state, {
         shuffle: state.shuffle,
         shuffleFn: shufflePlaybackCycle
       });
-
       if (res && res.song) {
         if (res.restartOnly) {
           try { audio.currentTime = 0; audio.play().catch(function(){}); } catch (e) {}
@@ -8262,7 +7232,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         return;
       }
     }
-
     if (state.queue.length === 0) {
       if (state.songs.length > 0) playSong(state.songs[0], { queueList: state.songs, sectionSource: 'library' });
       return;
@@ -8312,7 +7281,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       return;
     }
 
-    if (state.autoPlay !== false) {
+    if (state.autoPlay !== false && state.sectionSource === 'favorites') {
       setTimeout(function () {
         if (!state.currentSong || String(state.currentSong.id || state.currentSong.file_id || state.currentSong.stream_url || 'unknown') !== endedKey) return;
         playNextSong();
@@ -8325,6 +7294,25 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   audio.addEventListener('timeupdate', function () {
     syncTimeLabels();
     syncLyricsTime((audio.currentTime || 0) + 0.12);
+
+    if (audio.duration > 0 && audio.currentTime >= audio.duration - 0.5 && !audio.paused) {
+      var endedSong = state.currentSong;
+      if (!endedSong) return;
+      var endedKey = String(endedSong.id || endedSong.file_id || endedSong.stream_url || 'unknown');
+      if (endedTransitionSongKey === endedKey) return;
+      endedTransitionSongKey = endedKey;
+
+      audio.pause();
+      if (state.repeat === 'one') {
+        audio.currentTime = 0;
+        audio.play().catch(function(){});
+        endedTransitionSongKey = '';
+      } else if (state.autoPlay !== false && state.sectionSource === 'favorites') {
+        playNextSong();
+      } else {
+        setPlayingVisuals(false);
+      }
+    }
   });
   function handleAudioDurationResolved() {
     audio.volume = 1;
@@ -8505,14 +7493,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function flushWebViewHitTest() {
-    /* Commit transform/visibility changes before the next tap in Telegram WebView. */
     try {
+      if (document.activeElement && typeof document.activeElement.blur === 'function') {
+        document.activeElement.blur();
+      }
+      if (window.getSelection) window.getSelection().removeAllRanges();
       var root = document.documentElement;
-      void root.offsetHeight;
-      if (window.getComputedStyle) window.getComputedStyle(root).transform;
-      requestAnimationFrame(function () {
-        void root.offsetHeight;
-      });
+      void root.offsetHeight; // force reflow
     } catch (e) {}
   }
 
@@ -11672,6 +10659,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             if (secIdx !== -1) {
               state.sectionIndex = secIdx;
               state.playingFromPriority = false;
+              if (state.shuffle && Array.isArray(state.playbackPool)) {
+                var poolIdx = state.playbackPool.findIndex(function (p) { return isSameSong(p, track); });
+                if (poolIdx !== -1) state.playbackPoolIndex = poolIdx;
+              }
               playbackQueueRules.syncDisplayQueue(state);
               playSong(track, { fromQueueEngine: true, preservePool: true });
               return;
@@ -11741,24 +10732,31 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         showToast(t('emptyQueue'), '⚠️');
         return;
       }
-      var baseSec = (Array.isArray(state.sectionQueue) && state.sectionQueue.length > 0)
-        ? state.sectionQueue
-        : state.queue;
+      state.shuffle = true;
       var curSong = state.currentSong;
+      var baseSec = state.queue.slice();
       var hasCur = curSong && baseSec.some(function (s) { return isSameSong(s, curSong); });
+
       if (baseSec.length > 1) {
         var restQ = hasCur ? baseSec.filter(function (s) { return !isSameSong(s, curSong); }) : baseSec.slice();
         var curObj = hasCur ? baseSec.find(function (s) { return isSameSong(s, curSong); }) : baseSec[0];
-        state.playbackPool = (curObj ? [curObj] : []).concat(fisherYatesShuffle(restQ));
+        var newQueue = (curObj ? [curObj] : []).concat(fisherYatesShuffle(restQ));
+        state.sectionQueue = newQueue;
+        state.priorityQueue = [];
+        state.sectionIndex = 0;
+        state.playingFromPriority = false;
+        state.playbackPool = newQueue.slice();
         state.playbackPoolIndex = 0;
       } else {
+        state.sectionQueue = baseSec.slice();
         state.playbackPool = baseSec.slice();
         state.playbackPoolIndex = baseSec.length > 0 ? 0 : -1;
       }
-      state.shuffle = true;
+
       if (playbackQueueRules) playbackQueueRules.syncDisplayQueue(state);
       syncShuffleUI();
       haptic('light');
+      renderQueueTab();
       var qSub = state.currentSong ? ((state.currentSong.title || '') + (state.currentSong.artist ? ' · ' + state.currentSong.artist : '')) : '';
       showToast(t('shuffle'), '🔀', null, { variant: 'shuffle', subtitle: qSub || t('shuffleSub') });
     });
