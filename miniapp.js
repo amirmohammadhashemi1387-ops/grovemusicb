@@ -992,7 +992,6 @@ export function isValidTranslationText(orig, translated, targetLang) {
 export async function handleMiniApp(req, env) {
   const url = new URL(req.url);
   const p = url.pathname;
-  await ensureMiniAppSchema(env);
 
   if (req.method === 'OPTIONS') {
     return new Response(null, {
@@ -1014,6 +1013,20 @@ export async function handleMiniApp(req, env) {
       },
     });
   }
+
+  // The HTML shell loads the actual client bundle from this path.
+  if (p === '/app/app.js') {
+    return new Response(buildMiniAppJS(), {
+      headers: {
+        'Content-Type': 'application/javascript; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  }
+
+  // Initialize database schema only for API/audio routes, not static app assets.
+  await ensureMiniAppSchema(env);
 
   if (p.startsWith('/audio/')) {
     const fileId = decodeURIComponent(p.slice('/audio/'.length));
