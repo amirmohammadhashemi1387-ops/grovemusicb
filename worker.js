@@ -2601,7 +2601,12 @@ const groveMusicWorker = {
     // The previous order forced every first /app request to wait for all bot
     // schema migrations; a transient D1 cold-start/reset could therefore make
     // Telegram's first WebView navigation fail with ERR_CONNECTION_RESET.
-    if (url.pathname.startsWith('/app') || url.pathname.startsWith('/api/app') || url.pathname.startsWith('/audio/')) {
+    if (
+      url.pathname === '/' && req.method === 'GET' ||
+      url.pathname.startsWith('/app') ||
+      url.pathname.startsWith('/api/app') ||
+      url.pathname.startsWith('/audio/')
+    ) {
       try {
         return await handleMiniApp(req, env);
       } catch (error) {
