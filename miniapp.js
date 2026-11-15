@@ -1135,7 +1135,8 @@ export async function handleMiniApp(req, env) {
     return new Response(buildMiniAppHTML(), {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'public, max-age=30, s-maxage=300, stale-while-revalidate=120',
+        // Always serve the latest shell; the large JS bundle is separately versioned.
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
         'X-Content-Type-Options': 'nosniff',
       },
     });
@@ -1987,27 +1988,55 @@ export function buildMiniAppHTML() {
       if (window.__groveTelegramSdkPromise) return window.__groveTelegramSdkPromise;
       window.__groveTelegramSdkPromise = new Promise(function (resolve) {
         var attempt = 0;
+        var settled = false;
         var delays = [250, 550, 1000, 1800, 2800];
+        var requestTimeoutMs = 6000;
         function finish(ok) {
+          if (settled) return;
+          settled = true;
           window.__groveTelegramSdkReady = Boolean(ok && window.Telegram && window.Telegram.WebApp);
           resolve(window.__groveTelegramSdkReady);
         }
         function retry() {
+          if (settled) return;
           if (window.Telegram && window.Telegram.WebApp) { finish(true); return; }
           if (attempt >= delays.length) { finish(false); return; }
           var wait = delays[attempt++];
           setTimeout(load, wait);
         }
         function load() {
+          if (settled) return;
           if (window.Telegram && window.Telegram.WebApp) { finish(true); return; }
           var script = document.createElement('script');
+          var requestDone = false;
+          var timeoutId = setTimeout(function () {
+            if (requestDone || settled) return;
+            requestDone = true;
+            script.onload = null;
+            script.onerror = null;
+            try { script.remove(); } catch (e) {}
+            console.warn('Grove: Telegram WebApp SDK request timed out; retrying.');
+            retry();
+          }, requestTimeoutMs);
           script.async = true;
           script.src = 'https://telegram.org/js/telegram-web-app.js?grove_retry=' + attempt;
           script.onload = function () {
+            if (requestDone || settled) return;
+            requestDone = true;
+            clearTimeout(timeoutId);
             if (window.Telegram && window.Telegram.WebApp) finish(true);
-            else retry();
+            else {
+              try { script.remove(); } catch (e) {}
+              retry();
+            }
           };
-          script.onerror = retry;
+          script.onerror = function () {
+            if (requestDone || settled) return;
+            requestDone = true;
+            clearTimeout(timeoutId);
+            try { script.remove(); } catch (e) {}
+            retry();
+          };
           document.head.appendChild(script);
         }
         load();
@@ -3639,7 +3668,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261115v18';
+      var base = '/app/app.js?v=20261115v19';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
