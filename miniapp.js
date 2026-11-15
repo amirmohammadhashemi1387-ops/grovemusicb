@@ -1331,11 +1331,7 @@ export async function handleMiniApp(req, env) {
     return new Response(buildMiniAppHTML(), {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        // The shell is identical for every user. Allow the WebView to reuse a
-        // recently successful document so a transient Telegram-proxy reset on
-        // a later launch does not always require a fresh document download.
-        // API responses remain no-store and user-specific data is fetched later.
-        'Cache-Control': 'public, max-age=60, stale-while-revalidate=300',
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
         'X-Content-Type-Options': 'nosniff',
       },
     });
@@ -1346,8 +1342,6 @@ export async function handleMiniApp(req, env) {
     return new Response(buildMiniAppJS(), {
       headers: {
         'Content-Type': 'application/javascript; charset=utf-8',
-        // The bundle URL carries an explicit version. Cache it briefly so
-        // intermittent Telegram-proxy resets do not force a full re-download.
         'Cache-Control': 'public, max-age=300, stale-while-revalidate=600',
         'X-Content-Type-Options': 'nosniff',
       },
@@ -1576,6 +1570,80 @@ export async function handleMiniApp(req, env) {
       isMember: Boolean(member.member),
       quota,
     });
+  }
+
+  if (p === '/api/app/songs/delete' && req.method === 'POST') {
+    let body = {};
+    try { body = await req.json(); } catch (e) {}
+    const gate = await requireChannelMember(req, body, url, env);
+    if (!gate.ok && !(gate.authId && isAdminUser(gate.authId))) {
+      return gate.response;
+    }
+    const authId = String(gate.authId || '').trim();
+    if (!authId) return json({ ok: false, error: 'AUTH_REQUIRED' }, 401);
+    const isAdmin = isAdminUser(authId);
+    const ownerNum = Number(authId);
+
+    const rawIds = Array.isArray(body && body.ids)
+      ? body.ids
+      : (body && body.id != null ? [body.id] : []);
+    const cleanIds = Array.from(new Set(
+      rawIds.map((x) => parseInt(String(x), 10)).filter((n) => Number.isSafeInteger(n) && n > 0)
+    )).slice(0, 100);
+    if (cleanIds.length === 0) {
+      return json({ ok: false, error: 'INVALID_IDS' }, 400);
+    }
+    if (!env || !env.MY_DB) {
+      return json({ ok: false, error: 'DB_UNAVAILABLE' }, 503);
+    }
+
+    await ensureMiniAppSchema(env);
+    const deletedIds = [];
+    let forbiddenCount = 0;
+
+    for (const rowId of cleanIds) {
+      let row = null;
+      try {
+        row = await env.MY_DB.prepare(
+          'SELECT rowid AS id, file_id, artist, title, source, owner_id FROM songs WHERE rowid=?'
+        ).bind(rowId).first();
+      } catch (e) {}
+      if (!row) continue;
+
+      const isUserOwned = String(row.source || '').toLowerCase() === 'user' &&
+        Number.isFinite(ownerNum) && ownerNum > 0 && Number(row.owner_id) === ownerNum;
+      if (!isAdmin && !isUserOwned) {
+        forbiddenCount++;
+        continue;
+      }
+
+      try {
+        if (row.file_id) {
+          await env.MY_DB.prepare('DELETE FROM songs WHERE file_id=? OR rowid=?').bind(row.file_id, rowId).run();
+        } else {
+          await env.MY_DB.prepare('DELETE FROM songs WHERE rowid=?').bind(rowId).run();
+        }
+        deletedIds.push(rowId);
+
+        const songKey = (String(row.artist || '').toLowerCase() + ' - ' + String(row.title || '').toLowerCase()).trim();
+        try {
+          if (songKey) await env.MY_DB.prepare('DELETE FROM versions WHERE song_key=?').bind(songKey).run();
+        } catch (e) {}
+        try {
+          await env.MY_DB.prepare('DELETE FROM lyrics_cache WHERE song_id=?').bind(String(rowId)).run();
+        } catch (e) {}
+        try {
+          await env.MY_DB.prepare('DELETE FROM lyrics_translations_cache WHERE song_id=?').bind(String(rowId)).run();
+        } catch (e) {}
+      } catch (delErr) {
+        console.warn('Song delete failed for id', rowId, delErr && delErr.message ? delErr.message : delErr);
+      }
+    }
+
+    if (deletedIds.length === 0 && forbiddenCount > 0) {
+      return json({ ok: false, error: 'FORBIDDEN' }, 403);
+    }
+    return json({ ok: true, deletedIds, count: deletedIds.length });
   }
 
   // My Songs API: these routes are required by the Mini App's + button and
@@ -2236,8 +2304,8 @@ export async function handleMiniApp(req, env) {
       );
     }
 
-    // Tier 3: Resilient HTTPS batch translation fallback (preserves 1-to-1 line alignment
-    // with indexed 【i】 markers even when Google Translate merges/splits newlines).
+    // Tier 3: Resilient HTTPS batch translation fallback (Bing Translator -> Google -> MyMemory).
+    // Preserves 1-to-1 line alignment with indexed 【i】 markers even when newlines wrap.
     missing = collectMissing();
     if (missing.idxList.length > 0) {
       const browserUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -2287,6 +2355,93 @@ export async function handleMiniApp(req, env) {
         return applied;
       };
 
+      let disableBing = false;
+      let bingSessionPromise = null;
+      const getBingSession = async () => {
+        const now = Date.now();
+        if (globalThis.__groveBingAuth && globalThis.__groveBingAuth.expiresAt > now) {
+          return globalThis.__groveBingAuth;
+        }
+        if (bingSessionPromise) return bingSessionPromise;
+        if (!takeSubrequestBudget()) return null;
+        bingSessionPromise = (async () => {
+          try {
+            const pageRes = await fetch('https://www.bing.com/translator', {
+              headers: { 'User-Agent': browserUa, 'Accept': 'text/html' },
+              signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4500) : undefined,
+            });
+            if (!pageRes.ok) return null;
+            const html = await pageRes.text();
+            const ig = (html.match(/IG:"([^"]+)"/) || html.match(/_G\.IG="([^"]+)"/) || html.match(/[?&]IG=([a-zA-Z0-9]+)/) || html.match(/\bIG\s*=\s*"([^"]+)"/) || [])[1];
+            const params = html.match(/params_AbusePreventionHelper\s*=\s*\[(\d+),\s*"([^"]+)",\s*(\d+)\]/);
+            if (!ig || !params) return null;
+            let cookieStr = '';
+            try {
+              if (typeof pageRes.headers.getSetCookie === 'function') {
+                cookieStr = pageRes.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+              }
+            } catch (ce) {}
+            const authObj = {
+              ig,
+              key: params[1],
+              token: params[2],
+              cookie: cookieStr,
+              expiresAt: Date.now() + 8 * 60 * 1000,
+            };
+            globalThis.__groveBingAuth = authObj;
+            return authObj;
+          } catch (be) {
+            return null;
+          } finally {
+            bingSessionPromise = null;
+          }
+        })();
+        return bingSessionPromise;
+      };
+
+      const fetchBingBatch = async (indices) => {
+        if (disableBing) return false;
+        const auth = await getBingSession();
+        if (!auth || !takeSubrequestBudget()) {
+          disableBing = true;
+          return false;
+        }
+        const tagged = indices.map((uIdx, pos) => '【' + pos + '】 ' + uniqueEntries[uIdx].text.replace(/\r?\n/g, ' ').trim()).join('\n');
+        try {
+          const trRes = await fetch(
+            'https://www.bing.com/ttranslatev3?isVertical=1&&IG=' + encodeURIComponent(auth.ig) + '&IID=translator.5028',
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'User-Agent': browserUa,
+                'Referer': 'https://www.bing.com/translator',
+                ...(auth.cookie ? { 'Cookie': auth.cookie } : {}),
+              },
+              body: '&fromLang=auto-detect&text=' + encodeURIComponent(tagged) +
+                '&to=' + encodeURIComponent(targetLang) +
+                '&token=' + encodeURIComponent(auth.token) +
+                '&key=' + encodeURIComponent(auth.key),
+              signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
+            }
+          );
+          if (!trRes.ok) {
+            if (trRes.status === 401 || trRes.status === 403) globalThis.__groveBingAuth = null;
+            if (trRes.status === 429) disableBing = true;
+            return false;
+          }
+          const bData = await trRes.json();
+          if (bData && bData.statusCode && bData.statusCode >= 200) {
+            globalThis.__groveBingAuth = null;
+            return false;
+          }
+          const combined = Array.isArray(bData) && bData[0] && Array.isArray(bData[0].translations) && bData[0].translations[0]
+            ? String(bData[0].translations[0].text || '') : '';
+          if (applyGoogleCombinedText(combined, indices) > 0) return true;
+        } catch (errBing) {}
+        return false;
+      };
+
       const fetchGoogleBatch = async (indices) => {
         if (disableGoogle) return false;
         const tagged = indices.map((uIdx, pos) => '【' + pos + '】 ' + uniqueEntries[uIdx].text.replace(/\r?\n/g, ' ').trim()).join('\n');
@@ -2323,9 +2478,13 @@ export async function handleMiniApp(req, env) {
       };
 
       const translateBatchViaHttps = async (indices) => {
-        const gOk = await fetchGoogleBatch(indices);
+        const bOk = await fetchBingBatch(indices);
+        const afterBing = indices.filter((uIdx) => !uniqueTrs[uIdx]);
+        if (bOk && afterBing.length === 0) return;
+
+        const gOk = await fetchGoogleBatch(afterBing.length > 0 ? afterBing : indices);
         const remainingInBatch = indices.filter((uIdx) => !uniqueTrs[uIdx]);
-        if (gOk && remainingInBatch.length === 0) return;
+        if ((bOk || gOk) && remainingInBatch.length === 0) return;
 
         // Bounded MyMemory fallback for unresolved lines within strict subrequest budget
         const pairSrc = knownM2mSrc && knownM2mSrc !== targetLang ? knownM2mSrc : (targetLang === 'en' ? 'fa' : 'en');
@@ -2359,12 +2518,12 @@ export async function handleMiniApp(req, env) {
         }
       };
 
-      const chunkSize = 14;
+      const chunkSize = 18;
       const missingChunks = [];
       for (let i = 0; i < missing.idxList.length; i += chunkSize) {
         missingChunks.push(missing.idxList.slice(i, i + chunkSize));
       }
-      await runPool(missingChunks.slice(0, 4).map((ch) => () => translateBatchViaHttps(ch)), 2);
+      await runPool(missingChunks.slice(0, 5).map((ch) => () => translateBatchViaHttps(ch)), 2);
     }
 
     const translations = new Array(rawLines.length).fill('');
@@ -4311,7 +4470,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261115v24';
+      var base = '/app/app.js?v=20261115v26';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -8440,6 +8599,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         setPlayingVisuals(false);
         document.getElementById('miniPlayer').classList.remove('active');
         if (state.playerOpen) closeFullPlayer();
+        saveActivePlaybackSnapshot(true);
       } else if (state.currentSong) {
         if (Array.isArray(state.sectionQueue) && !state.playingFromPriority) {
           state.sectionIndex = state.sectionQueue.findIndex(function (q) { return String(q.id) === String(state.currentSong.id); });
@@ -11611,10 +11771,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         return { res: r, data: d };
       };
 
-      var initialOutcome = await sendTranslateRequest(rawLines, false, state.lyricsSkipLang || 'none');
-      res = initialOutcome.res;
-      data = initialOutcome.data;
-      if (handleApiMembershipDenied(res, data)) return;
+      try {
+        var initialOutcome = await sendTranslateRequest(rawLines, false, state.lyricsSkipLang || 'none');
+        res = initialOutcome.res;
+        data = initialOutcome.data;
+      } catch (initialErr) {
+        res = null;
+        data = null;
+      }
+      if (res && handleApiMembershipDenied(res, data)) return;
       if (mySeq !== lyricsTransSeq) return;
       if (!state.currentSong || String(state.currentSong.id) !== String(targetSong.id) || !state.lyricsTranslateEnabled) {
         applyLyricsTranslationsToDOM([], '', false);
@@ -11639,7 +11804,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
       }
 
-      // If whole-song request failed or returned partial/empty, progressively translate missing unique lines in lean chunks
+      // If whole-song request returned partial (or timed out), progressively translate missing unique lines
       var missingByText = new Map();
       rawLines.forEach(function (ln, idx) {
         var clean = String(ln || '').trim();
@@ -11648,12 +11813,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           missingByText.get(clean).push(idx);
         }
       });
-      if (missingByText.size > 0 && (hasNonEmptyTranslations(merged) || !res || !res.ok || !data || !data.ok)) {
-        if (hasNonEmptyTranslations(merged)) {
-          state.lyricsTranslations = merged;
-          state.lyricsTranslatedKey = cacheKey;
-          applyLyricsTranslationsToDOM(merged, t('lyricsTranslatedBadge', { lang: langLabel }), false);
-        }
+      if (missingByText.size > 0 && hasNonEmptyTranslations(merged)) {
+        state.lyricsTranslations = merged;
+        state.lyricsTranslatedKey = cacheKey;
+        applyLyricsTranslationsToDOM(merged, t('lyricsTranslatedBadge', { lang: langLabel }), false);
         var missKeys = Array.from(missingByText.keys());
         var consecutiveChunkFails = 0;
         for (var ms = 0; ms < missKeys.length; ms += 16) {
@@ -11688,7 +11851,83 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           } catch (err2) {
             consecutiveChunkFails++;
           }
-          if (consecutiveChunkFails >= 2 && !hasNonEmptyTranslations(merged)) break;
+          if (consecutiveChunkFails >= 2) break;
+        }
+      }
+
+      // Client-side direct residential-IP fallback if backend translation tiers failed completely
+      if (!hasNonEmptyTranslations(merged) && missingByText.size > 0) {
+        var clientKeys = Array.from(missingByText.keys());
+        var dstLang = state.lyricsTargetLang || 'fa';
+        var applyClientBatchText = function (cgCombined, sliceKeys) {
+          if (!cgCombined) return 0;
+          var addedCount = 0;
+          var mRe = /(?:【\s*(\d+)\s*】|\[\s*(\d+)\s*\])/g;
+          var mHits = [];
+          var mMatch;
+          while ((mMatch = mRe.exec(cgCombined)) !== null) {
+            var slotIdx = parseInt(mMatch[1] || mMatch[2], 10);
+            if (Number.isInteger(slotIdx) && slotIdx >= 0 && slotIdx < sliceKeys.length) {
+              mHits.push({ slot: slotIdx, bodyStart: mRe.lastIndex, markerStart: mMatch.index });
+            }
+          }
+          if (mHits.length > 0) {
+            for (var mh = 0; mh < mHits.length; mh++) {
+              var endI = mh + 1 < mHits.length ? mHits[mh + 1].markerStart : cgCombined.length;
+              var trBody = cgCombined.slice(mHits[mh].bodyStart, endI).replace(/\r?\n+/g, ' ').trim();
+              if (trBody) {
+                addedCount++;
+                (missingByText.get(sliceKeys[mHits[mh].slot]) || []).forEach(function (pos) {
+                  merged[pos] = trBody;
+                });
+              }
+            }
+          } else {
+            var plainLines = cgCombined.split(/\r?\n/).map(function (ln) {
+              return ln.replace(/^(?:【\s*\d+\s*】|\[\s*\d+\s*\])\s*/, '').trim();
+            }).filter(Boolean);
+            if (plainLines.length === sliceKeys.length) {
+              sliceKeys.forEach(function (origK, kPos) {
+                if (plainLines[kPos]) {
+                  addedCount++;
+                  (missingByText.get(origK) || []).forEach(function (pos) {
+                    merged[pos] = plainLines[kPos];
+                  });
+                }
+              });
+            }
+          }
+          return addedCount;
+        };
+        for (var ck = 0; ck < clientKeys.length && ck < 64; ck += 16) {
+          if (mySeq !== lyricsTransSeq) return;
+          var sliceKeys = clientKeys.slice(ck, ck + 16);
+          var taggedQ = sliceKeys.map(function (lnTxt, pIdx) {
+            return '【' + pIdx + '】 ' + lnTxt.replace(/\r?\n/g, ' ').trim();
+          }).join('\n');
+          var clientEndpoints = [
+            'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' + encodeURIComponent(dstLang) + '&dt=t&q=' + encodeURIComponent(taggedQ),
+            'https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=' + encodeURIComponent(dstLang) + '&q=' + encodeURIComponent(taggedQ)
+          ];
+          var batchSolved = false;
+          for (var epIdx = 0; epIdx < clientEndpoints.length; epIdx++) {
+            try {
+              var cgRes = await fetch(clientEndpoints[epIdx]);
+              if (!cgRes.ok) continue;
+              var cgJson = await cgRes.json();
+              var cgCombined = '';
+              if (Array.isArray(cgJson) && Array.isArray(cgJson[0])) {
+                cgCombined = cgJson[0].map(function (seg) { return Array.isArray(seg) && seg[0] ? String(seg[0]) : (typeof seg === 'string' ? seg : ''); }).join('');
+              } else if (Array.isArray(cgJson) && typeof cgJson[0] === 'string') {
+                cgCombined = cgJson[0];
+              }
+              if (applyClientBatchText(cgCombined, sliceKeys) > 0) {
+                batchSolved = true;
+                break;
+              }
+            } catch (cgErr) {}
+          }
+          if (!batchSolved) break;
         }
       }
 
@@ -15027,11 +15266,122 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
   }
 
+  var GROVE_ACTIVE_SESSION_KEY = 'gm_active_session_v1';
+  var _lastSessionSaveAt = 0;
+  function saveActivePlaybackSnapshot(force) {
+    try {
+      var now = Date.now();
+      if (!force && now - _lastSessionSaveAt < 2500) return;
+      _lastSessionSaveAt = now;
+      if (!state.currentSong) {
+        try { sessionStorage.removeItem(GROVE_ACTIVE_SESSION_KEY); } catch (e0) {}
+        try { localStorage.removeItem(GROVE_ACTIVE_SESSION_KEY); } catch (e0b) {}
+        return;
+      }
+      var snap = JSON.stringify({
+        song: state.currentSong,
+        currentTime: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+        wasPlaying: Boolean(audio && !audio.paused),
+        playerOpen: Boolean(state.playerOpen),
+        activeTab: state.activeTab || 'tabLibrary',
+        updatedAt: now
+      });
+      try { sessionStorage.setItem(GROVE_ACTIVE_SESSION_KEY, snap); } catch (e1) {}
+      try { localStorage.setItem(GROVE_ACTIVE_SESSION_KEY, snap); } catch (e2) {}
+    } catch (e) {}
+  }
+
+  function restoreActivePlaybackSnapshotIfNeeded() {
+    try {
+      if (state.currentSong || window.__groveDeepLinkActive) return;
+      var raw = '';
+      var fromSessionStorage = false;
+      try {
+        raw = sessionStorage.getItem(GROVE_ACTIVE_SESSION_KEY) || '';
+        if (raw) fromSessionStorage = true;
+      } catch (e1) {}
+      if (!raw) {
+        try { raw = localStorage.getItem(GROVE_ACTIVE_SESSION_KEY) || ''; } catch (e2) {}
+      }
+      if (!raw) return;
+      var parsed = JSON.parse(raw);
+      if (!parsed || !parsed.song || !parsed.song.file_id) return;
+      var ageMs = Date.now() - (Number(parsed.updatedAt) || 0);
+      if (!fromSessionStorage && ageMs > 5 * 60 * 1000) return;
+      if (ageMs > 30 * 60 * 1000) return;
+      state.currentSong = parsed.song;
+      if (!Array.isArray(state.sectionQueue) || state.sectionQueue.length === 0) {
+        state.sectionQueue = [parsed.song];
+        state.sectionIndex = 0;
+        if (playbackQueueRules) playbackQueueRules.syncDisplayQueue(state);
+      }
+      updatePlayerUI(parsed.song);
+      if (audio) {
+        var streamUrl = parsed.song.stream_url || ('/audio/' + encodeURIComponent(parsed.song.file_id));
+        audio.preload = 'auto';
+        audio.src = streamUrl;
+        try { audio.load(); } catch (eLoad) {}
+      }
+      document.querySelectorAll('.song-item').forEach(function (el) {
+        el.classList.toggle('playing', el.dataset.id === String(parsed.song.id));
+      });
+      if (typeof loadLyricsForSong === 'function') {
+        try { loadLyricsForSong(parsed.song); } catch (eLyr) {}
+      }
+      if (parsed.activeTab && parsed.activeTab !== state.activeTab) {
+        var tabBtn = document.querySelector('.nav-item[data-tab="' + parsed.activeTab + '"]');
+        if (tabBtn) tabBtn.click();
+      }
+      if (parsed.playerOpen) {
+        openFullPlayer();
+      }
+      var resumeTime = Number(parsed.currentTime) || 0;
+      if (resumeTime > 0 && audio) {
+        var appliedResumeSeek = false;
+        var applyResumeSeek = function () {
+          if (appliedResumeSeek) return;
+          try {
+            if (Number.isFinite(audio.duration) && resumeTime < audio.duration - 0.5) {
+              audio.currentTime = resumeTime;
+              appliedResumeSeek = true;
+              syncTimeLabels();
+            }
+          } catch (e3) {}
+        };
+        audio.addEventListener('loadedmetadata', applyResumeSeek, { once: true });
+        audio.addEventListener('canplay', applyResumeSeek, { once: true });
+      }
+      setPlayingVisuals(false);
+      if (parsed.wasPlaying && audio) {
+        try {
+          var rp = audio.play();
+          if (rp && typeof rp.then === 'function') {
+            rp.then(function () {
+              setPlayingVisuals(true);
+            }).catch(function () {
+              setPlayingVisuals(false);
+            });
+          }
+        } catch (e4) {
+          setPlayingVisuals(false);
+        }
+      }
+    } catch (e) {}
+  }
+
+  if (audio) {
+    audio.addEventListener('timeupdate', function () { saveActivePlaybackSnapshot(false); });
+    audio.addEventListener('pause', function () { saveActivePlaybackSnapshot(true); });
+    audio.addEventListener('play', function () { saveActivePlaybackSnapshot(true); });
+  }
+
   applyTheme(state.theme);
   syncTopHeaderHeight();
   applyPlayerMode(state.playerMode);
   applyI18n();
-  verifyMembershipAndBoot();
+  verifyMembershipAndBoot().then(function (ok) {
+    if (ok) restoreActivePlaybackSnapshotIfNeeded();
+  }).catch(function () {});
 
   var GROVE_REENTRY_HIDDEN_KEY = 'gm_webview_hidden_at_v1';
   var GROVE_REENTRY_RELOAD_KEY = 'gm_webview_reload_at_v1';
@@ -15048,10 +15398,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   clearStaleReentryFlags();
 
   function markGroveWebViewInactive() {
-    // Keep playback and WebView state alive when minimized/deactivated; never force a reload.
+    saveActivePlaybackSnapshot(true);
   }
   var lastForegroundSyncAt = 0;
-  var lastForegroundLibraryRefreshAt = 0;
+  var lastForegroundLibraryRefreshAt = Date.now();
   function onAppForegrounded() {
     clearStaleReentryFlags();
     var now = Date.now();
