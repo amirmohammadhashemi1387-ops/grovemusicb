@@ -49,55 +49,54 @@ const MONTH_NAMES_EN = ['January', 'February', 'March', 'April', 'May', 'June', 
 const TRANSLATE_LANGS = new Set(['fa', 'en', 'ru', 'ar']);
 
 let _miniSchemaReady = false;
-let _miniSchemaPromise = null;
 async function ensureMiniAppSchema(env) {
   if (_miniSchemaReady || !env || !env.MY_DB) return;
-  // All concurrent first-open API requests in a Worker isolate must await one
-  // schema migration. Previously each request could run the same ALTER/CREATE
-  // statements at once, racing D1 during Telegram's initial WebView startup.
-  if (_miniSchemaPromise) return _miniSchemaPromise;
-  const runSchema = (async () => {
-    try {
-      try { await env.MY_DB.prepare('ALTER TABLE songs ADD COLUMN artwork_url TEXT').run(); } catch (e) {}
-      try { await env.MY_DB.prepare("ALTER TABLE songs ADD COLUMN source TEXT DEFAULT 'channel'").run(); } catch (e) {}
-      try { await env.MY_DB.prepare('ALTER TABLE songs ADD COLUMN owner_id INTEGER').run(); } catch (e) {}
-      try { await env.MY_DB.prepare('ALTER TABLE songs ADD COLUMN created_at INTEGER').run(); } catch (e) {}
-      await env.MY_DB.prepare(
-        "CREATE TABLE IF NOT EXISTS user_states(chat_id INTEGER PRIMARY KEY, state_type TEXT, payload TEXT, lang TEXT DEFAULT 'fa')"
-      ).run();
-      await env.MY_DB.prepare(
-        'CREATE TABLE IF NOT EXISTS user_upload_quota(chat_id INTEGER, day_key TEXT, used_count INTEGER DEFAULT 0, PRIMARY KEY(chat_id, day_key))'
-      ).run();
-      await env.MY_DB.prepare(
-        'CREATE TABLE IF NOT EXISTS lyrics_cache(cache_key TEXT PRIMARY KEY, song_id TEXT, artist TEXT, title TEXT, duration_bucket INTEGER, synced INTEGER DEFAULT 0, time_scale REAL DEFAULT 1, lyrics TEXT NOT NULL, source TEXT, created_at INTEGER NOT NULL)'
-      ).run();
-      await env.MY_DB.prepare(
-        'CREATE TABLE IF NOT EXISTS lyrics_translations_cache(cache_key TEXT PRIMARY KEY, song_id TEXT, artist TEXT, title TEXT, target_lang TEXT NOT NULL, detected_lang TEXT, lines_hash TEXT NOT NULL, translations_json TEXT NOT NULL, created_at INTEGER NOT NULL, hits INTEGER DEFAULT 1)'
-      ).run();
+
+  try {
+    // Ensure the base table exists before applying additive migrations. Each
+    // request runs its own async work; no Promise is shared across requests.
+    await env.MY_DB.prepare(
+      "CREATE TABLE IF NOT EXISTS songs(file_id TEXT PRIMARY KEY,title TEXT,artist TEXT,channel_msg_id INTEGER,album TEXT,genre TEXT,artwork_url TEXT,source TEXT DEFAULT 'channel',owner_id INTEGER,created_at INTEGER)"
+    ).run();
+
+    const tableInfo = await env.MY_DB.prepare('PRAGMA table_info(songs)').all();
+    const existing = new Set(((tableInfo && tableInfo.results) || []).map((c) => String(c.name || '').toLowerCase()));
+    const songMigrations = [
+      ['artwork_url', 'ALTER TABLE songs ADD COLUMN artwork_url TEXT'],
+      ['source', "ALTER TABLE songs ADD COLUMN source TEXT DEFAULT 'channel'"],
+      ['owner_id', 'ALTER TABLE songs ADD COLUMN owner_id INTEGER'],
+      ['created_at', 'ALTER TABLE songs ADD COLUMN created_at INTEGER']
+    ];
+    for (const [column, ddl] of songMigrations) {
+      if (existing.has(column)) continue;
       try {
-        const cols = await env.MY_DB.prepare('PRAGMA table_info(user_upload_quota)').all();
-        const names = new Set((cols && Array.isArray(cols.results) ? cols.results : []).map((c) => String(c.name || '').toLowerCase()));
-        if (names.size > 0 && (!names.has('chat_id') || !names.has('used_count'))) {
-          const uidCol = names.has('chat_id') ? 'chat_id' : 'user_id';
-          const cntCol = names.has('used_count') ? 'used_count' : 'count';
-          await env.MY_DB.prepare(
-            'CREATE TABLE IF NOT EXISTS user_upload_quota_v2(chat_id INTEGER, day_key TEXT, used_count INTEGER DEFAULT 0, PRIMARY KEY(chat_id, day_key))'
-          ).run();
-          await env.MY_DB.prepare(
-            'INSERT OR IGNORE INTO user_upload_quota_v2(chat_id, day_key, used_count) SELECT ' + uidCol + ', day_key, COALESCE(' + cntCol + ', 0) FROM user_upload_quota'
-          ).run();
-          await env.MY_DB.prepare('DROP TABLE user_upload_quota').run();
-          await env.MY_DB.prepare('ALTER TABLE user_upload_quota_v2 RENAME TO user_upload_quota').run();
-        }
-      } catch (migErr) {}
-      _miniSchemaReady = true;
-    } catch (e) {
-      console.warn('Mini App schema init deferred:', e && e.message ? e.message : e);
+        await env.MY_DB.prepare(ddl).run();
+      } catch (e) {
+        const message = String(e && e.message || e);
+        if (!new RegExp('duplicate column name:\\s*' + column, 'i').test(message)) throw e;
+      }
     }
-  })();
-  _miniSchemaPromise = runSchema;
-  try { await runSchema; }
-  finally { if (_miniSchemaPromise === runSchema) _miniSchemaPromise = null; }
+
+    await env.MY_DB.prepare(
+      "CREATE TABLE IF NOT EXISTS user_states(chat_id INTEGER PRIMARY KEY, state_type TEXT, payload TEXT, lang TEXT DEFAULT 'fa')"
+    ).run();
+    await env.MY_DB.prepare(
+      'CREATE TABLE IF NOT EXISTS user_upload_quota(chat_id INTEGER, day_key TEXT, used_count INTEGER DEFAULT 0, PRIMARY KEY(chat_id, day_key))'
+    ).run();
+    await env.MY_DB.prepare(
+      'CREATE TABLE IF NOT EXISTS lyrics_cache(cache_key TEXT PRIMARY KEY, song_id TEXT, artist TEXT, title TEXT, duration_bucket INTEGER, synced INTEGER DEFAULT 0, time_scale REAL DEFAULT 1, lyrics TEXT NOT NULL, source TEXT, created_at INTEGER NOT NULL)'
+    ).run();
+    await env.MY_DB.prepare(
+      'CREATE TABLE IF NOT EXISTS lyrics_translations_cache(cache_key TEXT PRIMARY KEY, song_id TEXT, artist TEXT, title TEXT, target_lang TEXT NOT NULL, detected_lang TEXT, lines_hash TEXT NOT NULL, translations_json TEXT NOT NULL, created_at INTEGER NOT NULL, hits INTEGER DEFAULT 1)'
+    ).run();
+
+    // Legacy quota table layouts remain supported by getUserDailyQuota.
+    // Avoid DROP/RENAME migration races during concurrent first-open requests.
+    _miniSchemaReady = true;
+  } catch (e) {
+    console.warn('Mini App schema init failed; request can be retried:', e && e.message ? e.message : e);
+    throw e;
+  }
 }
 
 function getTehranDayKey(nowMs = Date.now()) {
