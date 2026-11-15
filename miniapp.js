@@ -844,10 +844,12 @@ export function scoreLyricsCandidate(targetArtist, targetTitle, targetDuration, 
 
 function cleanTranslatedLineArtifact(s) {
   let str = String(s || '');
-  str = str.replace(/^(?:دانلود\s*فیلم|دانلود\s*آهنگ|زیرنویس\s*فارسی|ترجمه\s*:?)\s*/gi, '');
-  str = str.replace(/(?:دانلود\s*فیلم|دانلود\s*آهنگ|زیرنویس\s*فارسی)\s*/gi, '');
+  // Remove unrelated UI/search-site artifacts even when inserted mid-line.
+  str = str.replace(/(?:دانلود\s*(?:فیلم|آهنگ)|زیرنویس\s*فارسی|download\s*(?:the\s*)?(?:movie|film|song)|free\s+download|watch\s+now)/gi, ' ');
+  str = str.replace(/^(?:ترجمه\s*:?)\s*/gi, '');
   return str
     .replace(/^(?:\[?\d+\]?\s*\|\|\|\s*|\[\s*#\d+\s*\]\s*|【\s*\d+\s*】\s*)/, '')
+    .replace(/\s{2,}/g, ' ')
     .trim();
 }
 
@@ -971,21 +973,24 @@ export function isValidTranslationText(orig, translated, targetLang) {
   const origStr = String(orig || '').trim();
   const trStr = String(translated || '').trim();
   if (!trStr) return false;
-  if (/^(?:دانلود\s*فیلم|دانلود\s*آهنگ|زیرنویس\s*فارسی|ترجمه|Translation|I cannot translate|I'm sorry|Sorry)/i.test(trStr)) {
+  if (/(?:دانلود\s*(?:فیلم|آهنگ)|زیرنویس\s*فارسی|download\s*(?:the\s*)?(?:movie|film|song)|free\s+download|watch\s+now|I cannot translate|I'm sorry)/i.test(trStr)) {
     return false;
   }
   if (!/\p{L}/u.test(origStr)) return true;
   const scriptRe = TARGET_SCRIPT_RE[targetLang];
   if (scriptRe && !scriptRe.test(trStr)) {
     const origWords = origStr.split(/\s+/).filter(Boolean).length;
-    if (origStr.length <= 14 && origWords <= 2 && !/^(?:unknown|error|null|undefined)$/i.test(trStr)) {
-      return true;
-    }
+    // Short names and brand names may legitimately remain in the source language.
+    if (origStr.length <= 10 && origWords <= 2 && !/^(?:unknown|error|null|undefined)$/i.test(trStr)) return true;
     return false;
   }
-  if (origStr.length > 14 && trStr.toLowerCase() === origStr.toLowerCase() && !(scriptRe && scriptRe.test(origStr))) {
-    return false;
+  if (scriptRe && !scriptRe.test(origStr)) {
+    const targetChars = (trStr.match(new RegExp(scriptRe.source, 'gu')) || []).length;
+    const allLetters = (trStr.match(/\p{L}/gu) || []).length;
+    // Reject translations that merely copy the source and add one stray target-script token.
+    if (origStr.length > 10 && (targetChars < 2 || targetChars / Math.max(1, allLetters) < 0.25)) return false;
   }
+  if (trStr.toLowerCase() === origStr.toLowerCase() && !(scriptRe && scriptRe.test(origStr))) return false;
   return true;
 }
 
@@ -1168,6 +1173,203 @@ export async function handleMiniApp(req, env) {
     });
   }
 
+  // Public lyrics lookup used by the player. The previous Mini App bundle called
+  // this endpoint, but the handler had been dropped during the backend rebuild;
+  // that made every uncached/new song fail with "Error loading lyrics".
+  if (p === '/api/app/lyrics' && req.method === 'GET') {
+    const rawArtist = String(url.searchParams.get('artist') || '').trim().slice(0, 180);
+    const rawTitle = String(url.searchParams.get('title') || '').trim().slice(0, 220);
+    const songId = String(url.searchParams.get('songId') || '').trim().slice(0, 64);
+    const targetDuration = Math.max(0, Math.min(7200, Number.parseInt(url.searchParams.get('duration') || '0', 10) || 0));
+
+    if (!rawTitle) return json({ ok: true, notFound: true, synced: false, lyrics: '' });
+
+    const normalized = normalizeArtistTitle(rawArtist, rawTitle);
+    const artist = normalized.artist || rawArtist;
+    const title = normalized.title || rawTitle;
+    const variantInfo = extractSongVariantInfo(rawArtist, rawTitle);
+    const durationBucket = targetDuration > 0 ? Math.round(targetDuration / 5) * 5 : 0;
+    const cacheHash = computeServerLinesHash([artist.toLowerCase(), title.toLowerCase(), String(durationBucket)]);
+    const cacheKey = 'lyrics_v4:' + (songId || 'unknown') + ':' + cacheHash;
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    // Reuse recent successful results so providers are not queried on every open.
+    if (env && env.MY_DB) {
+      try {
+        const cached = await env.MY_DB.prepare(
+          'SELECT synced, time_scale, lyrics, source, created_at FROM lyrics_cache WHERE cache_key=?'
+        ).bind(cacheKey).first();
+        if (cached && cached.lyrics && nowSec - (Number(cached.created_at) || 0) < 30 * 86400) {
+          return json({
+            ok: true,
+            notFound: false,
+            synced: Boolean(Number(cached.synced)),
+            lyrics: String(cached.lyrics),
+            source: cached.source || 'cache',
+            timeScale: Number(cached.time_scale) || 1,
+            fromCache: true,
+          });
+        }
+      } catch (cacheReadErr) {
+        console.warn('Lyrics cache read failed:', cacheReadErr && cacheReadErr.message ? cacheReadErr.message : cacheReadErr);
+      }
+    }
+
+    const fetchProviderJson = async (requestUrl, timeoutMs) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs || 6500);
+      try {
+        const response = await fetch(requestUrl, {
+          method: 'GET',
+          headers: {
+            'Accept': 'application/json',
+            'User-Agent': 'GroveMusic/7.0 (lyrics lookup)',
+          },
+          signal: controller.signal,
+        });
+        if (!response.ok) return null;
+        return await response.json();
+      } catch (providerErr) {
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    const normalizeProviderLyrics = (value) => String(value || '')
+      .replace(/\r\n?/g, '\n')
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
+      .replace(/\n{4,}/g, '\n\n\n')
+      .trim();
+
+    const candidateScore = (candidate) => scoreLyricsCandidate(
+      artist,
+      title,
+      targetDuration,
+      candidate && (candidate.artistName || candidate.artist || candidate.artist_name),
+      candidate && (candidate.trackName || candidate.name || candidate.title || candidate.track_name),
+      candidate && (candidate.duration || candidate.duration_sec),
+      {
+        allowDurationShift: Boolean(variantInfo.isModifiedSpeed),
+        wantsInstrumental: Boolean(variantInfo.wantsInstrumental),
+      }
+    );
+
+    let chosen = null;
+    let chosenScore = -999;
+    const acceptCandidate = (candidate, sourceName) => {
+      if (!candidate) return;
+      const syncedLyrics = normalizeProviderLyrics(candidate.syncedLyrics || candidate.synced_lyrics || candidate.lrc || '');
+      const plainLyrics = normalizeProviderLyrics(candidate.plainLyrics || candidate.plain_lyrics || candidate.lyrics || '');
+      const lyrics = syncedLyrics || plainLyrics;
+      if (!lyrics || lyrics.length < 12) return;
+      const score = candidateScore(candidate);
+      // Search endpoints can return unrelated versions; never take the first hit blindly.
+      if (score < 48) return;
+      if (!chosen || score > chosenScore) {
+        chosen = {
+          lyrics,
+          synced: Boolean(syncedLyrics),
+          source: sourceName,
+          sourceDuration: Number(candidate.duration || candidate.duration_sec) || 0,
+          score,
+        };
+        chosenScore = score;
+      }
+    };
+
+    // LRCLIB exact lookup first. The duration parameter improves version matching,
+    // but we still fall back to search when its exact endpoint has no match.
+    if (artist && title) {
+      const exactParams = new URLSearchParams({ artist_name: artist, track_name: title });
+      if (targetDuration > 0) exactParams.set('duration', String(targetDuration));
+      const exact = await fetchProviderJson('https://lrclib.net/api/get?' + exactParams.toString(), 6500);
+      acceptCandidate(exact, 'lrclib');
+    }
+
+    if (!chosen) {
+      const searchTerms = [];
+      const mainQuery = [artist, title].filter(Boolean).join(' ').trim();
+      if (mainQuery) searchTerms.push(mainQuery);
+      if (title) searchTerms.push(title);
+      const latinArtist = translitToLatin(artist);
+      const latinTitle = translitToLatin(title);
+      const latinQuery = [latinArtist, latinTitle].filter(Boolean).join(' ').trim();
+      if (latinQuery && latinQuery.toLowerCase() !== mainQuery.toLowerCase()) searchTerms.push(latinQuery);
+
+      const seenQueries = new Set();
+      for (const queryText of searchTerms) {
+        const key = queryText.toLowerCase();
+        if (seenQueries.has(key)) continue;
+        seenQueries.add(key);
+        const results = await fetchProviderJson('https://lrclib.net/api/search?q=' + encodeURIComponent(queryText), 6500);
+        if (Array.isArray(results)) {
+          for (const item of results) acceptCandidate(item, 'lrclib-search');
+        }
+        // An excellent title+artist match is sufficient; avoid unnecessary provider calls.
+        if (chosen && chosenScore >= 112) break;
+      }
+    }
+
+    // Plain-text fallback for tracks not indexed by LRCLIB.
+    if (!chosen && artist && title) {
+      const fallback = await fetchProviderJson(
+        'https://api.lyrics.ovh/v1/' + encodeURIComponent(artist) + '/' + encodeURIComponent(title),
+        5500
+      );
+      const plain = normalizeProviderLyrics(fallback && fallback.lyrics);
+      if (plain.length >= 12) {
+        chosen = { lyrics: plain, synced: false, source: 'lyrics.ovh', sourceDuration: 0, score: 0 };
+      }
+    }
+
+    if (!chosen) {
+      return json({ ok: true, notFound: true, synced: false, lyrics: '', message: 'Lyrics not found' });
+    }
+
+    let finalLyrics = chosen.lyrics;
+    let timeScale = 1;
+    if (chosen.synced && targetDuration > 15 && chosen.sourceDuration > 15) {
+      const ratio = targetDuration / chosen.sourceDuration;
+      // Only time-stretch clear speed variants. For ordinary tracks, a large
+      // duration discrepancy is a different version and should not be forced.
+      if (variantInfo.isModifiedSpeed && ratio >= 0.55 && ratio <= 1.65 && Math.abs(ratio - 1) > 0.03) {
+        finalLyrics = scaleLrcTimestamps(finalLyrics, targetDuration, chosen.sourceDuration);
+        timeScale = ratio;
+      }
+    }
+
+    if (env && env.MY_DB) {
+      try {
+        await env.MY_DB.prepare(
+          'INSERT INTO lyrics_cache(cache_key, song_id, artist, title, duration_bucket, synced, time_scale, lyrics, source, created_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(cache_key) DO UPDATE SET synced=excluded.synced, time_scale=excluded.time_scale, lyrics=excluded.lyrics, source=excluded.source, created_at=excluded.created_at'
+        ).bind(
+          cacheKey,
+          songId,
+          artist,
+          title,
+          durationBucket,
+          chosen.synced ? 1 : 0,
+          timeScale,
+          finalLyrics,
+          chosen.source,
+          nowSec
+        ).run();
+      } catch (cacheWriteErr) {
+        console.warn('Lyrics cache write failed:', cacheWriteErr && cacheWriteErr.message ? cacheWriteErr.message : cacheWriteErr);
+      }
+    }
+
+    return json({
+      ok: true,
+      notFound: false,
+      synced: chosen.synced,
+      lyrics: finalLyrics,
+      source: chosen.source,
+      timeScale,
+    });
+  }
+
   if (p === '/api/app/lyrics/translate' && req.method === 'POST') {
     let b = {};
     try { b = await req.json(); } catch (e) {}
@@ -1197,7 +1399,7 @@ export async function handleMiniApp(req, env) {
     }
 
     const linesHash = computeServerLinesHash(rawLines);
-    const trCacheKey = targetLang + ':' + linesHash;
+    const trCacheKey = 'v3:' + targetLang + ':' + linesHash;
     let cachedPartial = null;
 
     if (!isChunk && env && env.MY_DB) {
@@ -1233,15 +1435,15 @@ export async function handleMiniApp(req, env) {
 
     const LANG_NAMES = { fa: 'Persian (Farsi)', en: 'English', ru: 'Russian', ar: 'Arabic' };
     const M2M_NAMES = {
-      fa: 'persian',
-      en: 'english',
-      ru: 'russian',
-      ar: 'arabic',
-      fr: 'french',
-      es: 'spanish',
-      de: 'german',
-      it: 'italian',
-      pt: 'portuguese',
+      fa: 'fa',
+      en: 'en',
+      ru: 'ru',
+      ar: 'ar',
+      fr: 'fr',
+      es: 'es',
+      de: 'de',
+      it: 'it',
+      pt: 'pt',
     };
     const targetName = LANG_NAMES[targetLang] || 'Persian (Farsi)';
     const uniqueTrs = new Array(uniqueEntries.length).fill('');
@@ -1269,35 +1471,48 @@ export async function handleMiniApp(req, env) {
       await Promise.all(workers);
     };
 
-    const runLlamaBatch = async (items, assignFn) => {
-      const numberedInput = items.map((ln, idx) => (idx + 1) + '. ' + ln).join('\n');
+    const runLlamaBatch = async (items, sourcePositions, assignFn) => {
+      const modelId = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+      const contextualLines = items.map((lyric, idx) => {
+        const pos = Math.max(0, Math.min(rawLines.length - 1, Number(sourcePositions[idx]) || 0));
+        return {
+          id: idx + 1,
+          lyric,
+          before: rawLines.slice(Math.max(0, pos - 2), pos).join('\n'),
+          after: rawLines.slice(pos + 1, Math.min(rawLines.length, pos + 3)).join('\n'),
+        };
+      });
+      const userPayload = JSON.stringify({
+        song: { artist: artistMeta, title: titleMeta },
+        target_language: targetName,
+        lines: contextualLines,
+      });
+      const systemPrompt =
+        'You are an expert song-lyrics translator. Translate every lyric into fluent, complete, natural ' + targetName + '. ' +
+        'Use the song title, artist, and neighboring lyric lines to understand slang, metaphors, idioms, references, and the speaker. ' +
+        'Preserve original meaning, emotional tone, profanity, and wordplay where possible. ' +
+        'Do not summarize, omit, censor, explain, or invent content. Do not append labels, ads, download notices, or commentary. ' +
+        'Keep artist names, brand names, and proper nouns only when they should remain untranslated; translate the rest of each line. ' +
+        'Each output must translate the WHOLE corresponding lyric, not just its first phrase. ' +
+        'Return one JSON object with a translations array containing exactly ' + items.length +
+        ' strings, in the same order as ids 1 through ' + items.length + '. No extra keys or prose.';
       let parsed = [];
       try {
-        const aiRes = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+        const aiRes = await env.AI.run(modelId, {
           messages: [
-            {
-              role: 'system',
-              content:
-                'You translate song lyrics line-by-line into natural, poetic ' +
-                targetName +
-                '. You MUST return a JSON object with a "translations" array containing EXACTLY ' +
-                items.length +
-                ' strings in the exact same order (one string per numbered input line, without numbering prefixes). Never skip any line.',
-            },
-            { role: 'user', content: numberedInput },
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPayload },
           ],
           response_format: {
             type: 'json_schema',
             json_schema: {
               type: 'object',
-              properties: {
-                translations: { type: 'array', items: { type: 'string' } },
-              },
+              properties: { translations: { type: 'array', items: { type: 'string' } } },
               required: ['translations'],
             },
           },
-          temperature: 0.15,
-          max_tokens: 1800,
+          temperature: 0.1,
+          max_tokens: 2200,
         });
         const rawVal = aiRes && (aiRes.response !== undefined ? aiRes.response : aiRes.result);
         const rawOut = typeof rawVal === 'string' ? rawVal.trim() : (rawVal ? JSON.stringify(rawVal) : '');
@@ -1310,22 +1525,37 @@ export async function handleMiniApp(req, env) {
       }, 0);
       if (missingCount > 0) {
         try {
-          const pipedInput = items.map((ln, idx) => idx + '|||' + ln).join('\n');
-          const aiRes2 = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+          const retryPayload = JSON.stringify({
+            song: { artist: artistMeta, title: titleMeta },
+            target_language: targetName,
+            lines: contextualLines.map((line) => ({
+              id: line.id,
+              lyric: line.lyric,
+              context: [line.before, line.after].filter(Boolean).join('\n'),
+            })),
+          });
+          const aiRes2 = await env.AI.run(modelId, {
             messages: [
               {
                 role: 'system',
                 content:
-                  'Translate EVERY numbered lyric line into natural ' +
-                  targetName +
-                  '. Output ONLY lines formatted as INDEX|||TRANSLATION for indices 0 through ' +
-                  (items.length - 1) +
-                  '.',
+                  'Translate every supplied lyric completely into ' + targetName + '. ' +
+                  'Use context to resolve slang and meaning. Never leave an ordinary lyric in its source language. ' +
+                  'Never output promotional text, captions, download words, explanations, or numbering. ' +
+                  'Return ONLY a JSON object: {"translations":[...]} with exactly ' + items.length + ' strings in order.',
               },
-              { role: 'user', content: pipedInput },
+              { role: 'user', content: retryPayload },
             ],
-            temperature: 0.15,
-            max_tokens: 1800,
+            response_format: {
+              type: 'json_schema',
+              json_schema: {
+                type: 'object',
+                properties: { translations: { type: 'array', items: { type: 'string' } } },
+                required: ['translations'],
+              },
+            },
+            temperature: 0.05,
+            max_tokens: 2200,
           });
           const rawVal2 = aiRes2 && (aiRes2.response !== undefined ? aiRes2.response : aiRes2.result);
           const rawOut2 = typeof rawVal2 === 'string' ? rawVal2.trim() : (rawVal2 ? JSON.stringify(rawVal2) : '');
@@ -1339,31 +1569,31 @@ export async function handleMiniApp(req, env) {
       }
       items.forEach((orig, j) => {
         const tr = parsed[j] ? String(parsed[j]).trim() : '';
-        if (tr && isValidTranslationText(orig, tr, targetLang)) {
-          assignFn(j, tr);
-        }
+        if (tr && isValidTranslationText(orig, tr, targetLang)) assignFn(j, tr);
       });
     };
 
     const batches = [];
     for (let start = 0; start < uniqueEntries.length; start += BATCH_SIZE) {
+      const batchEntries = uniqueEntries.slice(start, start + BATCH_SIZE);
       batches.push({
         start,
-        items: uniqueEntries.slice(start, start + BATCH_SIZE).map((it) => it.text),
+        items: batchEntries.map((it) => it.text),
+        positions: batchEntries.map((it) => it.indices[0] || 0),
       });
     }
 
     const hasAi = Boolean(env && env.AI && typeof env.AI.run === 'function');
     const initialMissingCount = uniqueTrs.filter((x) => !x).length;
     if (hasAi && batches.length > 0 && initialMissingCount > 0) {
-      // Skip Llama if song is massive (>24 batches) so we rely on fast batch Google POST + M2M100 for stragglers without timing out
+      // Limit the first pass on very long songs; the client requests remaining lines in smaller chunks.
       const aiBatches = batches.length <= 20 ? batches : batches.slice(0, 12);
       await runPool(
-        aiBatches.map(({ start, items }) => async () => {
+        aiBatches.map(({ start, items, positions }) => async () => {
           const allReady = items.every((_, j) => Boolean(uniqueTrs[start + j]));
           if (allReady) return;
           try {
-            await runLlamaBatch(items, (j, tr) => {
+            await runLlamaBatch(items, positions, (j, tr) => {
               if (!uniqueTrs[start + j]) uniqueTrs[start + j] = tr;
             });
           } catch (e) {
@@ -1386,19 +1616,9 @@ export async function handleMiniApp(req, env) {
       return { idxList, texts };
     };
 
-    // Pass 1.5: Google Translate POST batch fallback (full UTF-8 body, auto source detection)
+    // Fallback tier: Cloudflare's dedicated multilingual translation model for any
+    // lines that the contextual LLM did not translate reliably.
     let missing = collectMissing();
-    if (missing.texts.length > 0) {
-      const gTrs = await translateViaGoogleFallback(missing.texts, targetLang, detected);
-      missing.idxList.forEach((uIdx, j) => {
-        if (gTrs[j] && isValidTranslationText(missing.texts[j], gTrs[j], targetLang)) {
-          uniqueTrs[uIdx] = gTrs[j];
-        }
-      });
-    }
-
-    // Tier 2: Cloudflare Workers AI dedicated translation model (@cf/meta/m2m100-1.2b) for any stragglers
-    missing = collectMissing();
     const knownM2mSrc = M2M_NAMES[detected];
     if (hasAi && knownM2mSrc && missing.texts.length > 0) {
       const m2mDst = M2M_NAMES[targetLang] || 'persian';
@@ -2140,8 +2360,9 @@ export function buildMiniAppHTML() {
     #promptSheet { z-index: 208; }
     .full-player { z-index: 185; }
     body.queue-sheet-open.has-mini-player .mini-player { z-index: 196; bottom: calc(var(--safe-bottom) + 12px); }
-    /* Keep the mini player above the Queue sheet so it remains tappable. */
+    /* Keep the mini player above the Queue sheet, except while queue items are selected. */
     body.queue-sheet-open #miniPlayer.active { z-index: 260 !important; pointer-events: auto !important; visibility: visible !important; opacity: 1; bottom: calc(var(--safe-bottom) + 12px); transform: translateZ(0); }
+    body.queue-sheet-open.select-mode #miniPlayer.active { opacity: 0 !important; pointer-events: none !important; visibility: hidden !important; transform: translate3d(0, 14px, 0) !important; }
     body.queue-sheet-open #queueSheet { z-index: 194; }
     body.queue-sheet-open.has-mini-player #queueSheet .sheet-body { padding-bottom: calc(var(--safe-bottom) + 86px); }
     #queueSheet .sheet-body { display: flex; flex-direction: column; overflow: hidden; max-height: 86vh; }
@@ -3593,6 +3814,15 @@ export function createPlaybackQueueRules() {
       return { song: nextPri, fromPriority: true, preservePool: true };
     }
 
+    // When the last user-queued track finishes, resume after the section track
+    // that was interrupted (including when shuffle is enabled).
+    if (ctx.playingFromPriority && options.shuffle && Array.isArray(ctx.playbackPool) && ctx.playbackPool.length > 1 && Array.isArray(ctx.sectionQueue) && ctx.sectionQueue.length > 0) {
+      var resumeSectionSong = ctx.sectionQueue[ctx.sectionIndex];
+      if (resumeSectionSong) {
+        var resumePoolIndex = ctx.playbackPool.findIndex(function (s) { return sameSong(s, resumeSectionSong); });
+        if (resumePoolIndex >= 0) ctx.playbackPoolIndex = resumePoolIndex;
+      }
+    }
     ctx.playingFromPriority = false;
     if (options.shuffle && Array.isArray(ctx.playbackPool) && ctx.playbackPool.length > 1) {
       var nextPoolIdx = (typeof ctx.playbackPoolIndex === 'number' ? ctx.playbackPoolIndex : -1) + 1;
@@ -6506,6 +6736,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   });
 
   var audio = document.getElementById('audioEngine');
+  // The previous track's duration must never be shown while the next source loads.
+  var audioDurationReadyForSong = false;
   audio.volume = 1;
   audio.muted = false;
   var audioCtx = null, analyser = null, dataArray = null, mediaSourceNode = null;
@@ -6571,7 +6803,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function syncTimeLabels() {
     if (isUserSeeking) return;
     var cur = audio.currentTime || 0;
-    var dur = Number.isFinite(audio.duration) ? audio.duration : 0;
+    var dur = audioDurationReadyForSong && Number.isFinite(audio.duration) ? audio.duration : 0;
     var percent = dur > 0 ? (cur / dur) * 100 : 0;
     currentProgressPercent = percent;
     document.getElementById('seekSlider').value = percent;
@@ -7350,9 +7582,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var cacheKey = audioCacheRules ? audioCacheRules.getAudioCacheKey(song) : '';
     var prevBlobUrl = activeAudioBlobUrl;
     activeAudioBlobUrl = '';
+    audioDurationReadyForSong = false;
     audio.src = streamUrl;
     revokeActiveBlobUrl(prevBlobUrl);
     try { audio.load(); } catch (e) {}
+    syncTimeLabels();
     startPlaybackWithAutoplaySupport();
     if (audioCacheRules && !cachedAudioKeys.has(cacheKey)) {
       scheduleBackgroundAudioCache(song, cacheKey, streamUrl, reqSeq);
@@ -7492,8 +7726,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function handleAudioDurationResolved() {
     audio.volume = 1;
     audio.muted = false;
+    audioDurationReadyForSong = Boolean(audio.readyState >= 1 && Number.isFinite(audio.duration) && audio.duration > 0);
     syncTimeLabels();
-    if (!state.currentSong || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    if (!audioDurationReadyForSong || !state.currentSong) return;
     var resolvedDur = Math.round(audio.duration);
     if (lyricsFetchDelayTimer) {
       clearTimeout(lyricsFetchDelayTimer);
@@ -7525,9 +7760,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var rightText = state.showRemaining ? ('-' + formatTime(Math.max(0, dur - previewTime))) : formatTime(dur);
     document.getElementById('durationLabel').textContent = rightText;
     document.getElementById('lyrRemTime').textContent = rightText;
-    renderPlayerWave(percent, wavePhase, waveAmpScale);
-    renderLyricsWave(percent, wavePhase, waveAmpScale);
-    renderMiniWave(percent, wavePhase, waveAmpScale);
+    // Keep the seek line perfectly straight while the user is scrubbing.
+    renderPlayerWave(percent, wavePhase, 0);
+    renderLyricsWave(percent, wavePhase, 0);
+    renderMiniWave(percent);
     syncLyricsTime(previewTime);
   }
 
@@ -7535,7 +7771,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     isUserSeeking = false;
     document.body.classList.remove('seeking');
     var dur = Number.isFinite(audio.duration) ? audio.duration : 0;
-    if (!dur) return;
+    if (!dur) {
+      syncTimeLabels();
+      return;
+    }
     if (percent >= 98.5) {
       if (state.repeat === 'one') {
         audio.currentTime = 0;
@@ -7554,7 +7793,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   ['seekSlider', 'lyrSeekSlider'].forEach(function (id) {
     var sl = document.getElementById(id);
     if (!sl) return;
-    sl.addEventListener('pointerdown', function () { isUserSeeking = true; });
+    sl.addEventListener('pointerdown', function () {
+      isUserSeeking = true;
+      document.body.classList.add('seeking');
+      renderPlayerWave(currentProgressPercent, wavePhase, 0);
+      renderLyricsWave(currentProgressPercent, wavePhase, 0);
+    });
     sl.addEventListener('input', function (e) {
       handleSeekInput(Number(e.target.value) || 0);
     });
@@ -8404,11 +8648,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       waveAccumulator += dt;
       if (waveAccumulator >= 0.032) {
         waveAccumulator = 0;
+        var seekerAmpScale = isUserSeeking ? 0 : waveAmpScale;
         if (state.playerOpen && !isPlayerTransitioning) {
-          renderPlayerWave(currentProgressPercent, wavePhase, waveAmpScale);
+          renderPlayerWave(currentProgressPercent, wavePhase, seekerAmpScale);
         }
         if (lyricsOpen) {
-          renderLyricsWave(currentProgressPercent, wavePhase, waveAmpScale);
+          renderLyricsWave(currentProgressPercent, wavePhase, seekerAmpScale);
         }
       }
       if (state.currentSong && !state.playerOpen) {
@@ -8700,7 +8945,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return String(lines.length) + ':' + String(h >>> 0);
   }
   function buildTranslateCacheKey(targetSong, rawLines, manualFlag) {
-    return String(targetSong && targetSong.id ? targetSong.id : '') +
+    return 'v3|' + String(targetSong && targetSong.id ? targetSong.id : '') +
       '|' + String(state.lyricsSkipLang || 'none') +
       '|' + String(state.lyricsTargetLang || 'fa') +
       '|' + (manualFlag ? '1' : '0') +
@@ -8776,7 +9021,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var rawLines = getActiveLyricsTextLines();
     if (rawLines.length === 0) return;
     var cacheKey = buildTranslateCacheKey(targetSong, rawLines, manualFlag);
-    var persistCacheKey = 'lyr_tr_v2:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
+    var persistCacheKey = 'lyr_tr_v3:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
     var langMap = { fa: 'langFa', en: 'langEn', ru: 'langRu', ar: 'langAr' };
     var langLabel = t(langMap[state.lyricsTargetLang] || 'langFa');
 
