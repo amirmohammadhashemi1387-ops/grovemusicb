@@ -4357,14 +4357,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var armed = false, dragging = false;
     var suppressClickUntil = 0;
 
-    // A completed drag must never leave listeners, inline styles or pointer state behind.
     function detachListeners() {
       window.removeEventListener('pointermove', onMove, true);
       window.removeEventListener('pointerup', onUp, true);
       window.removeEventListener('pointercancel', onCancel, true);
+      window.removeEventListener('blur', onCancel, true);
       window.removeEventListener('touchend', onTouchEnd, true);
       window.removeEventListener('touchcancel', onCancel, true);
-      window.removeEventListener('blur', onCancel, true);
     }
 
     function clearVisualState() {
@@ -4383,7 +4382,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       dragging = false;
       activePointerId = null;
       clearVisualState();
-      // Force WebView to commit the restored hit-test tree before the next tap.
       void body.offsetHeight;
       void overlay.offsetHeight;
       if (typeof flushWebViewHitTest === 'function') flushWebViewHitTest();
@@ -4392,7 +4390,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
     overlay.addEventListener('click', function (e) {
       if (Date.now() < suppressClickUntil && e.target && e.target.closest && e.target.closest('.sheet-handle-zone, .sheet-header-row')) {
-          e.stopPropagation();
+        e.preventDefault();
+        e.stopPropagation();
         return;
       }
       if (e.target === overlay) closeSheet(sheetId);
@@ -4407,21 +4406,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     function onDown(e) {
       if (e.isPrimary === false || (e.pointerType === 'mouse' && e.button !== 0)) return;
       if (isExcludedTarget(e.target)) return;
-      // Drag starts only from the explicit handle/header, never from interactive content.
       var handle = e.target && e.target.closest && e.target.closest('.sheet-handle-zone, .sheet-header-row');
       if (!handle || !body.contains(handle)) return;
 
       resetDragState();
       armed = true;
       dragging = true;
-      activePointerId = e.pointerId;
+      activePointerId = e.pointerId != null ? e.pointerId : null;
       startY = lastY = e.clientY;
       startTime = performance.now();
       body.style.willChange = 'transform';
       overlay.style.willChange = 'opacity';
       overlay.classList.add('dragging');
       body.classList.add('dragging');
-      // Do not use pointer capture: it can leave stale hit-testing in Android Telegram WebView.
       window.addEventListener('pointermove', onMove, { capture: true, passive: false });
       window.addEventListener('pointerup', onUp, { capture: true });
       window.addEventListener('pointercancel', onCancel, { capture: true });
@@ -4446,7 +4443,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var dt = Math.max(1, performance.now() - startTime);
       var velocity = dy / dt;
       var threshold = Math.max(80, body.offsetHeight * 0.30);
-      // Reset first, so closeSheet and the next tap see a clean hit-test state.
       resetDragState();
       setTimeout(function() { flushWebViewHitTest(); }, 10);
       if (!wasDragging) return;
@@ -4456,16 +4452,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
     }
 
-    function onUp(e) { finishDrag(e, false); }
+    function onUp(e) {
+      if (e && activePointerId != null && e.pointerId != null && e.pointerId !== activePointerId) return;
+      finishDrag(e, false);
+    }
+    function onCancel(e) {
+      if (e && activePointerId != null && e.pointerId != null && e.pointerId !== activePointerId) return;
+      finishDrag(e, true);
+    }
     function onTouchEnd(e) {
       if (armed) {
         if (e.changedTouches && e.changedTouches.length > 0) lastY = e.changedTouches[0].clientY;
         finishDrag(e, false);
       }
     }
-    function onCancel(e) { finishDrag(e, true); }
 
-    // Bind to the body, but accept pointerdown only on the visible drag handle/header.
     body.addEventListener('pointerdown', onDown, { passive: false });
   }
   ['dwSheet', 'settingsModal', 'cacheLimitSheet', 'playlistPickerSheet', 'promptSheet', 'plSettingsSheet', 'queueSheet', 'shareSongSheet', 'lyricsLangPickerSheet'].forEach(bindSheetDragToClose);
@@ -6979,7 +6980,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             state.playingFromPriority = true;
             playbackQueueRules.syncDisplayQueue(state);
           } else {
-            /* A direct selection without an explicit collection starts a one-item context. */
             state.sectionQueue = [song];
             state.sectionSource = state.sectionSource || 'direct';
             state.sectionIndex = 0;
@@ -7112,7 +7112,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             setPlayingVisuals(false);
             armAutoplayRecovery();
           } else {
-            // تلاش خودکار برای پخش در صورت خطای بار اول (AbortError)
             setPlayingVisuals(false);
             if (audio.paused) {
               var autoRetryPlay = function() {
@@ -7131,10 +7130,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
     if (typeof activeStreamCleanup === 'function') { activeStreamCleanup(); activeStreamCleanup = null; }
     var streamUrl = song.stream_url || ('/audio/' + encodeURIComponent(song.file_id));
-    /* Let the media element stream progressively; do not wait for a full-file fetch. */
     audio.preload = 'auto';
-    // A newly selected track always begins at zero; never expose the previous
-    // track's currentTime while the new media metadata is loading.
     try { audio.pause(); audio.currentTime = 0; } catch (e) {}
     syncTimeLabels();
     var streamRetryCount = 0;
@@ -7742,6 +7738,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var mpVel = createVelTracker();
     var miniPlayerMoved = false;
     var mpStartX = 0, mpStartY = 0, mpLastY = 0, mpDragging = false, mpMoved = false, mpPointerId = null;
+    
     function onMiniWindowMove(e) {
       if (!mpDragging) return;
       if (mpPointerId != null && e.pointerId != null && e.pointerId !== mpPointerId) return;
@@ -7777,6 +7774,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         syncMiniPlayerForFullY(offset, vh);
       }
     }
+    
     function finishMiniDrag(e) {
       if (!mpDragging) return;
       if (e && mpPointerId != null && e.pointerId != null && e.pointerId !== mpPointerId) return;
@@ -7786,6 +7784,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       mpDragging = false;
       mpMoved = false;
       mpPointerId = null;
+      
       if (!wasMoved) {
         miniPlayerMoved = false;
         fullPlayerEl.classList.remove('dragging');
@@ -7814,12 +7813,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var shouldOpen = gestureRules.shouldOpenFromDrag(dy, vel, vh);
       animatePlayerSpring(currentOffset, vel, shouldOpen);
     }
+    
     function detachMiniWindowListeners() {
       window.removeEventListener('pointermove', onMiniWindowMove);
       window.removeEventListener('pointerup', finishMiniDrag);
       window.removeEventListener('pointercancel', finishMiniDrag);
       miniPlayerEl.removeEventListener('lostpointercapture', finishMiniDrag);
     }
+    
     miniPlayerEl.addEventListener('pointerdown', function (e) {
       if (e.isPrimary === false) return;
       if (gestureRules.isInteractiveDragTarget(e.target)) return;
@@ -7837,23 +7838,27 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       window.addEventListener('pointercancel', finishMiniDrag);
       miniPlayerEl.addEventListener('lostpointercapture', finishMiniDrag);
     });
+    
     miniPlayerEl.addEventListener('click', function (e) {
       if (gestureRules.isInteractiveDragTarget(e.target)) return;
       if (miniPlayerMoved) {
         miniPlayerMoved = false;
         return;
       }
+      e.preventDefault();
       e.stopPropagation();
       openFullPlayer();
     });
 
     var fpVel = createVelTracker();
     var fpStartX = 0, fpStartY = 0, fpLastY = 0, fpDragging = false, fpMoved = false, fpPointerId = null;
+    
     function detachFullWindowListeners() {
       window.removeEventListener('pointermove', moveFullDrag);
       window.removeEventListener('pointerup', endFullDrag);
       window.removeEventListener('pointercancel', endFullDrag);
     }
+    
     function startFullDrag(e) {
       if (!state.playerOpen || e.isPrimary === false) return;
       if (gestureRules.isInteractiveDragTarget(e.target)) return;
@@ -7871,6 +7876,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       window.addEventListener('pointerup', endFullDrag);
       window.addEventListener('pointercancel', endFullDrag);
     }
+    
     function moveFullDrag(e) {
       if (!fpDragging) return;
       if (fpPointerId != null && e.pointerId != null && e.pointerId !== fpPointerId) return;
@@ -7897,6 +7903,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       fullPlayerEl.style.transform = 'translate3d(0, ' + rubber.toFixed(2) + 'px, 0)';
       if (dy > 0) syncMiniPlayerForFullY(rubber, vh);
     }
+    
     function endFullDrag(e) {
       if (!fpDragging) return;
       if (e && fpPointerId != null && e.pointerId != null && e.pointerId !== fpPointerId) return;
@@ -7920,6 +7927,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var shouldClose = gestureRules.shouldCloseFromDrag(dy, vel, vh);
       animatePlayerSpring(rubber, vel, !shouldClose);
     }
+    
     resetPlayerSwipeState = function () {
       detachMiniWindowListeners();
       detachFullWindowListeners();
@@ -7930,6 +7938,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       fpMoved = false;
       fpPointerId = null;
     };
+    
     window.addEventListener('blur', function () {
       if (mpDragging || fpDragging || playerSpringRaf) {
         stopPlayerSpring();
@@ -7940,6 +7949,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         clearMiniPlayerDragStyles();
       }
     });
+    
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'hidden' && (mpDragging || fpDragging || playerSpringRaf)) {
         stopPlayerSpring();
@@ -7950,6 +7960,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         clearMiniPlayerDragStyles();
       }
     });
+    
     var dragZones = [
       document.getElementById('playerTopBar'),
       document.getElementById('visualizerArea'),
@@ -7960,7 +7971,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       zone.addEventListener('pointerdown', startFullDrag);
       zone.addEventListener('dragstart', function (ev) { ev.preventDefault(); });
     });
-  })();
+  })();)();
 
   /* Unified Visualizer, Cover Ambient Particles & Wavy Animation Loop */
   (function startVisualLoop() {
