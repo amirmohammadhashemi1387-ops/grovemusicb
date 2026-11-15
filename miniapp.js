@@ -7464,7 +7464,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     } else {
       setPlayingVisuals(false);
     }
-  }););
+  });
 
   audio.addEventListener('timeupdate', function () {
     syncTimeLabels();
@@ -7488,7 +7488,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         setPlayingVisuals(false);
       }
     }
-  }););
+  });
   function handleAudioDurationResolved() {
     audio.volume = 1;
     audio.muted = false;
@@ -8150,7 +8150,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       zone.addEventListener('pointerdown', startFullDrag);
       zone.addEventListener('dragstart', function (ev) { ev.preventDefault(); });
     });
-  })();)();
+  })();
 
   /* Unified Visualizer, Cover Ambient Particles & Wavy Animation Loop */
   (function startVisualLoop() {
