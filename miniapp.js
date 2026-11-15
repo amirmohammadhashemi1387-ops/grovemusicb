@@ -7281,7 +7281,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       return;
     }
 
-    if (state.autoPlay !== false && state.sectionSource === 'favorites') {
+    if (state.autoPlay !== false) {
       setTimeout(function () {
         if (!state.currentSong || String(state.currentSong.id || state.currentSong.file_id || state.currentSong.stream_url || 'unknown') !== endedKey) return;
         playNextSong();
@@ -7289,7 +7289,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     } else {
       setPlayingVisuals(false);
     }
-  });
+  }););
 
   audio.addEventListener('timeupdate', function () {
     syncTimeLabels();
@@ -7307,13 +7307,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         audio.currentTime = 0;
         audio.play().catch(function(){});
         endedTransitionSongKey = '';
-      } else if (state.autoPlay !== false && state.sectionSource === 'favorites') {
+      } else if (state.autoPlay !== false) {
         playNextSong();
       } else {
         setPlayingVisuals(false);
       }
     }
-  });
+  }););
   function handleAudioDurationResolved() {
     audio.volume = 1;
     audio.muted = false;
@@ -7665,6 +7665,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     stopPlayerSpring();
     state.playerOpen = true;
     document.body.classList.add('player-open');
+    if (fullPlayerEl) fullPlayerEl.style.zIndex = '215';
     document.body.classList.add('overlay-scroll-lock');
     if (fullPlayerEl) fullPlayerEl.scrollTop = 0;
     ensurePlayerCoverReady();
@@ -7687,6 +7688,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     stopPlayerSpring();
     state.playerOpen = false;
     document.body.classList.remove('player-open');
+    if (fullPlayerEl) fullPlayerEl.style.zIndex = '';
     fullPlayerEl.inert = true;
     fullPlayerEl.classList.remove('dragging', 'spring-anim', 'spring-closing');
     fullPlayerEl.style.transform = '';
@@ -7841,7 +7843,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         miniPlayerMoved = false;
         return;
       }
-      e.preventDefault();
       e.stopPropagation();
       openFullPlayer();
     });
