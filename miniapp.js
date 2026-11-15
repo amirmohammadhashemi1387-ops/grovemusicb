@@ -1199,7 +1199,10 @@ export async function handleMiniApp(req, env) {
     });
   }
 
-  if (p === '/app' || p === '/app/') {
+  // Telegram's BotFather Main Mini App URL is often configured at the
+  // workers.dev root. Serve the same shell at / as well as /app so the main
+  // Telegram client does not land on the webhook's plain-text response.
+  if (p === '/' || p === '/app' || p === '/app/') {
     return new Response(buildMiniAppHTML(), {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
@@ -2272,7 +2275,7 @@ export function buildMiniAppHTML() {
     button, a, .song-item, .nav-item, .chip, .p-action-btn, .player-close-btn, .player-share-btn, .ctrl-sub-btn, .ctrl-step-btn, .ctrl-play-btn, .mini-btn, .icon-btn, .sort-btn, .lib-shuffle-btn, .sort-option, .sheet-menu-item, .sheet-close-btn, .duration-toggle-btn, .channel-gate-card, .channel-gate-btn, .channel-gate-check-btn, .lyrics-fullscreen-btn, .guide-btn { touch-action: manipulation; }
     input, textarea { user-select: text; -webkit-user-select: text; }
 
-    .top-header { position: sticky; top: 0; z-index: 42; background: var(--header-bg); border-bottom: 1px solid var(--border); padding: calc(var(--safe-top) + 10px) 16px 10px; display: flex; flex-direction: column; gap: 10px; }
+    .top-header { position: sticky; top: 0; z-index: 42; background: var(--header-bg); border-bottom: 1px solid var(--border); padding: calc(var(--safe-top) + 10px) 16px 0; display: flex; flex-direction: column; gap: 10px; }
     .library-controls-sticky { position: sticky; top: var(--top-header-h, 114px); z-index: 39; background: var(--header-bg); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid var(--border); transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease; will-change: transform, opacity; }
     .library-controls-sticky.controls-hidden { transform: translate3d(0, calc(-100% - 10px), 0); opacity: 0; pointer-events: none; }
     .header-row { display: flex; align-items: center; justify-content: space-between; }
@@ -2291,7 +2294,7 @@ export function buildMiniAppHTML() {
     .search-icon { position: absolute; inset-inline-start: 13px; top: 50%; transform: translateY(-50%); color: var(--text-dim); pointer-events: none; display: flex; }
     .search-clear { position: absolute; inset-inline-end: 12px; top: 50%; transform: translateY(-50%); width: 22px; height: 22px; border-radius: var(--radius-full); background: rgba(255, 255, 255, 0.14); display: none; align-items: center; justify-content: center; font-size: 11px; cursor: pointer; color: #fff; }
 
-    .chips-row { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding: 10px 16px 6px; scroll-padding-inline: 16px; scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%); mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%); }
+    .chips-row { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding: 0 16px 6px; scroll-padding-inline: 16px; scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%); mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%); }
     .chips-row::-webkit-scrollbar { display: none; }
     .chip { padding: 6px 14px; border-radius: var(--radius-full); background: var(--surface); border: 1px solid var(--border); color: var(--text-dim); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: all 0.2s; }
     .chip.active { background: var(--primary); color: #fff; border-color: var(--primary); box-shadow: 0 2px 10px color-mix(in srgb, var(--primary) 34%, transparent); }
@@ -2316,6 +2319,10 @@ export function buildMiniAppHTML() {
     .tab-view { display: none; padding: 6px 4px 16px; position: relative; touch-action: pan-y; }
     .tab-view.active { display: block; }
     .tab-head-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin: 6px 0 14px; padding: 0 32px 0 12px; position: relative; z-index: 30; }
+    .tab-head-row.section-scroll-chrome, .pl-create-card.section-scroll-chrome { position: sticky; top: var(--top-header-h, 114px); z-index: 38; transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease; will-change: transform, opacity; }
+    .tab-head-row.section-scroll-chrome { background: var(--header-bg); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); padding-top: 8px; padding-bottom: 8px; margin-top: 0; }
+    .pl-create-card.section-scroll-chrome { background: var(--header-bg); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+    .section-scroll-chrome.section-chrome-hidden { transform: translate3d(0, calc(-100% - 10px), 0); opacity: 0; pointer-events: none; }
     .tab-head-title { font-size: 16px; font-weight: 800; }
     .tab-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .lib-load-newer-btn { display: none; margin: 2px auto 10px; padding: 8px 16px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border-light); color: var(--text); font-size: 12px; font-weight: 700; cursor: pointer; }
@@ -2410,8 +2417,7 @@ export function buildMiniAppHTML() {
     .mini-mode-layer.visible { opacity: 1; }
     .mini-cover-img { width: 40px; height: 40px; border-radius: 9px; object-fit: cover; background: var(--surface-3); -webkit-user-drag: none; user-select: none; }
     .mini-orb { width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, var(--accent), var(--primary) 58%, #3b82f6 100%); box-shadow: 0 0 14px color-mix(in srgb, var(--primary) 65%, transparent); transition: transform 0.1s ease-out; }
-    .mini-vinyl { width: 38px; height: 38px; border-radius: 50%; background: repeating-radial-gradient(circle, #0d0d11 0 2px, #25252d 2px 3px); border: 1.5px solid rgba(255, 255, 255, 0.22); display: flex; align-items: center; justify-content: center; animation: spinVinyl 12s linear infinite paused; }
-    .mini-vinyl.spinning { animation-play-state: running; }
+    .mini-vinyl { width: 38px; height: 38px; border-radius: 50%; background: repeating-radial-gradient(circle, #0d0d11 0 2px, #25252d 2px 3px); border: 1.5px solid rgba(255, 255, 255, 0.22); display: flex; align-items: center; justify-content: center; transform: rotate(0deg); will-change: transform; }
     .mini-vinyl img { width: 16px; height: 16px; border-radius: 50%; object-fit: cover; border: 1px solid #000; -webkit-user-drag: none; user-select: none; }
     .mini-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
     .mini-title { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2545,7 +2551,6 @@ export function buildMiniAppHTML() {
     .is-playing .pp-icon-stack .pp-pause-svg { opacity: 1; transform: translate3d(-50%, -50%, 0) scale(1) rotate(0deg); }
 
     .lyrics-view { position: fixed; inset: 0; z-index: 215; background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 16%, var(--bg)) 0%, var(--bg) 100%); display: none; flex-direction: column; overflow: hidden; width: 100%; height: 100vh; height: 100dvh; max-height: 100dvh; padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); }
-    .lyrics-view.is-fullscreen { background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 10%, #05050a) 0%, #030208 100%); }
     .lyrics-view.open { display: flex; }
     .lyrics-top-bar { position: relative; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 18px; background: var(--header-bg); border-bottom: 1px solid rgba(255, 255, 255, 0.12); flex-shrink: 0; touch-action: none; }
     .lyrics-view.is-fullscreen .lyrics-top-bar { padding: 8px 16px; background: var(--header-bg); }
@@ -2564,9 +2569,9 @@ export function buildMiniAppHTML() {
     .lyrics-content.has-lines::before { height: var(--lyr-pad-top, 24px); }
     .lyrics-content.has-lines::after { height: var(--lyr-pad-bot, 260px); }
     .lyrics-content::-webkit-scrollbar { display: none; }
-    button.lyrics-line { width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; background: none; border: none; font-family: inherit; text-align: inherit; padding: 4px 4px; font-size: 21px; font-weight: 700; line-height: 1.5; color: rgba(255, 255, 255, 0.36); opacity: 0.56; transform-origin: center center; transform: translate3d(0, 0, 0) scale(0.965); overflow-wrap: break-word; word-break: break-word; transition: color 0.44s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1), transform 0.48s cubic-bezier(0.22, 1, 0.36, 1); cursor: pointer; }
+    button.lyrics-line { width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; background: none; border: none; font-family: inherit; text-align: inherit; padding: 4px 4px; font-size: 21px; font-weight: 700; line-height: 1.5; color: rgba(255, 255, 255, 0.36); opacity: 0.56; transform-origin: center center; transform: translate3d(0, 0, 0) scale(0.965); overflow-wrap: break-word; word-break: break-word; transition: color 0.16s ease-out, opacity 0.16s ease-out, transform 0.18s ease-out; cursor: pointer; }
     .lyrics-line-main { display: block; width: 100%; text-align: start !important; unicode-bidi: plaintext; }
-    .lyrics-line-sub { display: block; width: 100%; text-align: start !important; font-size: 14px; font-weight: 500; line-height: 1.45; color: rgba(255, 255, 255, 0.60); opacity: 0.9; unicode-bidi: plaintext; transition: color 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.36s ease, transform 0.42s cubic-bezier(0.22, 1, 0.36, 1); }
+    .lyrics-line-sub { display: block; width: 100%; text-align: start !important; font-size: 14px; font-weight: 500; line-height: 1.45; color: rgba(255, 255, 255, 0.60); opacity: 0.9; unicode-bidi: plaintext; transition: color 0.16s ease-out, opacity 0.16s ease-out, transform 0.18s ease-out; }
     .lyrics-content.lyrics-plain-mode button.lyrics-line { color: rgba(255,255,255,.96) !important; opacity: 1 !important; transform: none !important; font-weight: 700; }
     .lyrics-content.lyrics-plain-mode .lyrics-line-sub { color: rgba(255,255,255,.88) !important; opacity: 1 !important; }
     .lyrics-line-sub.rtl { direction: rtl !important; text-align: right !important; }
@@ -2579,7 +2584,7 @@ export function buildMiniAppHTML() {
     button.lyrics-line.rtl .lyrics-line-main { direction: rtl !important; text-align: right !important; }
     button.lyrics-line.ltr { direction: ltr !important; text-align: left !important; }
     button.lyrics-line.ltr .lyrics-line-main { direction: ltr !important; text-align: left !important; }
-    button.lyrics-line.active { color: #ffffff !important; opacity: 1; font-weight: 700; transform: translate3d(0, 0, 0) scale(1.02); text-shadow: 0 0 18px rgba(255, 255, 255, 0.34); }
+    button.lyrics-line.active { color: #ffffff !important; opacity: 1; font-weight: 700; transform: translate3d(0, 0, 0) scale(1.02); text-shadow: 0 0 7px rgba(255, 255, 255, 0.18); }
     .lyrics-unsynced-note { align-self: center; margin: 12px 0 4px; padding: 6px 12px; border-radius: 999px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); color: rgba(255,255,255,.62); font-size: 11px; font-weight: 600; text-align: center; }
     .lyrics-translate-badge { align-self: center; font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.76); background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); padding: 4px 12px; border-radius: 999px; animation: lyricSubReveal 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
     .lyrics-empty-state { margin: auto; text-align: center; color: rgba(255, 255, 255, 0.6); font-size: 15px; line-height: 1.7; padding: 20px; }
@@ -3021,7 +3026,7 @@ export function buildMiniAppHTML() {
   </main>
 
   <section id="tabFavorites" class="tab-view">
-    <div class="tab-head-row">
+    <div class="tab-head-row section-scroll-chrome">
       <span class="tab-head-title" data-i18n="favTitle">Favorite Songs</span>
       <div class="tab-head-actions">
         <div class="sort-wrap">
@@ -3048,7 +3053,7 @@ export function buildMiniAppHTML() {
   </section>
 
   <section id="tabPlaylists" class="tab-view">
-    <div class="pl-create-card">
+    <div class="pl-create-card section-scroll-chrome">
       <div class="pl-card-title" data-i18n="plTitle">Playlists</div>
       <div class="pl-input-row">
         <input type="text" id="plNewInput" class="pl-input" data-i18n-ph="plPlaceholder" placeholder="New playlist name...">
@@ -3066,7 +3071,7 @@ export function buildMiniAppHTML() {
       <div id="mySongsEmptyQuota" class="quota-pill">0/10</div>
     </div>
     <div id="mySongsActiveState" style="display:none;">
-      <div class="tab-head-row">
+      <div class="tab-head-row section-scroll-chrome">
         <div style="display:flex;align-items:center;gap:8px;">
           <span class="tab-head-title" data-i18n="mySongsTitle">My Songs</span>
           <span id="mySongsQuotaBadge" class="quota-pill">0/10</span>
@@ -3747,7 +3752,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261115v20';
+      var base = '/app/app.js?v=20261115v21';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -3775,13 +3780,16 @@ export function buildMiniAppHTML() {
         attempt += 1;
         setTimeout(loadBundle, wait);
       }
+      var bundleLoading = false;
       function loadBundle() {
-        if (window.__groveBootDone) return;
+        if (window.__groveBootDone || bundleLoading) return;
+        bundleLoading = true;
         var script = document.createElement('script');
         var finished = false;
         var timeoutId = setTimeout(function () {
           if (finished || window.__groveBootDone) return;
           finished = true;
+          bundleLoading = false;
           script.remove();
           scheduleRetry();
         }, 12000);
@@ -3791,6 +3799,7 @@ export function buildMiniAppHTML() {
           if (finished) return;
           finished = true;
           clearTimeout(timeoutId);
+          bundleLoading = false;
           script.remove();
           scheduleRetry();
         };
@@ -3799,33 +3808,37 @@ export function buildMiniAppHTML() {
           clearTimeout(timeoutId);
           // A load event can fire even when a WebView aborted script execution.
           setTimeout(function () {
-            if (window.__groveBootDone) { finished = true; return; }
+            if (window.__groveBootDone) { finished = true; bundleLoading = false; return; }
             if (finished) return;
             finished = true;
+            bundleLoading = false;
             script.remove();
             scheduleRetry();
           }, 1800);
         };
         document.body.appendChild(script);
       }
-      // Start only after the Telegram SDK is available. If its first request
-      // was reset on a cold WebView launch, the head loader retries automatically.
+      // Load Telegram's SDK and our app bundle in parallel with a short SDK
+      // grace period. Some official Telegram WebViews delay or fail the SDK
+      // request; waiting forever left the Mini App on an empty screen. Bot
+      // launch URLs carry a signed uid/sig fallback, which the API validates.
       var sdkPromise = window.__groveTelegramSdkPromise;
-      if (sdkPromise && typeof sdkPromise.then === 'function') {
-        sdkPromise.then(function (ready) {
-          if (ready && window.Telegram && window.Telegram.WebApp) loadBundle();
-          else showRetryButton();
-        }).catch(showRetryButton);
-      } else if (window.Telegram && window.Telegram.WebApp) {
-        loadBundle();
-      } else if (window.__groveLoadTelegramSdk) {
-        window.__groveLoadTelegramSdk().then(function (ready) {
-          if (ready && window.Telegram && window.Telegram.WebApp) loadBundle();
-          else showRetryButton();
-        }).catch(showRetryButton);
-      } else {
-        showRetryButton();
-      }
+      var sdkReadyPromise = (sdkPromise && typeof sdkPromise.then === 'function')
+        ? sdkPromise
+        : (window.__groveLoadTelegramSdk
+          ? window.__groveLoadTelegramSdk()
+          : Promise.resolve(Boolean(window.Telegram && window.Telegram.WebApp)));
+      var sdkFallbackTimer = setTimeout(function () {
+        if (!window.__groveBootDone) loadBundle();
+      }, 3200);
+      Promise.resolve(sdkReadyPromise).then(function (ready) {
+        if (sdkFallbackTimer) clearTimeout(sdkFallbackTimer);
+        if (ready && window.Telegram && window.Telegram.WebApp) loadBundle();
+        else if (!window.__groveBootDone) loadBundle();
+      }).catch(function () {
+        if (sdkFallbackTimer) clearTimeout(sdkFallbackTimer);
+        if (!window.__groveBootDone) loadBundle();
+      });
     })();
   </script>
 </body>
@@ -4433,13 +4446,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   })();
 
   var searchStr = String(window.location.search || '');
+  var launchParams = new URLSearchParams(searchStr);
   var TG = window.Telegram && window.Telegram.WebApp;
-  var hasPreviewFlag = searchStr.indexOf('tgPreview=1') !== -1;
+  var hasPreviewFlag = launchParams.get('tgPreview') === '1';
   var hasInitData = Boolean(TG && typeof TG.initData === 'string' && TG.initData.trim().length > 0);
   var hasPlatform = Boolean(TG && typeof TG.platform === 'string' && TG.platform.length > 0 && TG.platform !== 'unknown');
   var hasUserObj = Boolean(TG && TG.initDataUnsafe && TG.initDataUnsafe.user && TG.initDataUnsafe.user.id);
+  // Links generated by the bot include a server-signed user identity. This is
+  // a trusted launch path even when Telegram's SDK is delayed or unavailable
+  // in a particular official Telegram WebView build. API routes still verify
+  // the HMAC signature and channel membership on the server.
+  var signedLaunchUid = String(launchParams.get('uid') || launchParams.get('userId') || '').trim();
+  var signedLaunchSig = String(launchParams.get('sig') || '').trim();
+  var hasSignedLaunchContext = /^\d{1,20}$/.test(signedLaunchUid) && /^[a-f0-9]{64}$/i.test(signedLaunchSig);
 
-  if (!hasPreviewFlag && (!TG || (!hasInitData && !hasPlatform && !hasUserObj))) {
+  if (!hasPreviewFlag && !hasSignedLaunchContext && (!TG || (!hasInitData && !hasPlatform && !hasUserObj))) {
     var navLang = String((navigator && navigator.language) || 'en').toLowerCase().slice(0, 2);
     var isFa = navLang === 'fa';
     var isAr = navLang === 'ar';
@@ -9351,15 +9372,22 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         miniOrbEl.style.transform = 'scale(' + (1.0 + (scale - 1.0) * 0.72).toFixed(3) + ')';
       }
 
-      // Smooth turntable angular inertia on Play/Pause
-      var targetSpeed = state.isPlaying && state.playerMode === 'vinyl' ? 18.0 : 0;
-      vinylSpeed += (targetSpeed - vinylSpeed) * (state.isPlaying ? 0.055 : 0.042);
+      // Stable, frame-rate-independent turntable motion. Keep the full and
+      // mini vinyl at the exact same angle when opening/closing the player,
+      // including while paused (the old code only synced while speed > 0).
+      var vinylActive = state.playerMode === 'vinyl';
+      var targetSpeed = state.isPlaying && vinylActive ? 18.0 : 0;
+      var speedBlend = 1 - Math.exp(-dt * (state.isPlaying ? 1.7 : 1.25));
+      vinylSpeed += (targetSpeed - vinylSpeed) * speedBlend;
       if (!state.isPlaying && vinylSpeed < 0.08) vinylSpeed = 0;
-      if (vinylSpeed > 0 && state.playerMode === 'vinyl') {
-        vinylAngle = (vinylAngle + vinylSpeed * dt) % 360;
+      if (vinylActive) {
+        if (vinylSpeed > 0) vinylAngle = (vinylAngle + vinylSpeed * dt) % 360;
         var rotStr = 'rotate(' + vinylAngle.toFixed(2) + 'deg)';
-        if (state.playerOpen && vinylDiscEl && !isPlayerTransitioning) vinylDiscEl.style.transform = rotStr;
-        if (state.currentSong && !state.playerOpen && miniVinylEl) miniVinylEl.style.transform = rotStr;
+        if (state.playerOpen && vinylDiscEl && !isPlayerTransitioning) {
+          if (vinylDiscEl.style.transform !== rotStr) vinylDiscEl.style.transform = rotStr;
+        } else if (state.currentSong && !state.playerOpen && miniVinylEl) {
+          if (miniVinylEl.style.transform !== rotStr) miniVinylEl.style.transform = rotStr;
+        }
       }
 
       if (state.playerOpen && state.playerMode === 'cover' && !isPlayerTransitioning) {
@@ -9424,6 +9452,24 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   /* Lyrics Engine + Click-to-Seek Single-Jump Fix (Req #9 & #10) */
   var lyricsContentEl = document.getElementById('lyricsContent');
+  var lyricsLineButtons = [];
+  var lyricsDomActiveIndex = -1;
+  function updateLyricsLineHighlight(nextIndex) {
+    var prevIndex = lyricsDomActiveIndex;
+    var indices = new Set();
+    [prevIndex - 1, prevIndex, prevIndex + 1, nextIndex - 1, nextIndex, nextIndex + 1].forEach(function (idx) {
+      if (idx >= 0 && idx < lyricsLineButtons.length) indices.add(idx);
+    });
+    indices.forEach(function (idx) {
+      var lineEl = lyricsLineButtons[idx];
+      if (!lineEl || !lineEl.isConnected) return;
+      var isActive = idx === nextIndex;
+      var isNear = nextIndex >= 0 && Math.abs(idx - nextIndex) === 1;
+      if (lineEl.classList.contains('active') !== isActive) lineEl.classList.toggle('active', isActive);
+      if (lineEl.classList.contains('near') !== isNear) lineEl.classList.toggle('near', isNear);
+    });
+    lyricsDomActiveIndex = nextIndex;
+  }
   var isProgrammaticLyricScroll = false;
   var programmaticScrollUntil = 0;
   var lyricScrollAnimId = 0;
@@ -9648,8 +9694,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function scrollLyricToCenter(el, instant) {
     if (!el || !lyricsContentEl) return;
     cancelLyricScrollAnim();
-    syncLyricsAnchorPadding();
-    var anchorOffset = getLyricsAnchorOffset();
+    var anchorOffset = _lyricsAnchorOffsetPx || getLyricsAnchorOffset();
     var mainEl = el.querySelector('.lyrics-line-main') || el;
     var elTop = (el.offsetParent === lyricsContentEl)
       ? el.offsetTop
@@ -9665,13 +9710,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var startTop = lyricsContentEl.scrollTop;
     var diff = targetTop - startTop;
     var startTime = performance.now();
-    var duration = Math.max(300, Math.min(500, 280 + dist * 0.34));
+    var duration = Math.max(120, Math.min(230, 110 + dist * 0.12));
     isProgrammaticLyricScroll = true;
     function stepScroll(now) {
       var progress = Math.min(1, (now - startTime) / duration);
-      var ease = progress < 0.5
-        ? 4 * progress * progress * progress
-        : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+      var ease = 1 - Math.pow(1 - progress, 3);
       lyricsContentEl.scrollTop = startTop + diff * ease;
       if (progress < 1) {
         lyricScrollAnimId = requestAnimationFrame(stepScroll);
@@ -9940,6 +9983,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   function renderLyrics(lines) {
     cancelLyricScrollAnim();
+    lyricsLineButtons = [];
+    lyricsDomActiveIndex = -1;
     lyricsContentEl.classList.remove('lyrics-plain-mode');
     lyricsContentEl.innerHTML = '';
     setLyricsScrollTopProgrammatic(0);
@@ -9964,15 +10009,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         state.lyricsSeekLockUntil = performance.now() + 650;
         state.lyricsUserScrollUntil = 0;
         state.lyricsActiveIndex = index;
-        lyricsContentEl.querySelectorAll('.lyrics-line').forEach(function (lineEl, i) {
-          lineEl.classList.toggle('active', i === index);
-          lineEl.classList.toggle('near', Math.abs(i - index) === 1);
-        });
+        updateLyricsLineHighlight(index);
         audio.currentTime = Math.max(0, item.time + 0.04);
         if (audio.paused) audio.play().catch(function () {});
         scrollLyricToCenter(btn);
       });
       lyricsContentEl.appendChild(btn);
+      lyricsLineButtons.push(btn);
     });
     syncLyricsAnchorPadding();
     if (state.lyricsTranslateEnabled && state.lyricsTranslatedKey === buildTranslateCacheKey(state.currentSong, lines.map(function (it) { return it.text; }), false) && hasNonEmptyTranslations(state.lyricsTranslations)) {
@@ -9983,6 +10026,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   function renderPlainLyrics(plain) {
     cancelLyricScrollAnim();
+    lyricsLineButtons = [];
+    lyricsDomActiveIndex = -1;
     lyricsContentEl.classList.add('lyrics-plain-mode');
     lyricsContentEl.innerHTML = '';
     setLyricsScrollTopProgrammatic(0);
@@ -10002,6 +10047,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       mainSpan.textContent = lineText;
       btn.appendChild(mainSpan);
       lyricsContentEl.appendChild(btn);
+      lyricsLineButtons.push(btn);
     });
     syncLyricsAnchorPadding();
     if (state.lyricsTranslateEnabled && state.lyricsTranslatedKey === buildTranslateCacheKey(state.currentSong, lines, false) && hasNonEmptyTranslations(state.lyricsTranslations)) {
@@ -10013,21 +10059,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function syncLyricsTime(currentTime, forceCenter, instantCenter) {
     if (!state.lyrics || state.lyrics.length === 0) return;
     if (audio.seeking || (!forceCenter && performance.now() < state.lyricsSeekLockUntil)) return;
-    var activeIdx = -1;
-    for (var i = 0; i < state.lyrics.length; i++) {
-      if (currentTime >= state.lyrics[i].time) activeIdx = i;
-      else break;
+    // LRC timestamps are sorted; binary search avoids scanning every lyric line
+    // on each audio time update.
+    var lo = 0;
+    var hi = state.lyrics.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >>> 1;
+      if (currentTime >= state.lyrics[mid].time) lo = mid + 1;
+      else hi = mid;
     }
+    var activeIdx = lo - 1;
     if (activeIdx !== state.lyricsActiveIndex || forceCenter) {
       state.lyricsActiveIndex = activeIdx;
-      var allLines = lyricsContentEl.querySelectorAll('.lyrics-line');
-      var targetEl = null;
-      allLines.forEach(function (el, idx) {
-        var act = idx === activeIdx;
-        el.classList.toggle('active', act);
-        el.classList.toggle('near', activeIdx >= 0 && Math.abs(idx - activeIdx) === 1);
-        if (act) targetEl = el;
-      });
+      updateLyricsLineHighlight(activeIdx);
+      var targetEl = activeIdx >= 0 ? lyricsLineButtons[activeIdx] : null;
       if (targetEl && (forceCenter || performance.now() > state.lyricsUserScrollUntil)) {
         scrollLyricToCenter(targetEl, Boolean(instantCenter));
       } else if (forceCenter && activeIdx < 0 && lyricsContentEl) {
@@ -11734,7 +11779,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       tracksEl.appendChild(createSongElement(song, {
         compact: true,
         trackIndex: idx,
-        reorderable: allowReorder,
+        reorderable: false,
         playlistId: pl.id,
         onPlay: function (track) { playSong(track, { queueList: visibleSongs, sectionSource: 'playlist:' + pl.id }); },
         onReorder: function (fromIdx, toIdx) {
@@ -12546,13 +12591,22 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   });
 
   /* Tabs, Search, Chips, Refresh, Pagination & Two-way Lang Sync */
+  var tabScrollPositions = Object.create(null);
   function switchTab(tabId) {
+    var previousTabId = state.activeTab;
+    if (previousTabId) {
+      tabScrollPositions[previousTabId] = Math.max(0, window.scrollY || window.pageYOffset || 0);
+    }
     if (state.openPlaylistId != null) closePlaylistDetail();
     if (tabId !== 'tabPlaylists' && state.plSelectMode) exitPlaylistSelectMode();
     document.querySelectorAll('.nav-item').forEach(function (n) {
       n.classList.toggle('active', n.getAttribute('data-tab') === tabId);
     });
     state.activeTab = tabId;
+    setLibraryControlsHidden(false);
+    setOtherSectionChromeHidden(false);
+    var targetTabScrollY = Math.max(0, Number(tabScrollPositions[tabId]) || 0);
+    smartLibLastScrollY = targetTabScrollY;
     document.querySelectorAll('.tab-view').forEach(function (v) {
       v.classList.toggle('active', v.id === tabId);
     });
@@ -12565,6 +12619,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     document.getElementById('chipsBar').style.display = isLib ? 'flex' : 'none';
     document.getElementById('libraryToolbar').style.display = isLib ? 'flex' : 'none';
     if (typeof syncTopHeaderHeight === 'function') syncTopHeaderHeight();
+    // Restore this tab's own scroll offset after its section becomes active.
+    // A second frame lets the browser recalculate the newly visible section height.
+    requestAnimationFrame(function () {
+      if (state.activeTab !== tabId) return;
+      window.scrollTo(0, targetTabScrollY);
+      smartLibLastScrollY = Math.max(0, window.scrollY || window.pageYOffset || 0);
+    });
     // Paint the selected tab immediately; defer potentially expensive list rendering
     // so the bottom navigation never feels blocked by a large song list.
     requestAnimationFrame(function () {
@@ -12637,32 +12698,41 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   });
   var smartLibLastScrollY = window.scrollY || window.pageYOffset || 0;
   var smartLibHidden = false;
+  var smartSectionChromeHidden = false;
   function setLibraryControlsHidden(nextHidden) {
     if (smartLibHidden === Boolean(nextHidden)) return;
     smartLibHidden = Boolean(nextHidden);
     var el = document.getElementById('libraryControlsSticky');
     if (el) el.classList.toggle('controls-hidden', smartLibHidden);
   }
+  function setOtherSectionChromeHidden(nextHidden) {
+    smartSectionChromeHidden = Boolean(nextHidden);
+    document.querySelectorAll('.section-scroll-chrome').forEach(function (el) {
+      el.classList.toggle('section-chrome-hidden', smartSectionChromeHidden && el.closest('.tab-view.active'));
+    });
+  }
   function handleSmartLibraryScrollChrome() {
     var curY = Math.max(0, window.scrollY || window.pageYOffset || 0);
     var delta = curY - smartLibLastScrollY;
     smartLibLastScrollY = curY;
-    if (state.activeTab !== 'tabLibrary' || state.playerOpen || document.body.classList.contains('overlay-scroll-lock')) {
-      return;
-    }
-    var sortOpen = Boolean(document.querySelector('#libraryToolbar .sort-popup.open'));
+    if (state.playerOpen || document.body.classList.contains('overlay-scroll-lock')) return;
+    var sortOpen = Boolean(document.querySelector('.tab-view.active .sort-popup.open'));
     var searchFocused = document.activeElement && document.activeElement.id === 'searchInput';
     if (sortOpen || searchFocused || curY <= 14) {
       setLibraryControlsHidden(false);
+      setOtherSectionChromeHidden(false);
       return;
     }
     if (delta > 6 && curY > 56) {
-      setLibraryControlsHidden(true);
+      if (state.activeTab === 'tabLibrary') setLibraryControlsHidden(true);
+      else setOtherSectionChromeHidden(true);
     } else if (delta < -3) {
       setLibraryControlsHidden(false);
+      setOtherSectionChromeHidden(false);
     }
   }
   window.addEventListener('scroll', function () {
+    if (state.activeTab) tabScrollPositions[state.activeTab] = Math.max(0, window.scrollY || window.pageYOffset || 0);
     handleSmartLibraryScrollChrome();
     if (state.activeTab !== 'tabLibrary' || state.loading || !state.hasMore) return;
     if (window.innerHeight + window.scrollY >= document.body.offsetHeight - 700) fetchSongs(false);
