@@ -3352,8 +3352,8 @@ export function buildMiniAppHTML() {
     .p-action-btn > * { pointer-events: none; }
     .p-action-btn.icon-only { flex: 0 0 46px; padding: 0; }
     .p-action-btn:active { transform: scale(0.95); background: rgba(255, 255, 255, 0.16); }
-    .p-action-btn.active { background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 34%, rgba(255, 255, 255, 0.08)), color-mix(in srgb, var(--accent) 22%, rgba(255, 255, 255, 0.04))); border-color: color-mix(in srgb, var(--primary) 78%, rgba(255, 255, 255, 0.24)); box-shadow: 0 4px 18px color-mix(in srgb, var(--primary) 30%, transparent); color: #fff; }
-    #playerFavToggle.active #playerFavIcon { color: var(--accent); filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 45%, transparent)); }
+    .p-action-btn.active { background: linear-gradient(135deg, color-mix(in srgb, var(--fp-c1, var(--primary)) 34%, rgba(255, 255, 255, 0.08)), color-mix(in srgb, var(--fp-c2, var(--accent)) 22%, rgba(255, 255, 255, 0.04))); border-color: color-mix(in srgb, var(--fp-c1, var(--primary)) 78%, rgba(255, 255, 255, 0.24)); box-shadow: 0 4px 18px color-mix(in srgb, var(--fp-c1, var(--primary)) 30%, transparent); color: #fff; }
+    #playerFavToggle.active #playerFavIcon { color: var(--fp-c2, var(--accent)); filter: drop-shadow(0 0 6px color-mix(in srgb, var(--fp-c2, var(--accent)) 45%, transparent)); }
 
     .player-seeker { margin-bottom: 16px; }
     .wavy-seeker { position: relative; width: 100%; height: 18px; display: flex; align-items: center; direction: ltr; unicode-bidi: isolate; touch-action: none; }
@@ -3367,13 +3367,13 @@ export function buildMiniAppHTML() {
     .player-controls { display: flex; align-items: center; justify-content: space-between; padding: 0 8px; margin-bottom: 6px; direction: ltr; }
     .ctrl-sub-btn { position: relative; width: 42px; height: 42px; border-radius: var(--radius-full); display: flex; align-items: center; justify-content: center; color: rgba(255, 255, 255, 0.58); cursor: pointer; transition: color 0.18s, background-color 0.18s, transform 0.12s; }
     .ctrl-sub-btn:active { transform: scale(0.9); }
-    .ctrl-sub-btn.active { color: #ffffff; background: color-mix(in srgb, var(--primary) 24%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 52%, transparent); }
-    .ctrl-sub-btn.active::after { content: ''; position: absolute; bottom: 5px; left: 50%; transform: translateX(-50%); width: 4px; height: 4px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 6px var(--primary); }
+    .ctrl-sub-btn.active { color: #ffffff; background: color-mix(in srgb, var(--fp-c1, var(--primary)) 24%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fp-c1, var(--primary)) 52%, transparent); }
+    .ctrl-sub-btn.active::after { content: ''; position: absolute; bottom: 5px; left: 50%; transform: translateX(-50%); width: 4px; height: 4px; border-radius: 50%; background: var(--fp-c1, var(--primary)); box-shadow: 0 0 6px var(--fp-c1, var(--primary)); }
     .ctrl-step-btn { width: 48px; height: 48px; border-radius: var(--radius-full); display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.12); transition: transform 0.12s, background 0.16s; }
     .ctrl-step-btn:active { transform: scale(0.9); background: rgba(255, 255, 255, 0.16); }
-    .ctrl-play-btn { position: relative; width: 66px; height: 66px; padding: 0; line-height: 0; font-size: 0; -webkit-appearance: none; appearance: none; border-radius: 50% !important; background: linear-gradient(135deg, var(--primary), var(--accent)) !important; display: flex; align-items: center; justify-content: center; color: #fff !important; cursor: pointer; border: 1.5px solid rgba(255, 255, 255, 0.3) !important; box-shadow: 0 10px 28px color-mix(in srgb, var(--primary) 45%, transparent) !important; transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.36s cubic-bezier(0.22, 1, 0.36, 1), filter 0.3s ease; }
+    .ctrl-play-btn { position: relative; width: 66px; height: 66px; padding: 0; line-height: 0; font-size: 0; -webkit-appearance: none; appearance: none; border-radius: 50% !important; background: radial-gradient(circle at 32% 28%, color-mix(in srgb, var(--fp-c2, var(--accent)) 56%, rgba(255, 255, 255, 0.34)), color-mix(in srgb, var(--fp-c1, var(--primary)) 82%, #181a24 18%)) !important; display: flex; align-items: center; justify-content: center; color: #fff !important; cursor: pointer; border: 1.5px solid rgba(255, 255, 255, 0.28) !important; box-shadow: 0 0 34px color-mix(in srgb, var(--fp-c1, var(--primary)) 46%, transparent), 0 10px 26px rgba(0, 0, 0, 0.48) !important; transition: background 0.5s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.36s cubic-bezier(0.22, 1, 0.36, 1), filter 0.3s ease; }
     .ctrl-play-btn:active { transform: scale(0.88); }
-    .ctrl-play-btn.is-playing { box-shadow: 0 12px 34px color-mix(in srgb, var(--primary) 62%, transparent), 0 0 24px color-mix(in srgb, var(--accent) 42%, transparent) !important; }
+    .ctrl-play-btn.is-playing { box-shadow: 0 12px 34px color-mix(in srgb, var(--fp-c1, var(--primary)) 62%, transparent), 0 0 24px color-mix(in srgb, var(--fp-c2, var(--accent)) 42%, transparent) !important; }
     .ctrl-play-btn.toggled { animation: playPop 0.38s cubic-bezier(0.22, 1, 0.36, 1); }
     @keyframes playPop { 0% { transform: scale(0.88); } 55% { transform: scale(1.06); } 100% { transform: scale(1); } }
     .pp-icon-stack { position: relative; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; pointer-events: none; flex-shrink: 0; }
@@ -4133,7 +4133,7 @@ export function buildMiniAppHTML() {
             <circle cx="64" cy="18" r="12" fill="#272738" stroke="rgba(255,255,255,0.35)" stroke-width="2"/>
             <circle cx="64" cy="18" r="5" fill="#9ca3af"/>
             <path d="M64 18 L52 96 L36 118" stroke="#d1d5db" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-            <rect x="28" y="114" width="14" height="20" rx="3" transform="rotate(24 35 124)" fill="var(--primary)" stroke="#fff" stroke-width="1.2"/>
+            <rect x="28" y="114" width="14" height="20" rx="3" transform="rotate(24 35 124)" fill="var(--fp-c1, var(--primary))" stroke="#fff" stroke-width="1.2"/>
           </svg>
         </div>
         <div id="coverArtWrapper" class="cover-glass-stage">
