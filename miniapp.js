@@ -89,9 +89,6 @@ async function ensureMiniAppSchema(env) {
     await env.MY_DB.prepare(
       'CREATE TABLE IF NOT EXISTS lyrics_translations_cache(cache_key TEXT PRIMARY KEY, song_id TEXT, artist TEXT, title TEXT, target_lang TEXT NOT NULL, detected_lang TEXT, lines_hash TEXT NOT NULL, translations_json TEXT NOT NULL, created_at INTEGER NOT NULL, hits INTEGER DEFAULT 1)'
     ).run();
-    await env.MY_DB.prepare(
-      'CREATE INDEX IF NOT EXISTS idx_lyr_tr_song_lang ON lyrics_translations_cache(song_id, target_lang, lines_hash)'
-    ).run();
 
     // Legacy quota table layouts remain supported by getUserDailyQuota.
     // Avoid DROP/RENAME migration races during concurrent first-open requests.
@@ -1026,10 +1023,6 @@ function shouldPreserveLyricText(value, songTitle, songArtist) {
   return false;
 }
 
-function escapePersianRegex(str) {
-  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 export function normalizeConversationalPersian(text) {
   let out = String(text || '').trim();
   if (!out) return '';
@@ -1042,16 +1035,6 @@ export function normalizeConversationalPersian(text) {
     ['نمیدانی', 'نمی‌دونی'],
     ['می‌دانی', 'می‌دونی'],
     ['میدانی', 'می‌دونی'],
-    ['نمی‌دانند', 'نمی‌دونن'],
-    ['نمیدانند', 'نمی‌دونن'],
-    ['می‌دانند', 'می‌دونن'],
-    ['میدانند', 'می‌دونن'],
-    ['نمی‌دانیم', 'نمی‌دونیم'],
-    ['می‌دانیم', 'می‌دونیم'],
-    ['نمی‌داند', 'نمی‌دونه'],
-    ['نمیداند', 'نمی‌دونه'],
-    ['می‌داند', 'می‌دونه'],
-    ['میداند', 'می‌دونه'],
     ['نمی‌خواهم', 'نمی‌خوام'],
     ['نمیخواهم', 'نمی‌خوام'],
     ['می‌خواهم', 'می‌خوام'],
@@ -1060,166 +1043,48 @@ export function normalizeConversationalPersian(text) {
     ['نمیخواهی', 'نمی‌خوای'],
     ['می‌خواهی', 'می‌خوای'],
     ['میخواهی', 'می‌خوای'],
-    ['نمی‌خواهد', 'نمی‌خواد'],
-    ['نمیخواهد', 'نمی‌خواد'],
-    ['می‌خواهد', 'می‌خواد'],
-    ['میخواهد', 'می‌خواد'],
-    ['نمی‌خواهیم', 'نمی‌خوایم'],
-    ['می‌خواهیم', 'می‌خوایم'],
-    ['نمی‌خواهند', 'نمی‌خوان'],
-    ['می‌خواهند', 'می‌خوان'],
     ['نمی‌توانم', 'نمی‌تونم'],
     ['نمیتوانم', 'نمی‌تونم'],
     ['می‌توانم', 'می‌تونم'],
     ['میتوانم', 'می‌تونم'],
     ['نمی‌توانی', 'نمی‌تونی'],
-    ['نمیتوانی', 'نمی‌تونی'],
     ['می‌توانی', 'می‌تونی'],
-    ['میتوانی', 'می‌تونی'],
-    ['نمی‌تواند', 'نمی‌تونه'],
-    ['نمیتواند', 'نمی‌تونه'],
-    ['می‌تواند', 'می‌تونه'],
-    ['میتواند', 'می‌تونه'],
-    ['نمی‌توانیم', 'نمی‌تونیم'],
-    ['می‌توانیم', 'می‌تونیم'],
-    ['نمی‌توانند', 'نمی‌تونن'],
-    ['می‌توانند', 'می‌تونن'],
     ['نمی‌گویم', 'نمی‌گم'],
-    ['نمیگویم', 'نمی‌گم'],
     ['می‌گویم', 'می‌گم'],
-    ['میگویم', 'می‌گم'],
     ['نمی‌گوید', 'نمی‌گه'],
-    ['نمیگوید', 'نمی‌گه'],
     ['می‌گوید', 'می‌گه'],
-    ['میگوید', 'می‌گه'],
-    ['نمی‌گویند', 'نمی‌گن'],
-    ['می‌گویند', 'می‌گن'],
     ['نمی‌روم', 'نمی‌رم'],
-    ['نمیروم', 'نمی‌رم'],
     ['می‌روم', 'می‌رم'],
-    ['میروم', 'می‌رم'],
-    ['نمی‌رود', 'نمی‌ره'],
-    ['میرود', 'می‌ره'],
+    ['نمی‌روم', 'نمی‌رم'],
     ['نمی‌شود', 'نمی‌شه'],
-    ['نمیشود', 'نمی‌شه'],
+    ['نمی‌شد', 'نمی‌شد'],
     ['می‌شود', 'می‌شه'],
-    ['میشود', 'می‌شه'],
-    ['نمی‌شوند', 'نمی‌شن'],
-    ['می‌شوند', 'می‌شن'],
-    ['نمی‌دهند', 'نمی‌دن'],
-    ['می‌دهند', 'می‌دن'],
-    ['نمی‌دهد', 'نمی‌ده'],
-    ['نمیدهد', 'نمی‌ده'],
-    ['می‌دهد', 'می‌ده'],
-    ['میدهد', 'می‌ده'],
-    ['نمی‌آید', 'نمیاد'],
-    ['نمیاید', 'نمیاد'],
-    ['می‌آید', 'میاد'],
-    ['میاید', 'میاد'],
-    ['نمی‌آیم', 'نمیام'],
-    ['می‌آیم', 'میام'],
-    ['نمی‌آیی', 'نمیای'],
-    ['می‌آیی', 'میای'],
-    ['نمی‌آیند', 'نمیان'],
-    ['می‌آیند', 'میان'],
-    ['نمی‌ماند', 'نمی‌مونه'],
-    ['می‌ماند', 'می‌مونه'],
-    ['میماند', 'می‌مونه'],
-    ['نمی‌مانم', 'نمی‌مونم'],
-    ['می‌مانم', 'می‌مونم'],
-    ['نمی‌بیند', 'نمی‌بینه'],
-    ['می‌بیند', 'می‌بینه'],
-    ['میبیند', 'می‌بینه'],
-    ['نمی‌بینم', 'نمی‌بینم'],
-    ['می‌خواند', 'می‌خونه'],
-    ['میخواند', 'می‌خونه'],
-    ['می‌گذارد', 'می‌ذاره'],
-    ['میگذارد', 'می‌ذاره'],
-    ['نمی‌گذارد', 'نمی‌ذاره'],
-    ['بگذارد', 'بذاره'],
-    ['نگذارد', 'نذاره'],
-    ['بگذار', 'بذار'],
-    ['نگذار', 'نذار'],
-    ['نمی‌کنند', 'نمی‌کنن'],
-    ['نمیکنند', 'نمی‌کنن'],
-    ['می‌کنند', 'می‌کنن'],
-    ['میکنند', 'می‌کنن'],
-    ['می‌زنند', 'می‌زنن'],
-    ['نمی‌زنند', 'نمی‌زنن'],
-    ['می‌بارد', 'می‌باره'],
-    ['میبارد', 'می‌باره'],
+    ['می‌خواهد', 'می‌خواد'],
+    ['نمی‌خواهد', 'نمی‌خواد'],
+    ['می‌دانیم', 'می‌دونیم'],
+    ['نمی‌دانیم', 'نمی‌دونیم'],
+    ['می‌خواهیم', 'می‌خوایم'],
+    ['نمی‌خواهیم', 'نمی‌خوایم'],
+    ['می‌توانیم', 'می‌تونیم'],
+    ['نمی‌توانیم', 'نمی‌تونیم'],
     ['بگویم', 'بگم'],
     ['نگویم', 'نگم'],
     ['بگویی', 'بگی'],
     ['نگویی', 'نگی'],
     ['بگوید', 'بگه'],
-    ['نگوید', 'نگه'],
     ['بروم', 'برم'],
     ['نروم', 'نرم'],
     ['بروی', 'بری'],
-    ['نروی', 'نری'],
     ['برود', 'بره'],
-    ['نرود', 'نره'],
-    ['بشوم', 'بشم'],
-    ['نشوم', 'نشم'],
-    ['بشود', 'بشه'],
-    ['نشود', 'نشه'],
-    ['نمی‌باشد', 'نیست'],
-    ['می‌باشد', 'هست'],
-    ['نیستند', 'نیستن'],
-    ['هستند', 'هستن'],
-    ['ندارند', 'ندارن'],
-    ['دارند', 'دارن'],
-    ['برایم', 'برام'],
-    ['برایت', 'برات'],
-    ['برایش', 'براش'],
-    ['برایمان', 'برامون'],
-    ['برایتان', 'براتون'],
-    ['برایشان', 'براشون'],
-    ['به من', 'بهم'],
-    ['به تو', 'بهت'],
-    ['به او', 'بهش'],
-    ['به ما', 'بهمون'],
-    ['از من', 'ازم'],
-    ['از تو', 'ازت'],
-    ['از او', 'ازش'],
-    ['با من', 'باهام'],
-    ['با تو', 'باهات'],
-    ['با او', 'باهاش'],
-    ['من را', 'منو'],
-    ['تو را', 'تورو'],
-    ['این را', 'اینو'],
-    ['آن را', 'اونو'],
-    ['آن‌ها', 'اونا'],
-    ['آنها', 'اونا'],
-    ['این‌ها', 'اینا'],
-    ['اینها', 'اینا'],
-    ['دیوانه', 'دیوونه'],
-    ['خیابان', 'خیابون'],
-    ['باران', 'بارون'],
+    ['می‌بارد', 'می‌باره'],
+    ['باران', 'بارون']
   ];
-  out = out.replace(
-    /(^|\s)در\s+حال\s+([\u0600-\u06FF\u200c]+(?:\s+[\u0600-\u06FF\u200c]+)?)\s+(هستم|هستی|است|هستیم|هستند)(?![\p{L}\u200c])/gu,
-    (_, sp, act, copula) => {
-      const pairMap = {
-        'هستم': ['دارم', 'می‌کنم'],
-        'هستی': ['داری', 'می‌کنی'],
-        'است': ['داره', 'می‌کنه'],
-        'هستیم': ['داریم', 'می‌کنیم'],
-        'هستند': ['دارن', 'می‌کنن'],
-      };
-      const [prog, suf] = pairMap[copula] || ['داره', 'می‌کنه'];
-      return sp + prog + ' ' + act + ' ' + suf;
-    }
-  );
-  const faB = '(?<![\\p{L}\\u200c])';
-  const faA = '(?![\\p{L}\\u200c])';
   for (const [formal, spoken] of verbMap) {
     if (out.includes(formal)) {
-      out = out.replace(new RegExp(faB + escapePersianRegex(formal) + faA, 'gu'), spoken);
+      out = out.replace(new RegExp(formal, 'g'), spoken);
     }
   }
-  out = out.replace(/(^|\s)چه(?=\s+(?:می‌|نمی‌|ب|ن)?(?:خوا|گو|گ|دون|تون|شه|کن|ر))/g, '$1چی');
+  out = out.replace(/(^|\s)چه(?=\s+(?:می‌|نمی‌|ب|ن)?(?:خوا|گو|گ|دون|تون|شه|شه|کن|شه|ر))/g, '$1چی');
   return out;
 }
 
@@ -1231,7 +1096,6 @@ export function normalizeKnownLyricTranslation(orig, translated, targetLang) {
   if (targetLang === 'fa') {
     const compactSource = source.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (/^i[' ]?m still standing$/.test(compactSource)) return 'من هنوز سرِ پام';
-    if (/^let it happen$/.test(compactSource)) return 'بذار اتفاق بیفته';
     if (/^yeah(?:\s+yeah){1,3}$/.test(compactSource)) return new Array((compactSource.match(/\byeah\b/g) || []).length).fill('آره').join('، ');
     if (/^oh(?:\s+oh){1,3}$/.test(compactSource)) return new Array((compactSource.match(/\boh\b/g) || []).length).fill('اوه').join('، ');
     if (/^hey(?:\s+hey){1,3}$/.test(compactSource)) return new Array((compactSource.match(/\bhey\b/g) || []).length).fill('هی').join('، ');
@@ -1785,19 +1649,14 @@ export async function handleMiniApp(req, env) {
     }
 
     const linesHash = computeServerLinesHash(rawLines);
-    const trCacheKey = 'v12:' + targetLang + ':' + linesHash;
+    const trCacheKey = 'v11:' + targetLang + ':' + linesHash;
     let cachedPartial = null;
 
     if (!isChunk && env && env.MY_DB) {
       try {
-        let dbRow = await env.MY_DB.prepare(
-          'SELECT cache_key, detected_lang, translations_json FROM lyrics_translations_cache WHERE cache_key=?'
+        const dbRow = await env.MY_DB.prepare(
+          'SELECT detected_lang, translations_json FROM lyrics_translations_cache WHERE cache_key=?'
         ).bind(trCacheKey).first();
-        if (!dbRow && songIdMeta) {
-          dbRow = await env.MY_DB.prepare(
-            'SELECT cache_key, detected_lang, translations_json FROM lyrics_translations_cache WHERE song_id=? AND target_lang=? AND lines_hash=? ORDER BY created_at DESC LIMIT 1'
-          ).bind(songIdMeta, targetLang, linesHash).first();
-        }
         if (dbRow && dbRow.translations_json) {
           const parsedCached = JSON.parse(dbRow.translations_json);
           if (Array.isArray(parsedCached) && parsedCached.length === rawLines.length) {
@@ -1805,14 +1664,12 @@ export async function handleMiniApp(req, env) {
             const totalNonBlank = nonEmptyRaw.length;
             if (nonEmptyCached > 0 && nonEmptyCached >= totalNonBlank) {
               try {
-                await env.MY_DB.prepare('UPDATE lyrics_translations_cache SET hits = COALESCE(hits, 0) + 1 WHERE cache_key=?')
-                  .bind(dbRow.cache_key || trCacheKey).run();
+                await env.MY_DB.prepare('UPDATE lyrics_translations_cache SET hits = COALESCE(hits, 0) + 1 WHERE cache_key=?').bind(trCacheKey).run();
               } catch (e) {}
               return json({
                 ok: true,
                 skipped: false,
                 fromCache: true,
-                complete: true,
                 detectedLang: dbRow.detected_lang || detected,
                 translations: parsedCached,
               });
@@ -1859,7 +1716,7 @@ export async function handleMiniApp(req, env) {
       else if (shouldPreserveLyricText(entry.text, titleMeta, artistMeta)) uniqueTrs[uIdx] = entry.text;
     });
 
-    const BATCH_SIZE = 8;
+    const BATCH_SIZE = 6;
 
     const runPool = async (tasks, concurrency) => {
       let nextIdx = 0;
@@ -1889,11 +1746,11 @@ export async function handleMiniApp(req, env) {
         lines: contextualLines,
       });
       const systemPrompt =
-        'You are an expert song-lyrics & subtitle translator. Translate every lyric into fluent, complete, natural, idiomatic ' + targetName + '. ' +
+        'You are an expert song-lyrics translator. Translate every lyric into fluent, complete, natural, idiomatic ' + targetName + '. ' +
         'Use the song title, artist, and neighboring lyric lines to understand slang, metaphors, idioms, references, and the speaker. ' +
-        'Preserve original meaning, emotional tone, profanity, idioms, slang, and wordplay; translate naturally by sense, never stiffly or word-for-word. ' +
-        'Use the neighboring lines to choose the intended meaning of ambiguous words; never invent a different object, action, or sense. ' +
-        (targetLang === 'fa' ? 'For Persian, translate like top Iranian subtitle/cinema translators: write smooth, natural, emotional, everyday spoken Persian (فارسیِ محاوره‌ای، روان و امروزی — مثلِ زیرنویس‌های باکیفیت فیلم و آهنگ). NEVER write formal, bookish, archaic, or robotic literal calques (هرگز ننویس: در حالِ ... هستم، می‌دانم، می‌خواهم، برایم، خویش، گویی، بدین‌سان، همانا، گشت، نمود، آیا). Always use natural spoken Persian rhythm and contractions (نمی‌دونم، می‌خوام، نمی‌تونم، می‌گم، برام، برات، بهم، ازم، باهام، منو، تورو، می‌شه، می‌رم، می‌ذاره، بذار، اونا، هستن، دارن). Examples of idiomatic Persian style: "lose my mind" = «دارم دیوونه می‌شم» or «عقلمو از دست می‌دم»; "let it happen" = «بذار اتفاق بیفته»; "hold on" = «دووم بیار» or «طاقت بیار»; "on my own" = «تنهای تنها» or «رو پای خودم»; "don\'t let me down" = «ناامیدم نکن» or «پشتمو خالی نکن»; "fade away" = «محو شه بره»; "fall apart" = «از هم بپاشه»; "Guess who\'s back?" = «حدس بزن کی برگشته؟» (NEVER گویی). Translate ordinary interjections too: Yeah = آره, Hey = هی, Oh = اوه. ' : '') +
+        'Preserve original meaning, emotional tone, profanity, idioms, slang, and wordplay; translate naturally, not word-for-word. ' +
+        'Use the neighboring lines to choose the intended meaning of ambiguous words; never invent a different object, action, or sense just to make the sentence sound natural. ' +
+        (targetLang === 'fa' ? 'For Persian, write in smooth, fluent, natural spoken Persian (فارسی محاوره‌ای و روان امروزی), NEVER bookish, formal, archaic, or stiff textbook prose (هرگز فارسی کتابی، ادبیِ خشک یا رسمی ننویس). Use natural conversational verb forms and phrasing (e.g., نمی‌دونم instead of نمی‌دانم, می‌خوام instead of می‌خواهم, نمی‌تونم instead of نمی‌توانم, می‌گم instead of می‌گویم, برام/برات instead of برایم/برایت, دلم برات تنگ شده instead of مشتاق دیدار تو هستم, می‌شه instead of می‌شود, می‌رم instead of می‌روم). Avoid stiff particles like آیا، همی، گویی، خویش، بدین‌سان، همانا unless the lyric is explicitly classical poetry. Make every line read smoothly like how real Iranians naturally feel and sing lyrics. For example, Guess whos back? means حدس بزن کی برگشته؟; never translate guess as گویی. Translate ordinary interjections too: Yeah = آره, Hey = هی, Oh = اوه. ' : '') +
         'Do not summarize, omit, censor, explain, or invent content. Do not append labels, ads, download notices, or commentary. ' +
         'Keep artist names, person names, and brand names unchanged, but translate ordinary words even when a lyric line repeats the song title; do not treat a whole title phrase as a proper name unless it is genuinely a name. ' +
         'Translate meaningful spoken ad-libs and interjections into the target language (for Persian: yeah=آره, hey=هی, oh=اوه, whoa=وای); only non-lexical humming or melody syllables should be transliterated phonetically. Never leave ordinary English words untranslated merely because they are short or repeated. ' +
@@ -1952,7 +1809,7 @@ export async function handleMiniApp(req, env) {
                   'Use context to resolve slang, idioms, metaphors, and references. Translate naturally, not word-for-word, and never invent a different meaning. ' +
                   'Keep genuine proper names unchanged, but translate ordinary lyric phrases even when they repeat the song title. Translate lexical ad-libs and interjections too (for Persian: yeah=آره, hey=هی, oh=اوه); transliterate only non-lexical sung syllables. ' +
                   'Never output promotional text, captions, download words, explanations, or numbering. ' +
-                  (targetLang === 'fa' ? 'Write strictly in smooth everyday spoken Iranian Persian like fluent cinema/song subtitles (فارسی روان و محاوره‌ای، نه کتابی و نه ترجمه تحت‌اللفظی): نمی‌دونم، می‌خوام، نمی‌تونم، برام، بهم، ازم، می‌گم، می‌رم، می‌شه، بذار، دیوونه — NEVER نمی‌دانم، می‌خواهم، نمی‌توانم، خویش، گویی، در حال ... هستم. Translate Yeah as آره, Hey as هی, Oh as اوه. Guess whos back? = حدس بزن کی برگشته؟. ' : '') +
+                  (targetLang === 'fa' ? 'Write strictly in smooth everyday spoken Persian (فارسی روان و محاوره‌ای), never bookish or formal (نمی‌دونم، می‌خوام، نمی‌تونم، برام، می‌گم، می‌رم، می‌شه — NOT نمی‌دانم، می‌خواهم، نمی‌توانم، خویش، آیا). Translate Yeah as آره, Hey as هی, and Oh as اوه. Guess whos back? means حدس بزن کی برگشته؟, not گویی کی برگشته؟. ' : '') +
                   'Never mix scripts or insert words from Hindi/Devanagari when translating Persian or Arabic. ' +
                   ((targetLang === 'fa' || targetLang === 'ar') ? 'Do not leave ordinary Turkish, English, Hindi, or other foreign-language words inside Persian/Arabic output; only keep clear proper names, acronyms, or sung vocalizations in Latin letters. ' : '') +
                   'Return ONLY a JSON object: {"translations":[...]} with exactly ' + items.length + ' strings in order.',
@@ -2072,13 +1929,11 @@ export async function handleMiniApp(req, env) {
       return json({ ok: false, error: hasAi ? 'TRANSLATION_EMPTY' : 'AI binding unavailable', translations: [] }, 502);
     }
     const isMostlyComplete = nonEmptyCount >= nonEmptyRaw.length;
-    const isWorthCachingPartial = nonEmptyCount >= Math.max(1, Math.ceil(nonEmptyRaw.length * 0.5));
-    if (!isChunk && (isMostlyComplete || isWorthCachingPartial) && env && env.MY_DB) {
+    if (!isChunk && isMostlyComplete && env && env.MY_DB) {
       try {
-        const sqlWrite = isMostlyComplete
-          ? 'INSERT INTO lyrics_translations_cache(cache_key, song_id, artist, title, target_lang, detected_lang, lines_hash, translations_json, created_at, hits) VALUES(?,?,?,?,?,?,?,?,?,1) ON CONFLICT(cache_key) DO UPDATE SET song_id=COALESCE(NULLIF(excluded.song_id, ""), lyrics_translations_cache.song_id), translations_json=excluded.translations_json, detected_lang=excluded.detected_lang, created_at=excluded.created_at'
-          : 'INSERT INTO lyrics_translations_cache(cache_key, song_id, artist, title, target_lang, detected_lang, lines_hash, translations_json, created_at, hits) VALUES(?,?,?,?,?,?,?,?,?,1) ON CONFLICT(cache_key) DO NOTHING';
-        await env.MY_DB.prepare(sqlWrite)
+        await env.MY_DB.prepare(
+          'INSERT INTO lyrics_translations_cache(cache_key, song_id, artist, title, target_lang, detected_lang, lines_hash, translations_json, created_at, hits) VALUES(?,?,?,?,?,?,?,?,?,1) ON CONFLICT(cache_key) DO UPDATE SET translations_json=excluded.translations_json, detected_lang=excluded.detected_lang, created_at=excluded.created_at'
+        )
           .bind(
             trCacheKey,
             songIdMeta,
@@ -2094,57 +1949,6 @@ export async function handleMiniApp(req, env) {
       } catch (e) {}
     }
     return json({ ok: true, skipped: false, fromCache: false, complete: isMostlyComplete, detectedLang: detected, translations });
-  }
-
-  if (p === '/api/app/lyrics/translate/save' && req.method === 'POST') {
-    let b = {};
-    try { b = await req.json(); } catch (e) {}
-    const gate = await requireChannelMember(req, b, url, env);
-    if (!gate.ok) return gate.response;
-    const rawLines = Array.isArray(b.lines) ? b.lines.map((x) => String(x || '').trim()).slice(0, 420) : [];
-    const rawTrs = Array.isArray(b.translations) ? b.translations.map((x) => String(x || '').trim()).slice(0, 420) : [];
-    const targetLang = TRANSLATE_LANGS.has(String(b.targetLang || '').toLowerCase()) ? String(b.targetLang).toLowerCase() : 'fa';
-    const songIdMeta = String(b.songId || '').trim().slice(0, 64);
-    const artistMeta = String(b.artist || '').trim().slice(0, 120);
-    const titleMeta = String(b.title || '').trim().slice(0, 140);
-    if (rawLines.length === 0 || rawTrs.length !== rawLines.length) {
-      return json({ ok: false, error: 'INVALID_TRANSLATION_PAYLOAD' }, 400);
-    }
-    const cleanTranslations = rawLines.map((orig, idx) => {
-      if (!orig) return '';
-      const norm = normalizeKnownLyricTranslation(orig, rawTrs[idx], targetLang);
-      return (norm && isValidTranslationText(orig, norm, targetLang, titleMeta, artistMeta)) ? norm : '';
-    });
-    const nonEmptyRawCount = rawLines.filter(Boolean).length;
-    const nonEmptySavedCount = cleanTranslations.filter(Boolean).length;
-    if (nonEmptyRawCount === 0 || nonEmptySavedCount < nonEmptyRawCount) {
-      return json({ ok: false, saved: false, error: 'INCOMPLETE_TRANSLATIONS' }, 400);
-    }
-    const linesHash = computeServerLinesHash(rawLines);
-    const trCacheKey = 'v12:' + targetLang + ':' + linesHash;
-    const detectedLang = detectLyricsLang(rawLines.filter(Boolean).slice(0, 80).join('\n'));
-    if (env && env.MY_DB) {
-      try {
-        await env.MY_DB.prepare(
-          'INSERT INTO lyrics_translations_cache(cache_key, song_id, artist, title, target_lang, detected_lang, lines_hash, translations_json, created_at, hits) VALUES(?,?,?,?,?,?,?,?,?,1) ON CONFLICT(cache_key) DO UPDATE SET song_id=COALESCE(NULLIF(excluded.song_id, ""), lyrics_translations_cache.song_id), translations_json=excluded.translations_json, detected_lang=excluded.detected_lang, created_at=excluded.created_at'
-        )
-          .bind(
-            trCacheKey,
-            songIdMeta,
-            artistMeta,
-            titleMeta,
-            targetLang,
-            detectedLang,
-            linesHash,
-            JSON.stringify(cleanTranslations),
-            Math.floor(Date.now() / 1000)
-          )
-          .run();
-      } catch (e) {
-        return json({ ok: false, saved: false, error: 'DB_WRITE_FAILED' }, 500);
-      }
-    }
-    return json({ ok: true, saved: true, cacheKey: trCacheKey });
   }
 
   if (p === '/api/app/lang') {
@@ -2450,14 +2254,14 @@ export function buildMiniAppHTML() {
       --radius-sm: 8px; --radius-md: 14px; --radius-lg: 20px; --radius-full: 9999px;
       --safe-top: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));
       --safe-bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px)) + var(--tg-content-safe-area-inset-bottom, 0px));
-      --header-bg: rgba(14, 10, 24, 0.985); --sheet-bg: #140e24; --dialog-bg: #191228;
+      --header-bg: rgba(14, 10, 24, 0.95); --sheet-bg: #140e24; --dialog-bg: #191228;
       --popup-bg: rgba(22, 16, 36, 0.98); --toast-bg: rgba(24, 18, 42, 0.98);
       --mini-bg: rgba(20, 14, 34, 0.96); --mini-bar-track: rgba(255, 255, 255, 0.12); --mini-bar-fill: linear-gradient(90deg, #c084fc, #f472b6, #22d3ee);
     }
-    [data-theme="midnight"] { --bg: #030712; --surface: #0f172a; --surface-2: #1e293b; --surface-3: #334155; --primary: #3b82f6; --accent: #60a5fa; --accent-cyan: #38bdf8; --header-bg: rgba(6, 12, 26, 0.985); --sheet-bg: #0b1324; --dialog-bg: #0f172a; --popup-bg: rgba(13, 21, 38, 0.98); --toast-bg: rgba(15, 23, 42, 0.98); --mini-bg: rgba(13, 21, 38, 0.96); --mini-bar-track: rgba(148, 163, 184, 0.16); --mini-bar-fill: linear-gradient(90deg, #38bdf8, #818cf8, #22d3ee); }
-    [data-theme="neon"] { --bg: #05050a; --surface: #0e0e1a; --surface-2: #191932; --surface-3: #26264d; --primary: #10b981; --accent: #06b6d4; --accent-cyan: #a3e635; --header-bg: rgba(7, 10, 18, 0.985); --sheet-bg: #0a101d; --dialog-bg: #0f1628; --popup-bg: rgba(11, 16, 28, 0.98); --toast-bg: rgba(12, 18, 30, 0.98); --mini-bg: rgba(10, 14, 24, 0.96); --mini-bar-track: rgba(16, 185, 129, 0.16); --mini-bar-fill: linear-gradient(90deg, #34d399, #22d3ee, #a3e635); }
-    [data-theme="rose"] { --bg: #0d060a; --surface: #1f0f19; --surface-2: #2e1726; --surface-3: #432238; --primary: #f43f5e; --accent: #fb7185; --accent-cyan: #fda4af; --header-bg: rgba(20, 8, 15, 0.985); --sheet-bg: #1c0d16; --dialog-bg: #24101c; --popup-bg: rgba(30, 13, 24, 0.98); --toast-bg: rgba(32, 15, 26, 0.98); --mini-bg: rgba(30, 13, 24, 0.96); --mini-bar-track: rgba(251, 113, 133, 0.16); --mini-bar-fill: linear-gradient(90deg, #fb7185, #f472b6, #fda4af); }
-    [data-theme="sunset"] { --bg: #0f0805; --surface: #1f120a; --surface-2: #331d10; --surface-3: #4a2b18; --primary: #f97316; --accent: #fbbf24; --accent-cyan: #fb7185; --header-bg: rgba(22, 12, 6, 0.985); --sheet-bg: #1d1008; --dialog-bg: #26160c; --popup-bg: rgba(32, 18, 9, 0.98); --toast-bg: rgba(34, 19, 10, 0.98); --mini-bg: rgba(32, 18, 9, 0.96); --mini-bar-track: rgba(251, 191, 36, 0.16); --mini-bar-fill: linear-gradient(90deg, #fb923c, #facc15, #f43f5e); }
+    [data-theme="midnight"] { --bg: #030712; --surface: #0f172a; --surface-2: #1e293b; --surface-3: #334155; --primary: #3b82f6; --accent: #60a5fa; --accent-cyan: #38bdf8; --header-bg: rgba(6, 12, 26, 0.95); --sheet-bg: #0b1324; --dialog-bg: #0f172a; --popup-bg: rgba(13, 21, 38, 0.98); --toast-bg: rgba(15, 23, 42, 0.98); --mini-bg: rgba(13, 21, 38, 0.96); --mini-bar-track: rgba(148, 163, 184, 0.16); --mini-bar-fill: linear-gradient(90deg, #38bdf8, #818cf8, #22d3ee); }
+    [data-theme="neon"] { --bg: #05050a; --surface: #0e0e1a; --surface-2: #191932; --surface-3: #26264d; --primary: #10b981; --accent: #06b6d4; --accent-cyan: #a3e635; --header-bg: rgba(7, 10, 18, 0.95); --sheet-bg: #0a101d; --dialog-bg: #0f1628; --popup-bg: rgba(11, 16, 28, 0.98); --toast-bg: rgba(12, 18, 30, 0.98); --mini-bg: rgba(10, 14, 24, 0.96); --mini-bar-track: rgba(16, 185, 129, 0.16); --mini-bar-fill: linear-gradient(90deg, #34d399, #22d3ee, #a3e635); }
+    [data-theme="rose"] { --bg: #0d060a; --surface: #1f0f19; --surface-2: #2e1726; --surface-3: #432238; --primary: #f43f5e; --accent: #fb7185; --accent-cyan: #fda4af; --header-bg: rgba(20, 8, 15, 0.95); --sheet-bg: #1c0d16; --dialog-bg: #24101c; --popup-bg: rgba(30, 13, 24, 0.98); --toast-bg: rgba(32, 15, 26, 0.98); --mini-bg: rgba(30, 13, 24, 0.96); --mini-bar-track: rgba(251, 113, 133, 0.16); --mini-bar-fill: linear-gradient(90deg, #fb7185, #f472b6, #fda4af); }
+    [data-theme="sunset"] { --bg: #0f0805; --surface: #1f120a; --surface-2: #331d10; --surface-3: #4a2b18; --primary: #f97316; --accent: #fbbf24; --accent-cyan: #fb7185; --header-bg: rgba(22, 12, 6, 0.95); --sheet-bg: #1d1008; --dialog-bg: #26160c; --popup-bg: rgba(32, 18, 9, 0.98); --toast-bg: rgba(34, 19, 10, 0.98); --mini-bg: rgba(32, 18, 9, 0.96); --mini-bar-track: rgba(251, 191, 36, 0.16); --mini-bar-fill: linear-gradient(90deg, #fb923c, #facc15, #f43f5e); }
 
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent !important; outline: none !important; user-select: none; -webkit-user-select: none; }
     html, body { max-width: 100%; overflow-x: clip; scrollbar-width: none; }
@@ -2468,9 +2272,9 @@ export function buildMiniAppHTML() {
     button, a, .song-item, .nav-item, .chip, .p-action-btn, .player-close-btn, .player-share-btn, .ctrl-sub-btn, .ctrl-step-btn, .ctrl-play-btn, .mini-btn, .icon-btn, .sort-btn, .lib-shuffle-btn, .sort-option, .sheet-menu-item, .sheet-close-btn, .duration-toggle-btn, .channel-gate-card, .channel-gate-btn, .channel-gate-check-btn, .lyrics-fullscreen-btn, .guide-btn { touch-action: manipulation; }
     input, textarea { user-select: text; -webkit-user-select: text; }
 
-    .top-header { position: sticky; top: 0; z-index: 42; background: var(--header-bg); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-bottom: 1px solid var(--border); padding: calc(var(--safe-top) + 10px) 16px 10px; display: flex; flex-direction: column; gap: 10px; }
-    .library-controls-sticky, .section-controls-sticky { position: sticky; top: calc(var(--top-header-h, 114px) - 1px); z-index: 39; background: var(--header-bg); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid var(--border); transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease; will-change: transform, opacity; }
-    .library-controls-sticky.controls-hidden, .section-controls-sticky.controls-hidden, .pl-detail-controls-sticky.controls-hidden { transform: translate3d(0, calc(-100% - 2px), 0); opacity: 0; pointer-events: none; }
+    .top-header { position: sticky; top: 0; z-index: 42; background: var(--header-bg); border-bottom: 1px solid var(--border); padding: calc(var(--safe-top) + 10px) 16px 10px; display: flex; flex-direction: column; gap: 10px; }
+    .library-controls-sticky { position: sticky; top: var(--top-header-h, 114px); z-index: 39; background: var(--header-bg); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid var(--border); transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease; will-change: transform, opacity; }
+    .library-controls-sticky.controls-hidden { transform: translate3d(0, calc(-100% - 10px), 0); opacity: 0; pointer-events: none; }
     .header-row { display: flex; align-items: center; justify-content: space-between; }
     .header-brand { display: flex; align-items: center; gap: 10px; }
     .brand-logo { width: 36px; height: 36px; border-radius: var(--radius-md); background: linear-gradient(135deg, var(--primary), var(--accent)); display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 18px; color: #fff; box-shadow: 0 4px 14px color-mix(in srgb, var(--primary) 34%, transparent); }
@@ -2509,12 +2313,9 @@ export function buildMiniAppHTML() {
     .sort-option:hover, .sort-option:active { background: rgba(255, 255, 255, 0.06); }
     .sort-option.active { color: var(--primary); background: color-mix(in srgb, var(--primary) 16%, transparent); font-weight: 700; }
 
-    .tab-view { display: none; padding: 0 4px 16px; position: relative; touch-action: pan-y; }
+    .tab-view { display: none; padding: 6px 4px 16px; position: relative; touch-action: pan-y; }
     .tab-view.active { display: block; }
-    .tab-head-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; padding: 10px 32px 10px 12px; position: relative; z-index: 30; }
-    .section-controls-sticky.tab-head-row { position: sticky; top: calc(var(--top-header-h, 114px) - 1px); z-index: 39; margin: 0 -4px 10px; padding: 10px 32px 10px 14px; }
-    #playlistsControlsSticky.section-controls-sticky { margin: 0 -4px 12px; padding: 10px 12px 12px; }
-    #playlistsControlsSticky .pl-create-card { margin-bottom: 0; }
+    .tab-head-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin: 6px 0 14px; padding: 0 32px 0 12px; position: relative; z-index: 30; }
     .tab-head-title { font-size: 16px; font-weight: 800; }
     .tab-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .lib-load-newer-btn { display: none; margin: 2px auto 10px; padding: 8px 16px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border-light); color: var(--text); font-size: 12px; font-weight: 700; cursor: pointer; }
@@ -2619,16 +2420,14 @@ export function buildMiniAppHTML() {
     .mini-btn { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer; border-radius: var(--radius-full); touch-action: manipulation; transition: transform 0.12s, background 0.15s; }
     .mini-btn:active { transform: scale(0.9); background: rgba(255, 255, 255, 0.1); }
 
-    .full-player { --fp-c1: var(--primary); --fp-c2: var(--accent); --fp-c3: var(--accent-cyan); position: fixed; inset: 0; z-index: 185; background: var(--bg); display: flex; flex-direction: column; padding: calc(var(--safe-top) + 12px) 20px calc(var(--safe-bottom) + 20px); overflow: hidden; transform: translate3d(0, 100%, 0); visibility: hidden; pointer-events: none; contain: layout paint style; backface-visibility: hidden; -webkit-backface-visibility: hidden; will-change: transform; transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1); }
-    .full-player.open, .full-player.dragging, .full-player.spring-anim, .full-player.is-closing { z-index: 215; }
+    .full-player { --fp-c1: var(--primary); --fp-c2: var(--accent); --fp-c3: var(--accent-cyan); position: fixed; inset: 0; z-index: 185; background: var(--bg); display: flex; flex-direction: column; padding: calc(var(--safe-top) + 12px) 20px calc(var(--safe-bottom) + 20px); overflow: hidden; transform: translate3d(0, 100%, 0); visibility: hidden; pointer-events: none; contain: layout style; transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
     .full-player.open { transform: translate3d(0, 0, 0); visibility: visible; pointer-events: auto; }
-    body.player-open .full-player { z-index: 215 !important; }
-    body.player-open #miniPlayer.active { opacity: 0 !important; pointer-events: none !important; transition: opacity 0.18s ease; }
+    body.player-open .full-player { z-index: 205 !important; }
+    body.player-open #miniPlayer.active { opacity: 0 !important; pointer-events: none !important; transition: opacity 0.2s ease; }
     .full-player.is-closing { visibility: visible; pointer-events: none !important; }
-    .full-player.dragging, .full-player.spring-anim { visibility: visible; transition: none !important; }
+    .full-player.dragging, .full-player.spring-anim { visibility: visible; will-change: transform; transition: none !important; }
     .full-player.dragging { pointer-events: auto; }
     .full-player.spring-closing { pointer-events: none !important; }
-    #fullPlayer.fp-sliding *, #fullPlayer.dragging * { transition-property: none !important; }
     @media (max-height: 660px) {
       .full-player.open { overflow-y: auto; overscroll-behavior: contain; }
     }
@@ -2891,10 +2690,9 @@ export function buildMiniAppHTML() {
     .pl-detail-body-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
     .pl-detail-scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior-y: contain; padding-bottom: calc(var(--safe-bottom) + 115px); padding-right: 26px; position: relative; scrollbar-width: none; }
     .pl-detail-scroll::-webkit-scrollbar { display: none; }
-    .pl-detail-hero { padding: 18px 16px 12px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; }
+    .pl-detail-hero { padding: 20px 16px 16px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; }
     .pl-detail-cover { width: 152px; height: 152px; border-radius: 22px; display: flex; align-items: center; justify-content: center; font-size: 52px; font-weight: 900; color: #fff; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5); }
-    .pl-detail-controls-sticky { position: sticky; top: -1px; z-index: 35; background: var(--header-bg); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); margin: 0 -26px 8px 0; padding: 8px 42px 10px 16px; border-bottom: 1px solid var(--border); transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease; will-change: transform, opacity; }
-    .pl-detail-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 0; direction: ltr; }
+    .pl-detail-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 4px; direction: ltr; }
     .pl-action-btn { height: 40px; padding: 0 18px; border-radius: 13px; background: var(--surface-2); border: 1px solid var(--border-light); font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 7px; cursor: pointer; transition: transform 0.12s, background 0.15s; }
     .pl-action-btn:active { transform: scale(0.95); }
     .pl-action-btn.primary { background: linear-gradient(135deg, var(--primary), var(--accent)); border-color: transparent; color: #fff; box-shadow: 0 6px 18px color-mix(in srgb, var(--primary) 35%, transparent); }
@@ -3223,7 +3021,7 @@ export function buildMiniAppHTML() {
   </main>
 
   <section id="tabFavorites" class="tab-view">
-    <div id="favControlsSticky" class="tab-head-row section-controls-sticky">
+    <div class="tab-head-row">
       <span class="tab-head-title" data-i18n="favTitle">Favorite Songs</span>
       <div class="tab-head-actions">
         <div class="sort-wrap">
@@ -3250,13 +3048,11 @@ export function buildMiniAppHTML() {
   </section>
 
   <section id="tabPlaylists" class="tab-view">
-    <div id="playlistsControlsSticky" class="section-controls-sticky">
-      <div class="pl-create-card">
-        <div class="pl-card-title" data-i18n="plTitle">Playlists</div>
-        <div class="pl-input-row">
-          <input type="text" id="plNewInput" class="pl-input" data-i18n-ph="plPlaceholder" placeholder="New playlist name...">
-          <button id="plCreateBtn" class="pl-create-btn" type="button" data-i18n="plCreate">Create</button>
-        </div>
+    <div class="pl-create-card">
+      <div class="pl-card-title" data-i18n="plTitle">Playlists</div>
+      <div class="pl-input-row">
+        <input type="text" id="plNewInput" class="pl-input" data-i18n-ph="plPlaceholder" placeholder="New playlist name...">
+        <button id="plCreateBtn" class="pl-create-btn" type="button" data-i18n="plCreate">Create</button>
       </div>
     </div>
     <div id="playlistsContainer" class="pl-grid"></div>
@@ -3270,7 +3066,7 @@ export function buildMiniAppHTML() {
       <div id="mySongsEmptyQuota" class="quota-pill">0/10</div>
     </div>
     <div id="mySongsActiveState" style="display:none;">
-      <div id="mySongsControlsSticky" class="tab-head-row section-controls-sticky">
+      <div class="tab-head-row">
         <div style="display:flex;align-items:center;gap:8px;">
           <span class="tab-head-title" data-i18n="mySongsTitle">My Songs</span>
           <span id="mySongsQuotaBadge" class="quota-pill">0/10</span>
@@ -3315,8 +3111,6 @@ export function buildMiniAppHTML() {
             <div id="plDetailName" style="font-size:20px;font-weight:900;"></div>
             <div id="plDetailCount" style="font-size:13px;color:var(--text-dim);margin-top:4px;"></div>
           </div>
-        </div>
-        <div id="plDetailControlsSticky" class="pl-detail-controls-sticky">
           <div class="pl-detail-actions">
             <button id="plDetailPlayBtn" class="pl-action-btn primary" type="button">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5z"/></svg>
@@ -4584,26 +4378,6 @@ export function createPlaybackQueueRules() {
   };
 }
 
-export function createScrollChromeRules() {
-  function computeNextStickyHidden(input) {
-    var cfg = input || {};
-    var curY = Math.max(0, Number(cfg.currentY) || 0);
-    var lastY = Math.max(0, Number(cfg.lastY) || 0);
-    var prevHidden = Boolean(cfg.prevHidden);
-    var pinnedOpen = Boolean(cfg.pinnedOpen);
-    var hideAfterY = Number(cfg.hideAfterY) > 0 ? Number(cfg.hideAfterY) : 52;
-    var downDelta = Number(cfg.downDelta) > 0 ? Number(cfg.downDelta) : 6;
-    var upDelta = Number(cfg.upDelta) < 0 ? Number(cfg.upDelta) : -3;
-    var topPinY = Number(cfg.topPinY) >= 0 ? Number(cfg.topPinY) : 14;
-    if (pinnedOpen || curY <= topPinY) return false;
-    var delta = curY - lastY;
-    if (delta > downDelta && curY > hideAfterY) return true;
-    if (delta < upDelta) return false;
-    return prevHidden;
-  }
-  return { computeNextStickyHidden: computeNextStickyHidden };
-}
-
 export function buildMiniAppJS() {
   return (
     'var __name = function (target, value) { return target; };\n' +
@@ -4612,7 +4386,6 @@ export function buildMiniAppJS() {
     'var __createPlayerGestureRules = ' + createPlayerGestureRules.toString() + ';\n' +
     'var __createSectionSortRules = ' + createSectionSortRules.toString() + ';\n' +
     'var __createPlaybackQueueRules = ' + createPlaybackQueueRules.toString() + ';\n' +
-    'var __createScrollChromeRules = ' + createScrollChromeRules.toString() + ';\n' +
     MINIAPP_CLIENT_JS
   );
 }
@@ -4628,7 +4401,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (window.__groveFetchRetryInstalled || typeof window.fetch !== 'function') return;
     window.__groveFetchRetryInstalled = true;
     var nativeFetch = window.fetch.bind(window);
-    var safePostPaths = new Set(['/api/app/me', '/api/app/lyrics/translate', '/api/app/lyrics/translate/save', '/api/app/lang']);
+    var safePostPaths = new Set(['/api/app/me', '/api/app/lyrics/translate', '/api/app/lang']);
     window.fetch = function (input, init) {
       var rawUrl = typeof input === 'string' ? input : (input && input.url) || '';
       var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
@@ -4752,19 +4525,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         lastSafeBotCss = nextBotCss;
         root.style.setProperty('--safe-bottom', nextBotCss);
       }
-      if (typeof syncTopHeaderHeight === 'function') syncTopHeaderHeight();
     } catch (e) {}
   }
 
-  var lastTopHeaderH = 0;
   function syncTopHeaderHeight() {
     try {
       var hdr = document.querySelector('.top-header');
-      if (!hdr) return;
-      var h = Math.floor((typeof hdr.getBoundingClientRect === 'function' ? hdr.getBoundingClientRect().height : 0) || hdr.offsetHeight || 0);
-      if (h > 0 && h !== lastTopHeaderH) {
-        lastTopHeaderH = h;
-        document.documentElement.style.setProperty('--top-header-h', h + 'px');
+      if (hdr && hdr.offsetHeight > 0) {
+        document.documentElement.style.setProperty('--top-header-h', hdr.offsetHeight + 'px');
       }
     } catch (e) {}
   }
@@ -4796,21 +4564,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   syncTgSafeAreas();
-  syncTopHeaderHeight();
   setTimeout(handleTgViewportOrFullscreen, 60);
   setTimeout(handleTgViewportOrFullscreen, 220);
   setTimeout(reanchorFixedChrome, 600);
-  if (typeof ResizeObserver !== 'undefined') {
-    try {
-      var _hdrEl = document.querySelector('.top-header');
-      if (_hdrEl) {
-        new ResizeObserver(syncTopHeaderHeight).observe(_hdrEl);
-      }
-    } catch (e) {}
-  }
-  if (document.fonts && document.fonts.ready) {
-    document.fonts.ready.then(syncTopHeaderHeight).catch(function () {});
-  }
   window.addEventListener('resize', reanchorFixedChrome, { passive: true });
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', reanchorFixedChrome, { passive: true });
@@ -6065,60 +5821,31 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     try { return await caches.open(SMART_CACHE_NAME); } catch (e) { return null; }
   }
 
-  var SMART_FB_PREFIX = 'gm_smart_fb:';
-  function readSmartFallbackJson(cacheKey, maxAgeMs) {
+  async function smartCacheReadJson(cacheKey, maxAgeMs) {
+    if (!state.offlineCache || !cacheKey) return null;
+    var cache = await openSmartCache();
+    if (!cache) return null;
     try {
-      var raw = safeStore.get(SMART_FB_PREFIX + cacheKey, '');
-      if (!raw) return null;
-      var payload = JSON.parse(raw);
+      var reqUrl = '/__smart_cache__/' + encodeURIComponent(cacheKey);
+      var match = await cache.match(reqUrl);
+      if (!match) return null;
+      var payload = await match.json();
       if (!payload || typeof payload !== 'object') return null;
-      if (maxAgeMs > 0 && payload._cachedAt && (Date.now() - Number(payload._cachedAt)) > maxAgeMs) return null;
+      if (maxAgeMs > 0 && payload._cachedAt && (Date.now() - Number(payload._cachedAt)) > maxAgeMs) {
+        return null;
+      }
       return payload.data;
     } catch (e) {
       return null;
     }
   }
-  function writeSmartFallbackJson(cacheKey, bodyStr) {
-    try {
-      if (!bodyStr || bodyStr.length > 260000) return;
-      safeStore.set(SMART_FB_PREFIX + cacheKey, bodyStr);
-    } catch (e) {}
-  }
 
-  async function smartCacheReadJson(cacheKey, maxAgeMs, opts) {
-    var alwaysPersist = Boolean(opts && opts.alwaysPersist);
-    if (!cacheKey || (!alwaysPersist && !state.offlineCache)) return null;
-    var cache = await openSmartCache();
-    if (cache) {
-      try {
-        var reqUrl = '/__smart_cache__/' + encodeURIComponent(cacheKey);
-        var match = await cache.match(reqUrl);
-        if (match) {
-          var payload = await match.json();
-          if (payload && typeof payload === 'object') {
-            if (!(maxAgeMs > 0 && payload._cachedAt && (Date.now() - Number(payload._cachedAt)) > maxAgeMs)) {
-              return payload.data;
-            }
-          }
-        }
-      } catch (e) {}
-    }
-    return alwaysPersist ? readSmartFallbackJson(cacheKey, maxAgeMs) : null;
-  }
-
-  async function smartCacheWriteJson(cacheKey, data, opts) {
-    var alwaysPersist = Boolean(opts && opts.alwaysPersist);
-    if (!cacheKey || data == null || (!alwaysPersist && !state.offlineCache)) return;
-    var bodyStr = '';
-    try {
-      bodyStr = JSON.stringify({ _cachedAt: Date.now(), data: data });
-    } catch (e) {
-      return;
-    }
-    if (alwaysPersist) writeSmartFallbackJson(cacheKey, bodyStr);
+  async function smartCacheWriteJson(cacheKey, data) {
+    if (!state.offlineCache || !cacheKey || data == null) return;
     var cache = await openSmartCache();
     if (!cache) return;
     try {
+      var bodyStr = JSON.stringify({ _cachedAt: Date.now(), data: data });
       var reqUrl = '/__smart_cache__/' + encodeURIComponent(cacheKey);
       var existed = await cache.match(reqUrl);
       await cache.put(reqUrl, new Response(bodyStr, {
@@ -6153,16 +5880,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     safeStore.set('gm_smart_asset_bytes', '0');
     if (typeof resolvedCoverCache !== 'undefined') resolvedCoverCache.clear();
     if (typeof lyricsTranslateCache !== 'undefined') lyricsTranslateCache.clear();
-    try {
-      if (typeof localStorage !== 'undefined') {
-        var toDel = [];
-        for (var i = 0; i < localStorage.length; i++) {
-          var k = localStorage.key(i);
-          if (k && k.indexOf(SMART_FB_PREFIX) === 0) toDel.push(k);
-        }
-        for (var j = 0; j < toDel.length; j++) localStorage.removeItem(toDel[j]);
-      }
-    } catch (eLs) {}
     try {
       if (typeof caches !== 'undefined') await caches.delete(SMART_CACHE_NAME);
     } catch (e) {}
@@ -8907,13 +8624,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var fpCloseTimer = 0;
   var resetPlayerSwipeState = function () {};
 
-  var fpOpenTimer = 0;
-  function clearFpOpenTimer() {
-    if (fpOpenTimer) {
-      clearTimeout(fpOpenTimer);
-      fpOpenTimer = 0;
-    }
-  }
   function clearFpCloseTimer() {
     if (fpCloseTimer) {
       clearTimeout(fpCloseTimer);
@@ -8927,6 +8637,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         document.activeElement.blur();
       }
       if (window.getSelection) window.getSelection().removeAllRanges();
+      var root = document.documentElement;
+      void root.offsetHeight; // force reflow
     } catch (e) {}
   }
 
@@ -8940,27 +8652,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     } catch (e) {}
   }
 
-  function finishFullPlayerOpen() {
-    clearFpOpenTimer();
-    if (fpSlideTimer) {
-      clearTimeout(fpSlideTimer);
-      fpSlideTimer = 0;
-    }
-    if (fullPlayerEl && state.playerOpen) {
-      fullPlayerEl.classList.remove('fp-sliding');
-      document.body.classList.add('overlay-scroll-lock');
-      measureCoverCanvas();
-      flushWebViewHitTest();
-      wakeVisualLoop();
-    }
-  }
-
   function finishFullPlayerClose() {
     clearFpCloseTimer();
-    if (fpSlideTimer) {
-      clearTimeout(fpSlideTimer);
-      fpSlideTimer = 0;
-    }
     if (fullPlayerEl && !state.playerOpen) {
       fullPlayerEl.classList.remove('is-closing', 'fp-sliding', 'dragging', 'spring-anim', 'spring-closing', 'open');
       fullPlayerEl.style.pointerEvents = 'none';
@@ -8973,9 +8666,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   if (fullPlayerEl) {
     fullPlayerEl.inert = true;
     fullPlayerEl.addEventListener('transitionend', function (ev) {
-      if (ev.target !== fullPlayerEl || ev.propertyName !== 'transform') return;
-      if (state.playerOpen) finishFullPlayerOpen();
-      else finishFullPlayerClose();
+      if (ev.target === fullPlayerEl && ev.propertyName === 'transform' && !state.playerOpen) {
+        finishFullPlayerClose();
+      }
     });
   }
 
@@ -8987,7 +8680,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       fpSlideTimer = 0;
       if (fullPlayerEl) fullPlayerEl.classList.remove('fp-sliding');
       wakeVisualLoop();
-    }, ms || 260);
+    }, ms || 225);
   }
 
   function stopPlayerSpring() {
@@ -8999,7 +8692,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       clearTimeout(fpSlideTimer);
       fpSlideTimer = 0;
     }
-    clearFpOpenTimer();
     clearFpCloseTimer();
     if (fullPlayerEl) fullPlayerEl.classList.remove('spring-anim', 'spring-closing', 'fp-sliding', 'dragging', 'is-closing');
     if (miniPlayerEl) miniPlayerEl.classList.remove('dragging-player');
@@ -9041,6 +8733,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (shouldOpen) {
       if (fullPlayerEl) fullPlayerEl.scrollTop = 0;
       ensurePlayerCoverReady();
+      document.body.classList.add('overlay-scroll-lock');
       if (!state.playerOpen) {
         state.playerOpen = true;
         pushOverlay('fullPlayer', closeFullPlayer);
@@ -9060,6 +8753,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       fullPlayerEl.classList.add('spring-closing');
       fullPlayerEl.classList.remove('open', 'is-closing');
       popOverlay('fullPlayer');
+      if (overlayStack.length === 0) document.body.classList.remove('overlay-scroll-lock');
     }
 
     fullPlayerEl.classList.remove('dragging');
@@ -9090,7 +8784,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         fullPlayerEl.setAttribute('aria-hidden', shouldOpen ? 'false' : 'true');
         clearMiniPlayerDragStyles();
         if (shouldOpen) {
-          document.body.classList.add('overlay-scroll-lock');
           requestAnimationFrame(function () {
             measureCoverCanvas();
             wakeVisualLoop();
@@ -9111,6 +8804,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     stopPlayerSpring();
     state.playerOpen = true;
     document.body.classList.add('player-open');
+    if (fullPlayerEl) fullPlayerEl.style.zIndex = '215';
+    document.body.classList.add('overlay-scroll-lock');
     if (fullPlayerEl) fullPlayerEl.scrollTop = 0;
     ensurePlayerCoverReady();
     fullPlayerEl.inert = false;
@@ -9119,26 +8814,32 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     fullPlayerEl.style.pointerEvents = '';
     fullPlayerEl.setAttribute('aria-hidden', 'false');
     clearMiniPlayerDragStyles();
-    markPlayerSliding(260);
+    markPlayerSliding(240);
     fullPlayerEl.classList.add('open');
     pushOverlay('fullPlayer', closeFullPlayer);
-    fpOpenTimer = setTimeout(finishFullPlayerOpen, 260);
+    wakeVisualLoop();
+    requestAnimationFrame(function () {
+      measureCoverCanvas();
+      flushWebViewHitTest();
+    });
   }
   function closeFullPlayer() {
     stopPlayerSpring();
     state.playerOpen = false;
     document.body.classList.remove('player-open');
+    if (fullPlayerEl) fullPlayerEl.style.zIndex = '';
     fullPlayerEl.inert = true;
     fullPlayerEl.classList.remove('dragging', 'spring-anim', 'spring-closing');
     fullPlayerEl.style.transform = '';
     fullPlayerEl.style.pointerEvents = '';
     fullPlayerEl.setAttribute('aria-hidden', 'true');
     clearMiniPlayerDragStyles();
-    markPlayerSliding(260);
+    markPlayerSliding(240);
     fullPlayerEl.classList.add('is-closing');
     fullPlayerEl.classList.remove('open');
     popOverlay('fullPlayer');
-    fpCloseTimer = setTimeout(finishFullPlayerClose, 260);
+    if (overlayStack.length === 0) document.body.classList.remove('overlay-scroll-lock');
+    fpCloseTimer = setTimeout(finishFullPlayerClose, 240);
   }
 
   var playerCloseBtnEl = document.getElementById('playerCloseBtn');
@@ -9704,7 +9405,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         lyricsOpen ||
         vinylSpeed > 0 ||
         orbPulse > 0 ||
-        waveAmpScale > 0;
+        waveAmpScale > 0 ||
+        Boolean(isPlayerTransitioning);
       if (keepRunning && document.visibilityState !== 'hidden') {
         visualRafId = requestAnimationFrame(tick);
       }
@@ -10002,9 +9704,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     return String(lines.length) + ':' + String(h >>> 0);
   }
-  function buildTranslateCacheKey(targetSong, rawLines) {
-    return 'v12|' + String(targetSong && targetSong.id ? targetSong.id : '') +
+  function buildTranslateCacheKey(targetSong, rawLines, manualFlag) {
+    return 'v11|' + String(targetSong && targetSong.id ? targetSong.id : '') +
+      '|' + String(state.lyricsSkipLang || 'none') +
       '|' + String(state.lyricsTargetLang || 'fa') +
+      '|' + (manualFlag ? '1' : '0') +
       '|' + computeLinesSignatureHash(rawLines);
   }
   function hasNonEmptyTranslations(arr) {
@@ -10076,8 +9780,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     var rawLines = getActiveLyricsTextLines();
     if (rawLines.length === 0) return;
-    var cacheKey = buildTranslateCacheKey(targetSong, rawLines);
-    var persistCacheKey = 'lyr_tr_v12:' + String(state.lyricsTargetLang || 'fa') + ':' + computeLinesSignatureHash(rawLines);
+    var cacheKey = buildTranslateCacheKey(targetSong, rawLines, manualFlag);
+    var persistCacheKey = 'lyr_tr_v11:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
     var langMap = { fa: 'langFa', en: 'langEn', ru: 'langRu', ar: 'langAr' };
     var langLabel = t(langMap[state.lyricsTargetLang] || 'langFa');
 
@@ -10093,7 +9797,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (hasNonEmptyTranslations(cached)) seedPartial = cached.slice();
       lyricsTranslateCache.delete(cacheKey);
     }
-    var persistedTr = await smartCacheReadJson(persistCacheKey, 0, { alwaysPersist: true });
+    var persistedTr = await smartCacheReadJson(persistCacheKey, 0);
     if (mySeq !== lyricsTransSeq) return;
     if (persistedTr && Array.isArray(persistedTr.translations)) {
       if (isCompleteTranslations(rawLines, persistedTr.translations)) {
@@ -10156,8 +9860,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             missingByText.get(clean).push(idx);
           }
         });
-        var hadMissingChunks = missingByText.size > 0;
-        if (hadMissingChunks) {
+        if (missingByText.size > 0) {
           var missKeys = Array.from(missingByText.keys());
           for (var ms = 0; ms < missKeys.length; ms += 18) {
             if (mySeq !== lyricsTransSeq) return;
@@ -10197,23 +9900,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
         if (isCompleteTranslations(rawLines, merged)) {
           lyricsTranslateCache.set(cacheKey, merged);
-          smartCacheWriteJson(persistCacheKey, { translations: merged }, { alwaysPersist: true });
-          if (hadMissingChunks) {
-            fetch('/api/app/lyrics/translate/save', {
-              method: 'POST',
-              headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-              body: JSON.stringify({
-                songId: targetSong.id != null ? String(targetSong.id) : '',
-                artist: targetSong.artist || '',
-                title: targetSong.title || '',
-                lines: rawLines,
-                translations: merged,
-                targetLang: state.lyricsTargetLang || 'fa'
-              })
-            }).catch(function () {});
-          }
-        } else if (hasNonEmptyTranslations(merged)) {
-          smartCacheWriteJson(persistCacheKey, { translations: merged }, { alwaysPersist: true });
+          smartCacheWriteJson(persistCacheKey, { translations: merged });
         }
       } else {
         lyricsTranslateCache.delete(cacheKey);
@@ -10288,7 +9975,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       lyricsContentEl.appendChild(btn);
     });
     syncLyricsAnchorPadding();
-    if (state.lyricsTranslateEnabled && state.lyricsTranslatedKey === buildTranslateCacheKey(state.currentSong, lines.map(function (it) { return it.text; })) && hasNonEmptyTranslations(state.lyricsTranslations)) {
+    if (state.lyricsTranslateEnabled && state.lyricsTranslatedKey === buildTranslateCacheKey(state.currentSong, lines.map(function (it) { return it.text; }), false) && hasNonEmptyTranslations(state.lyricsTranslations)) {
       var langMapSynced = { fa: 'langFa', en: 'langEn', ru: 'langRu', ar: 'langAr' };
       applyLyricsTranslationsToDOM(state.lyricsTranslations, t('lyricsTranslatedBadge', { lang: t(langMapSynced[state.lyricsTargetLang] || 'langFa') }), false);
     }
@@ -10317,7 +10004,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       lyricsContentEl.appendChild(btn);
     });
     syncLyricsAnchorPadding();
-    if (state.lyricsTranslateEnabled && state.lyricsTranslatedKey === buildTranslateCacheKey(state.currentSong, lines) && hasNonEmptyTranslations(state.lyricsTranslations)) {
+    if (state.lyricsTranslateEnabled && state.lyricsTranslatedKey === buildTranslateCacheKey(state.currentSong, lines, false) && hasNonEmptyTranslations(state.lyricsTranslations)) {
       var langMapPlain = { fa: 'langFa', en: 'langEn', ru: 'langRu', ar: 'langAr' };
       applyLyricsTranslationsToDOM(state.lyricsTranslations, t('lyricsTranslatedBadge', { lang: t(langMapPlain[state.lyricsTargetLang] || 'langFa') }), false);
     }
@@ -11954,7 +11641,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function openPlaylistDetail(plId) {
     if (playlistDetailCloseTimer) { clearTimeout(playlistDetailCloseTimer); playlistDetailCloseTimer = 0; }
     state.openPlaylistId = plId;
-    if (typeof resetPlaylistDetailScrollChrome === 'function') resetPlaylistDetailScrollChrome();
     renderPlaylistDetail();
     if (state.openPlaylistId !== plId) return;
     var view = document.getElementById('playlistDetailView');
@@ -12832,9 +12518,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     btn.addEventListener('click', function (e) {
       e.stopPropagation();
       var open = !popup.classList.contains('open');
-      if (open && typeof ensureParentStickyControlVisible === 'function') {
-        ensureParentStickyControlVisible(btn);
-      }
       closeAllSortPopups(open ? popupId : '');
       popup.classList.toggle('open', open);
       btn.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -12877,10 +12560,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var stickyControlsEl = document.getElementById('libraryControlsSticky');
     if (stickyControlsEl) {
       stickyControlsEl.style.display = isLib ? 'block' : 'none';
+      if (isLib) stickyControlsEl.classList.remove('controls-hidden');
     }
     document.getElementById('chipsBar').style.display = isLib ? 'flex' : 'none';
     document.getElementById('libraryToolbar').style.display = isLib ? 'flex' : 'none';
-    if (typeof resetWindowScrollChrome === 'function') resetWindowScrollChrome(tabId);
     if (typeof syncTopHeaderHeight === 'function') syncTopHeaderHeight();
     // Paint the selected tab immediately; defer potentially expensive list rendering
     // so the bottom navigation never feels blocked by a large song list.
@@ -12890,7 +12573,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (tabId === 'tabFavorites') renderFavoritesTab();
       if (tabId === 'tabPlaylists') renderPlaylistsTab();
       if (tabId === 'tabMySongs') { renderMySongsTab(); fetchMySongs(); }
-      if (typeof syncTopHeaderHeight === 'function') syncTopHeaderHeight();
       if (typeof refreshAllScrubbers === 'function') requestAnimationFrame(refreshAllScrubbers);
     });
   }
@@ -12953,133 +12635,35 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     fetchSongs(true, 0, { forceNetwork: true });
     if (state.activeTab === 'tabMySongs') fetchMySongs({ forceNetwork: true });
   });
-  var scrollChromeRules = typeof __createScrollChromeRules === 'function'
-    ? __createScrollChromeRules()
-    : {
-        computeNextStickyHidden: function (cfg) {
-          var curY = Math.max(0, Number(cfg.currentY) || 0);
-          var delta = curY - (Number(cfg.lastY) || 0);
-          if (cfg.pinnedOpen || curY <= 14) return false;
-          if (delta > 6 && curY > 52) return true;
-          if (delta < -3) return false;
-          return Boolean(cfg.prevHidden);
-        }
-      };
-
-  var SECTION_STICKY_IDS = {
-    tabLibrary: 'libraryControlsSticky',
-    tabFavorites: 'favControlsSticky',
-    tabMySongs: 'mySongsControlsSticky',
-    tabPlaylists: 'playlistsControlsSticky'
-  };
-  var windowScrollChromeState = {
-    lastY: Math.max(0, window.scrollY || window.pageYOffset || 0),
-    hiddenByTab: { tabLibrary: false, tabFavorites: false, tabMySongs: false, tabPlaylists: false }
-  };
-  var plDetailScrollChromeState = { lastY: 0, hidden: false };
-
-  function setSectionControlsHidden(stickyId, tabKey, nextHidden) {
-    var el = document.getElementById(stickyId);
-    if (tabKey) windowScrollChromeState.hiddenByTab[tabKey] = Boolean(nextHidden);
-    if (el) el.classList.toggle('controls-hidden', Boolean(nextHidden));
+  var smartLibLastScrollY = window.scrollY || window.pageYOffset || 0;
+  var smartLibHidden = false;
+  function setLibraryControlsHidden(nextHidden) {
+    if (smartLibHidden === Boolean(nextHidden)) return;
+    smartLibHidden = Boolean(nextHidden);
+    var el = document.getElementById('libraryControlsSticky');
+    if (el) el.classList.toggle('controls-hidden', smartLibHidden);
   }
-
-  function resetWindowScrollChrome(tabId) {
-    var key = SECTION_STICKY_IDS[tabId] ? tabId : state.activeTab;
-    windowScrollChromeState.lastY = Math.max(0, window.scrollY || window.pageYOffset || 0);
-    if (key && SECTION_STICKY_IDS[key]) {
-      setSectionControlsHidden(SECTION_STICKY_IDS[key], key, false);
-    }
-  }
-
-  function resetPlaylistDetailScrollChrome() {
-    var plScrollEl = document.getElementById('plDetailScroll');
-    if (plScrollEl) plScrollEl.scrollTop = 0;
-    plDetailScrollChromeState.lastY = 0;
-    plDetailScrollChromeState.hidden = false;
-    var stickyEl = document.getElementById('plDetailControlsSticky');
-    if (stickyEl) stickyEl.classList.remove('controls-hidden');
-  }
-
-  function ensureParentStickyControlVisible(triggerEl) {
-    if (!triggerEl || !triggerEl.closest) return;
-    var stickyParent = triggerEl.closest('.library-controls-sticky, .section-controls-sticky, .pl-detail-controls-sticky');
-    if (!stickyParent) return;
-    stickyParent.classList.remove('controls-hidden');
-    if (stickyParent.id === 'plDetailControlsSticky') {
-      plDetailScrollChromeState.hidden = false;
-    } else {
-      Object.keys(SECTION_STICKY_IDS).forEach(function (tabKey) {
-        if (SECTION_STICKY_IDS[tabKey] === stickyParent.id) {
-          windowScrollChromeState.hiddenByTab[tabKey] = false;
-        }
-      });
-    }
-  }
-
-  function handleWindowScrollChrome() {
+  function handleSmartLibraryScrollChrome() {
     var curY = Math.max(0, window.scrollY || window.pageYOffset || 0);
-    var lastY = windowScrollChromeState.lastY;
-    windowScrollChromeState.lastY = curY;
-    if (state.playerOpen || document.body.classList.contains('overlay-scroll-lock') || state.openPlaylistId != null) {
+    var delta = curY - smartLibLastScrollY;
+    smartLibLastScrollY = curY;
+    if (state.activeTab !== 'tabLibrary' || state.playerOpen || document.body.classList.contains('overlay-scroll-lock')) {
       return;
     }
-    var tabKey = state.activeTab;
-    var stickyId = SECTION_STICKY_IDS[tabKey];
-    if (!stickyId) return;
-    var stickyEl = document.getElementById(stickyId);
-    if (!stickyEl) return;
-    var activeId = document.activeElement ? document.activeElement.id : '';
-    var sortOpen = Boolean(stickyEl.querySelector('.sort-popup.open'));
-    var pinned = Boolean(
-      sortOpen ||
-      activeId === 'searchInput' ||
-      (tabKey === 'tabPlaylists' && (activeId === 'plNewInput' || state.plSelectMode))
-    );
-    var prevHidden = Boolean(windowScrollChromeState.hiddenByTab[tabKey]);
-    var nextHidden = scrollChromeRules.computeNextStickyHidden({
-      currentY: curY,
-      lastY: lastY,
-      prevHidden: prevHidden,
-      pinnedOpen: pinned,
-      hideAfterY: tabKey === 'tabPlaylists' ? 40 : 52,
-      downDelta: 6,
-      upDelta: -3,
-      topPinY: 14
-    });
-    if (nextHidden !== prevHidden) {
-      setSectionControlsHidden(stickyId, tabKey, nextHidden);
+    var sortOpen = Boolean(document.querySelector('#libraryToolbar .sort-popup.open'));
+    var searchFocused = document.activeElement && document.activeElement.id === 'searchInput';
+    if (sortOpen || searchFocused || curY <= 14) {
+      setLibraryControlsHidden(false);
+      return;
+    }
+    if (delta > 6 && curY > 56) {
+      setLibraryControlsHidden(true);
+    } else if (delta < -3) {
+      setLibraryControlsHidden(false);
     }
   }
-
-  var plDetailScrollEl = document.getElementById('plDetailScroll');
-  if (plDetailScrollEl) {
-    plDetailScrollEl.addEventListener('scroll', function () {
-      var curY = Math.max(0, plDetailScrollEl.scrollTop || 0);
-      var lastY = plDetailScrollChromeState.lastY;
-      plDetailScrollChromeState.lastY = curY;
-      var stickyEl = document.getElementById('plDetailControlsSticky');
-      if (!stickyEl) return;
-      var sortOpen = Boolean(document.querySelector('#plDetailControlsSticky .sort-popup.open'));
-      var nextHidden = scrollChromeRules.computeNextStickyHidden({
-        currentY: curY,
-        lastY: lastY,
-        prevHidden: plDetailScrollChromeState.hidden,
-        pinnedOpen: sortOpen,
-        hideAfterY: 84,
-        downDelta: 6,
-        upDelta: -3,
-        topPinY: 14
-      });
-      if (nextHidden !== plDetailScrollChromeState.hidden) {
-        plDetailScrollChromeState.hidden = nextHidden;
-        stickyEl.classList.toggle('controls-hidden', nextHidden);
-      }
-    }, { passive: true });
-  }
-
   window.addEventListener('scroll', function () {
-    handleWindowScrollChrome();
+    handleSmartLibraryScrollChrome();
     if (state.activeTab !== 'tabLibrary' || state.loading || !state.hasMore) return;
     if (window.innerHeight + window.scrollY >= document.body.offsetHeight - 700) fetchSongs(false);
   }, { passive: true });
@@ -13305,7 +12889,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     setChannelCheckBusy(false);
     document.body.classList.remove('channel-checking', 'channel-locked');
     if (channelGateEl) channelGateEl.setAttribute('aria-hidden', 'true');
-    if (typeof syncTopHeaderHeight === 'function') requestAnimationFrame(syncTopHeaderHeight);
   }
 
   /* Liquid Glass 4-Page Onboarding Guide */
