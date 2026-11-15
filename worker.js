@@ -683,37 +683,39 @@ async function buildMiniAppUrl(origin, lang, userId, env, songId = null, tab = n
   return url;
 }
 
-const UNCLASSIFIED_GENRE_TOKENS = new Set(['', 'other', 'trend', 'remix', 'bass', 'dance', 'all', 'music', 'audio']);
+const UNCLASSIFIED_GENRE_TOKENS = new Set(['', 'other', 'trend', 'remix', 'bass', 'all', 'music', 'audio']);
 
 function inferMultiGenres(artist, title, rawGenres = []) {
   const out = new Set();
+  const addFromText = (value) => {
+    const text = String(value || '').toLowerCase();
+    if (!text) return;
+    if (/phonk|drift/.test(text)) out.add('Phonk');
+    if (/\bfunk\b|baile\s*funk|brazilian\s*funk|montagem|memphis\s*funk/.test(text)) out.add('Funk');
+    if (/\brap\b|\btrap\b|\bdrill\b|\bgrime\b|boom bap/.test(text)) out.add('Rap');
+    if (/hip[\s-]?hop|hiphop/.test(text)) out.add('Hip-Hop');
+    if (/\bpop\b|synth[\s-]?pop|indie pop|dream pop|electropop/.test(text)) out.add('Pop');
+    if (/electronic|electro|edm|\bdance\b|house|techno|trance|dubstep|\bdnb\b|drum and bass|synthwave|future bass/.test(text)) out.add('Electronic');
+    if (/\brock\b|metal|punk|alternative\s*(?:rock|metal)|alt\s*rock|grunge|psychedelic\s*rock/.test(text)) out.add('Rock');
+    if (/r\s*&\s*b|\brnb\b/.test(text)) out.add('R&B');
+    if (/lo-?fi/.test(text)) out.add('Lofi');
+    if (/persian|iranian|farsi/.test(text)) out.add('Persian');
+  };
+
   for (const raw of rawGenres) {
-    for (const part of String(raw || '').split(/[,/|]+/)) {
-      const trimmed = part.trim();
-      const l = trimmed.toLowerCase();
-      if (!trimmed || UNCLASSIFIED_GENRE_TOKENS.has(l)) continue;
-      if (/phonk|drift/.test(l)) out.add('Phonk');
-      if (/\bfunk\b|baile|brazilian|montagem/.test(l)) out.add('Funk');
-      if (/\brap\b|hip[\s-]?hop|trap|drill|grime|boom bap/.test(l)) out.add('Hip-Hop');
-      if (/\bpop\b|synth[\s-]?pop|indie pop|dream pop|electropop/.test(l)) out.add('Pop');
-      if (/electronic|electro|edm|house|techno|trance|dubstep|dnb|drum and bass|synthwave|synth[\s-]?pop|future bass/.test(l)) out.add('Electronic');
-      if (/\brock\b|metal|punk|alternative|grunge|psychedelic/.test(l)) out.add('Rock');
-      if (/\br\s*&\s*b\b|\brnb\b/.test(l)) out.add('R&B');
-      if (/lo-?fi/.test(l)) out.add('Lofi');
-      if (/persian|iranian|farsi/.test(l)) out.add('Persian');
-      if (!/phonk|drift|funk|baile|brazilian|montagem|\brap\b|hip|trap|drill|grime|\bpop\b|electronic|electro|edm|house|techno|trance|dubstep|dnb|synthwave|\brock\b|metal|punk|alternative|grunge|psychedelic|\brnb\b|lo-?fi|persian|iranian|farsi/.test(l)) {
-        out.add(trimmed.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' '));
+    const parts = String(raw || '').split(/[,/|]+/).map((part) => part.trim()).filter(Boolean);
+    for (const part of parts) {
+      const lower = part.toLowerCase();
+      if (UNCLASSIFIED_GENRE_TOKENS.has(lower)) continue;
+      const before = out.size;
+      addFromText(lower);
+      if (out.size === before && !UNCLASSIFIED_GENRE_TOKENS.has(lower)) {
+        out.add(part.split(' ').map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' '));
       }
     }
   }
-  const v = ((artist || '') + ' ' + (title || '')).toLowerCase();
-  if (/phonk|drift/.test(v)) out.add('Phonk');
-  if (/\bfunk\b|\bmc |\bdj |baile|montagem/.test(v)) out.add('Funk');
-  if (/\brap\b|hip[\s-]?hop|trap|drill/.test(v)) out.add('Hip-Hop');
-  if (/edm|house|techno|dubstep|synthwave/.test(v)) out.add('Electronic');
-  if (/\brock\b|metal|punk|psychedelic/.test(v)) out.add('Rock');
-  if (/[\u0600-\u06FF]/.test(v) && out.size === 0) out.add('Persian');
-  const list = [...out].slice(0, 5);
+  addFromText((artist || '') + ' ' + (title || ''));
+  const list = [...out].slice(0, 6);
   return list.length ? list : ['Other'];
 }
 
@@ -2492,15 +2494,25 @@ async function handleBotRequest(req, env) {
         const cpTitle = cp.audio.title || 'Unknown Title';
         const cpArtist = cp.audio.performer || 'Unknown Artist';
         let cpArt = null;
+        let cpGenre = '';
+        let cpAlbum = cp.audio.album || '';
         try {
-          const exArt = await env.MY_DB.prepare('SELECT artwork_url FROM songs WHERE file_id=?').bind(cp.audio.file_id).first();
-          if (exArt && exArt.artwork_url) {
-            cpArt = exArt.artwork_url;
-          } else if (cpArtist !== 'Unknown Artist' || cpTitle !== 'Unknown Title') {
-            cpArt = await findArtworkFallback(cpArtist, cpTitle);
-          }
+          const existing = await env.MY_DB.prepare('SELECT artwork_url,genre,album FROM songs WHERE file_id=?').bind(cp.audio.file_id).first();
+          if (existing && existing.artwork_url) cpArt = existing.artwork_url;
+          if (existing && existing.genre) cpGenre = existing.genre;
+          if (!cpAlbum && existing && existing.album) cpAlbum = existing.album;
         } catch (e) {}
-        await saveSongToIndex(cp.audio.file_id, cpTitle, cpArtist, cp.message_id, env, cp.audio.album || '', '', cpArt, { createdAt: resolveMessageTimestamp(cp) });
+        if (cpArtist !== 'Unknown Artist' || cpTitle !== 'Unknown Title') {
+          try {
+            const meta = await detectSongMetadataFast(cpArtist, cpTitle, env);
+            cpArt = cpArt || meta.artworkUrl || await findArtworkFallback(cpArtist, cpTitle);
+            cpGenre = meta.genre || cpGenre;
+            cpAlbum = cpAlbum || meta.album || '';
+          } catch (e) {
+            if (!cpArt) cpArt = await findArtworkFallback(cpArtist, cpTitle);
+          }
+        }
+        await saveSongToIndex(cp.audio.file_id, cpTitle, cpArtist, cp.message_id, env, cpAlbum, cpGenre, cpArt, { createdAt: resolveMessageTimestamp(cp) });
       }
       return new Response('OK', { status: 200 });
     }
