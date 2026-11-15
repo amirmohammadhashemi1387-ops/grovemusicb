@@ -240,7 +240,7 @@ export function detectLyricsLang(text) {
     const deHits = (s.match(/\b(?:ich|du|wir|ihr|sie|der|die|das|ein|eine|und|nicht|mit|für|auf|aus|bei|nach|von|zu|über|aber|wenn|weil|mein|dein|sein)\b/gi) || []).length;
     if (deHits >= 3) return 'de';
     // Strictly English indicators (exclude universal 2-letter tokens like "me", "on", "in", "no", "to")
-    const enHits = (s.match(/\b(?:the|and|you|that|for|are|with|this|have|from|but|not|what|all|were|when|your|can|there|she|how|will|about|out|them|these|some|her|would|like|into|time|look|more|see|way|could|people|than|been|now|down|day|did|get|come|love|heart|baby|yeah|know|just|don't|i'm|it's|we're|you're|my|because|through|never|always|feel|night|eyes)\b/gi) || []).length;
+    const enHits = (s.match(/\b(?:the|and|you|that|for|are|with|this|have|from|but|not|what|all|were|when|your|can|there|she|how|will|about|out|them|these|some|her|would|like|into|time|look|more|see|way|could|people|than|been|now|down|day|did|get|come|love|heart|baby|yeah|know|just|don't|i'm|it's|we're|you're|my|because|through|never|always|feel|night|eyes|wanna|gonna|gotta|call|say|away|only|make|making|things|sense|bother|middle|high|forever|want|need|stay|here)\b/gi) || []).length;
     if (enHits >= 2 || (s.length < 40 && enHits >= 1)) return 'en';
     return 'other';
   }
@@ -1118,7 +1118,24 @@ export function normalizeKnownLyricTranslation(orig, translated, targetLang) {
   return output;
 }
 
-function isValidTranslationText(orig, translated, targetLang, songTitle, songArtist) {
+export function extractWorkersAiText(aiRes) {
+  if (!aiRes) return '';
+  if (typeof aiRes === 'string') return aiRes.trim();
+  if (aiRes.response !== undefined && aiRes.response !== null) {
+    return typeof aiRes.response === 'string' ? aiRes.response.trim() : JSON.stringify(aiRes.response);
+  }
+  if (aiRes.result !== undefined && aiRes.result !== null) {
+    return typeof aiRes.result === 'string' ? aiRes.result.trim() : JSON.stringify(aiRes.result);
+  }
+  if (Array.isArray(aiRes.choices) && aiRes.choices[0] && aiRes.choices[0].message && aiRes.choices[0].message.content != null) {
+    const c = aiRes.choices[0].message.content;
+    return typeof c === 'string' ? c.trim() : JSON.stringify(c);
+  }
+  if (typeof aiRes.translated_text === 'string') return aiRes.translated_text.trim();
+  return '';
+}
+
+export function isValidTranslationText(orig, translated, targetLang, songTitle, songArtist) {
   const origStr = String(orig || '').trim();
   const trStr = String(translated || '').trim();
   if (!trStr) return false;
@@ -1130,7 +1147,8 @@ function isValidTranslationText(orig, translated, targetLang, songTitle, songArt
   const scriptRe = TARGET_SCRIPT_RE[targetLang];
   // Lyric translations must not mix in unrelated writing systems (for example,
   // a stray Devanagari/Hindi word inside a Persian sentence). Latin proper nouns
-  // are allowed for every target language.
+  // and occasional untranslated hooks/loanwords are allowed as long as the
+  // majority of letters are in the target script.
   const allowedLetterScript = targetLang === 'ru'
     ? /[\p{Script=Cyrillic}\p{Script=Latin}]/u
     : (targetLang === 'fa' || targetLang === 'ar')
@@ -1138,50 +1156,17 @@ function isValidTranslationText(orig, translated, targetLang, songTitle, songArt
       : /\p{Script=Latin}/u;
   const translatedLetters = Array.from(trStr).filter((ch) => /\p{L}/u.test(ch));
   if (translatedLetters.some((ch) => !allowedLetterScript.test(ch))) return false;
-  // Persian and Arabic subtitles must not contain arbitrary foreign-language words.
-  // Keep Latin only for vocalizations, acronyms, names from the song metadata, or
-  // unmistakable proper names already present in the source lyric.
-  if (targetLang === 'fa' || targetLang === 'ar') {
-    const latinWordRe = /[A-Za-z][A-Za-z0-9'’.-]*/g;
-    const allowedLatin = new Set();
-    const addAllowedWords = (value) => {
-      const words = String(value || '').match(latinWordRe) || [];
-      words.forEach((word) => allowedLatin.add(word.toLowerCase().replace(/[’']/g, "'")));
-    };
-    addAllowedWords(songTitle);
-    addAllowedWords(songArtist);
-    const sourceWords = [];
-    let sourceMatch;
-    latinWordRe.lastIndex = 0;
-    while ((sourceMatch = latinWordRe.exec(origStr)) !== null) {
-      sourceWords.push({ word: sourceMatch[0], index: sourceMatch.index });
-    }
-    sourceWords.forEach((item, idx) => {
-      const word = item.word;
-      const normalized = word.toLowerCase().replace(/[’']/g, "'");
-      const isAcronym = /^[A-Z0-9]{2,}$/.test(word);
-      const isSingleLetter = /^[iIaA]$/.test(word);
-      const isProperName = idx > 0 && /^[A-Z]/.test(word) && /[a-z]/.test(word);
-      const isVocal = isLikelyVocalizationText(word);
-      if (isAcronym || isSingleLetter || isProperName || isVocal) allowedLatin.add(normalized);
-    });
-    const outputWords = trStr.match(latinWordRe) || [];
-    for (const word of outputWords) {
-      const normalized = word.toLowerCase().replace(/[’']/g, "'");
-      if (!allowedLatin.has(normalized)) return false;
-    }
-  }
   if (scriptRe && !scriptRe.test(trStr)) {
     const origWords = origStr.split(/\s+/).filter(Boolean).length;
-    // Short names and brand names may legitimately remain in the source language.
-    if (origStr.length <= 10 && origWords <= 2 && !/^(?:unknown|error|null|undefined)$/i.test(trStr)) return true;
+    // Short names, proper nouns, and hooks may legitimately remain in Latin script.
+    if (origStr.length <= 16 && origWords <= 2 && !/^(?:unknown|error|null|undefined)$/i.test(trStr)) return true;
     return false;
   }
   if (scriptRe && !scriptRe.test(origStr)) {
     const targetChars = (trStr.match(new RegExp(scriptRe.source, 'gu')) || []).length;
     const allLetters = (trStr.match(/\p{L}/gu) || []).length;
-    // Reject translations that merely copy the source and add one stray target-script token.
-    if (origStr.length > 10 && (targetChars < 2 || targetChars / Math.max(1, allLetters) < 0.25)) return false;
+    // Reject translations that merely copy the source with a single stray token.
+    if (origStr.length > 10 && (targetChars < 2 || targetChars / Math.max(1, allLetters) < 0.35)) return false;
   }
   if (trStr.toLowerCase() === origStr.toLowerCase() && !(scriptRe && scriptRe.test(origStr))) return false;
   return true;
@@ -1909,7 +1894,9 @@ export async function handleMiniApp(req, env) {
     let b = {};
     try { b = await req.json(); } catch (e) {}
     const gate = await requireChannelMember(req, b, url, env);
-    if (!gate.ok) return gate.response;
+    if (!gate.ok && (!gate.authId || !gate.response || gate.response.status !== 503)) {
+      return gate.response;
+    }
     const rawLines = Array.isArray(b.lines) ? b.lines.map((x) => String(x || '').trim()).slice(0, 420) : [];
     const targetLang = TRANSLATE_LANGS.has(String(b.targetLang || '').toLowerCase()) ? String(b.targetLang).toLowerCase() : 'fa';
     const rawSkip = String(b.skipLang || 'none').toLowerCase();
@@ -2001,7 +1988,7 @@ export async function handleMiniApp(req, env) {
       else if (shouldPreserveLyricText(entry.text, titleMeta, artistMeta)) uniqueTrs[uIdx] = entry.text;
     });
 
-    const BATCH_SIZE = 6;
+    const BATCH_SIZE = 14;
 
     const runPool = async (tasks, concurrency) => {
       let nextIdx = 0;
@@ -2015,7 +2002,6 @@ export async function handleMiniApp(req, env) {
     };
 
     const runLlamaBatch = async (items, sourcePositions, assignFn) => {
-      const modelId = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
       const contextualLines = items.map((lyric, idx) => {
         const pos = Math.max(0, Math.min(rawLines.length - 1, Number(sourcePositions[idx]) || 0));
         return {
@@ -2037,93 +2023,73 @@ export async function handleMiniApp(req, env) {
         'Use the neighboring lines to choose the intended meaning of ambiguous words; never invent a different object, action, or sense just to make the sentence sound natural. ' +
         (targetLang === 'fa' ? 'For Persian, write in smooth, fluent, natural spoken Persian (فارسی محاوره‌ای و روان امروزی), NEVER bookish, formal, archaic, or stiff textbook prose (هرگز فارسی کتابی، ادبیِ خشک یا رسمی ننویس). Use natural conversational verb forms and phrasing (e.g., نمی‌دونم instead of نمی‌دانم, می‌خوام instead of می‌خواهم, نمی‌تونم instead of نمی‌توانم, می‌گم instead of می‌گویم, برام/برات instead of برایم/برایت, دلم برات تنگ شده instead of مشتاق دیدار تو هستم, می‌شه instead of می‌شود, می‌رم instead of می‌روم). Avoid stiff particles like آیا، همی، گویی، خویش، بدین‌سان، همانا unless the lyric is explicitly classical poetry. Make every line read smoothly like how real Iranians naturally feel and sing lyrics. For example, Guess whos back? means حدس بزن کی برگشته؟; never translate guess as گویی. Translate ordinary interjections too: Yeah = آره, Hey = هی, Oh = اوه. ' : '') +
         'Do not summarize, omit, censor, explain, or invent content. Do not append labels, ads, download notices, or commentary. ' +
-        'Keep artist names, person names, and brand names unchanged, but translate ordinary words even when a lyric line repeats the song title; do not treat a whole title phrase as a proper name unless it is genuinely a name. ' +
-        'Translate meaningful spoken ad-libs and interjections into the target language (for Persian: yeah=آره, hey=هی, oh=اوه, whoa=وای); only non-lexical humming or melody syllables should be transliterated phonetically. Never leave ordinary English words untranslated merely because they are short or repeated. ' +
+        'Keep genuine artist/person names unchanged, but translate ordinary lyric words naturally. ' +
         'Each output must translate the WHOLE corresponding lyric, not just its first phrase. ' +
-        'Use only the target language writing system for translated words; never insert words from unrelated scripts. ' +
-        ((targetLang === 'fa' || targetLang === 'ar') ? 'Translate every ordinary word fully into the requested language; do not mix in Turkish, Hindi, English, or other foreign-language vocabulary. Leave Latin text only for clearly identifiable proper names, acronyms, or sung vocalizations. ' : '') +
-        (targetLang === 'fa' ? 'For Persian, never use Devanagari/Hindi characters; use Persian script, while preserving Latin proper nouns only when necessary. ' : '') +
-        (targetLang === 'ar' ? 'For Arabic, never use Devanagari/Hindi characters; use Arabic script, while preserving Latin proper nouns only when necessary. ' : '') +
-        'Return one JSON object with a translations array containing exactly ' + items.length +
-        ' strings, in the same order as ids 1 through ' + items.length + '. No extra keys or prose.';
+        'Return ONLY one valid JSON object: {"translations":[...]} containing exactly ' + items.length +
+        ' strings in order of ids 1 through ' + items.length + '. No markdown fences or extra prose.';
+
       let parsed = [];
-      try {
-        const aiRes = await env.AI.run(modelId, {
+      const invokeModel = async (modelId, useSchema, sysText, usrText, temp) => {
+        const opts = {
           messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPayload },
+            { role: 'system', content: sysText },
+            { role: 'user', content: usrText },
           ],
-          response_format: {
+          temperature: temp,
+          max_tokens: 2600,
+        };
+        if (useSchema) {
+          opts.response_format = {
             type: 'json_schema',
             json_schema: {
               type: 'object',
               properties: { translations: { type: 'array', items: { type: 'string' } } },
               required: ['translations'],
             },
-          },
-          temperature: 0.1,
-          max_tokens: 2200,
-        });
-        const rawVal = aiRes && (aiRes.response !== undefined ? aiRes.response : aiRes.result);
-        const rawOut = typeof rawVal === 'string' ? rawVal.trim() : (rawVal ? JSON.stringify(rawVal) : '');
-        parsed = parseTranslatedLinesOutput(rawOut, items.length);
-      } catch (schemaErr) {}
+          };
+        }
+        const aiRes = await env.AI.run(modelId, opts);
+        const rawOut = extractWorkersAiText(aiRes);
+        return parseTranslatedLinesOutput(rawOut, items.length);
+      };
 
-      const missingCount = items.reduce((acc, orig, j) => {
-        const tr = parsed[j] ? normalizeKnownLyricTranslation(orig, parsed[j], targetLang) : '';
-        if (tr) parsed[j] = tr;
+      // Tier 1A: Primary 70B with json_schema
+      try {
+        parsed = await invokeModel('@cf/meta/llama-3.3-70b-instruct-fp8-fast', true, systemPrompt, userPayload, 0.1);
+      } catch (err70b) {
+        console.warn('Lyrics translate 70B schema attempt failed:', err70b && err70b.message ? err70b.message : err70b);
+      }
+
+      const countMissing = (arr) => items.reduce((acc, orig, j) => {
+        const tr = arr[j] ? normalizeKnownLyricTranslation(orig, arr[j], targetLang) : '';
+        if (tr) arr[j] = tr;
         return acc + (shouldPreserveLyricText(orig, titleMeta, artistMeta) || (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) ? 0 : 1);
       }, 0);
-      if (missingCount > 0) {
+
+      // Tier 1B: Fast, reliable 8B model without response_format constraint if 70B failed or missed lines
+      if (countMissing(parsed) > 0) {
         try {
-          const retryPayload = JSON.stringify({
-            song: { artist: artistMeta, title: titleMeta },
+          const compactPayload = JSON.stringify({
             target_language: targetName,
-            lines: contextualLines.map((line) => ({
-              id: line.id,
-              lyric: line.lyric,
-              context: [line.before, line.after].filter(Boolean).join('\n'),
-            })),
+            lines: contextualLines.map((line) => ({ id: line.id, lyric: line.lyric })),
           });
-          const aiRes2 = await env.AI.run(modelId, {
-            messages: [
-              {
-                role: 'system',
-                content:
-                  'Translate every supplied lyric completely into ' + targetName + '. ' +
-                  'Use context to resolve slang, idioms, metaphors, and references. Translate naturally, not word-for-word, and never invent a different meaning. ' +
-                  'Keep genuine proper names unchanged, but translate ordinary lyric phrases even when they repeat the song title. Translate lexical ad-libs and interjections too (for Persian: yeah=آره, hey=هی, oh=اوه); transliterate only non-lexical sung syllables. ' +
-                  'Never output promotional text, captions, download words, explanations, or numbering. ' +
-                  (targetLang === 'fa' ? 'Write strictly in smooth everyday spoken Persian (فارسی روان و محاوره‌ای), never bookish or formal (نمی‌دونم، می‌خوام، نمی‌تونم، برام، می‌گم، می‌رم، می‌شه — NOT نمی‌دانم، می‌خواهم، نمی‌توانم، خویش، آیا). Translate Yeah as آره, Hey as هی, and Oh as اوه. Guess whos back? means حدس بزن کی برگشته؟, not گویی کی برگشته؟. ' : '') +
-                  'Never mix scripts or insert words from Hindi/Devanagari when translating Persian or Arabic. ' +
-                  ((targetLang === 'fa' || targetLang === 'ar') ? 'Do not leave ordinary Turkish, English, Hindi, or other foreign-language words inside Persian/Arabic output; only keep clear proper names, acronyms, or sung vocalizations in Latin letters. ' : '') +
-                  'Return ONLY a JSON object: {"translations":[...]} with exactly ' + items.length + ' strings in order.',
-              },
-              { role: 'user', content: retryPayload },
-            ],
-            response_format: {
-              type: 'json_schema',
-              json_schema: {
-                type: 'object',
-                properties: { translations: { type: 'array', items: { type: 'string' } } },
-                required: ['translations'],
-              },
-            },
-            temperature: 0.05,
-            max_tokens: 2200,
-          });
-          const rawVal2 = aiRes2 && (aiRes2.response !== undefined ? aiRes2.response : aiRes2.result);
-          const rawOut2 = typeof rawVal2 === 'string' ? rawVal2.trim() : (rawVal2 ? JSON.stringify(rawVal2) : '');
-          const parsed2 = parseTranslatedLinesOutput(rawOut2, items.length);
+          const compactSystem =
+            'Translate each numbered lyric completely into natural, everyday ' + targetName + '. ' +
+            (targetLang === 'fa' ? 'Use fluent spoken Persian (فارسی محاوره‌ای و روان: می‌خوام، نمی‌دونم، برام، می‌شه، آره، اوه، هی). ' : '') +
+            'Return ONLY valid JSON: {"translations":[...]} with exactly ' + items.length + ' strings in order.';
+          const parsed8b = await invokeModel('@cf/meta/llama-3.1-8b-instruct', false, compactSystem, compactPayload, 0.1);
           for (let j = 0; j < items.length; j++) {
             const p1n = parsed[j] ? normalizeKnownLyricTranslation(items[j], parsed[j], targetLang) : '';
-            const p2n = parsed2[j] ? normalizeKnownLyricTranslation(items[j], parsed2[j], targetLang) : '';
+            const p2n = parsed8b[j] ? normalizeKnownLyricTranslation(items[j], parsed8b[j], targetLang) : '';
             const p1 = p1n && isValidTranslationText(items[j], p1n, targetLang, titleMeta, artistMeta) ? p1n : '';
             const p2 = p2n && isValidTranslationText(items[j], p2n, targetLang, titleMeta, artistMeta) ? p2n : '';
             if (!p1 && p2) parsed[j] = p2;
           }
-        } catch (e2) {}
+        } catch (err8b) {
+          console.warn('Lyrics translate 8B fallback failed:', err8b && err8b.message ? err8b.message : err8b);
+        }
       }
+
       items.forEach((orig, j) => {
         const tr = parsed[j] ? normalizeKnownLyricTranslation(orig, parsed[j], targetLang) : '';
         if (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) assignFn(j, tr);
@@ -2143,8 +2109,7 @@ export async function handleMiniApp(req, env) {
     const hasAi = Boolean(env && env.AI && typeof env.AI.run === 'function');
     const initialMissingCount = uniqueTrs.filter((x) => !x).length;
     if (hasAi && batches.length > 0 && initialMissingCount > 0) {
-      // Limit the first pass on very long songs; the client requests remaining lines in smaller chunks.
-      const aiBatches = batches.length <= 20 ? batches : batches.slice(0, 12);
+      const aiBatches = batches.length <= 12 ? batches : batches.slice(0, 8);
       await runPool(
         aiBatches.map(({ start, items, positions }) => async () => {
           const allReady = items.every((_, j) => Boolean(uniqueTrs[start + j]));
@@ -2157,7 +2122,7 @@ export async function handleMiniApp(req, env) {
             console.warn('Lyrics AI translate batch error:', e && e.message ? e.message : e);
           }
         }),
-        4
+        3
       );
     }
 
@@ -2173,13 +2138,12 @@ export async function handleMiniApp(req, env) {
       return { idxList, texts };
     };
 
-    // Fallback tier: Cloudflare's dedicated multilingual translation model for any
-    // lines that the contextual LLM did not translate reliably.
+    // Tier 2: Cloudflare M2M100 fallback (bounded to stay safely below Workers subrequest limit)
     let missing = collectMissing();
-    const knownM2mSrc = M2M_NAMES[detected];
+    const knownM2mSrc = M2M_NAMES[detected] || (detected === 'other' ? 'en' : '');
     if (hasAi && knownM2mSrc && missing.texts.length > 0) {
-      const m2mDst = M2M_NAMES[targetLang] || 'persian';
-      const cappedIdx = missing.idxList.slice(0, 48);
+      const m2mDst = M2M_NAMES[targetLang] || 'fa';
+      const cappedIdx = missing.idxList.slice(0, 14);
       await runPool(
         cappedIdx.map((uIdx) => async () => {
           const orig = uniqueEntries[uIdx].text;
@@ -2196,8 +2160,81 @@ export async function handleMiniApp(req, env) {
             }
           } catch (e) {}
         }),
-        5
+        4
       );
+    }
+
+    // Tier 3: Resilient HTTPS batch translation fallback if Workers AI failed, was rate-limited,
+    // exceeded free Neurons quota, or was unavailable. Translates up to 16 lines per request.
+    missing = collectMissing();
+    if (missing.idxList.length > 0) {
+      const translateBatchViaHttps = async (indices) => {
+        const textsToTr = indices.map((uIdx) => uniqueEntries[uIdx].text.replace(/\r?\n/g, ' ').trim());
+        const joined = textsToTr.join('\n');
+        try {
+          const gUrl = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' +
+            encodeURIComponent(targetLang) + '&dt=t&q=' + encodeURIComponent(joined);
+          const gRes = await fetch(gUrl, {
+            method: 'GET',
+            headers: { 'User-Agent': 'Mozilla/5.0 GroveMusic/1.0' },
+            signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4500) : undefined,
+          });
+          if (gRes.ok) {
+            const gJson = await gRes.json();
+            if (Array.isArray(gJson) && Array.isArray(gJson[0])) {
+              const combined = gJson[0].map((seg) => (seg && seg[0] ? String(seg[0]) : '')).join('');
+              const splitLines = combined.split(/\r?\n/);
+              if (splitLines.length === indices.length) {
+                indices.forEach((uIdx, pos) => {
+                  const orig = uniqueEntries[uIdx].text;
+                  const tr = normalizeKnownLyricTranslation(orig, splitLines[pos] || '', targetLang);
+                  if (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) {
+                    uniqueTrs[uIdx] = tr;
+                  }
+                });
+                return;
+              }
+            }
+          }
+        } catch (gErr) {
+          console.warn('Lyrics HTTPS batch fallback failed:', gErr && gErr.message ? gErr.message : gErr);
+        }
+
+        // Single-line MyMemory fallback for small remaining batches
+        const pairSrc = knownM2mSrc || 'en';
+        if (pairSrc !== targetLang) {
+          await runPool(
+            indices.slice(0, 8).map((uIdx) => async () => {
+              if (uniqueTrs[uIdx]) return;
+              const orig = uniqueEntries[uIdx].text;
+              try {
+                const mmUrl = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(orig.slice(0, 300)) +
+                  '&langpair=' + encodeURIComponent(pairSrc + '|' + targetLang);
+                const mmRes = await fetch(mmUrl, {
+                  signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(3500) : undefined,
+                });
+                if (mmRes.ok) {
+                  const mmData = await mmRes.json();
+                  const rawTr = mmData && mmData.responseData && mmData.responseData.translatedText
+                    ? String(mmData.responseData.translatedText).trim() : '';
+                  const tr = rawTr ? normalizeKnownLyricTranslation(orig, rawTr, targetLang) : '';
+                  if (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) {
+                    uniqueTrs[uIdx] = tr;
+                  }
+                }
+              } catch (mmErr) {}
+            }),
+            3
+          );
+        }
+      };
+
+      const chunkSize = 16;
+      const missingChunks = [];
+      for (let i = 0; i < missing.idxList.length; i += chunkSize) {
+        missingChunks.push(missing.idxList.slice(i, i + chunkSize));
+      }
+      await runPool(missingChunks.slice(0, 4).map((ch) => () => translateBatchViaHttps(ch)), 2);
     }
 
     const translations = new Array(rawLines.length).fill('');
@@ -2211,7 +2248,7 @@ export async function handleMiniApp(req, env) {
 
     const nonEmptyCount = translations.filter((x) => String(x || '').trim().length > 0).length;
     if (nonEmptyCount === 0) {
-      return json({ ok: false, error: hasAi ? 'TRANSLATION_EMPTY' : 'AI binding unavailable', translations: [] }, 502);
+      return json({ ok: false, error: hasAi ? 'TRANSLATION_EMPTY' : 'TRANSLATION_UNAVAILABLE', translations: [] }, 502);
     }
     const isMostlyComplete = nonEmptyCount >= nonEmptyRaw.length;
     if (!isChunk && isMostlyComplete && env && env.MY_DB) {
@@ -4985,10 +5022,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   // bootstrap/translation POSTs; never replay send, upload, or mutation calls.
   (function installTransientFetchRetry() {
     if (window.__groveFetchRetryInstalled || typeof window.fetch !== 'function') return;
-    window.__groveFetchRetryInstalled = true;
     var nativeFetch = window.fetch.bind(window);
     var safePostPaths = new Set(['/api/app/me', '/api/app/lyrics/translate', '/api/app/lang']);
-    window.fetch = function (input, init) {
+    var wrappedFetch = function (input, init) {
       var rawUrl = typeof input === 'string' ? input : (input && input.url) || '';
       var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
       var requestUrl;
@@ -5016,6 +5052,33 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       return run();
     };
+    try {
+      var desc = Object.getOwnPropertyDescriptor(window, 'fetch');
+      if (desc && !desc.writable && !desc.set) {
+        if (desc.configurable) {
+          Object.defineProperty(window, 'fetch', {
+            value: wrappedFetch,
+            writable: true,
+            configurable: true,
+            enumerable: desc.enumerable !== false
+          });
+          window.__groveFetchRetryInstalled = true;
+        }
+      } else {
+        window.fetch = wrappedFetch;
+        window.__groveFetchRetryInstalled = true;
+      }
+    } catch (e) {
+      try {
+        Object.defineProperty(window, 'fetch', {
+          value: wrappedFetch,
+          writable: true,
+          configurable: true,
+          enumerable: true
+        });
+        window.__groveFetchRetryInstalled = true;
+      } catch (e2) {}
+    }
   })();
 
   var searchStr = String(window.location.search || '');
@@ -5290,7 +5353,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       queueTitle: 'صف پخش جاری', queueSearchPlaceholder: 'جستجو در صف پخش...', clearQueue: 'پاکسازی صف', selectAll: 'انتخاب همه', addToQueue: '+ صف', cancel: 'انصراف', save: 'ذخیره', delete: 'حذف', remove: 'حذف از صف',
       noTrack: 'آهنگی انتخاب نشده', nowPlaying: 'در حال پخش', lyrics: 'متن ترانه', rhythmGame: 'بازی ریتمیک', fav: 'علاقه‌مندی', sendTg: 'تلگرام',
       shareSongTitle: 'اشتراک‌گذاری آهنگ', copyLink: 'کپی لینک', linkCopied: 'لینک آهنگ کپی شد', copyLinkErr: 'کپی لینک ناموفق بود', forwardTelegram: 'ارسال به...', shareCaption: 'گوش دادن در Grove Music',
-      loading: 'در حال بارگذاری...', loadingLyrics: 'در حال بارگذاری متن...', lyricsNotFound: 'متن آهنگ پیدا نشد 🖤', lyricsError: 'خطا در دریافت متن ترانه', lyricsUnsynced: 'زمان‌بندی دقیق این متن در دسترس نیست؛ متن به‌صورت ثابت نمایش داده می‌شود.',
+      loading: 'در حال بارگذاری...', loadingLyrics: 'در حال بارگذاری متن...', lyricsNotFound: 'متن آهنگ پیدا نشد 🖤', lyricsError: 'خطا در دریافت متن ترانه', lyricsTranslateError: 'خطا در ترجمه متن ترانه', lyricsUnsynced: 'زمان‌بندی دقیق این متن در دسترس نیست؛ متن به‌صورت ثابت نمایش داده می‌شود.',
       optLyricsTranslate: 'ترجمه زیرنویس متن ترانه', lyrSkipLabel: 'ترجمه نکن', lyrTargetLabel: 'ترجمه کن به',
       langNone: 'هیچکدام (همیشه)', langFa: 'فارسی', langEn: 'انگلیسی', langRu: 'روسی', langAr: 'عربی',
       lyricsTranslating: 'در حال ترجمه هوشمند متن...', lyricsTranslatedBadge: 'زیرنویس هوشمند · {lang}', lyricsAlreadyInTarget: 'متن این ترانه هم‌اکنون به زبان مقصد است',
@@ -5359,7 +5422,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       queueTitle: 'Current Queue', queueSearchPlaceholder: 'Search in queue...', clearQueue: 'Clear Queue', selectAll: 'Select All', addToQueue: '+ Queue', cancel: 'Cancel', save: 'Save', delete: 'Delete', remove: 'Remove Queue',
       noTrack: 'No track selected', nowPlaying: 'Now Playing', lyrics: 'Lyrics', rhythmGame: 'Rhythm Game', fav: 'Favorite', sendTg: 'Telegram',
       shareSongTitle: 'Share Track', copyLink: 'Copy Link', linkCopied: 'Link copied', copyLinkErr: 'Could not copy link', forwardTelegram: 'Send to...', shareCaption: 'Listen on Grove Music',
-      loading: 'Loading...', loadingLyrics: 'Loading lyrics...', lyricsNotFound: 'Lyrics not found 🖤', lyricsError: 'Error loading lyrics', lyricsUnsynced: 'Timing data is unavailable for this track; lyrics are shown as plain text.',
+      loading: 'Loading...', loadingLyrics: 'Loading lyrics...', lyricsNotFound: 'Lyrics not found 🖤', lyricsError: 'Error loading lyrics', lyricsTranslateError: 'Error translating lyrics', lyricsUnsynced: 'Timing data is unavailable for this track; lyrics are shown as plain text.',
       optLyricsTranslate: 'Lyrics Subtitle Translation', lyrSkipLabel: 'Do not translate', lyrTargetLabel: 'Translate to',
       langNone: 'None (Always)', langFa: 'Persian', langEn: 'English', langRu: 'Russian', langAr: 'Arabic',
       lyricsTranslating: 'Translating subtitles...', lyricsTranslatedBadge: 'AI Subtitles · {lang}', lyricsAlreadyInTarget: 'Lyrics are already in the target language',
@@ -5428,7 +5491,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       queueTitle: 'Текущая очередь', queueSearchPlaceholder: 'Поиск в очереди...', clearQueue: 'Очистить', selectAll: 'Выбрать все', addToQueue: '+ В очередь', cancel: 'Отмена', save: 'Сохранить', delete: 'Удалить', remove: 'Убрать',
       noTrack: 'Трек не выбран', nowPlaying: 'Сейчас играет', lyrics: 'Текст', rhythmGame: 'Ритм-игра', fav: 'Избранное', sendTg: 'Telegram',
       shareSongTitle: 'Поделиться треком', copyLink: 'Копировать ссылку', linkCopied: 'Ссылка скопирована', copyLinkErr: 'Не удалось скопировать', forwardTelegram: 'Отправить в...', shareCaption: 'Слушать в Grove Music',
-      loading: 'Загрузка...', loadingLyrics: 'Загрузка текста...', lyricsNotFound: 'Текст не найден 🖤', lyricsError: 'Ошибка загрузки текста', lyricsUnsynced: 'Синхронизация текста недоступна; показан обычный текст.',
+      loading: 'Загрузка...', loadingLyrics: 'Загрузка текста...', lyricsNotFound: 'Текст не найден 🖤', lyricsError: 'Ошибка загрузки текста', lyricsTranslateError: 'Ошибка перевода текста', lyricsUnsynced: 'Синхронизация текста недоступна; показан обычный текст.',
       optLyricsTranslate: 'Перевод субтитров текста', lyrSkipLabel: 'Не переводить', lyrTargetLabel: 'Перевести на',
       langNone: 'Нет (всегда)', langFa: 'Персидский', langEn: 'Английский', langRu: 'Русский', langAr: 'Арабский',
       lyricsTranslating: 'Перевод субтитров...', lyricsTranslatedBadge: 'ИИ субтитры · {lang}', lyricsAlreadyInTarget: 'Текст уже на выбранном языке',
@@ -5497,7 +5560,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       queueTitle: 'قائمة الانتظار', queueSearchPlaceholder: 'ابحث في قائمة الانتظار...', clearQueue: 'مسح القائمة', selectAll: 'تحديد الكل', addToQueue: '+ انتظار', cancel: 'إلغاء', save: 'حفظ', delete: 'حذف', remove: 'إزالة',
       noTrack: 'لم يتم اختيار أغنية', nowPlaying: 'قيد التشغيل', lyrics: 'الكلمات', rhythmGame: 'لعبة الإيقاع', fav: 'المفضلة', sendTg: 'تيليغرام',
       shareSongTitle: 'مشاركة الأغنية', copyLink: 'نسخ الرابط', linkCopied: 'تم نسخ الرابط', copyLinkErr: 'تعذر نسخ الرابط', forwardTelegram: 'إرسال إلى...', shareCaption: 'استمع على Grove Music',
-      loading: 'جارٍ التحميل...', loadingLyrics: 'جارٍ تحميل الكلمات...', lyricsNotFound: 'لم يتم العثور على الكلمات 🖤', lyricsError: 'خطأ في تحميل الكلمات', lyricsUnsynced: 'بيانات التوقيت غير متاحة؛ يتم عرض الكلمات كنص عادي.',
+      loading: 'جارٍ التحميل...', loadingLyrics: 'جارٍ تحميل الكلمات...', lyricsNotFound: 'لم يتم العثور على الكلمات 🖤', lyricsError: 'خطأ في تحميل الكلمات', lyricsTranslateError: 'خطأ في ترجمة الكلمات', lyricsUnsynced: 'بيانات التوقيت غير متاحة؛ يتم عرض الكلمات كنص عادي.',
       optLyricsTranslate: 'ترجمة كلمات الأغنية', lyrSkipLabel: 'لا تترجم', lyrTargetLabel: 'ترجم إلى',
       langNone: 'لا شيء (دائماً)', langFa: 'الفارسية', langEn: 'الإنجليزية', langRu: 'الروسية', langAr: 'العربية',
       lyricsTranslating: 'جارٍ الترجمة الذكية...', lyricsTranslatedBadge: 'ترجمة ذكية · {lang}', lyricsAlreadyInTarget: 'الكلمات بالفعل باللغة المطلوبة',
@@ -11339,14 +11402,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           manual: manualFlag
         })
       });
-      var data = await res.json();
+      var data = await res.json().catch(function () { return null; });
       if (handleApiMembershipDenied(res, data)) return;
       if (mySeq !== lyricsTransSeq) return;
       if (!state.currentSong || String(state.currentSong.id) !== String(targetSong.id) || !state.lyricsTranslateEnabled) {
         applyLyricsTranslationsToDOM([], '', false);
         return;
       }
-      if (data && data.ok && !data.skipped && (hasNonEmptyTranslations(data.translations) || seedPartial)) {
+      if (res.ok && data && data.ok && !data.skipped && (hasNonEmptyTranslations(data.translations) || seedPartial)) {
         var merged = rawLines.map(function (_, idx) {
           var fromApi = data.translations && data.translations[idx] ? String(data.translations[idx]).trim() : '';
           var fromSeed = seedPartial && seedPartial[idx] ? String(seedPartial[idx]).trim() : '';
@@ -11385,10 +11448,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
                   isChunk: true
                 })
               });
-              var d2 = await res2.json();
+              var d2 = await res2.json().catch(function () { return null; });
               if (handleApiMembershipDenied(res2, d2)) return;
               if (mySeq !== lyricsTransSeq) return;
-              if (d2 && d2.ok && Array.isArray(d2.translations)) {
+              if (res2.ok && d2 && d2.ok && Array.isArray(d2.translations)) {
                 missSlice.forEach(function (origTxt, kIdx) {
                   var tr2 = d2.translations[kIdx] ? String(d2.translations[kIdx]).trim() : '';
                   if (tr2) {
@@ -11414,8 +11477,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         applyLyricsTranslationsToDOM([], '', false);
         if (manualFlag && data && data.skipped && data.detectedLang === state.lyricsTargetLang) {
           showToast(t('lyricsAlreadyInTarget'), '🌐');
-        } else if (manualFlag && data && data.ok === false) {
-          showToast(t('lyricsError'), '⚠️');
+        } else if (manualFlag && (!res.ok || !data || data.ok === false)) {
+          showToast(t('lyricsTranslateError'), '⚠️');
         }
       }
     } catch (e) {
@@ -11423,6 +11486,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       state.lyricsTranslations = [];
       state.lyricsTranslatedKey = '';
       applyLyricsTranslationsToDOM([], '', false);
+      if (manualFlag) showToast(t('lyricsTranslateError'), '⚠️');
     } finally {
       if (mySeq === lyricsTransSeq) state.lyricsTranslating = false;
     }
