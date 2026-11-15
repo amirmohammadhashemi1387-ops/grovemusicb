@@ -978,6 +978,16 @@ export function isValidTranslationText(orig, translated, targetLang) {
   }
   if (!/\p{L}/u.test(origStr)) return true;
   const scriptRe = TARGET_SCRIPT_RE[targetLang];
+  // Lyric translations must not mix in unrelated writing systems (for example,
+  // a stray Devanagari/Hindi word inside a Persian sentence). Latin proper nouns
+  // are allowed for every target language.
+  const allowedLetterScript = targetLang === 'ru'
+    ? /[\p{Script=Cyrillic}\p{Script=Latin}]/u
+    : (targetLang === 'fa' || targetLang === 'ar')
+      ? /[\p{Script=Arabic}\p{Script=Latin}]/u
+      : /\p{Script=Latin}/u;
+  const translatedLetters = Array.from(trStr).filter((ch) => /\p{L}/u.test(ch));
+  if (translatedLetters.some((ch) => !allowedLetterScript.test(ch))) return false;
   if (scriptRe && !scriptRe.test(trStr)) {
     const origWords = origStr.split(/\s+/).filter(Boolean).length;
     // Short names and brand names may legitimately remain in the source language.
@@ -1399,7 +1409,7 @@ export async function handleMiniApp(req, env) {
     }
 
     const linesHash = computeServerLinesHash(rawLines);
-    const trCacheKey = 'v3:' + targetLang + ':' + linesHash;
+    const trCacheKey = 'v4:' + targetLang + ':' + linesHash;
     let cachedPartial = null;
 
     if (!isChunk && env && env.MY_DB) {
@@ -1494,6 +1504,9 @@ export async function handleMiniApp(req, env) {
         'Do not summarize, omit, censor, explain, or invent content. Do not append labels, ads, download notices, or commentary. ' +
         'Keep artist names, brand names, and proper nouns only when they should remain untranslated; translate the rest of each line. ' +
         'Each output must translate the WHOLE corresponding lyric, not just its first phrase. ' +
+        'Use only the target language writing system for translated words; never insert words from unrelated scripts. ' +
+        (targetLang === 'fa' ? 'For Persian, never use Devanagari/Hindi characters; use Persian script, while preserving Latin proper nouns only when necessary. ' : '') +
+        (targetLang === 'ar' ? 'For Arabic, never use Devanagari/Hindi characters; use Arabic script, while preserving Latin proper nouns only when necessary. ' : '') +
         'Return one JSON object with a translations array containing exactly ' + items.length +
         ' strings, in the same order as ids 1 through ' + items.length + '. No extra keys or prose.';
       let parsed = [];
@@ -1542,6 +1555,7 @@ export async function handleMiniApp(req, env) {
                   'Translate every supplied lyric completely into ' + targetName + '. ' +
                   'Use context to resolve slang and meaning. Never leave an ordinary lyric in its source language. ' +
                   'Never output promotional text, captions, download words, explanations, or numbering. ' +
+                  'Never mix scripts or insert words from Hindi/Devanagari when translating Persian or Arabic. ' +
                   'Return ONLY a JSON object: {"translations":[...]} with exactly ' + items.length + ' strings in order.',
               },
               { role: 'user', content: retryPayload },
@@ -7668,19 +7682,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   var endedTransitionSongKey = '';
-  audio.addEventListener('play', function () {
-    audio.volume = 1;
-    audio.muted = false;
-    endedTransitionSongKey = '';
-    setPlayingVisuals(true);
-  });
-  audio.addEventListener('playing', function () { setPlayingVisuals(true); syncTimeLabels(); });
-  audio.addEventListener('pause', function () { setPlayingVisuals(false); });
-  audio.addEventListener('ended', function () {
+  function getPlaybackSongKey(song) {
+    if (!song) return '';
+    var stable = [song.id != null ? String(song.id) : '', song.file_id || '', song.stream_url || ''].filter(Boolean).join('|');
+    return stable || (String(song.title || '') + '|' + String(song.artist || '')) || 'unknown';
+  }
+  function advancePlaybackAfterEnd() {
     var endedSong = state.currentSong;
     if (!endedSong) return;
-    var endedKey = String(endedSong.id || endedSong.file_id || endedSong.stream_url || 'unknown');
-    if (endedTransitionSongKey === endedKey) return;
+    var endedKey = getPlaybackSongKey(endedSong);
+    if (!endedKey || endedTransitionSongKey === endedKey) return;
     endedTransitionSongKey = endedKey;
 
     if (state.repeat === 'one') {
@@ -7689,38 +7700,40 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (repeatPromise && typeof repeatPromise.catch === 'function') repeatPromise.catch(function () { setPlayingVisuals(false); });
       return;
     }
-
-    if (state.autoPlay !== false) {
-      setTimeout(function () {
-        if (!state.currentSong || String(state.currentSong.id || state.currentSong.file_id || state.currentSong.stream_url || 'unknown') !== endedKey) return;
-        playNextSong();
-      }, 50);
-    } else {
+    if (state.autoPlay === false) {
       setPlayingVisuals(false);
+      return;
     }
+
+    // Defer the queue transition one task so the browser can finish dispatching
+    // the current media event. If the user manually changes tracks meanwhile,
+    // the request sequence/key check prevents a stale auto-advance.
+    var requestAtEnd = playRequestSeq;
+    setTimeout(function () {
+      if (requestAtEnd !== playRequestSeq) return;
+      if (!state.currentSong || getPlaybackSongKey(state.currentSong) !== endedKey) return;
+      playNextSong();
+    }, 0);
+  }
+  audio.addEventListener('play', function () {
+    audio.volume = 1;
+    audio.muted = false;
+    endedTransitionSongKey = '';
+    setPlayingVisuals(true);
   });
+  audio.addEventListener('playing', function () { setPlayingVisuals(true); syncTimeLabels(); });
+  audio.addEventListener('pause', function () { setPlayingVisuals(false); });
+  audio.addEventListener('ended', function () { advancePlaybackAfterEnd(); });
 
   audio.addEventListener('timeupdate', function () {
     syncTimeLabels();
     syncLyricsTime((audio.currentTime || 0) + 0.12);
-
-    if (audio.duration > 0 && audio.currentTime >= audio.duration - 0.5 && !audio.paused) {
-      var endedSong = state.currentSong;
-      if (!endedSong) return;
-      var endedKey = String(endedSong.id || endedSong.file_id || endedSong.stream_url || 'unknown');
-      if (endedTransitionSongKey === endedKey) return;
-      endedTransitionSongKey = endedKey;
-
-      audio.pause();
-      if (state.repeat === 'one') {
-        audio.currentTime = 0;
-        audio.play().catch(function(){});
-        endedTransitionSongKey = '';
-      } else if (state.autoPlay !== false) {
-        playNextSong();
-      } else {
-        setPlayingVisuals(false);
-      }
+    // Fallback for Telegram WebViews/stream responses that do not reliably emit
+    // the native ended event. Do not pause the old source before switching.
+    if (audio.duration > 0 && Number.isFinite(audio.duration) &&
+        audio.currentTime >= audio.duration - Math.max(0.06, Math.min(0.14, audio.duration * 0.01)) &&
+        !audio.paused) {
+      advancePlaybackAfterEnd();
     }
   });
   function handleAudioDurationResolved() {
@@ -7984,7 +7997,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var miniOpacity = Math.max(0, 1 - prog * 1.45);
     var miniLift = -prog * 14;
     var miniScale = 1 - prog * 0.03;
-    miniPlayerEl.classList.add('dragging-player');
+    if (!miniPlayerEl.classList.contains('dragging-player')) miniPlayerEl.classList.add('dragging-player');
     miniPlayerEl.style.opacity = miniOpacity.toFixed(3);
     miniPlayerEl.style.transform = 'translate3d(0, ' + miniLift.toFixed(2) + 'px, 0) scale(' + miniScale.toFixed(4) + ')';
   }
@@ -8161,6 +8174,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var mpVel = createVelTracker();
     var miniPlayerMoved = false;
     var mpStartX = 0, mpStartY = 0, mpLastY = 0, mpDragging = false, mpMoved = false, mpPointerId = null;
+    var mpRenderRaf = 0;
+    function scheduleMiniDragRender() {
+      if (mpRenderRaf) return;
+      mpRenderRaf = requestAnimationFrame(function () {
+        mpRenderRaf = 0;
+        if (!mpDragging || !mpMoved) return;
+        var vh = window.innerHeight || 800;
+        var offset = Math.max(0, Math.min(vh, vh + mpLastY - mpStartY));
+        fullPlayerEl.style.transform = 'translate3d(0, ' + offset.toFixed(1) + 'px, 0)';
+        syncMiniPlayerForFullY(offset, vh);
+      });
+    }
     
     function onMiniWindowMove(e) {
       if (!mpDragging) return;
@@ -8190,12 +8215,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           }
         }
       }
-      if (mpMoved) {
-        var vh = window.innerHeight || 800;
-        var offset = Math.max(0, Math.min(vh, vh + dy));
-        fullPlayerEl.style.transform = 'translate3d(0, ' + offset.toFixed(2) + 'px, 0)';
-        syncMiniPlayerForFullY(offset, vh);
-      }
+      if (mpMoved) scheduleMiniDragRender();
     }
     
     function finishMiniDrag(e) {
@@ -8238,6 +8258,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     
     function detachMiniWindowListeners() {
+      if (mpRenderRaf) { cancelAnimationFrame(mpRenderRaf); mpRenderRaf = 0; }
       window.removeEventListener('pointermove', onMiniWindowMove);
       window.removeEventListener('pointerup', finishMiniDrag);
       window.removeEventListener('pointercancel', finishMiniDrag);
@@ -8275,8 +8296,22 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
     var fpVel = createVelTracker();
     var fpStartX = 0, fpStartY = 0, fpLastY = 0, fpDragging = false, fpMoved = false, fpPointerId = null;
+    var fpRenderRaf = 0;
+    function scheduleFullDragRender() {
+      if (fpRenderRaf) return;
+      fpRenderRaf = requestAnimationFrame(function () {
+        fpRenderRaf = 0;
+        if (!fpDragging || !fpMoved) return;
+        var vh = window.innerHeight || 800;
+        var dy = fpLastY - fpStartY;
+        var rubber = dy < 0 ? dy * 0.16 : Math.min(vh, dy);
+        fullPlayerEl.style.transform = 'translate3d(0, ' + rubber.toFixed(1) + 'px, 0)';
+        if (dy > 0) syncMiniPlayerForFullY(rubber, vh);
+      });
+    }
     
     function detachFullWindowListeners() {
+      if (fpRenderRaf) { cancelAnimationFrame(fpRenderRaf); fpRenderRaf = 0; }
       window.removeEventListener('pointermove', moveFullDrag);
       window.removeEventListener('pointerup', endFullDrag);
       window.removeEventListener('pointercancel', endFullDrag);
@@ -8321,10 +8356,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           return;
         }
       }
-      var vh = window.innerHeight || 800;
-      var rubber = dy < 0 ? dy * 0.16 : Math.min(vh, dy);
-      fullPlayerEl.style.transform = 'translate3d(0, ' + rubber.toFixed(2) + 'px, 0)';
-      if (dy > 0) syncMiniPlayerForFullY(rubber, vh);
+      scheduleFullDragRender();
     }
     
     function endFullDrag(e) {
@@ -8945,7 +8977,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return String(lines.length) + ':' + String(h >>> 0);
   }
   function buildTranslateCacheKey(targetSong, rawLines, manualFlag) {
-    return 'v3|' + String(targetSong && targetSong.id ? targetSong.id : '') +
+    return 'v4|' + String(targetSong && targetSong.id ? targetSong.id : '') +
       '|' + String(state.lyricsSkipLang || 'none') +
       '|' + String(state.lyricsTargetLang || 'fa') +
       '|' + (manualFlag ? '1' : '0') +
@@ -9021,7 +9053,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var rawLines = getActiveLyricsTextLines();
     if (rawLines.length === 0) return;
     var cacheKey = buildTranslateCacheKey(targetSong, rawLines, manualFlag);
-    var persistCacheKey = 'lyr_tr_v3:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
+    var persistCacheKey = 'lyr_tr_v4:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
     var langMap = { fa: 'langFa', en: 'langEn', ru: 'langRu', ar: 'langAr' };
     var langLabel = t(langMap[state.lyricsTargetLang] || 'langFa');
 
