@@ -993,7 +993,25 @@ function shouldPreserveLyricText(value, songTitle, songArtist) {
   return isLikelyVocalizationText(value);
 }
 
-export function isValidTranslationText(orig, translated, targetLang) {
+export function normalizeKnownLyricTranslation(orig, translated, targetLang) {
+  const source = String(orig || '').trim().replace(/[’‘]/g, "'");
+  const output = String(translated || '').trim();
+  if (targetLang === 'fa') {
+    // A recurring hook that was repeatedly translated too literally by the model.
+    // Keep the translation conversational Persian rather than archaic/ambiguous.
+    if (/^guess\s+who(?:'s|\s+is)\s+back[?!.,…]*$/i.test(source)) return 'حدس بزن کی برگشته؟';
+    if (/^guess\s+who(?:'s|\s+is)\s+back\s+again[?!.,…]*$/i.test(source)) return 'حدس بزن کی دوباره برگشته؟';
+    if (/^guess\s+what[?!.,…]*$/i.test(source)) return 'حدس بزن چی؟';
+    if (/^who'?s\s+back[?!.,…]*$/i.test(source)) return 'کی برگشته؟';
+    // Correct a common false-friend: "guess" is not "گویی" in this context.
+    if (/\bguess\b/i.test(source) && /^گویی\b/.test(output)) {
+      return output.replace(/^گویی/, 'حدس بزن');
+    }
+  }
+  return output;
+}
+
+function isValidTranslationText(orig, translated, targetLang) {
   const origStr = String(orig || '').trim();
   const trStr = String(translated || '').trim();
   if (!trStr) return false;
@@ -1059,7 +1077,9 @@ export async function handleMiniApp(req, env) {
     return new Response(buildMiniAppJS(), {
       headers: {
         'Content-Type': 'application/javascript; charset=utf-8',
-        'Cache-Control': 'no-store',
+        // The HTML references a versioned URL. Cache the large client bundle
+        // briefly so Telegram does not have to rebuild/re-download it on every open.
+        'Cache-Control': 'public, max-age=3600',
         'X-Content-Type-Options': 'nosniff',
       },
     });
@@ -1488,7 +1508,7 @@ export async function handleMiniApp(req, env) {
     }
 
     const linesHash = computeServerLinesHash(rawLines);
-    const trCacheKey = 'v5:' + targetLang + ':' + linesHash;
+    const trCacheKey = 'v6:' + targetLang + ':' + linesHash;
     let cachedPartial = null;
 
     if (!isChunk && env && env.MY_DB) {
@@ -1583,10 +1603,11 @@ export async function handleMiniApp(req, env) {
         lines: contextualLines,
       });
       const systemPrompt =
-        'You are an expert song-lyrics translator. Translate every lyric into fluent, complete, natural ' + targetName + '. ' +
+        'You are an expert song-lyrics translator. Translate every lyric into fluent, complete, natural, idiomatic ' + targetName + '. ' +
         'Use the song title, artist, and neighboring lyric lines to understand slang, metaphors, idioms, references, and the speaker. ' +
         'Preserve original meaning, emotional tone, profanity, idioms, slang, and wordplay; translate naturally, not word-for-word. ' +
         'Use the neighboring lines to choose the intended meaning of ambiguous words; never invent a different object, action, or sense just to make the sentence sound natural. ' +
+        (targetLang === 'fa' ? 'For Persian, use contemporary conversational Persian, not archaic or literal dictionary phrasing. For example, translate Guess whos back? as حدس بزن کی برگشته؟; do not translate guess as گویی. ' : '') +
         'Do not summarize, omit, censor, explain, or invent content. Do not append labels, ads, download notices, or commentary. ' +
         'Keep artist names, person names, brand names, and the song title unchanged when they are used as names or repeated hooks; do not translate proper names literally. ' +
         'Preserve sung syllables, chants, ad-libs, and onomatopoeia (such as ooh, ah, la, yeah, or elongated sounds) or transliterate them phonetically; never turn them into unrelated words. ' +
@@ -1620,7 +1641,8 @@ export async function handleMiniApp(req, env) {
       } catch (schemaErr) {}
 
       const missingCount = items.reduce((acc, orig, j) => {
-        const tr = parsed[j] ? String(parsed[j]).trim() : '';
+        const tr = parsed[j] ? normalizeKnownLyricTranslation(orig, parsed[j], targetLang) : '';
+        if (tr) parsed[j] = tr;
         return acc + (shouldPreserveLyricText(orig, titleMeta, artistMeta) || (tr && isValidTranslationText(orig, tr, targetLang)) ? 0 : 1);
       }, 0);
       if (missingCount > 0) {
@@ -1643,6 +1665,7 @@ export async function handleMiniApp(req, env) {
                   'Use context to resolve slang, idioms, metaphors, and references. Translate naturally, not word-for-word, and never invent a different meaning. ' +
                   'Keep proper names and song-title hooks unchanged; preserve sung syllables and ad-libs or transliterate them phonetically. ' +
                   'Never output promotional text, captions, download words, explanations, or numbering. ' +
+                  (targetLang === 'fa' ? 'Use fluent contemporary Persian, not archaic or literal phrasing; for example, Guess whos back? means حدس بزن کی برگشته؟, not گویی کی برگشته؟. ' : '') +
                   'Never mix scripts or insert words from Hindi/Devanagari when translating Persian or Arabic. ' +
                   'Return ONLY a JSON object: {"translations":[...]} with exactly ' + items.length + ' strings in order.',
               },
@@ -1663,14 +1686,16 @@ export async function handleMiniApp(req, env) {
           const rawOut2 = typeof rawVal2 === 'string' ? rawVal2.trim() : (rawVal2 ? JSON.stringify(rawVal2) : '');
           const parsed2 = parseTranslatedLinesOutput(rawOut2, items.length);
           for (let j = 0; j < items.length; j++) {
-            const p1 = parsed[j] && isValidTranslationText(items[j], parsed[j], targetLang) ? parsed[j] : '';
-            const p2 = parsed2[j] && isValidTranslationText(items[j], parsed2[j], targetLang) ? parsed2[j] : '';
+            const p1n = parsed[j] ? normalizeKnownLyricTranslation(items[j], parsed[j], targetLang) : '';
+            const p2n = parsed2[j] ? normalizeKnownLyricTranslation(items[j], parsed2[j], targetLang) : '';
+            const p1 = p1n && isValidTranslationText(items[j], p1n, targetLang) ? p1n : '';
+            const p2 = p2n && isValidTranslationText(items[j], p2n, targetLang) ? p2n : '';
             if (!p1 && p2) parsed[j] = p2;
           }
         } catch (e2) {}
       }
       items.forEach((orig, j) => {
-        const tr = parsed[j] ? String(parsed[j]).trim() : '';
+        const tr = parsed[j] ? normalizeKnownLyricTranslation(orig, parsed[j], targetLang) : '';
         if (tr && isValidTranslationText(orig, tr, targetLang)) assignFn(j, tr);
       });
     };
@@ -3486,7 +3511,7 @@ export function buildMiniAppHTML() {
   <div id="fastScrubBubble" class="fast-scrub-bubble" dir="ltr" aria-hidden="true"></div>
   <div id="toastContainer" class="toast-container"></div>
   <audio id="audioEngine" preload="metadata" playsinline webkit-playsinline crossorigin="anonymous"></audio>
-  <script defer src="/app/app.js?v=20261114v7"></script>
+  <script defer src="/app/app.js?v=20261115v14"></script>
 </body>
 </html>`;
 }
@@ -4052,6 +4077,34 @@ export function buildMiniAppJS() {
 const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   'use strict';
   var __name = function (target, value) { return target; };
+
+  // Telegram Android WebViews can transiently reset the first same-origin API
+  // connection after opening Telegram. Retry only safe reads and idempotent
+  // bootstrap/translation POSTs; never replay send, upload, or mutation calls.
+  (function installTransientFetchRetry() {
+    if (window.__groveFetchRetryInstalled || typeof window.fetch !== 'function') return;
+    window.__groveFetchRetryInstalled = true;
+    var nativeFetch = window.fetch.bind(window);
+    var safePostPaths = new Set(['/api/app/me', '/api/app/lyrics/translate', '/api/app/lang']);
+    window.fetch = function (input, init) {
+      var rawUrl = typeof input === 'string' ? input : (input && input.url) || '';
+      var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      var requestUrl;
+      try { requestUrl = new URL(rawUrl, window.location.href); } catch (e) { return nativeFetch(input, init); }
+      var safeMethod = method === 'GET' || method === 'HEAD' || (method === 'POST' && safePostPaths.has(requestUrl.pathname));
+      var retryable = requestUrl.origin === window.location.origin && requestUrl.pathname.indexOf('/api/app/') === 0 && safeMethod;
+      if (!retryable) return nativeFetch(input, init);
+      var attempt = 0;
+      function run() {
+        return nativeFetch(input, init).catch(function (error) {
+          if (attempt >= 2 || (init && init.signal && init.signal.aborted) || !navigator.onLine) throw error;
+          var delay = 250 * Math.pow(2, attempt++);
+          return new Promise(function (resolve) { setTimeout(resolve, delay); }).then(run);
+        });
+      }
+      return run();
+    };
+  })();
 
   var searchStr = String(window.location.search || '');
   var TG = window.Telegram && window.Telegram.WebApp;
@@ -7449,6 +7502,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   async function playSong(song, opts) {
     if (!song) return;
     endedTransitionSongKey = '';
+    resetPlaybackEndEvidence(song);
     var playOpts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
     var explicitQueueList = Array.isArray(playOpts.queueList) ? playOpts.queueList : (Array.isArray(opts) ? opts : null);
     var preservePool = Boolean(playOpts.preservePool);
@@ -7771,6 +7825,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   var endedTransitionSongKey = '';
+  var playbackEndEvidence = { key: '', nearEndAt: 0, duration: 0, currentTime: 0 };
+  function resetPlaybackEndEvidence(song) {
+    playbackEndEvidence = {
+      key: getPlaybackSongKey(song),
+      nearEndAt: 0,
+      duration: 0,
+      currentTime: 0
+    };
+  }
   function getPlaybackSongKey(song) {
     if (!song) return '';
     var stable = [song.id != null ? String(song.id) : '', song.file_id || '', song.stream_url || ''].filter(Boolean).join('|');
@@ -7811,32 +7874,64 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     setPlayingVisuals(true);
   });
   audio.addEventListener('playing', function () { setPlayingVisuals(true); syncTimeLabels(); });
-  audio.addEventListener('pause', function () { setPlayingVisuals(false); });
+  function rememberEndProgress() {
+    if (!state.currentSong || audio.seeking) return;
+    var key = getPlaybackSongKey(state.currentSong);
+    if (playbackEndEvidence.key !== key) resetPlaybackEndEvidence(state.currentSong);
+    var d = Number(audio.duration);
+    var c = Number(audio.currentTime);
+    if (!Number.isFinite(d) || d <= 1 || !Number.isFinite(c) || c < 0) return;
+    playbackEndEvidence.duration = d;
+    playbackEndEvidence.currentTime = c;
+    // Keep a short-lived proof that playback really reached the tail. Some
+    // Android WebViews pause or rewind the media element before emitting ended.
+    if (!audio.paused && c >= d - Math.max(0.65, Math.min(1.15, d * 0.008))) {
+      playbackEndEvidence.nearEndAt = Date.now();
+    }
+  }
+  function maybeAdvanceAfterTerminalPause() {
+    if (!state.currentSong || state.autoPlay === false || audio.seeking) return;
+    var key = getPlaybackSongKey(state.currentSong);
+    if (endedTransitionSongKey === key) return;
+    var d = Number(audio.duration);
+    var c = Number(audio.currentTime);
+    var atEnd = Number.isFinite(d) && d > 1 && Number.isFinite(c) && c > 0 && c >= d - 0.85;
+    var recentTail = playbackEndEvidence.key === key && playbackEndEvidence.nearEndAt > 0 && Date.now() - playbackEndEvidence.nearEndAt < 2600;
+    if (audio.ended || atEnd || recentTail) advancePlaybackAfterEnd();
+  }
+  audio.addEventListener('pause', function () {
+    setPlayingVisuals(false);
+    rememberEndProgress();
+    // Wait a beat so a normal user pause can settle before checking the end.
+    setTimeout(maybeAdvanceAfterTerminalPause, 160);
+  });
   audio.addEventListener('ended', function () { advancePlaybackAfterEnd(); });
 
   audio.addEventListener('timeupdate', function () {
     syncTimeLabels();
     syncLyricsTime((audio.currentTime || 0) + 0.12);
+    rememberEndProgress();
     // Some Telegram Android WebViews stop dispatching timeupdate just before
-    // the last frame. Keep a slightly wider end guard while the element is active.
+    // the last frame. Advance only at the real tail, not during ordinary playback.
     if (audio.duration > 0 && Number.isFinite(audio.duration) &&
-        audio.currentTime >= audio.duration - Math.max(0.12, Math.min(0.28, audio.duration * 0.004)) &&
-        !audio.seeking) {
+        audio.currentTime >= audio.duration - 0.12 && !audio.seeking) {
       advancePlaybackAfterEnd();
     }
   });
 
-  // Independent end watcher for mobile WebViews where neither ended nor the
-  // final timeupdate is delivered reliably for streamed Telegram audio.
+  // Independent end watcher for mobile WebViews where ended/timeupdate are lost.
   var playbackEndWatchdog = setInterval(function () {
     if (!state.currentSong || state.autoPlay === false || audio.seeking) return;
+    rememberEndProgress();
+    var key = getPlaybackSongKey(state.currentSong);
     var d = Number(audio.duration);
     var c = Number(audio.currentTime);
-    if (!Number.isFinite(d) || d <= 1 || !Number.isFinite(c) || c <= 0) return;
-    if (audio.ended || (audio.paused && c >= d - Math.max(0.12, Math.min(0.55, d * 0.006))) || (!audio.paused && c >= d - 0.045)) {
+    var atEnd = Number.isFinite(d) && d > 1 && Number.isFinite(c) && c > 0 && c >= d - 0.18;
+    var recentTail = playbackEndEvidence.key === key && playbackEndEvidence.nearEndAt > 0 && Date.now() - playbackEndEvidence.nearEndAt < 2600;
+    if (audio.ended || atEnd || (audio.paused && recentTail)) {
       advancePlaybackAfterEnd();
     }
-  }, 250);
+  }, 160);
 
   function handleAudioDurationResolved() {
     audio.volume = 1;
@@ -9080,7 +9175,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return String(lines.length) + ':' + String(h >>> 0);
   }
   function buildTranslateCacheKey(targetSong, rawLines, manualFlag) {
-    return 'v5|' + String(targetSong && targetSong.id ? targetSong.id : '') +
+    return 'v6|' + String(targetSong && targetSong.id ? targetSong.id : '') +
       '|' + String(state.lyricsSkipLang || 'none') +
       '|' + String(state.lyricsTargetLang || 'fa') +
       '|' + (manualFlag ? '1' : '0') +
@@ -9156,7 +9251,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var rawLines = getActiveLyricsTextLines();
     if (rawLines.length === 0) return;
     var cacheKey = buildTranslateCacheKey(targetSong, rawLines, manualFlag);
-    var persistCacheKey = 'lyr_tr_v5:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
+    var persistCacheKey = 'lyr_tr_v6:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
     var langMap = { fa: 'langFa', en: 'langEn', ru: 'langRu', ar: 'langAr' };
     var langLabel = t(langMap[state.lyricsTargetLang] || 'langFa');
 
