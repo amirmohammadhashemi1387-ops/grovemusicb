@@ -1312,10 +1312,11 @@ export async function handleMiniApp(req, env) {
     return new Response(buildMiniAppHTML(), {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        // Do not let Telegram's WebView or an intermediary reuse a failed/stale shell.
-        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
-        'Pragma': 'no-cache',
-        'Expires': '0',
+        // The shell is identical for every user. Allow the WebView to reuse a
+        // recently successful document so a transient Telegram-proxy reset on
+        // a later launch does not always require a fresh document download.
+        // API responses remain no-store and user-specific data is fetched later.
+        'Cache-Control': 'public, max-age=60, stale-while-revalidate=300',
         'X-Content-Type-Options': 'nosniff',
       },
     });
@@ -1326,10 +1327,9 @@ export async function handleMiniApp(req, env) {
     return new Response(buildMiniAppJS(), {
       headers: {
         'Content-Type': 'application/javascript; charset=utf-8',
-        // Keep the active Telegram WebView from restoring an older JS bundle.
-        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
-        'Pragma': 'no-cache',
-        'Expires': '0',
+        // The bundle URL carries an explicit version. Cache it briefly so
+        // intermittent Telegram-proxy resets do not force a full re-download.
+        'Cache-Control': 'public, max-age=300, stale-while-revalidate=600',
         'X-Content-Type-Options': 'nosniff',
       },
     });
@@ -2613,7 +2613,7 @@ export function buildMiniAppHTML() {
     .list-scrub-wrap { position: relative; padding-right: 22px; touch-action: pan-y; }
     #songList { transition: opacity 0.16s ease; }
     #songList.scrub-loading { opacity: 0.84; }
-    .fast-scrubber { position: fixed; right: 2px; top: 194px; bottom: calc(var(--safe-bottom) + 162px); width: 24px; z-index: 35; display: none; align-items: center; justify-content: center; touch-action: none; cursor: ns-resize; }
+    .fast-scrubber { position: fixed; right: 2px; top: 220px; bottom: calc(var(--safe-bottom) + 162px); width: 24px; z-index: 35; display: none; align-items: center; justify-content: center; touch-action: none; cursor: ns-resize; }
     .fast-scrubber.visible { display: flex; }
     .fast-scrubber.contained { position: absolute; top: 8px; bottom: 8px; right: 2px; width: 24px; z-index: 40; }
     .fast-scrubber-track { position: relative; width: 4px; height: calc(100% - 32px); border-radius: 999px; background: rgba(255, 255, 255, 0.11); transition: width 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease; }
@@ -2851,7 +2851,8 @@ export function buildMiniAppHTML() {
     .lyrics-content.has-lines::before { height: var(--lyr-pad-top, 24px); }
     .lyrics-content.has-lines::after { height: var(--lyr-pad-bot, 260px); }
     .lyrics-content::-webkit-scrollbar { display: none; }
-    button.lyrics-line { width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; background: none; border: none; font-family: inherit; text-align: inherit; padding: 4px 4px; font-size: 21px; font-weight: 700; line-height: 1.5; color: rgba(255, 255, 255, 0.36); opacity: 0.56; transform-origin: center center; transform: translate3d(0, 0, 0) scale(0.965); overflow-wrap: break-word; word-break: break-word; transition: color 0.16s ease-out, opacity 0.16s ease-out, transform 0.18s ease-out; cursor: pointer; }
+    button.lyrics-line { position: relative; isolation: isolate; width: 100%; min-height: 56px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 4px; background: transparent; border: 0; border-radius: 17px; font-family: inherit; text-align: inherit; padding: 8px 14px; font-size: 21px; font-weight: 700; line-height: 1.5; color: rgba(255, 255, 255, 0.36); opacity: 0.56; transform-origin: center center; transform: translate3d(0, 0, 0) scale(0.965); overflow-wrap: break-word; word-break: break-word; transition: color 0.52s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.58s cubic-bezier(0.22, 1, 0.36, 1), transform 0.68s cubic-bezier(0.22, 1, 0.36, 1), filter 0.58s ease; cursor: pointer; }
+    button.lyrics-line::before { content: ''; position: absolute; z-index: -1; inset: 0; border-radius: inherit; border: 1px solid rgba(255, 255, 255, 0.16); background: linear-gradient(110deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.055) 52%, rgba(255, 255, 255, 0.10)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.12); -webkit-backdrop-filter: blur(18px) saturate(145%); backdrop-filter: blur(18px) saturate(145%); opacity: 0; transform: scale(0.985); transition: opacity 0.58s cubic-bezier(0.22, 1, 0.36, 1), transform 0.68s cubic-bezier(0.22, 1, 0.36, 1), background 0.58s ease, border-color 0.58s ease; pointer-events: none; }
     .lyrics-line-main { display: block; width: 100%; text-align: start !important; unicode-bidi: plaintext; }
     .lyrics-line-sub { display: block; width: 100%; text-align: start !important; font-size: 14px; font-weight: 500; line-height: 1.45; color: rgba(255, 255, 255, 0.60); opacity: 0.9; unicode-bidi: plaintext; transition: color 0.16s ease-out, opacity 0.16s ease-out, transform 0.18s ease-out; }
     .lyrics-content.lyrics-plain-mode button.lyrics-line { color: rgba(255,255,255,.96) !important; opacity: 1 !important; transform: none !important; font-weight: 700; }
@@ -2866,9 +2867,13 @@ export function buildMiniAppHTML() {
     button.lyrics-line.rtl .lyrics-line-main { direction: rtl !important; text-align: right !important; }
     button.lyrics-line.ltr { direction: ltr !important; text-align: left !important; }
     button.lyrics-line.ltr .lyrics-line-main { direction: ltr !important; text-align: left !important; }
-    button.lyrics-line.active { color: #ffffff !important; opacity: 1; font-weight: 700; transform: translate3d(0, 0, 0) scale(1.02); text-shadow: 0 0 7px rgba(255, 255, 255, 0.18); }
+    button.lyrics-line.active { color: #ffffff !important; opacity: 1; font-weight: 700; transform: translate3d(0, 0, 0); filter: none; text-shadow: 0 1px 12px rgba(255, 255, 255, 0.22); }
+    button.lyrics-line.active::before { opacity: 1; transform: scale(1); border-color: rgba(255, 255, 255, 0.22); background: linear-gradient(108deg, rgba(255, 255, 255, 0.19), rgba(255, 255, 255, 0.095) 52%, rgba(255, 255, 255, 0.15)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(0, 0, 0, 0.10), 0 10px 28px rgba(0, 0, 0, 0.16); }
     .lyrics-unsynced-note { align-self: center; margin: 12px 0 4px; padding: 6px 12px; border-radius: 999px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); color: rgba(255,255,255,.62); font-size: 11px; font-weight: 600; text-align: center; }
     .lyrics-translate-badge { align-self: center; font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.76); background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); padding: 4px 12px; border-radius: 999px; animation: lyricSubReveal 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+    @media (prefers-reduced-motion: reduce) {
+      button.lyrics-line, button.lyrics-line::before, .lyrics-line-sub { transition-duration: 0.01ms !important; }
+    }
     .lyrics-empty-state { margin: auto; text-align: center; color: rgba(255, 255, 255, 0.6); font-size: 15px; line-height: 1.7; padding: 20px; }
     .lyrics-bottom-bar { flex-shrink: 0; position: relative; z-index: 20; background: var(--sheet-bg); padding: 10px 20px 16px; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid rgba(255, 255, 255, 0.09); touch-action: none; }
     .lyrics-view.is-fullscreen .lyrics-bottom-bar { display: none; }
@@ -4037,7 +4042,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261115v23';
+      var base = '/app/app.js?v=20261115v24';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -4078,7 +4083,7 @@ export function buildMiniAppHTML() {
           script.remove();
           scheduleRetry();
         }, 12000);
-        script.src = base + '&retry=' + attempt + '&boot=' + Date.now();
+        script.src = base + '&retry=' + attempt;
         script.async = true;
         script.onerror = function () {
           if (finished) return;
@@ -6789,8 +6794,36 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var lastScrubJumpAt = 0;
   var lastScrubWindowTarget = -1;
   var activeScrubFloatIdx = 0;
+  var pendingScrubJump = null;
   var libFetchAbortCtrl = null;
   var libFetchSeq = 0;
+
+  function runPendingScrubJump() {
+    if (!pendingScrubJump || state.loading || state.activeTab !== 'tabLibrary') return;
+    var pending = pendingScrubJump;
+    pendingScrubJump = null;
+    var target = Math.max(0, Math.round(Number(pending.floatIdx) || 0));
+    var loadedStart = state.libraryOffset;
+    var loadedEnd = loadedStart + state.songs.length;
+    if (target >= loadedStart && target < loadedEnd) {
+      scrollWindowToFloatIndex(document.getElementById('songList'), target - loadedStart);
+      return;
+    }
+    var retryWait = libraryRetryNotBefore - Date.now();
+    if (retryWait > 0) {
+      pendingScrubJump = pending;
+      setTimeout(runPendingScrubJump, Math.min(retryWait, 5000));
+      return;
+    }
+    lastScrubJumpAt = performance.now();
+    lastScrubWindowTarget = pending.startOffset;
+    fetchSongs(true, pending.startOffset, {
+      fromScrub: true,
+      scrubLimit: 50,
+      focusFloatIdx: pending.floatIdx,
+      commitAfter: Boolean(pending.commitAfter)
+    });
+  }
 
   function scheduleLiveScrubFetch(floatIdx, commit) {
     activeScrubFloatIdx = floatIdx;
@@ -6806,10 +6839,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (scrubJumpTimer) { clearTimeout(scrubJumpTimer); scrubJumpTimer = 0; }
       if (outOfLoaded) {
         var commitWinStart = Math.max(0, targetOffset - 18);
-        lastScrubJumpAt = performance.now();
         lastScrubWindowTarget = commitWinStart;
-        fetchSongs(true, commitWinStart, { fromScrub: true, scrubLimit: 50, focusFloatIdx: floatIdx, commitAfter: true });
+        if (state.loading) {
+          // Do not abort an in-flight page request just because the thumb reached
+          // another window. Keep only the latest destination and load it next.
+          pendingScrubJump = { startOffset: commitWinStart, floatIdx: floatIdx, commitAfter: true };
+        } else {
+          pendingScrubJump = null;
+          lastScrubJumpAt = performance.now();
+          fetchSongs(true, commitWinStart, { fromScrub: true, scrubLimit: 50, focusFloatIdx: floatIdx, commitAfter: true });
+        }
       } else {
+        pendingScrubJump = null;
         if (libLoadNewerBtn) libLoadNewerBtn.classList.toggle('visible', state.libraryOffset > 0);
       }
       return;
@@ -6817,13 +6858,23 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
     if (!outOfLoaded && !nearTopEdge && !nearBotEdge) return;
     var winStart = targetOffset <= 18 ? 0 : Math.max(0, targetOffset - 18);
-    if (Math.abs(winStart - lastScrubWindowTarget) < 6 && state.loading) return;
-    lastScrubWindowTarget = winStart;
     var now = performance.now();
+    if (state.loading) {
+      pendingScrubJump = { startOffset: winStart, floatIdx: floatIdx, commitAfter: false };
+      return;
+    }
+    if (Math.abs(winStart - lastScrubWindowTarget) < 6 && now - lastScrubJumpAt < 220) return;
+
     var fireJump = function (startOff) {
+      if (state.loading) {
+        pendingScrubJump = { startOffset: startOff, floatIdx: activeScrubFloatIdx, commitAfter: false };
+        return;
+      }
       lastScrubJumpAt = performance.now();
+      lastScrubWindowTarget = startOff;
       fetchSongs(true, startOff, { fromScrub: true, scrubLimit: 50, focusFloatIdx: activeScrubFloatIdx });
     };
+
     if (outOfLoaded && now - lastScrubJumpAt >= 110) {
       if (scrubJumpTimer) { clearTimeout(scrubJumpTimer); scrubJumpTimer = 0; }
       fireJump(winStart);
@@ -6835,7 +6886,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       scrubJumpTimer = setTimeout(function () {
         scrubJumpTimer = 0;
         var off = Math.max(0, Math.round(activeScrubFloatIdx));
-        fireJump(off <= 18 ? 0 : Math.max(0, off - 18));
+        var desiredStart = off <= 18 ? 0 : Math.max(0, off - 18);
+        if (state.loading) {
+          pendingScrubJump = { startOffset: desiredStart, floatIdx: activeScrubFloatIdx, commitAfter: false };
+          return;
+        }
+        fireJump(desiredStart);
       }, 110);
     }
   }
@@ -6977,6 +7033,52 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }, { passive: true });
 
   var libLoadNewerBtn = document.getElementById('libLoadNewerBtn');
+  var libraryLoadCheckTimer = 0;
+  var libraryLoadCheckRaf = 0;
+  var libraryRetryNotBefore = 0;
+  var libraryRetryDelay = 1200;
+
+  function isLibraryNearLoadEdge() {
+    if (state.activeTab !== 'tabLibrary' || !state.hasMore) return false;
+    var doc = document.documentElement;
+    var body = document.body;
+    var scrollTop = Math.max(
+      Number(window.scrollY) || 0,
+      Number(window.pageYOffset) || 0,
+      Number(doc && doc.scrollTop) || 0,
+      Number(body && body.scrollTop) || 0
+    );
+    var viewportH = Number(window.innerHeight) || Number(doc && doc.clientHeight) || 0;
+    var docHeight = Math.max(
+      Number(doc && doc.scrollHeight) || 0,
+      Number(doc && doc.offsetHeight) || 0,
+      Number(body && body.scrollHeight) || 0,
+      Number(body && body.offsetHeight) || 0
+    );
+    return docHeight - (scrollTop + viewportH) <= 680;
+  }
+
+  // Re-check after a page is appended as well as on user scroll. This matters
+  // when one page is not tall enough to create another native scroll event.
+  function scheduleLibraryLoadCheck(delayMs) {
+    if (state.activeTab !== 'tabLibrary' || !state.hasMore) return;
+    if (libraryLoadCheckTimer) clearTimeout(libraryLoadCheckTimer);
+    libraryLoadCheckTimer = setTimeout(function () {
+      libraryLoadCheckTimer = 0;
+      if (libraryLoadCheckRaf) cancelAnimationFrame(libraryLoadCheckRaf);
+      libraryLoadCheckRaf = requestAnimationFrame(function () {
+        libraryLoadCheckRaf = 0;
+        if (state.activeTab !== 'tabLibrary' || !state.hasMore || state.loading) return;
+        var waitMs = libraryRetryNotBefore - Date.now();
+        if (waitMs > 0) {
+          scheduleLibraryLoadCheck(Math.min(waitMs, 5000));
+          return;
+        }
+        if (isLibraryNearLoadEdge()) fetchSongs(false);
+      });
+    }, Math.max(0, Number(delayMs) || 0));
+  }
+
   if (libLoadNewerBtn) {
     libLoadNewerBtn.addEventListener('click', function () {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -6995,6 +7097,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       libFetchAbortCtrl = null;
     }
     var mySeq = ++libFetchSeq;
+    var loadSucceeded = false;
     var songListEl = document.getElementById('songList');
     if (reset) {
       state.page = 0;
@@ -7045,6 +7148,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (!data || data.ok === false || !Array.isArray(data.songs)) {
         throw new Error((data && data.error) || 'Invalid songs response');
       }
+      loadSucceeded = true;
+      libraryRetryDelay = 1200;
+      libraryRetryNotBefore = 0;
       var items = data.songs;
       if (typeof data.total === 'number') state.libraryTotal = data.total;
       if (reset) {
@@ -7083,15 +7189,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           '<div class="empty-state" style="text-align:center;padding:34px 16px;color:var(--text-dim);font-size:14px;">' + t('noSongs') + '</div>';
       }
     } catch (e) {
-      if ((e && e.name === 'AbortError') || mySeq !== libFetchSeq) return;
+      if (mySeq !== libFetchSeq) return;
       console.error('Grove Mini App load error:', e);
-      state.hasMore = false;
+      loadSucceeded = false;
+      // A temporary network/API failure must not permanently disable pagination.
+      // Keep hasMore intact and retry with a short exponential backoff while the
+      // user is still close to the end of the currently loaded list.
+      libraryRetryNotBefore = Date.now() + libraryRetryDelay;
+      libraryRetryDelay = Math.min(15000, Math.max(1200, libraryRetryDelay * 2));
       songListEl.classList.remove('scrub-loading');
       if (reset && !fromScrub) {
         songListEl.innerHTML =
           '<div class="empty-state" style="text-align:center;padding:34px 16px;color:var(--text-dim);font-size:14px;">' + t('loadError') + '</div>';
       }
-      if (!fromScrub) showToast(t('loadError'), '⚠️');
+      if (!fromScrub && (!e || e.name !== 'AbortError')) showToast(t('loadError'), '⚠️');
     } finally {
       if (fetchTimer) clearTimeout(fetchTimer);
       if (mySeq === libFetchSeq) {
@@ -7099,6 +7210,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         state.loading = false;
         songListEl.classList.remove('scrub-loading');
         document.getElementById('loadingIndicator').style.display = 'none';
+        if (pendingScrubJump && state.activeTab === 'tabLibrary') {
+          setTimeout(runPendingScrubJump, loadSucceeded ? 0 : Math.max(1200, libraryRetryNotBefore - Date.now()));
+        } else if (!fromScrub && state.hasMore) {
+          scheduleLibraryLoadCheck(loadSucceeded ? 100 : Math.max(1200, libraryRetryNotBefore - Date.now()));
+        }
       }
     }
   }
@@ -10262,12 +10378,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!el || !lyricsContentEl) return;
     cancelLyricScrollAnim();
     var anchorOffset = _lyricsAnchorOffsetPx || getLyricsAnchorOffset();
-    var mainEl = el.querySelector('.lyrics-line-main') || el;
     var elTop = (el.offsetParent === lyricsContentEl)
       ? el.offsetTop
       : (lyricsContentEl.scrollTop + (el.getBoundingClientRect().top - lyricsContentEl.getBoundingClientRect().top));
-    var anchorH = (mainEl && mainEl.offsetHeight > 0) ? Math.min(36, mainEl.offsetHeight) : 26;
-    var lineCenterInContent = elTop + (anchorH * 0.5) + 6;
+    // Anchor the full lyric row (not a fixed slice of its text) so every
+    // active line lands on the exact same screen position, even when it wraps.
+    var rowHeight = el.offsetHeight > 0 ? el.offsetHeight : 56;
+    var lineCenterInContent = elTop + (rowHeight * 0.5);
     var targetTop = Math.max(0, lineCenterInContent - anchorOffset);
     var dist = Math.abs(targetTop - lyricsContentEl.scrollTop);
     if (instant || dist < 2) {
@@ -10277,11 +10394,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var startTop = lyricsContentEl.scrollTop;
     var diff = targetTop - startTop;
     var startTime = performance.now();
-    var duration = Math.max(120, Math.min(230, 110 + dist * 0.12));
+    // Slower, cinematic easing keeps the lyric strip gliding instead of jumping.
+    var duration = Math.max(460, Math.min(640, 460 + dist * 0.22));
     isProgrammaticLyricScroll = true;
     function stepScroll(now) {
       var progress = Math.min(1, (now - startTime) / duration);
-      var ease = 1 - Math.pow(1 - progress, 3);
+      var ease = 1 - Math.pow(1 - progress, 4);
       lyricsContentEl.scrollTop = startTop + diff * ease;
       if (progress < 1) {
         lyricScrollAnimId = requestAnimationFrame(stepScroll);
@@ -12010,60 +12128,122 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       state.mySongsLoading = false;
     }
   }
-  async function triggerMySongsUpload() {
+  function showMySongsTelegramFallback(botUrl) {
+    if (document.getElementById('mySongsTelegramFallback')) return;
+    var lang = String(state.lang || 'fa').toLowerCase().split('-')[0];
+    var copyByLang = {
+      fa: { title: 'چت ربات باز نشد؟', desc: 'یکی از روش‌های زیر را برای باز کردن چت Grove Music امتحان کنید.', app: 'باز کردن با تلگرام', link: 'باز کردن لینک ربات', close: 'بستن' },
+      en: { title: 'Bot chat did not open?', desc: 'Try one of these links to open the Grove Music bot chat.', app: 'Open with Telegram', link: 'Open bot link', close: 'Close' },
+      ru: { title: 'Чат с ботом не открылся?', desc: 'Попробуйте один из способов открыть чат Grove Music.', app: 'Открыть в Telegram', link: 'Открыть ссылку бота', close: 'Закрыть' },
+      ar: { title: 'لم تُفتح محادثة البوت؟', desc: 'جرّب إحدى الطريقتين لفتح محادثة Grove Music.', app: 'فتح عبر تيليجرام', link: 'فتح رابط البوت', close: 'إغلاق' }
+    };
+    var copy = copyByLang[lang] || copyByLang.en;
+    var panel = document.createElement('div');
+    panel.id = 'mySongsTelegramFallback';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-live', 'polite');
+    panel.style.cssText = 'position:fixed;left:14px;right:14px;bottom:calc(var(--safe-bottom, 0px) + 18px);z-index:10020;padding:16px;border-radius:18px;background:rgba(16,20,34,.98);border:1px solid rgba(255,255,255,.18);box-shadow:0 14px 42px rgba(0,0,0,.58);color:#fff;font-family:inherit;direction:' + (lang === 'fa' || lang === 'ar' ? 'rtl' : 'ltr') + ';';
+    var title = document.createElement('div');
+    title.textContent = copy.title;
+    title.style.cssText = 'font-size:14px;font-weight:800;margin:0 28px 6px 0;';
+    var desc = document.createElement('div');
+    desc.textContent = copy.desc;
+    desc.style.cssText = 'font-size:12px;line-height:1.6;color:rgba(255,255,255,.7);margin-bottom:12px;';
+    var actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;';
+    var appLink = document.createElement('a');
+    appLink.href = 'tg://resolve?domain=grovemusicbot&start=mysongs';
+    appLink.target = '_blank';
+    appLink.rel = 'noopener noreferrer';
+    appLink.textContent = copy.app;
+    appLink.style.cssText = 'flex:1 1 130px;min-height:42px;display:flex;align-items:center;justify-content:center;padding:8px 12px;border-radius:12px;background:#3288f5;color:#fff;text-decoration:none;font-size:12px;font-weight:800;';
+    var webLink = document.createElement('a');
+    webLink.href = botUrl;
+    webLink.target = '_blank';
+    webLink.rel = 'noopener noreferrer';
+    webLink.textContent = copy.link;
+    webLink.style.cssText = 'flex:1 1 130px;min-height:42px;display:flex;align-items:center;justify-content:center;padding:8px 12px;border-radius:12px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.14);color:#fff;text-decoration:none;font-size:12px;font-weight:800;';
+    var close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '×';
+    close.setAttribute('aria-label', copy.close);
+    close.style.cssText = 'position:absolute;top:8px;right:10px;width:30px;height:30px;border:0;border-radius:9px;background:rgba(255,255,255,.08);color:#fff;font-size:22px;line-height:1;cursor:pointer;';
+    close.addEventListener('click', function () { panel.remove(); });
+    actions.appendChild(appLink);
+    actions.appendChild(webLink);
+    panel.appendChild(title);
+    panel.appendChild(desc);
+    panel.appendChild(actions);
+    panel.appendChild(close);
+    document.body.appendChild(panel);
+  }
+
+  function triggerMySongsUpload() {
     currentUserId = resolveClientUserId();
     var initStr = (TG && typeof TG.initData === 'string') ? TG.initData : '';
     if ((!currentUserId || currentUserId === 'guest') && !initStr && !hasPreviewFlag) {
       showToast(t('mySongsStartErr'), '⚠️');
       return;
     }
+
     var q = state.mySongsQuota || {};
     if (!state.isAdmin && !q.isAdmin && typeof q.remaining === 'number' && q.remaining <= 0) {
       showToast(t('mySongsQuotaExceeded'), '⚠️');
       return;
     }
-    try {
-      // Start the one-time prompt request, then use the still-active button
-      // gesture to switch Telegram to the bot chat. The prompt is delivered by
-      // the Worker while the private chat is opening.
-      var startRequest = fetch('/api/app/mysongs/start', {
-        method: 'POST',
-        keepalive: true,
-        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          userId: currentUserId,
-          uid: currentUserId,
-          sig: currentUserSig,
-          initData: initStr
-        })
-      });
-      if (TG && typeof TG.openTelegramLink === 'function') {
-        try { TG.openTelegramLink('https://t.me/grovemusicbot'); } catch (e) {}
-      } else if (TG && typeof TG.openLink === 'function') {
-        try { TG.openLink('https://t.me/grovemusicbot'); } catch (e) {}
-      }
-      var res = await startRequest;
-      var d = await res.json().catch(function () { return null; });
-      if (handleApiMembershipDenied(res, d)) return;
-      if (d && d.quota) {
-        state.mySongsQuota = d.quota;
-        updateMySongsQuotaBadges();
-      }
-      if (res.status === 429 || (d && d.error === 'QUOTA_EXCEEDED')) {
-        showToast(t('mySongsQuotaExceeded'), '⚠️');
-        return;
-      }
-      if (!res.ok || !d || !d.ok || !d.botUrl) {
-        showToast(t(d && d.error === 'NO_USER_ID' ? 'mySongsStartErr' : 'connErr'), '⚠️');
-        return;
-      }
-      haptic('medium');
-      if (!TG || (typeof TG.openTelegramLink !== 'function' && typeof TG.openLink !== 'function')) {
-        try { window.location.href = d.botUrl; } catch (e) { window.open(d.botUrl, '_blank'); }
-      }
-    } catch (e) {
-      showToast(t('connErr'), '⚠️');
+
+    // Keep Telegram's native WebApp bridge as the first choice (official clients).
+    // Some alternative clients expose an incomplete bridge or silently ignore
+    // openTelegramLink, so we also provide a real user-tappable deep-link fallback.
+    var botUrl = 'https://t.me/grovemusicbot?start=mysongs';
+    haptic('medium');
+    var navigationDetected = false;
+    var fallbackTimer = null;
+    function markNavigationAway() {
+      navigationDetected = true;
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      window.removeEventListener('blur', markNavigationAway);
+      window.removeEventListener('pagehide', markNavigationAway);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     }
+    function onVisibilityChange() {
+      if (document.visibilityState === 'hidden') markNavigationAway();
+    }
+    window.addEventListener('blur', markNavigationAway, { once: true });
+    window.addEventListener('pagehide', markNavigationAway, { once: true });
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    var openedWithBridge = false;
+    if (TG && typeof TG.openTelegramLink === 'function') {
+      try {
+        TG.openTelegramLink(botUrl);
+        openedWithBridge = true;
+      } catch (e) {}
+    }
+
+    // If the client has no Telegram bridge method, try a normal HTTPS anchor
+    // click from the original user gesture so Android/iOS can route the link.
+    if (!openedWithBridge) {
+      try {
+        var directLink = document.createElement('a');
+        directLink.href = botUrl;
+        directLink.target = '_blank';
+        directLink.rel = 'noopener noreferrer';
+        directLink.style.display = 'none';
+        document.body.appendChild(directLink);
+        directLink.click();
+        setTimeout(function () { if (directLink.parentNode) directLink.remove(); }, 1200);
+      } catch (e) {}
+    }
+
+    // Do not fire a second automatic navigation (which could open two chats).
+    // If the app stayed in the foreground, expose two explicit fallback links.
+    fallbackTimer = setTimeout(function () {
+      if (!navigationDetected) showMySongsTelegramFallback(botUrl);
+      window.removeEventListener('blur', markNavigationAway);
+      window.removeEventListener('pagehide', markNavigationAway);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    }, 1600);
   }
   var myCenterAddEl = document.getElementById('mySongsCenterAddBtn');
   if (myCenterAddEl) myCenterAddEl.addEventListener('click', triggerMySongsUpload);
@@ -13215,6 +13395,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (state.activeTab !== tabId) return;
       window.scrollTo(0, targetTabScrollY);
       smartLibLastScrollY = Math.max(0, window.scrollY || window.pageYOffset || 0);
+      if (isLib) scheduleLibraryLoadCheck(80);
     });
     // Paint the selected tab immediately; defer potentially expensive list rendering
     // so the bottom navigation never feels blocked by a large song list.
@@ -13328,7 +13509,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (state.activeTab) tabScrollPositions[state.activeTab] = Math.max(0, window.scrollY || window.pageYOffset || 0);
     handleSmartLibraryScrollChrome();
     if (state.activeTab !== 'tabLibrary' || state.loading || !state.hasMore) return;
-    if (window.innerHeight + window.scrollY >= document.body.offsetHeight - 700) fetchSongs(false);
+    scheduleLibraryLoadCheck(0);
   }, { passive: true });
 
   document.querySelectorAll('.sample-cover-img').forEach(function (img) {
