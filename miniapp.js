@@ -437,7 +437,7 @@ async function checkChannelMembershipDetailed(userId, env, opts) {
       lastErr = e;
       const msg = String((e && e.message) || '').toLowerCase();
       // Telegram explicitly tells us user is not in chat / not found -> definite non-member
-      if (/user_not_participant|participant_id_invalid|user not found|chat not found|member not found/.test(msg)) {
+      if (/user_not_participant|participant_id_invalid|user_id_invalid|user not found|chat not found|member not found/.test(msg)) {
         _memberPositiveCache.delete(cleanUid);
         return { member: false, transient: false };
       }
@@ -1592,7 +1592,7 @@ export async function handleMiniApp(req, env) {
     try { body = await req.json(); } catch (e) {}
     const authId = await resolveAuthenticatedUserId(req, body, url, env);
     if (!authId) return json({ ok: false, error: 'AUTH_REQUIRED' }, 401);
-    const member = await checkChannelMembershipDetailed(authId, env);
+    const member = await checkChannelMembershipDetailed(authId, env, { bypassCache: Boolean(body && body.manual) });
     if (!member.member && !isAdminUser(authId)) {
       return json({
         ok: false,
@@ -15488,9 +15488,46 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           await new Promise(function (resolve) { setTimeout(resolve, 240 * (authAttempt + 1)); });
           continue;
         }
-        if (!lastRes.ok) return null;
+        if (!lastRes.ok) {
+          var errData = null;
+          try { errData = await lastRes.json(); } catch (eJson) {}
+          if (lastRes.status === 403 || (errData && errData.error === 'NOT_CHANNEL_MEMBER')) {
+            state.isAdmin = false;
+            state.isMember = false;
+            state.channelChecked = true;
+            return {
+              ok: false,
+              status: lastRes.status,
+              error: (errData && errData.error) || 'NOT_CHANNEL_MEMBER',
+              isAdmin: false,
+              isMember: false
+            };
+          }
+          if (lastRes.status === 401) {
+            state.isAdmin = false;
+            state.isMember = false;
+            state.channelChecked = true;
+            return {
+              ok: false,
+              status: 401,
+              error: (errData && errData.error) || 'AUTH_REQUIRED',
+              isAdmin: false,
+              isMember: false
+            };
+          }
+          return null;
+        }
         var d = await lastRes.json();
-        if (!d || !d.ok) return null;
+        if (!d) return null;
+        if (!d.ok) {
+          if (d.error === 'NOT_CHANNEL_MEMBER' || d.isMember === false) {
+            state.isAdmin = false;
+            state.isMember = false;
+            state.channelChecked = true;
+            return { ok: false, error: d.error || 'NOT_CHANNEL_MEMBER', isAdmin: false, isMember: false };
+          }
+          return null;
+        }
         state.isAdmin = Boolean(d.isAdmin);
         state.isMember = Boolean(d.isMember);
         state.channelChecked = true;
@@ -15790,6 +15827,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return deepLinkJob;
   }
 
+  var channelTransientFailures = 0;
   async function verifyMembershipAndBoot(opts) {
     if (channelCheckInFlight) return state.isMember;
     channelCheckInFlight = true;
@@ -15801,18 +15839,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     try {
       var me = await fetchAdminStatus({ forceNetwork: true, manual: isManual });
-      if (!me && !isManual) {
+      if (me === null && !isManual) {
         await new Promise(function (r) { setTimeout(r, 220); });
         me = await fetchAdminStatus({ forceNetwork: true });
       }
       if (me && me.ok && me.isMember) {
+        channelTransientFailures = 0;
         state.isMember = true;
         hideChannelGate();
         bootAppContent();
         return true;
       }
-      // Only show Join Channel gate when server explicitly confirms non-membership (never on transient errors if already a member)
-      if (me && me.ok && me.isMember === false) {
+      // Show the Join Channel gate immediately when the server reports non-membership (403 NOT_CHANNEL_MEMBER / 401).
+      if (me && me.isMember === false) {
+        channelTransientFailures = 0;
         showChannelGate();
         if (isManual) {
           setChannelGateAlert(true);
@@ -15825,12 +15865,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (!state.isMember && me !== null) {
         showChannelGate();
       } else if (!state.isMember && !appContentBooted) {
-        // Fallback retry on network hiccup so member never gets stuck on blank checking screen
-        setTimeout(function () {
-          if (!state.isMember && document.body.classList.contains('channel-checking')) {
-            verifyMembershipAndBoot({ silent: false });
-          }
-        }, 700);
+        channelTransientFailures += 1;
+        if (channelTransientFailures >= 2 || isManual) {
+          // Never leave the user on a black checking screen if membership check keeps failing transiently.
+          showChannelGate();
+          if (isManual) setChannelGateAlert(true);
+        } else {
+          setTimeout(function () {
+            if (!state.isMember && document.body.classList.contains('channel-checking')) {
+              verifyMembershipAndBoot({ silent: false });
+            }
+          }, 700);
+        }
       }
       return state.isMember;
     } finally {
