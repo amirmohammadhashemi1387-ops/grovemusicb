@@ -1011,7 +1011,7 @@ export function normalizeKnownLyricTranslation(orig, translated, targetLang) {
   return output;
 }
 
-function isValidTranslationText(orig, translated, targetLang) {
+function isValidTranslationText(orig, translated, targetLang, songTitle, songArtist) {
   const origStr = String(orig || '').trim();
   const trStr = String(translated || '').trim();
   if (!trStr) return false;
@@ -1031,6 +1031,39 @@ function isValidTranslationText(orig, translated, targetLang) {
       : /\p{Script=Latin}/u;
   const translatedLetters = Array.from(trStr).filter((ch) => /\p{L}/u.test(ch));
   if (translatedLetters.some((ch) => !allowedLetterScript.test(ch))) return false;
+  // Persian and Arabic subtitles must not contain arbitrary foreign-language words.
+  // Keep Latin only for vocalizations, acronyms, names from the song metadata, or
+  // unmistakable proper names already present in the source lyric.
+  if (targetLang === 'fa' || targetLang === 'ar') {
+    const latinWordRe = /[A-Za-z][A-Za-z0-9'’.-]*/g;
+    const allowedLatin = new Set();
+    const addAllowedWords = (value) => {
+      const words = String(value || '').match(latinWordRe) || [];
+      words.forEach((word) => allowedLatin.add(word.toLowerCase().replace(/[’']/g, "'")));
+    };
+    addAllowedWords(songTitle);
+    addAllowedWords(songArtist);
+    const sourceWords = [];
+    let sourceMatch;
+    latinWordRe.lastIndex = 0;
+    while ((sourceMatch = latinWordRe.exec(origStr)) !== null) {
+      sourceWords.push({ word: sourceMatch[0], index: sourceMatch.index });
+    }
+    sourceWords.forEach((item, idx) => {
+      const word = item.word;
+      const normalized = word.toLowerCase().replace(/[’']/g, "'");
+      const isAcronym = /^[A-Z0-9]{2,}$/.test(word);
+      const isSingleLetter = /^[iIaA]$/.test(word);
+      const isProperName = idx > 0 && /^[A-Z]/.test(word) && /[a-z]/.test(word);
+      const isVocal = isLikelyVocalizationText(word);
+      if (isAcronym || isSingleLetter || isProperName || isVocal) allowedLatin.add(normalized);
+    });
+    const outputWords = trStr.match(latinWordRe) || [];
+    for (const word of outputWords) {
+      const normalized = word.toLowerCase().replace(/[’']/g, "'");
+      if (!allowedLatin.has(normalized)) return false;
+    }
+  }
   if (scriptRe && !scriptRe.test(trStr)) {
     const origWords = origStr.split(/\s+/).filter(Boolean).length;
     // Short names and brand names may legitimately remain in the source language.
@@ -1386,7 +1419,7 @@ export async function handleMiniApp(req, env) {
       const exactParams = new URLSearchParams({ artist_name: artist, track_name: title });
       if (album) exactParams.set('album_name', album);
       if (targetDuration > 0) exactParams.set('duration', String(targetDuration));
-      const exact = await fetchProviderJson('https://lrclib.net/api/get?' + exactParams.toString(), 6500);
+      const exact = await fetchProviderJson('https://lrclib.net/api/get?' + exactParams.toString(), 4500);
       acceptCandidate(exact, 'lrclib');
     }
 
@@ -1404,17 +1437,17 @@ export async function handleMiniApp(req, env) {
       const latinQuery = [latinArtist, latinTitle].filter(Boolean).join(' ').trim();
       if (latinQuery && latinQuery.toLowerCase() !== artistTitleQuery.toLowerCase()) searchTerms.push(latinQuery);
 
-      const seenQueries = new Set();
-      for (const queryText of searchTerms) {
-        const key = queryText.toLowerCase();
-        if (seenQueries.has(key)) continue;
-        seenQueries.add(key);
-        const results = await fetchProviderJson('https://lrclib.net/api/search?q=' + encodeURIComponent(queryText), 6500);
-        if (Array.isArray(results)) {
-          for (const item of results) acceptCandidate(item, 'lrclib-search');
-        }
-        // Stop only after a high-confidence, genuinely time-synced match is found.
-        if (bestSynced && bestSynced.score >= 120) break;
+      const uniqueSearchTerms = Array.from(new Set(searchTerms.map((q) => q.toLowerCase())))
+        .map((key) => searchTerms.find((q) => q.toLowerCase() === key))
+        .filter(Boolean);
+      // Search variants concurrently. Sequential provider timeouts made songs with
+      // no indexed lyrics sit on "Loading..." for 25-30 seconds.
+      const searchResults = await Promise.all(uniqueSearchTerms.map((queryText) =>
+        fetchProviderJson('https://lrclib.net/api/search?q=' + encodeURIComponent(queryText), 4500)
+      ));
+      for (const results of searchResults) {
+        if (!Array.isArray(results)) continue;
+        for (const item of results) acceptCandidate(item, 'lrclib-search');
       }
     }
 
@@ -1424,7 +1457,7 @@ export async function handleMiniApp(req, env) {
     if (!chosen && artist && title) {
       const fallback = await fetchProviderJson(
         'https://api.lyrics.ovh/v1/' + encodeURIComponent(artist) + '/' + encodeURIComponent(title),
-        5500
+        4000
       );
       const plain = cleanLyricsMetadataHeader(fallback && fallback.lyrics);
       if (plain.length >= 12) {
@@ -1508,7 +1541,7 @@ export async function handleMiniApp(req, env) {
     }
 
     const linesHash = computeServerLinesHash(rawLines);
-    const trCacheKey = 'v6:' + targetLang + ':' + linesHash;
+    const trCacheKey = 'v7:' + targetLang + ':' + linesHash;
     let cachedPartial = null;
 
     if (!isChunk && env && env.MY_DB) {
@@ -1560,7 +1593,7 @@ export async function handleMiniApp(req, env) {
       uniqueEntries.forEach((entry, uIdx) => {
         for (const pos of entry.indices) {
           const prev = cachedPartial[pos] ? String(cachedPartial[pos]).trim() : '';
-          if (prev && isValidTranslationText(entry.text, prev, targetLang)) {
+          if (prev && isValidTranslationText(entry.text, prev, targetLang, titleMeta, artistMeta)) {
             uniqueTrs[uIdx] = prev;
             break;
           }
@@ -1613,6 +1646,7 @@ export async function handleMiniApp(req, env) {
         'Preserve sung syllables, chants, ad-libs, and onomatopoeia (such as ooh, ah, la, yeah, or elongated sounds) or transliterate them phonetically; never turn them into unrelated words. ' +
         'Each output must translate the WHOLE corresponding lyric, not just its first phrase. ' +
         'Use only the target language writing system for translated words; never insert words from unrelated scripts. ' +
+        ((targetLang === 'fa' || targetLang === 'ar') ? 'Translate every ordinary word fully into the requested language; do not mix in Turkish, Hindi, English, or other foreign-language vocabulary. Leave Latin text only for clearly identifiable proper names, acronyms, or sung vocalizations. ' : '') +
         (targetLang === 'fa' ? 'For Persian, never use Devanagari/Hindi characters; use Persian script, while preserving Latin proper nouns only when necessary. ' : '') +
         (targetLang === 'ar' ? 'For Arabic, never use Devanagari/Hindi characters; use Arabic script, while preserving Latin proper nouns only when necessary. ' : '') +
         'Return one JSON object with a translations array containing exactly ' + items.length +
@@ -1643,7 +1677,7 @@ export async function handleMiniApp(req, env) {
       const missingCount = items.reduce((acc, orig, j) => {
         const tr = parsed[j] ? normalizeKnownLyricTranslation(orig, parsed[j], targetLang) : '';
         if (tr) parsed[j] = tr;
-        return acc + (shouldPreserveLyricText(orig, titleMeta, artistMeta) || (tr && isValidTranslationText(orig, tr, targetLang)) ? 0 : 1);
+        return acc + (shouldPreserveLyricText(orig, titleMeta, artistMeta) || (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) ? 0 : 1);
       }, 0);
       if (missingCount > 0) {
         try {
@@ -1667,6 +1701,7 @@ export async function handleMiniApp(req, env) {
                   'Never output promotional text, captions, download words, explanations, or numbering. ' +
                   (targetLang === 'fa' ? 'Use fluent contemporary Persian, not archaic or literal phrasing; for example, Guess whos back? means حدس بزن کی برگشته؟, not گویی کی برگشته؟. ' : '') +
                   'Never mix scripts or insert words from Hindi/Devanagari when translating Persian or Arabic. ' +
+                  ((targetLang === 'fa' || targetLang === 'ar') ? 'Do not leave ordinary Turkish, English, Hindi, or other foreign-language words inside Persian/Arabic output; only keep clear proper names, acronyms, or sung vocalizations in Latin letters. ' : '') +
                   'Return ONLY a JSON object: {"translations":[...]} with exactly ' + items.length + ' strings in order.',
               },
               { role: 'user', content: retryPayload },
@@ -1688,15 +1723,15 @@ export async function handleMiniApp(req, env) {
           for (let j = 0; j < items.length; j++) {
             const p1n = parsed[j] ? normalizeKnownLyricTranslation(items[j], parsed[j], targetLang) : '';
             const p2n = parsed2[j] ? normalizeKnownLyricTranslation(items[j], parsed2[j], targetLang) : '';
-            const p1 = p1n && isValidTranslationText(items[j], p1n, targetLang) ? p1n : '';
-            const p2 = p2n && isValidTranslationText(items[j], p2n, targetLang) ? p2n : '';
+            const p1 = p1n && isValidTranslationText(items[j], p1n, targetLang, titleMeta, artistMeta) ? p1n : '';
+            const p2 = p2n && isValidTranslationText(items[j], p2n, targetLang, titleMeta, artistMeta) ? p2n : '';
             if (!p1 && p2) parsed[j] = p2;
           }
         } catch (e2) {}
       }
       items.forEach((orig, j) => {
         const tr = parsed[j] ? normalizeKnownLyricTranslation(orig, parsed[j], targetLang) : '';
-        if (tr && isValidTranslationText(orig, tr, targetLang)) assignFn(j, tr);
+        if (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) assignFn(j, tr);
       });
     };
 
@@ -1760,7 +1795,7 @@ export async function handleMiniApp(req, env) {
               target_lang: m2mDst,
             });
             const tr = resM2 && resM2.translated_text ? String(resM2.translated_text).trim() : '';
-            if (tr && isValidTranslationText(orig, tr, targetLang)) {
+            if (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) {
               uniqueTrs[uIdx] = tr;
             }
           } catch (e) {}
@@ -3511,7 +3546,7 @@ export function buildMiniAppHTML() {
   <div id="fastScrubBubble" class="fast-scrub-bubble" dir="ltr" aria-hidden="true"></div>
   <div id="toastContainer" class="toast-container"></div>
   <audio id="audioEngine" preload="metadata" playsinline webkit-playsinline crossorigin="anonymous"></audio>
-  <script defer src="/app/app.js?v=20261115v14"></script>
+  <script defer src="/app/app.js?v=20261115v15"></script>
 </body>
 </html>`;
 }
@@ -4278,7 +4313,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       queueTitle: 'صف پخش جاری', queueSearchPlaceholder: 'جستجو در صف پخش...', clearQueue: 'پاکسازی صف', selectAll: 'انتخاب همه', addToQueue: '+ صف', cancel: 'انصراف', save: 'ذخیره', delete: 'حذف', remove: 'حذف از صف',
       noTrack: 'آهنگی انتخاب نشده', nowPlaying: 'در حال پخش', lyrics: 'متن ترانه', rhythmGame: 'بازی ریتمیک', fav: 'علاقه‌مندی', sendTg: 'تلگرام',
       shareSongTitle: 'اشتراک‌گذاری آهنگ', copyLink: 'کپی لینک', linkCopied: 'لینک آهنگ کپی شد', copyLinkErr: 'کپی لینک ناموفق بود', forwardTelegram: 'ارسال به...', shareCaption: 'گوش دادن در Grove Music',
-      loading: 'در حال بارگذاری...', loadingLyrics: 'در حال بارگذاری متن...', lyricsNotFound: 'متن این ترانه پیدا نشد 🖤', lyricsError: 'خطا در دریافت متن ترانه', lyricsUnsynced: 'زمان‌بندی دقیق این متن در دسترس نیست؛ متن به‌صورت ثابت نمایش داده می‌شود.',
+      loading: 'در حال بارگذاری...', loadingLyrics: 'در حال بارگذاری متن...', lyricsNotFound: 'متن آهنگ پیدا نشد 🖤', lyricsError: 'خطا در دریافت متن ترانه', lyricsUnsynced: 'زمان‌بندی دقیق این متن در دسترس نیست؛ متن به‌صورت ثابت نمایش داده می‌شود.',
       optLyricsTranslate: 'ترجمه زیرنویس متن ترانه', lyrSkipLabel: 'ترجمه نکن', lyrTargetLabel: 'ترجمه کن به',
       langNone: 'هیچکدام (همیشه)', langFa: 'فارسی', langEn: 'انگلیسی', langRu: 'روسی', langAr: 'عربی',
       lyricsTranslating: 'در حال ترجمه هوشمند متن...', lyricsTranslatedBadge: 'زیرنویس هوشمند · {lang}', lyricsAlreadyInTarget: 'متن این ترانه هم‌اکنون به زبان مقصد است',
@@ -7797,6 +7832,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         playSong(res.song, { preservePool: true, fromQueueEngine: true });
         return;
       }
+      // Recovery path for a stale/empty queue context: continue from the active
+      // section's next item instead of leaving playback stopped.
+      var fallbackPool = Array.isArray(state.sectionQueue) && state.sectionQueue.length
+        ? state.sectionQueue
+        : (Array.isArray(state.songs) ? state.songs : []);
+      if (fallbackPool.length > 0) {
+        var fallbackIndex = fallbackPool.findIndex(function (item) { return isSameSong(item, state.currentSong); });
+        var fallbackNext = fallbackPool[(fallbackIndex >= 0 ? fallbackIndex + 1 : 0) % fallbackPool.length];
+        if (fallbackNext) {
+          playSong(fallbackNext, { preservePool: true, fromQueueEngine: true });
+          return;
+        }
+      }
     }
     if (state.queue.length === 0) {
       if (state.songs.length > 0) playSong(state.songs[0], { queueList: state.songs, sectionSource: 'library' });
@@ -7825,13 +7873,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   var endedTransitionSongKey = '';
-  var playbackEndEvidence = { key: '', nearEndAt: 0, duration: 0, currentTime: 0 };
+  var playbackEndEvidence = { key: '', nearEndAt: 0, duration: 0, currentTime: 0, sampledAt: 0, resetAt: 0 };
   function resetPlaybackEndEvidence(song) {
     playbackEndEvidence = {
       key: getPlaybackSongKey(song),
       nearEndAt: 0,
       duration: 0,
-      currentTime: 0
+      currentTime: 0,
+      sampledAt: 0,
+      resetAt: 0
     };
   }
   function getPlaybackSongKey(song) {
@@ -7881,13 +7931,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var d = Number(audio.duration);
     var c = Number(audio.currentTime);
     if (!Number.isFinite(d) || d <= 1 || !Number.isFinite(c) || c < 0) return;
+    var now = Date.now();
+    var previousTime = Number(playbackEndEvidence.currentTime) || 0;
+    var previousAt = Number(playbackEndEvidence.sampledAt) || 0;
+    var tailWindow = Math.max(1.8, Math.min(4.5, d * 0.018));
+    // Some Telegram Android WebViews reset currentTime to zero at completion and
+    // omit the ended event. Detect a near-end -> zero rollback using the last media samples.
+    if (previousAt > 0 && now - previousAt < 2600 && previousTime >= d - tailWindow && c < 1.25 && previousTime - c > 1.0) {
+      playbackEndEvidence.resetAt = now;
+    }
     playbackEndEvidence.duration = d;
     playbackEndEvidence.currentTime = c;
-    // Keep a short-lived proof that playback really reached the tail. Some
-    // Android WebViews pause or rewind the media element before emitting ended.
-    if (!audio.paused && c >= d - Math.max(0.65, Math.min(1.15, d * 0.008))) {
-      playbackEndEvidence.nearEndAt = Date.now();
-    }
+    playbackEndEvidence.sampledAt = now;
+    // Record end evidence even if WebView has already marked the element paused.
+    if (c >= d - tailWindow) playbackEndEvidence.nearEndAt = now;
   }
   function maybeAdvanceAfterTerminalPause() {
     if (!state.currentSong || state.autoPlay === false || audio.seeking) return;
@@ -7895,9 +7952,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (endedTransitionSongKey === key) return;
     var d = Number(audio.duration);
     var c = Number(audio.currentTime);
-    var atEnd = Number.isFinite(d) && d > 1 && Number.isFinite(c) && c > 0 && c >= d - 0.85;
-    var recentTail = playbackEndEvidence.key === key && playbackEndEvidence.nearEndAt > 0 && Date.now() - playbackEndEvidence.nearEndAt < 2600;
-    if (audio.ended || atEnd || recentTail) advancePlaybackAfterEnd();
+    var endMargin = Number.isFinite(d) ? Math.max(0.55, Math.min(1.0, d * 0.006)) : 0.85;
+    var atEnd = Number.isFinite(d) && d > 1 && Number.isFinite(c) && c > 0 && c >= d - endMargin;
+    var recentReset = playbackEndEvidence.key === key && playbackEndEvidence.resetAt > 0 && Date.now() - playbackEndEvidence.resetAt < 2600;
+    if (audio.ended || atEnd || recentReset) advancePlaybackAfterEnd();
   }
   audio.addEventListener('pause', function () {
     setPlayingVisuals(false);
@@ -7906,6 +7964,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     setTimeout(maybeAdvanceAfterTerminalPause, 160);
   });
   audio.addEventListener('ended', function () { advancePlaybackAfterEnd(); });
+  audio.addEventListener('seeking', function () {
+    // A user-initiated seek must never be mistaken for Android's end-of-track reset.
+    playbackEndEvidence.nearEndAt = 0;
+    playbackEndEvidence.sampledAt = 0;
+    playbackEndEvidence.resetAt = 0;
+  });
+  audio.addEventListener('seeked', function () {
+    if (!state.currentSong) return;
+    playbackEndEvidence.key = getPlaybackSongKey(state.currentSong);
+    playbackEndEvidence.currentTime = Number(audio.currentTime) || 0;
+    playbackEndEvidence.sampledAt = Date.now();
+    playbackEndEvidence.nearEndAt = 0;
+    playbackEndEvidence.resetAt = 0;
+  });
 
   audio.addEventListener('timeupdate', function () {
     syncTimeLabels();
@@ -7926,12 +7998,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var key = getPlaybackSongKey(state.currentSong);
     var d = Number(audio.duration);
     var c = Number(audio.currentTime);
-    var atEnd = Number.isFinite(d) && d > 1 && Number.isFinite(c) && c > 0 && c >= d - 0.18;
-    var recentTail = playbackEndEvidence.key === key && playbackEndEvidence.nearEndAt > 0 && Date.now() - playbackEndEvidence.nearEndAt < 2600;
-    if (audio.ended || atEnd || (audio.paused && recentTail)) {
+    var endMargin = Number.isFinite(d) ? Math.max(0.45, Math.min(0.9, d * 0.005)) : 0.7;
+    var atEnd = Number.isFinite(d) && d > 1 && Number.isFinite(c) && c > 0 && c >= d - endMargin;
+    var recentReset = playbackEndEvidence.key === key && playbackEndEvidence.resetAt > 0 && Date.now() - playbackEndEvidence.resetAt < 2600;
+    if (audio.ended || (audio.paused && (atEnd || recentReset))) {
       advancePlaybackAfterEnd();
     }
-  }, 160);
+  }, 120);
 
   function handleAudioDurationResolved() {
     audio.volume = 1;
@@ -8952,6 +9025,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var lyricsLoadSeq = 0;
   var lyricsAbortCtrl = null;
   var lyricsFetchDelayTimer = 0;
+  var lyricsLoadTimeoutTimer = 0;
 
   async function loadLyricsForSong(song, forceWithDuration) {
     if (!song) return;
@@ -8966,6 +9040,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     state.lyricsLoadedForSongId = song.id;
     state.lyricsLoadedDuration = dur;
     var myLyricsSeq = ++lyricsLoadSeq;
+    if (lyricsLoadTimeoutTimer) clearTimeout(lyricsLoadTimeoutTimer);
+    lyricsLoadTimeoutTimer = setTimeout(function () {
+      if (myLyricsSeq !== lyricsLoadSeq || state.lastLyricsState !== 'loading') return;
+      state.lastLyricsState = 'notFound';
+      state.lyrics = [];
+      state.lyricsRawPlain = '';
+      lyricsContentEl.classList.remove('has-lines');
+      lyricsContentEl.innerHTML = '<div class="lyrics-empty-state">' + t('lyricsNotFound') + '</div>';
+      if (lyricsAbortCtrl) {
+        try { lyricsAbortCtrl.abort(); } catch (e) {}
+      }
+      lyricsLoadTimeoutTimer = 0;
+    }, 15000);
     if (lyricsAbortCtrl) {
       try { lyricsAbortCtrl.abort(); } catch (err) {}
       lyricsAbortCtrl = null;
@@ -8989,12 +9076,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     lyricsAbortCtrl = ctrl;
     try {
       var durBucket = dur > 0 ? Math.round(dur / 5) * 5 : 0;
-      var lCacheKey = 'lyrics_v4:' + String(song.id != null ? song.id : '') + ':' +
+      var lCacheKey = 'lyrics_v5:' + String(song.id != null ? song.id : '') + ':' +
         String(song.artist || '').toLowerCase().trim() + ':' +
         String(song.title || '').toLowerCase().trim() + ':' + String(durBucket);
-      var data = await smartCacheReadJson(lCacheKey, 0);
-      if (data && !data.synced) {
-        data = await smartCacheReadJson(lCacheKey, durBucket > 0 ? 15 * 60 * 1000 : 60 * 1000);
+      // Negative results are cached briefly as well, so tracks with no lyrics
+      // do not show a fresh loading state every time the lyrics panel is opened.
+      var data = await smartCacheReadJson(lCacheKey, 12 * 60 * 60 * 1000);
+      if (data && !data.synced && !data.notFound) {
+        data = await smartCacheReadJson(lCacheKey, durBucket > 0 ? 15 * 60 * 1000 : 5 * 60 * 1000);
       }
       if (myLyricsSeq !== lyricsLoadSeq) return;
       if (!data) {
@@ -9010,7 +9099,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         data = await res.json();
         if (handleApiMembershipDenied(res, data)) return;
         if (myLyricsSeq !== lyricsLoadSeq) return;
-        if (data && (data.lyrics || data.plain) && (data.synced || durBucket > 0)) {
+        if (data && (data.notFound || ((data.lyrics || data.plain) && (data.synced || durBucket > 0)))) {
           smartCacheWriteJson(lCacheKey, data);
         }
       }
@@ -9051,6 +9140,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         lyricsContentEl.innerHTML = '<div class="lyrics-empty-state">' + t('lyricsError') + '</div>';
       }
     } finally {
+      if (myLyricsSeq === lyricsLoadSeq && lyricsLoadTimeoutTimer) {
+        clearTimeout(lyricsLoadTimeoutTimer);
+        lyricsLoadTimeoutTimer = 0;
+      }
       if (lyricsAbortCtrl === ctrl) lyricsAbortCtrl = null;
     }
   }
@@ -9175,7 +9268,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return String(lines.length) + ':' + String(h >>> 0);
   }
   function buildTranslateCacheKey(targetSong, rawLines, manualFlag) {
-    return 'v6|' + String(targetSong && targetSong.id ? targetSong.id : '') +
+    return 'v7|' + String(targetSong && targetSong.id ? targetSong.id : '') +
       '|' + String(state.lyricsSkipLang || 'none') +
       '|' + String(state.lyricsTargetLang || 'fa') +
       '|' + (manualFlag ? '1' : '0') +
@@ -9251,7 +9344,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var rawLines = getActiveLyricsTextLines();
     if (rawLines.length === 0) return;
     var cacheKey = buildTranslateCacheKey(targetSong, rawLines, manualFlag);
-    var persistCacheKey = 'lyr_tr_v6:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
+    var persistCacheKey = 'lyr_tr_v7:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
     var langMap = { fa: 'langFa', en: 'langEn', ru: 'langRu', ar: 'langAr' };
     var langLabel = t(langMap[state.lyricsTargetLang] || 'langFa');
 
