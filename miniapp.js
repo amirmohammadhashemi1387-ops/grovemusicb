@@ -2701,7 +2701,7 @@ export function buildMiniAppHTML() {
     @property --fp-c1 { syntax: '<color>'; inherits: true; initial-value: #a855f7; }
     @property --fp-c2 { syntax: '<color>'; inherits: true; initial-value: #ec4899; }
     @property --fp-c3 { syntax: '<color>'; inherits: true; initial-value: #06b6d4; }
-    .mini-orb { --fp-c1: var(--primary); --fp-c2: var(--accent); --fp-c3: var(--accent-cyan); width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, var(--fp-c2, var(--accent)), var(--fp-c1, var(--primary)) 58%, var(--fp-c3, var(--accent-cyan)) 100%); box-shadow: 0 0 14px color-mix(in srgb, var(--fp-c1, var(--primary)) 65%, transparent); transition: transform 0.1s ease-out; }
+    .mini-orb { --fp-c1: var(--primary); --fp-c2: var(--accent); --fp-c3: var(--accent-cyan); width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, var(--fp-c2, var(--accent)), var(--fp-c1, var(--primary)) 58%, var(--fp-c3, var(--accent-cyan)) 100%); box-shadow: 0 0 14px color-mix(in srgb, var(--fp-c1, var(--primary)) 65%, transparent); will-change: transform; }
     .mini-vinyl { width: 38px; height: 38px; border-radius: 50%; background: repeating-radial-gradient(circle, #0d0d11 0 2px, #25252d 2px 3px); border: 1.5px solid rgba(255, 255, 255, 0.22); display: flex; align-items: center; justify-content: center; transform: rotate(0deg); will-change: transform; }
     .mini-vinyl img { width: 16px; height: 16px; border-radius: 50%; object-fit: cover; border: 1px solid #000; -webkit-user-drag: none; user-select: none; }
     .mini-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -2744,8 +2744,6 @@ export function buildMiniAppHTML() {
     .bass-orb-wrapper { position: relative; width: 240px; height: 240px; display: flex; align-items: center; justify-content: center; z-index: 2; }
     .bass-orb-scale { position: relative; width: 184px; height: 184px; display: flex; align-items: center; justify-content: center; will-change: transform; }
     .orb-glow { position: absolute; inset: -36px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--fp-c1, var(--primary)) 68%, transparent) 0%, color-mix(in srgb, var(--fp-c2, var(--accent)) 36%, transparent) 44%, transparent 72%); opacity: 0.72; pointer-events: none; will-change: transform, opacity; }
-    #fullPlayer.is-playing .orb-glow { animation: groveOrbPulse 1.15s ease-in-out infinite; }
-    @keyframes groveOrbPulse { 0%,100% { opacity: .56; transform: scale(.96); } 50% { opacity: 1; transform: scale(1.18); } }
     .bass-orb { width: 184px; height: 184px; border-radius: 50%; background: radial-gradient(circle at 34% 32%, var(--fp-c2, var(--accent)), var(--fp-c1, var(--primary)) 52%, var(--fp-c3, #3b82f6) 95%); box-shadow: inset 0 0 32px rgba(255, 255, 255, 0.34); position: relative; }
 
     .vinyl-wrapper { width: 268px; height: 268px; position: relative; display: flex; align-items: center; justify-content: center; z-index: 2; }
@@ -4516,9 +4514,14 @@ export function createAudioCacheRules() {
 
 export function createPlayerGestureRules() {
   var MIN_DRAG_THRESHOLD_PX = 10;
+  var SHEET_DRAG_THRESHOLD_PX = 7;
   function shouldStartDrag(dx, dy, threshold) {
     var th = typeof threshold === 'number' && threshold > 0 ? threshold : MIN_DRAG_THRESHOLD_PX;
     return Math.abs(dy) >= th && Math.abs(dy) >= Math.abs(dx) * 1.1;
+  }
+  function shouldStartSheetDrag(dx, dy, threshold) {
+    var th = typeof threshold === 'number' && threshold > 0 ? threshold : SHEET_DRAG_THRESHOLD_PX;
+    return dy >= th && Math.abs(dy) >= Math.abs(dx) * 1.05;
   }
   function shouldOpenFromDrag(dy, velPxPerMs, viewportHeight) {
     var vh = viewportHeight || 800;
@@ -4530,14 +4533,193 @@ export function createPlayerGestureRules() {
   }
   function isInteractiveDragTarget(target) {
     if (!target || typeof target.closest !== 'function') return false;
-    return Boolean(target.closest('button, a, input, select, textarea, .wavy-seeker, .player-quick-actions'));
+    return Boolean(target.closest('button, a, input, select, textarea, .wavy-seeker, .player-quick-actions, .mini-btn, .player-close-btn, .player-share-btn, .sheet-close-btn, [data-no-sheet-drag]'));
+  }
+  function createDragSessionTracker() {
+    var state = {
+      active: false,
+      moved: false,
+      pointerId: null,
+      suppressClickUntil: 0
+    };
+    return {
+      begin: function (pointerId) {
+        state.active = true;
+        state.moved = false;
+        state.pointerId = pointerId != null ? pointerId : null;
+      },
+      markMoved: function () {
+        state.moved = true;
+      },
+      finish: function (nowMs, suppressMs) {
+        var wasMoved = state.moved;
+        state.active = false;
+        state.moved = false;
+        state.pointerId = null;
+        if (wasMoved && suppressMs > 0) {
+          state.suppressClickUntil = (nowMs || 0) + suppressMs;
+        }
+        return wasMoved;
+      },
+      shouldSuppressClick: function (nowMs) {
+        return state.suppressClickUntil > 0 && (nowMs || 0) < state.suppressClickUntil;
+      },
+      clearSuppress: function () {
+        state.suppressClickUntil = 0;
+      },
+      isActive: function (pointerId) {
+        if (!state.active) return false;
+        if (state.pointerId != null && pointerId != null && pointerId !== state.pointerId) return false;
+        return true;
+      },
+      getState: function () {
+        return { active: state.active, moved: state.moved, pointerId: state.pointerId, suppressClickUntil: state.suppressClickUntil };
+      }
+    };
   }
   return {
     MIN_DRAG_THRESHOLD_PX: MIN_DRAG_THRESHOLD_PX,
+    SHEET_DRAG_THRESHOLD_PX: SHEET_DRAG_THRESHOLD_PX,
     shouldStartDrag: shouldStartDrag,
+    shouldStartSheetDrag: shouldStartSheetDrag,
     shouldOpenFromDrag: shouldOpenFromDrag,
     shouldCloseFromDrag: shouldCloseFromDrag,
-    isInteractiveDragTarget: isInteractiveDragTarget
+    isInteractiveDragTarget: isInteractiveDragTarget,
+    createDragSessionTracker: createDragSessionTracker
+  };
+}
+
+export function createOrbBeatRules() {
+  function createState() {
+    return {
+      synthTime: 0,
+      prevBins: new Float32Array(16),
+      smoothEnergy: 0,
+      envFloor: 0.08,
+      envPeak: 0.35,
+      fluxPulse: 0,
+      orbPulse: 0
+    };
+  }
+
+  function resetState(st) {
+    if (!st) return;
+    st.smoothEnergy = 0;
+    st.envFloor = 0.08;
+    st.envPeak = 0.35;
+    st.fluxPulse = 0;
+    st.orbPulse = 0;
+    if (st.prevBins) st.prevBins.fill(0);
+  }
+
+  function step(st, opts) {
+    if (!st) st = createState();
+    var o = opts || {};
+    var dt = Math.min(0.05, Math.max(0.001, Number(o.dtSec) || 0.016));
+    var isPlaying = Boolean(o.isPlaying);
+    var bins = o.bins || null;
+    var songTimeSec = typeof o.songTimeSec === 'number' && Number.isFinite(o.songTimeSec) && o.songTimeSec >= 0 ? o.songTimeSec : -1;
+
+    st.synthTime += dt;
+
+    if (!isPlaying) {
+      st.smoothEnergy += (0 - st.smoothEnergy) * (1 - Math.exp(-dt * 6.0));
+      st.envFloor += (0.08 - st.envFloor) * (1 - Math.exp(-dt * 2.5));
+      st.envPeak += (0.35 - st.envPeak) * (1 - Math.exp(-dt * 2.5));
+      st.fluxPulse += (0 - st.fluxPulse) * (1 - Math.exp(-dt * 8.0));
+      st.orbPulse += (0 - st.orbPulse) * (1 - Math.exp(-dt * 5.8));
+      if (st.orbPulse < 0.003) st.orbPulse = 0;
+      return {
+        pulse: st.orbPulse,
+        hasRealAudio: false,
+        glowOpacity: 0.56,
+        glowScale: 1.0
+      };
+    }
+
+    var hasRealAudio = false;
+    var rawEnergy = 0;
+    var rawFlux = 0;
+
+    if (bins && bins.length >= 6) {
+      var len = Math.min(16, bins.length);
+      var subSum = 0;
+      var kickSum = 0;
+      var snapSum = 0;
+      var totalRaw = 0;
+
+      for (var i = 0; i < len; i++) {
+        var norm = (Number(bins[i]) || 0) / 255;
+        totalRaw += norm;
+        if (i <= 1) subSum += norm;
+        else if (i <= 4) kickSum += norm;
+        else if (i <= 11) snapSum += norm;
+
+        var prev = st.prevBins[i] || 0;
+        var diff = norm - prev;
+        if (diff > 0) {
+          var bandW = i <= 1 ? 1.45 : (i <= 4 ? 1.35 : (i <= 10 ? 0.75 : 0.35));
+          rawFlux += diff * bandW;
+        }
+        st.prevBins[i] = norm;
+      }
+
+      if (totalRaw > 0.015) {
+        hasRealAudio = true;
+        var subAvg = subSum / 2;
+        var kickAvg = kickSum / 3;
+        var snapAvg = snapSum / Math.max(1, Math.min(7, len - 5));
+        rawEnergy = Math.min(1.25, subAvg * 0.44 + kickAvg * 0.42 + snapAvg * 0.22);
+      }
+    }
+
+    var targetPulse = 0;
+    if (hasRealAudio) {
+      var smoothAlpha = 1 - Math.exp(-dt * 24.0);
+      st.smoothEnergy += (rawEnergy - st.smoothEnergy) * smoothAlpha;
+
+      var floorRate = st.smoothEnergy < st.envFloor ? 7.5 : 0.55;
+      st.envFloor += (st.smoothEnergy - st.envFloor) * (1 - Math.exp(-dt * floorRate));
+
+      var peakRate = st.smoothEnergy > st.envPeak ? 26.0 : 1.45;
+      st.envPeak += (st.smoothEnergy - st.envPeak) * (1 - Math.exp(-dt * peakRate));
+
+      var dynamicSpan = Math.max(0.11, st.envPeak - st.envFloor);
+      var normalizedSwing = Math.max(0, Math.min(1.25, (st.smoothEnergy - st.envFloor) / dynamicSpan));
+
+      var fluxNorm = Math.min(1.0, rawFlux * 0.85);
+      if (fluxNorm > st.fluxPulse) {
+        st.fluxPulse += (fluxNorm - st.fluxPulse) * (1 - Math.exp(-dt * 34.0));
+      } else {
+        st.fluxPulse += (fluxNorm - st.fluxPulse) * (1 - Math.exp(-dt * 8.5));
+      }
+
+      var baseFloor = Math.min(0.28, st.smoothEnergy * 0.28);
+      targetPulse = Math.min(1.22, baseFloor + Math.pow(normalizedSwing, 0.92) * 0.58 + Math.pow(st.fluxPulse, 0.9) * 0.52);
+    } else {
+      var grooveClock = songTimeSec >= 0 ? songTimeSec : st.synthTime;
+      var beatPhase = (grooveClock * 1.95) % 1;
+      var primaryKick = Math.pow(Math.max(0, Math.sin(Math.PI * Math.min(1, beatPhase * 1.55))), 1.45);
+      var offbeatKick = Math.pow(Math.max(0, Math.sin(Math.PI * Math.min(1, ((beatPhase + 0.5) % 1) * 1.85))), 2.1) * 0.45;
+      targetPulse = 0.10 + Math.max(primaryKick, offbeatKick) * 0.92;
+    }
+
+    var att = 1 - Math.exp(-dt * 26.0);
+    var rel = 1 - Math.exp(-dt * 7.2);
+    st.orbPulse += (targetPulse - st.orbPulse) * (targetPulse > st.orbPulse ? att : rel);
+
+    return {
+      pulse: st.orbPulse,
+      hasRealAudio: hasRealAudio,
+      glowOpacity: Math.min(1, 0.42 + st.orbPulse * 0.56),
+      glowScale: 0.98 + st.orbPulse * 0.34
+    };
+  }
+
+  return {
+    createState: createState,
+    resetState: resetState,
+    step: step
   };
 }
 
@@ -4787,6 +4969,7 @@ export function buildMiniAppJS() {
     'var __createArcadeRules = ' + createArcadeEngineRules.toString() + ';\n' +
     'var __createAudioCacheRules = ' + createAudioCacheRules.toString() + ';\n' +
     'var __createPlayerGestureRules = ' + createPlayerGestureRules.toString() + ';\n' +
+    'var __createOrbBeatRules = ' + createOrbBeatRules.toString() + ';\n' +
     'var __createSectionSortRules = ' + createSectionSortRules.toString() + ';\n' +
     'var __createPlaybackQueueRules = ' + createPlaybackQueueRules.toString() + ';\n' +
     MINIAPP_CLIENT_JS
@@ -5829,14 +6012,28 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
   }
 
+  function safeSetPointerCapture(el, pointerId) {
+    if (!el || pointerId == null || typeof el.setPointerCapture !== 'function') return;
+    try { el.setPointerCapture(pointerId); } catch (e) {}
+  }
+  function safeReleasePointerCapture(el, pointerId) {
+    if (!el || pointerId == null || typeof el.releasePointerCapture !== 'function') return;
+    try {
+      if (typeof el.hasPointerCapture !== 'function' || el.hasPointerCapture(pointerId)) {
+        el.releasePointerCapture(pointerId);
+      }
+    } catch (e) {}
+  }
+
   function bindSheetDragToClose(sheetId) {
     var overlay = document.getElementById(sheetId);
     if (!overlay) return;
     var body = overlay.querySelector('.sheet-body');
     if (!body) return;
 
-    var startY = 0, lastY = 0, startTime = 0;
+    var startX = 0, startY = 0, lastY = 0, startTime = 0;
     var activePointerId = null;
+    var activeCaptureEl = null;
     var armed = false, dragging = false;
     var suppressClickUntil = 0;
 
@@ -5844,9 +6041,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       window.removeEventListener('pointermove', onMove, true);
       window.removeEventListener('pointerup', onUp, true);
       window.removeEventListener('pointercancel', onCancel, true);
+      window.removeEventListener('touchmove', onTouchMove, true);
       window.removeEventListener('blur', onCancel, true);
       window.removeEventListener('touchend', onTouchEnd, true);
       window.removeEventListener('touchcancel', onCancel, true);
+      if (activeCaptureEl) {
+        activeCaptureEl.removeEventListener('lostpointercapture', onLostCapture);
+        safeReleasePointerCapture(activeCaptureEl, activePointerId);
+        activeCaptureEl = null;
+      }
     }
 
     function clearVisualState() {
@@ -5859,20 +6062,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       overlay.style.willChange = '';
     }
 
-    function resetDragState() {
+    function resetDragState(wasMoved) {
       detachListeners();
       armed = false;
       dragging = false;
       activePointerId = null;
       clearVisualState();
-      void body.offsetHeight;
-      void overlay.offsetHeight;
-      if (typeof flushWebViewHitTest === 'function') flushWebViewHitTest();
+      if (wasMoved && typeof flushWebViewHitTest === 'function') flushWebViewHitTest();
     }
-    sheetResetMap.set(sheetId, resetDragState);
+    sheetResetMap.set(sheetId, function () { resetDragState(false); });
 
     overlay.addEventListener('click', function (e) {
-      if (Date.now() < suppressClickUntil && e.target && e.target.closest && e.target.closest('.sheet-handle-zone, .sheet-header-row')) {
+      if (Date.now() < suppressClickUntil && (e.target === overlay || (e.target && e.target.closest && e.target.closest('.sheet-handle-zone, .sheet-header-row')))) {
         e.preventDefault();
         e.stopPropagation();
         return;
@@ -5882,8 +6083,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
     function isExcludedTarget(target) {
       return !!(target && target.closest && target.closest(
-        'button, input, textarea, select, a, .wavy-seeker, .queue-action-sm, [data-no-sheet-drag]'
+        'button, input, textarea, select, a, .wavy-seeker, .queue-action-sm, .sheet-close-btn, [data-no-sheet-drag]'
       ));
+    }
+
+    function onTouchMove(e) {
+      if (dragging && e.cancelable) e.preventDefault();
+    }
+
+    function onLostCapture(e) {
+      if (armed) finishDrag(e, true);
     }
 
     function onDown(e) {
@@ -5892,27 +6101,44 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var handle = e.target && e.target.closest && e.target.closest('.sheet-handle-zone, .sheet-header-row');
       if (!handle || !body.contains(handle)) return;
 
-      resetDragState();
+      resetDragState(false);
       armed = true;
-      dragging = true;
+      dragging = false;
       activePointerId = e.pointerId != null ? e.pointerId : null;
-      startY = lastY = e.clientY;
+      activeCaptureEl = handle;
+      startX = e.clientX || 0;
+      startY = lastY = e.clientY || 0;
       startTime = performance.now();
-      body.style.willChange = 'transform';
-      overlay.style.willChange = 'opacity';
-      overlay.classList.add('dragging');
-      body.classList.add('dragging');
+      handle.addEventListener('lostpointercapture', onLostCapture);
       window.addEventListener('pointermove', onMove, { capture: true, passive: false });
       window.addEventListener('pointerup', onUp, { capture: true });
       window.addEventListener('pointercancel', onCancel, { capture: true });
+      window.addEventListener('touchmove', onTouchMove, { capture: true, passive: false });
       window.addEventListener('touchend', onTouchEnd, { capture: true, passive: false });
       window.addEventListener('touchcancel', onCancel, { capture: true, passive: false });
       window.addEventListener('blur', onCancel, { capture: true });
     }
 
     function onMove(e) {
-      if (!armed || (activePointerId != null && e.pointerId !== activePointerId)) return;
-      lastY = e.clientY;
+      if (!armed || (activePointerId != null && e.pointerId != null && e.pointerId !== activePointerId)) return;
+      var curY = e.clientY || 0;
+      var dx = (e.clientX || 0) - startX;
+      var rawDy = curY - startY;
+      if (!dragging) {
+        if (Math.abs(dx) > Math.abs(rawDy) + 8 && Math.abs(dx) >= 8) {
+          resetDragState(false);
+          return;
+        }
+        if (rawDy < 7) return;
+        dragging = true;
+        body.style.willChange = 'transform';
+        overlay.style.willChange = 'opacity';
+        overlay.classList.add('dragging');
+        body.classList.add('dragging');
+        safeSetPointerCapture(activeCaptureEl, activePointerId);
+      }
+      if (e.cancelable) e.preventDefault();
+      lastY = curY;
       var dy = Math.max(0, lastY - startY);
       body.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
       var ratio = Math.min(1, dy / Math.max(240, body.offsetHeight));
@@ -5926,10 +6152,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var dt = Math.max(1, performance.now() - startTime);
       var velocity = dy / dt;
       var threshold = Math.max(80, body.offsetHeight * 0.30);
-      resetDragState();
-      setTimeout(function() { flushWebViewHitTest(); }, 10);
+      resetDragState(wasDragging);
       if (!wasDragging) return;
-      suppressClickUntil = Date.now() + 220;
+      suppressClickUntil = Date.now() + 180;
       if (!cancelled && (dy > threshold || (velocity > 0.45 && dy > 24))) {
         closeSheet(sheetId);
       }
@@ -5951,6 +6176,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     body.addEventListener('pointerdown', onDown, { passive: false });
+    body.addEventListener('dragstart', function (ev) {
+      if (ev.target && ev.target.closest && ev.target.closest('.sheet-handle-zone, .sheet-header-row')) {
+        ev.preventDefault();
+      }
+    });
   }
   ['dwSheet', 'settingsModal', 'cacheLimitSheet', 'playlistPickerSheet', 'promptSheet', 'plSettingsSheet', 'queueSheet', 'shareSongSheet', 'lyricsLangPickerSheet'].forEach(bindSheetDragToClose);
 
@@ -6010,6 +6240,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     var sX = 0, sY = 0, dX = 0, active = false, lockedHorizontal = false, canceled = false, toastPointerId = null;
+    function onToastTouchMove(e) {
+      if (active && lockedHorizontal && e.cancelable) e.preventDefault();
+    }
     function onToastMove(e) {
       if (!active || canceled) return;
       if (toastPointerId != null && e.pointerId != null && e.pointerId !== toastPointerId) return;
@@ -6024,16 +6257,22 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           card.style.opacity = '1';
           return;
         }
-        if (Math.abs(dx) > 6) lockedHorizontal = true;
+        if (Math.abs(dx) > 6) {
+          lockedHorizontal = true;
+          safeSetPointerCapture(card, toastPointerId);
+        }
       }
       if (lockedHorizontal) {
+        if (e.cancelable) e.preventDefault();
         dX = dx;
         card.style.transform = 'translateX(' + dX + 'px)';
         card.style.opacity = String(Math.max(0.2, 1 - Math.abs(dX) / 160));
       }
     }
     function finishToastDrag() {
+      var prevId = toastPointerId;
       detachToastListeners();
+      safeReleasePointerCapture(card, prevId);
       if (!active) return;
       active = false;
       if (canceled) return;
@@ -6046,9 +6285,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
     }
     function detachToastListeners() {
-      window.removeEventListener('pointermove', onToastMove);
-      window.removeEventListener('pointerup', finishToastDrag);
-      window.removeEventListener('pointercancel', finishToastDrag);
+      window.removeEventListener('pointermove', onToastMove, true);
+      window.removeEventListener('pointerup', finishToastDrag, true);
+      window.removeEventListener('pointercancel', finishToastDrag, true);
+      window.removeEventListener('touchmove', onToastTouchMove, true);
+      window.removeEventListener('blur', finishToastDrag, true);
+      card.removeEventListener('lostpointercapture', finishToastDrag);
       toastPointerId = null;
     }
     card.addEventListener('pointerdown', function (e) {
@@ -6061,9 +6303,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       canceled = false;
       toastPointerId = e.pointerId != null ? e.pointerId : null;
       card.style.transition = 'none';
-      window.addEventListener('pointermove', onToastMove, { passive: true });
-      window.addEventListener('pointerup', finishToastDrag);
-      window.addEventListener('pointercancel', finishToastDrag);
+      window.addEventListener('pointermove', onToastMove, { capture: true, passive: false });
+      window.addEventListener('pointerup', finishToastDrag, { capture: true });
+      window.addEventListener('pointercancel', finishToastDrag, { capture: true });
+      window.addEventListener('touchmove', onToastTouchMove, { capture: true, passive: false });
+      window.addEventListener('blur', finishToastDrag, { capture: true });
+      card.addEventListener('lostpointercapture', finishToastDrag);
     });
 
     container.appendChild(card);
@@ -7013,6 +7258,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     var scrubPointerId = null;
+    function onScrubTouchMove(e) {
+      if (dragging && e.cancelable) e.preventDefault();
+    }
     host.addEventListener('pointerdown', function (e) {
       if (!syncVisibility()) return;
       e.preventDefault();
@@ -7022,9 +7270,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       state.scrubbingActive = true;
       host.classList.add('active');
       scrubPointerId = e.pointerId != null ? e.pointerId : null;
-      window.addEventListener('pointermove', onScrubPointerMove, { passive: false });
-      window.addEventListener('pointerup', finishDrag);
-      window.addEventListener('pointercancel', finishDrag);
+      safeSetPointerCapture(host, scrubPointerId);
+      window.addEventListener('pointermove', onScrubPointerMove, { capture: true, passive: false });
+      window.addEventListener('pointerup', finishDrag, { capture: true });
+      window.addEventListener('pointercancel', finishDrag, { capture: true });
+      window.addEventListener('touchmove', onScrubTouchMove, { capture: true, passive: false });
+      window.addEventListener('blur', finishDrag, { capture: true });
+      host.addEventListener('lostpointercapture', finishDrag);
       var total = Math.max(1, getTotalCount());
       var maxIdx = Math.max(0, total - 1);
       var startGlobalRatio = readGlobalRatio();
@@ -7048,13 +7300,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     function onScrubPointerMove(e) {
       if (!dragging) return;
       if (scrubPointerId != null && e.pointerId != null && e.pointerId !== scrubPointerId) return;
-      e.preventDefault();
+      if (e.cancelable) e.preventDefault();
       updatePointerCoords(e.clientY);
     }
     function finishDrag(e) {
-      window.removeEventListener('pointermove', onScrubPointerMove);
-      window.removeEventListener('pointerup', finishDrag);
-      window.removeEventListener('pointercancel', finishDrag);
+      var prevId = scrubPointerId;
+      window.removeEventListener('pointermove', onScrubPointerMove, true);
+      window.removeEventListener('pointerup', finishDrag, true);
+      window.removeEventListener('pointercancel', finishDrag, true);
+      window.removeEventListener('touchmove', onScrubTouchMove, true);
+      window.removeEventListener('blur', finishDrag, true);
+      host.removeEventListener('lostpointercapture', finishDrag);
+      safeReleasePointerCapture(host, prevId);
       scrubPointerId = null;
       if (!dragging) return;
       dragging = false;
@@ -7794,8 +8051,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var rowH = row.offsetHeight || 58;
       var reorderPointerId = e.pointerId != null ? e.pointerId : null;
       row.classList.add('dragging-row');
+      safeSetPointerCapture(handle, reorderPointerId);
+      function onTouchMove(ev) {
+        if (ev.cancelable) ev.preventDefault();
+      }
       function onMove(ev) {
         if (reorderPointerId != null && ev.pointerId != null && ev.pointerId !== reorderPointerId) return;
+        if (ev.cancelable) ev.preventDefault();
         var dy = ev.clientY - startY;
         var shift = Math.round(dy / rowH);
         var nextIdx = Math.max(0, Math.min(rows.length - 1, fromIdx + shift));
@@ -7807,17 +8069,25 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         row.style.transform = 'translateY(' + (dy * 0.25) + 'px)';
       }
       function onUp() {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onUp);
+        var prevId = reorderPointerId;
+        window.removeEventListener('pointermove', onMove, true);
+        window.removeEventListener('pointerup', onUp, true);
+        window.removeEventListener('pointercancel', onUp, true);
+        window.removeEventListener('touchmove', onTouchMove, true);
+        window.removeEventListener('blur', onUp, true);
+        handle.removeEventListener('lostpointercapture', onUp);
+        safeReleasePointerCapture(handle, prevId);
         reorderPointerId = null;
         row.classList.remove('dragging-row');
         row.style.transform = '';
         if (currentIdx !== fromIdx) onReorder(fromIdx, currentIdx);
       }
-      window.addEventListener('pointermove', onMove, { passive: true });
-      window.addEventListener('pointerup', onUp, { once: true });
-      window.addEventListener('pointercancel', onUp, { once: true });
+      window.addEventListener('pointermove', onMove, { capture: true, passive: false });
+      window.addEventListener('pointerup', onUp, { capture: true });
+      window.addEventListener('pointercancel', onUp, { capture: true });
+      window.addEventListener('touchmove', onTouchMove, { capture: true, passive: false });
+      window.addEventListener('blur', onUp, { capture: true });
+      handle.addEventListener('lostpointercapture', onUp);
     });
   }
 
@@ -8203,7 +8473,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       mediaSourceNode = audioCtx.createMediaElementSource(audio);
       analyser = audioCtx.createAnalyser();
       analyser.fftSize = 512;
-      analyser.smoothingTimeConstant = 0.58;
+      analyser.smoothingTimeConstant = 0.36;
       dataArray = new Uint8Array(analyser.frequencyBinCount);
       mediaSourceNode.connect(analyser);
       analyser.connect(audioCtx.destination);
@@ -9416,6 +9686,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     audio.volume = 1;
     audio.muted = false;
     endedTransitionSongKey = '';
+    initAudioContext(false);
     setPlayingVisuals(true);
   });
   audio.addEventListener('playing', function () {
@@ -9425,6 +9696,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       return;
     }
     playbackStartPending = false;
+    initAudioContext(false);
     setPlayingVisuals(true);
     syncTimeLabels();
   });
@@ -9772,7 +10044,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       fpSlideTimer = 0;
     }
     clearFpCloseTimer();
-    if (fullPlayerEl) fullPlayerEl.classList.remove('spring-anim', 'spring-closing', 'fp-sliding', 'dragging', 'is-closing');
+    if (fullPlayerEl) fullPlayerEl.classList.remove('spring-anim', 'spring-closing', 'fp-sliding', 'fp-opening', 'dragging', 'is-closing');
     if (miniPlayerEl) miniPlayerEl.classList.remove('dragging-player');
     resetPlayerSwipeState();
   }
@@ -9812,6 +10084,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (shouldOpen) {
       if (fullPlayerEl) {
         fullPlayerEl.scrollTop = 0;
+        fullPlayerEl.style.zIndex = '205';
         fullPlayerEl.classList.add('fp-opening');
       }
       ensurePlayerCoverReady();
@@ -9823,20 +10096,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       document.body.classList.add('player-open');
       fullPlayerEl.inert = false;
-      fullPlayerEl.style.pointerEvents = '';
+      fullPlayerEl.style.pointerEvents = 'auto';
       fullPlayerEl.setAttribute('aria-hidden', 'false');
       fullPlayerEl.classList.remove('spring-closing', 'is-closing');
       fullPlayerEl.classList.add('open');
-      requestAnimationFrame(function () {
-        requestAnimationFrame(function () {
-          if (fullPlayerEl) fullPlayerEl.classList.remove('fp-opening');
-        });
-      });
     } else {
       state.playerOpen = false;
       document.body.classList.remove('player-open');
       fullPlayerEl.inert = true;
-      fullPlayerEl.style.pointerEvents = '';
+      fullPlayerEl.style.pointerEvents = 'none';
+      fullPlayerEl.style.zIndex = '';
       fullPlayerEl.setAttribute('aria-hidden', 'true');
       fullPlayerEl.classList.add('spring-closing');
       fullPlayerEl.classList.remove('open', 'is-closing');
@@ -9846,38 +10115,48 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
     fullPlayerEl.classList.remove('dragging');
     fullPlayerEl.classList.add('spring-anim');
-    var stiffness = 420;
-    var damping = 41;
+    var stiffness = 460;
+    var damping = 43;
     var springStartedAt = performance.now();
     var prevTime = springStartedAt;
 
     function step(now) {
       var dtSec = Math.min(0.036, Math.max(0.004, (now - prevTime) / 1000));
+      var elapsed = now - springStartedAt;
       prevTime = now;
       var accel = -stiffness * (y - targetY) - damping * v;
       v += accel * dtSec;
       y += v * dtSec;
+      if (elapsed > 175) {
+        var blend = Math.min(1, (elapsed - 175) / 55);
+        y += (targetY - y) * blend;
+      }
       if (shouldOpen && y < -4) { y = -4; v = Math.max(0, v); }
       if (!shouldOpen && y > vh + 2) { y = vh; v = 0; }
 
       fullPlayerEl.style.transform = 'translate3d(0, ' + y.toFixed(2) + 'px, 0)';
       syncMiniPlayerForFullY(y, vh);
 
-      if ((Math.abs(targetY - y) < 1.0 && Math.abs(v) < 22) || (now - springStartedAt) > 250) {
+      if ((Math.abs(targetY - y) < 0.9 && Math.abs(v) < 25) || elapsed >= 235) {
         playerSpringRaf = 0;
-        fullPlayerEl.classList.remove('spring-anim', 'spring-closing', 'dragging', 'is-closing');
         fullPlayerEl.style.transform = '';
-        fullPlayerEl.style.pointerEvents = '';
+        fullPlayerEl.classList.remove('spring-anim', 'spring-closing', 'dragging', 'is-closing');
         fullPlayerEl.inert = !shouldOpen;
+        fullPlayerEl.style.pointerEvents = shouldOpen ? 'auto' : 'none';
         fullPlayerEl.setAttribute('aria-hidden', shouldOpen ? 'false' : 'true');
         clearMiniPlayerDragStyles();
         if (shouldOpen) {
           requestAnimationFrame(function () {
+            if (fullPlayerEl && state.playerOpen) {
+              fullPlayerEl.classList.remove('fp-opening');
+              fullPlayerEl.style.pointerEvents = 'auto';
+            }
             measureCoverCanvas();
             wakeVisualLoop();
             flushWebViewHitTest();
           });
         } else {
+          if (fullPlayerEl) fullPlayerEl.classList.remove('fp-opening');
           if (overlayStack.length === 0) document.body.classList.remove('overlay-scroll-lock');
           flushWebViewHitTest();
         }
@@ -9893,7 +10172,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     state.playerOpen = true;
     document.body.classList.add('player-open');
     if (fullPlayerEl) {
-      fullPlayerEl.style.zIndex = '215';
+      fullPlayerEl.style.zIndex = '205';
       fullPlayerEl.scrollTop = 0;
       fullPlayerEl.classList.add('fp-opening');
     }
@@ -9903,7 +10182,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     fullPlayerEl.inert = false;
     fullPlayerEl.classList.remove('dragging', 'spring-anim', 'spring-closing', 'is-closing');
     fullPlayerEl.style.transform = '';
-    fullPlayerEl.style.pointerEvents = '';
+    fullPlayerEl.style.pointerEvents = 'auto';
     fullPlayerEl.setAttribute('aria-hidden', 'false');
     clearMiniPlayerDragStyles();
     markPlayerSliding(240);
@@ -9926,7 +10205,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     fullPlayerEl.inert = true;
     fullPlayerEl.classList.remove('dragging', 'spring-anim', 'spring-closing');
     fullPlayerEl.style.transform = '';
-    fullPlayerEl.style.pointerEvents = '';
+    fullPlayerEl.style.pointerEvents = 'none';
     fullPlayerEl.setAttribute('aria-hidden', 'true');
     clearMiniPlayerDragStyles();
     markPlayerSliding(240);
@@ -9974,7 +10253,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     var mpVel = createVelTracker();
-    var miniPlayerMoved = false;
+    var miniSuppressClickUntil = 0;
     var mpStartX = 0, mpStartY = 0, mpLastY = 0, mpDragging = false, mpMoved = false, mpPointerId = null;
     var mpRenderRaf = 0;
     function scheduleMiniDragRender() {
@@ -9988,11 +10267,24 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         syncMiniPlayerForFullY(offset, vh);
       });
     }
-    
+
+    function onMiniTouchMove(e) {
+      if (mpDragging && mpMoved && e.cancelable) e.preventDefault();
+    }
+
+    function onMiniTouchEnd(e) {
+      if (!mpDragging) return;
+      if (e.changedTouches && e.changedTouches.length > 0) {
+        mpLastY = e.changedTouches[0].clientY;
+        mpVel.push(mpLastY);
+      }
+      finishMiniDrag(e);
+    }
+
     function onMiniWindowMove(e) {
       if (!mpDragging) return;
       if (mpPointerId != null && e.pointerId != null && e.pointerId !== mpPointerId) return;
-      mpLastY = e.clientY;
+      mpLastY = e.clientY || 0;
       mpVel.push(mpLastY);
       var dx = (e.clientX || 0) - mpStartX;
       var dy = mpLastY - mpStartY;
@@ -10006,7 +10298,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (gestureRules.shouldStartDrag(dx, dy, gestureRules.MIN_DRAG_THRESHOLD_PX)) {
           if (dy < 0) {
             mpMoved = true;
-            miniPlayerMoved = true;
+            safeSetPointerCapture(miniPlayerEl, mpPointerId);
             ensurePlayerCoverReady();
             ensurePlayerPaletteReady();
             fullPlayerEl.inert = false;
@@ -10019,38 +10311,46 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           }
         }
       }
-      if (mpMoved) scheduleMiniDragRender();
+      if (mpMoved) {
+        if (e.cancelable) e.preventDefault();
+        scheduleMiniDragRender();
+      }
     }
-    
+
     function finishMiniDrag(e) {
       if (!mpDragging) return;
-      if (e && mpPointerId != null && e.pointerId != null && e.pointerId !== mpPointerId) return;
+      if (e && mpPointerId != null && e.pointerId != null && e.pointerId !== mpPointerId && e.type !== 'touchend' && e.type !== 'touchcancel') return;
       var wasMoved = mpMoved;
       detachMiniWindowListeners();
-      setTimeout(function() { flushWebViewHitTest(); }, 10);
       mpDragging = false;
       mpMoved = false;
       mpPointerId = null;
-      
+      if (wasMoved) miniSuppressClickUntil = Date.now() + 180;
+
       if (!wasMoved) {
-        miniPlayerMoved = false;
         fullPlayerEl.classList.remove('dragging');
         if (!state.playerOpen) {
           fullPlayerEl.style.transform = '';
-          fullPlayerEl.style.pointerEvents = '';
+          fullPlayerEl.style.pointerEvents = 'none';
           fullPlayerEl.inert = true;
         }
         clearMiniPlayerDragStyles();
         return;
       }
-      if (e && (e.type === 'pointercancel' || e.type === 'lostpointercapture')) {
-        fullPlayerEl.classList.remove('dragging');
-        if (!state.playerOpen) {
-          fullPlayerEl.style.transform = '';
-          fullPlayerEl.style.pointerEvents = '';
-          fullPlayerEl.inert = true;
+      if (e && (e.type === 'pointercancel' || e.type === 'touchcancel' || e.type === 'lostpointercapture')) {
+        var cancelDy = mpLastY - mpStartY;
+        var cancelVh = window.innerHeight || 800;
+        if (-cancelDy > Math.max(68, cancelVh * 0.25)) {
+          animatePlayerSpring(Math.max(0, Math.min(cancelVh, cancelVh + cancelDy)), 0, true);
+        } else {
+          fullPlayerEl.classList.remove('dragging');
+          if (!state.playerOpen) {
+            fullPlayerEl.style.transform = '';
+            fullPlayerEl.style.pointerEvents = 'none';
+            fullPlayerEl.inert = true;
+          }
+          clearMiniPlayerDragStyles();
         }
-        clearMiniPlayerDragStyles();
         return;
       }
       var dy = mpLastY - mpStartY;
@@ -10060,20 +10360,27 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var shouldOpen = gestureRules.shouldOpenFromDrag(dy, vel, vh);
       animatePlayerSpring(currentOffset, vel, shouldOpen);
     }
-    
+
     function detachMiniWindowListeners() {
+      var prevId = mpPointerId;
       if (mpRenderRaf) { cancelAnimationFrame(mpRenderRaf); mpRenderRaf = 0; }
-      window.removeEventListener('pointermove', onMiniWindowMove);
-      window.removeEventListener('pointerup', finishMiniDrag);
-      window.removeEventListener('pointercancel', finishMiniDrag);
+      window.removeEventListener('pointermove', onMiniWindowMove, true);
+      window.removeEventListener('pointerup', finishMiniDrag, true);
+      window.removeEventListener('pointercancel', finishMiniDrag, true);
+      window.removeEventListener('touchmove', onMiniTouchMove, true);
+      window.removeEventListener('touchend', onMiniTouchEnd, true);
+      window.removeEventListener('touchcancel', finishMiniDrag, true);
       miniPlayerEl.removeEventListener('lostpointercapture', finishMiniDrag);
+      safeReleasePointerCapture(miniPlayerEl, prevId);
     }
-    
+
+    miniPlayerEl.addEventListener('dragstart', function (ev) { ev.preventDefault(); });
     miniPlayerEl.addEventListener('pointerdown', function (e) {
-      if (e.isPrimary === false) return;
+      if (e.isPrimary === false || (e.pointerType === 'mouse' && e.button !== 0)) return;
       if (gestureRules.isInteractiveDragTarget(e.target)) return;
       detachMiniWindowListeners();
       stopPlayerSpring();
+      miniSuppressClickUntil = 0;
       mpStartX = e.clientX || 0;
       mpStartY = e.clientY || 0;
       mpLastY = mpStartY;
@@ -10081,16 +10388,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       mpDragging = true;
       mpMoved = false;
       mpPointerId = e.pointerId != null ? e.pointerId : null;
-      window.addEventListener('pointermove', onMiniWindowMove);
-      window.addEventListener('pointerup', finishMiniDrag);
-      window.addEventListener('pointercancel', finishMiniDrag);
+      window.addEventListener('pointermove', onMiniWindowMove, { capture: true, passive: false });
+      window.addEventListener('pointerup', finishMiniDrag, { capture: true });
+      window.addEventListener('pointercancel', finishMiniDrag, { capture: true });
+      window.addEventListener('touchmove', onMiniTouchMove, { capture: true, passive: false });
+      window.addEventListener('touchend', onMiniTouchEnd, { capture: true, passive: false });
+      window.addEventListener('touchcancel', finishMiniDrag, { capture: true, passive: false });
       miniPlayerEl.addEventListener('lostpointercapture', finishMiniDrag);
     });
-    
+
     miniPlayerEl.addEventListener('click', function (e) {
       if (gestureRules.isInteractiveDragTarget(e.target)) return;
-      if (miniPlayerMoved) {
-        miniPlayerMoved = false;
+      if (Date.now() < miniSuppressClickUntil) {
+        miniSuppressClickUntil = 0;
         return;
       }
       e.preventDefault();
@@ -10099,7 +10409,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
 
     var fpVel = createVelTracker();
-    var fpStartX = 0, fpStartY = 0, fpLastY = 0, fpDragging = false, fpMoved = false, fpPointerId = null;
+    var fpStartX = 0, fpStartY = 0, fpLastY = 0, fpDragging = false, fpMoved = false, fpPointerId = null, fpCaptureZone = null;
     var fpRenderRaf = 0;
     function scheduleFullDragRender() {
       if (fpRenderRaf) return;
@@ -10113,16 +10423,39 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (dy > 0) syncMiniPlayerForFullY(rubber, vh);
       });
     }
-    
+
     function detachFullWindowListeners() {
+      var prevId = fpPointerId;
+      var prevZone = fpCaptureZone;
       if (fpRenderRaf) { cancelAnimationFrame(fpRenderRaf); fpRenderRaf = 0; }
-      window.removeEventListener('pointermove', moveFullDrag);
-      window.removeEventListener('pointerup', endFullDrag);
-      window.removeEventListener('pointercancel', endFullDrag);
+      window.removeEventListener('pointermove', moveFullDrag, true);
+      window.removeEventListener('pointerup', endFullDrag, true);
+      window.removeEventListener('pointercancel', endFullDrag, true);
+      window.removeEventListener('touchmove', onFullTouchMove, true);
+      window.removeEventListener('touchend', onFullTouchEnd, true);
+      window.removeEventListener('touchcancel', endFullDrag, true);
+      if (prevZone) {
+        prevZone.removeEventListener('lostpointercapture', endFullDrag);
+        safeReleasePointerCapture(prevZone, prevId);
+        fpCaptureZone = null;
+      }
     }
-    
+
+    function onFullTouchMove(e) {
+      if (fpDragging && fpMoved && e.cancelable) e.preventDefault();
+    }
+
+    function onFullTouchEnd(e) {
+      if (!fpDragging) return;
+      if (e.changedTouches && e.changedTouches.length > 0) {
+        fpLastY = e.changedTouches[0].clientY;
+        fpVel.push(fpLastY);
+      }
+      endFullDrag(e);
+    }
+
     function startFullDrag(e) {
-      if (!state.playerOpen || e.isPrimary === false) return;
+      if (!state.playerOpen || e.isPrimary === false || (e.pointerType === 'mouse' && e.button !== 0)) return;
       if (gestureRules.isInteractiveDragTarget(e.target)) return;
       if (fullPlayerEl.scrollTop > 2) return;
       detachFullWindowListeners();
@@ -10134,11 +10467,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       fpDragging = true;
       fpMoved = false;
       fpPointerId = e.pointerId != null ? e.pointerId : null;
-      window.addEventListener('pointermove', moveFullDrag);
-      window.addEventListener('pointerup', endFullDrag);
-      window.addEventListener('pointercancel', endFullDrag);
+      fpCaptureZone = e.currentTarget || null;
+      window.addEventListener('pointermove', moveFullDrag, { capture: true, passive: false });
+      window.addEventListener('pointerup', endFullDrag, { capture: true });
+      window.addEventListener('pointercancel', endFullDrag, { capture: true });
+      window.addEventListener('touchmove', onFullTouchMove, { capture: true, passive: false });
+      window.addEventListener('touchend', onFullTouchEnd, { capture: true, passive: false });
+      window.addEventListener('touchcancel', endFullDrag, { capture: true, passive: false });
+      if (fpCaptureZone) fpCaptureZone.addEventListener('lostpointercapture', endFullDrag);
     }
-    
+
     function moveFullDrag(e) {
       if (!fpDragging) return;
       if (fpPointerId != null && e.pointerId != null && e.pointerId !== fpPointerId) return;
@@ -10155,38 +10493,39 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
         if (gestureRules.shouldStartDrag(dx, dy, gestureRules.MIN_DRAG_THRESHOLD_PX)) {
           fpMoved = true;
+          safeSetPointerCapture(fpCaptureZone, fpPointerId);
           fullPlayerEl.classList.add('dragging');
         } else {
           return;
         }
       }
+      if (e.cancelable) e.preventDefault();
       scheduleFullDragRender();
     }
-    
+
     function endFullDrag(e) {
       if (!fpDragging) return;
-      if (e && fpPointerId != null && e.pointerId != null && e.pointerId !== fpPointerId) return;
+      if (e && fpPointerId != null && e.pointerId != null && e.pointerId !== fpPointerId && e.type !== 'touchend' && e.type !== 'touchcancel') return;
       var wasMoved = fpMoved;
       detachFullWindowListeners();
-      setTimeout(function() { flushWebViewHitTest(); }, 10);
       fpDragging = false;
       fpMoved = false;
       fpPointerId = null;
       if (!wasMoved) {
         fullPlayerEl.classList.remove('dragging');
         fullPlayerEl.style.transform = '';
-        fullPlayerEl.style.pointerEvents = state.playerOpen ? '' : 'none';
+        fullPlayerEl.style.pointerEvents = state.playerOpen ? 'auto' : 'none';
         clearMiniPlayerDragStyles();
         return;
       }
       var dy = fpLastY - fpStartY;
-      var vel = (e && e.type === 'pointercancel') ? 0 : fpVel.getVel();
+      var vel = (e && (e.type === 'pointercancel' || e.type === 'touchcancel' || e.type === 'lostpointercapture')) ? 0 : fpVel.getVel();
       var vh = window.innerHeight || 800;
       var rubber = dy < 0 ? dy * 0.16 : Math.min(vh, dy);
       var shouldClose = gestureRules.shouldCloseFromDrag(dy, vel, vh);
       animatePlayerSpring(rubber, vel, !shouldClose);
     }
-    
+
     resetPlayerSwipeState = function () {
       detachMiniWindowListeners();
       detachFullWindowListeners();
@@ -10197,29 +10536,29 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       fpMoved = false;
       fpPointerId = null;
     };
-    
+
     window.addEventListener('blur', function () {
       if (mpDragging || fpDragging || playerSpringRaf) {
         stopPlayerSpring();
         if (fullPlayerEl) {
           fullPlayerEl.style.transform = '';
-          fullPlayerEl.style.pointerEvents = state.playerOpen ? '' : 'none';
+          fullPlayerEl.style.pointerEvents = state.playerOpen ? 'auto' : 'none';
         }
         clearMiniPlayerDragStyles();
       }
     });
-    
+
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'hidden' && (mpDragging || fpDragging || playerSpringRaf)) {
         stopPlayerSpring();
         if (fullPlayerEl) {
           fullPlayerEl.style.transform = '';
-          fullPlayerEl.style.pointerEvents = state.playerOpen ? '' : 'none';
+          fullPlayerEl.style.pointerEvents = state.playerOpen ? 'auto' : 'none';
         }
         clearMiniPlayerDragStyles();
       }
     });
-    
+
     var dragZones = [
       document.getElementById('playerTopBar'),
       document.getElementById('visualizerArea'),
@@ -10366,10 +10705,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       coverCtx.globalAlpha = 1;
     }
 
+    var orbBeatRules = typeof __createOrbBeatRules === 'function' ? __createOrbBeatRules() : null;
+    var orbBeatState = orbBeatRules ? orbBeatRules.createState() : null;
     var tClock = 0;
-    var synthTime = 0;
-    var rollingBass = 0.16;
-    var smoothBass = 0;
     var orbPulse = 0;
     var vinylAngle = 0;
     var vinylSpeed = 0;
@@ -10382,49 +10720,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var dt = Math.min(0.05, Math.max(0.001, (ts - lastTick) / 1000));
       lastTick = ts;
       tClock += dt * 1.8;
-      synthTime += dt;
-      var rawBass = 0;
-      var hasRealAudio = false;
+
+      var activeBins = null;
       if (analyser && dataArray && state.isPlaying && !audio.paused) {
         analyser.getByteFrequencyData(dataArray);
-        var binWeighted =
-          dataArray[0] * 0.30 +
-          dataArray[1] * 0.28 +
-          dataArray[2] * 0.18 +
-          dataArray[3] * 0.12 +
-          dataArray[4] * 0.07 +
-          dataArray[5] * 0.05;
-        if (binWeighted > 0) {
-          hasRealAudio = true;
-          rawBass = Math.min(1, Math.pow(binWeighted / 225, 0.92));
-        }
+        activeBins = dataArray;
       }
-      if (state.isPlaying && !hasRealAudio) {
-        // Punchy fallback beat groove when WebAudio analyser isn't active yet
-        var beatCycle = (synthTime * 1.65) % 1;
-        var softKick = Math.pow(Math.max(0, Math.sin(Math.PI * Math.min(1, beatCycle * 1.45))), 1.5);
-        var subGroove = Math.pow(Math.max(0, Math.sin(Math.PI * Math.min(1, ((synthTime * 1.65 + 0.5) % 1) * 1.7))), 2.2) * 0.42;
-        var sectionDynamics = 0.48 + 0.52 * (0.5 + 0.5 * Math.sin(synthTime * 0.55));
-        rawBass = Math.min(1, (0.14 + Math.max(softKick, subGroove) * 0.82) * sectionDynamics);
-      }
-      if (state.isPlaying) {
-        var bassSmoothAlpha = 1 - Math.exp(-dt * 18.0);
-        var baseLineAlpha = 1 - Math.exp(-dt * 2.4);
-        smoothBass += (rawBass - smoothBass) * bassSmoothAlpha;
-        rollingBass += (smoothBass - rollingBass) * baseLineAlpha;
-        var mainBeatKick = Math.max(0, smoothBass - rollingBass * 1.04);
-        var bassWeight = Math.pow(smoothBass, 1.15) * 0.62;
-        var kickBoost = Math.min(0.76, Math.pow(mainBeatKick * 2.65, 1.18));
-        var targetPulse = Math.min(1.25, bassWeight + kickBoost);
-        var attackAlpha = 1 - Math.exp(-dt * 22.0);
-        var releaseAlpha = 1 - Math.exp(-dt * 5.8);
-        orbPulse += (targetPulse - orbPulse) * (targetPulse > orbPulse ? attackAlpha : releaseAlpha);
-      } else {
-        smoothBass += (0 - smoothBass) * (1 - Math.exp(-dt * 5.0));
-        rollingBass += (0.10 - rollingBass) * (1 - Math.exp(-dt * 2.8));
-        orbPulse += (0 - orbPulse) * (1 - Math.exp(-dt * 5.2));
-        if (orbPulse < 0.003) orbPulse = 0;
-      }
+      var beatRes = orbBeatRules
+        ? orbBeatRules.step(orbBeatState, {
+            dtSec: dt,
+            isPlaying: Boolean(state.isPlaying && !audio.paused),
+            bins: activeBins,
+            songTimeSec: Number.isFinite(audio.currentTime) ? audio.currentTime : -1
+          })
+        : { pulse: 0, hasRealAudio: false, glowOpacity: 0.56, glowScale: 1.0 };
+      orbPulse = beatRes.pulse;
 
       var isPlayerTransitioning = fullPlayerEl && (
         fullPlayerEl.classList.contains('dragging') ||
@@ -10433,15 +10743,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         fullPlayerEl.classList.contains('is-closing')
       );
 
-      var idleBreath = state.isPlaying ? 0 : Math.sin(tClock * 0.7) * 0.018 * (1 - Math.min(1, orbPulse * 2.5));
+      var idleBreath = (state.isPlaying && !audio.paused) ? 0 : Math.sin(tClock * 0.7) * 0.018 * (1 - Math.min(1, orbPulse * 2.5));
       var scale = 1.0 + orbPulse * 0.34 + idleBreath;
       if (state.playerOpen && state.playerMode === 'orb' && !isPlayerTransitioning) {
         if (orbScaleEl) orbScaleEl.style.transform = 'scale(' + scale.toFixed(3) + ')';
         if (orbGlowEl) {
-          var glowFactor = state.isPlaying ? Math.min(1, 0.44 + orbPulse * 0.52) : (0.58 + orbPulse * 0.35);
-          var glowScale = 1.0 + orbPulse * 0.28;
-          orbGlowEl.style.opacity = Math.min(1, glowFactor).toFixed(2);
-          orbGlowEl.style.transform = 'scale(' + glowScale.toFixed(3) + ')';
+          orbGlowEl.style.opacity = beatRes.glowOpacity.toFixed(2);
+          orbGlowEl.style.transform = 'scale(' + beatRes.glowScale.toFixed(3) + ')';
         }
       }
       if (state.currentSong && !state.playerOpen && state.playerMode === 'orb' && miniOrbEl && (state.isPlaying || orbPulse > 0)) {
