@@ -989,6 +989,172 @@ export function isValidTranslationText(orig, translated, targetLang) {
   return true;
 }
 
+export async function handleMiniApp(req, env) {
+  const url = new URL(req.url);
+  const p = url.pathname;
+  await ensureMiniAppSchema(env);
+
+  if (req.method === 'OPTIONS') {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, x-gm-uid, x-gm-sig, x-telegram-init-data',
+      },
+    });
+  }
+
+  if (p === '/app' || p === '/app/') {
+    return new Response(buildMiniAppHTML(), {
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  }
+
+  if (p.startsWith('/audio/')) {
+    const fileId = decodeURIComponent(p.slice('/audio/'.length));
+    if (!fileId) return new Response('Missing file id', { status: 400 });
+    try {
+      const g = await tgApiLocal('getFile', { file_id: fileId }, env);
+      if (!g.result || !g.result.file_path) return new Response('Not found', { status: 404 });
+      const fileUrl = 'https://api.telegram.org/file/bot' + env.BOT_TOKEN + '/' + g.result.file_path;
+      const headers = {};
+      const range = req.headers.get('range');
+      if (range) headers.range = range;
+      const upstream = await fetch(fileUrl, { headers });
+      const outHeaders = new Headers(upstream.headers);
+      outHeaders.set('Accept-Ranges', 'bytes');
+      outHeaders.set('Access-Control-Allow-Origin', '*');
+      outHeaders.set('Cache-Control', 'public, max-age=86400');
+      if (!outHeaders.get('Content-Type')) outHeaders.set('Content-Type', 'audio/mpeg');
+      return new Response(upstream.body, { status: upstream.status, headers: outHeaders });
+    } catch (e) {
+      return new Response('Audio stream error', { status: 500 });
+    }
+  }
+
+  if (p === '/api/app/genres' && req.method === 'GET') {
+    try {
+      const totalRow = await env.MY_DB.prepare(
+        'SELECT COUNT(*) AS c FROM songs WHERE file_id IS NOT NULL'
+      ).first();
+      const { results } = await env.MY_DB.prepare(
+        'SELECT COALESCE(NULLIF(trim(genre), ""), "Other") AS name, COUNT(*) AS count ' +
+        'FROM songs WHERE file_id IS NOT NULL ' +
+        'GROUP BY COALESCE(NULLIF(trim(genre), ""), "Other") ' +
+        'HAVING name != "Other" ORDER BY count DESC, name'
+      ).all();
+      return json({ ok: true, total: Number(totalRow && totalRow.c) || 0, genres: results || [] });
+    } catch (e) {
+      return json({ ok: false, total: 0, genres: [], error: 'GENRES_QUERY_FAILED' }, 500);
+    }
+  }
+
+  if (p === '/api/app/songs' && req.method === 'GET') {
+    const offset = Math.max(0, parseInt(url.searchParams.get('offset') || '0', 10) || 0);
+    const limit = Math.max(1, Math.min(100, parseInt(url.searchParams.get('limit') || '30', 10) || 30));
+    const sort = sanitizeSortMode(url.searchParams.get('sort'));
+    const params = [];
+    const genreWhere = buildGenreWhereClause(url.searchParams.get('genre') || 'all', params);
+    const q = String(url.searchParams.get('q') || '').trim().slice(0, 100);
+    let searchWhere = '';
+    if (q) {
+      searchWhere = ' AND (lower(COALESCE(title, "")) LIKE ? OR lower(COALESCE(artist, "")) LIKE ?)';
+      params.push('%' + q.toLowerCase() + '%', '%' + q.toLowerCase() + '%');
+    }
+    try {
+      const where = ' WHERE file_id IS NOT NULL' + genreWhere + searchWhere;
+      const totalRow = await env.MY_DB.prepare('SELECT COUNT(*) AS c FROM songs' + where).bind(...params).first();
+      const { results } = await env.MY_DB.prepare(
+        'SELECT rowid AS id, file_id, title, artist, album, genre, channel_msg_id, artwork_url, created_at ' +
+        'FROM songs' + where + buildOrderByClause(sort) + ' LIMIT ? OFFSET ?'
+      ).bind(...params, limit, offset).all();
+      return json({
+        ok: true,
+        songs: results || [],
+        total: Number(totalRow && totalRow.c) || 0,
+        offset,
+        limit,
+      });
+    } catch (e) {
+      return json({ ok: false, songs: [], total: 0, error: 'SONGS_QUERY_FAILED' }, 500);
+    }
+  }
+
+  if (p === '/api/app/songs/index' && req.method === 'GET') {
+    const sort = sanitizeSortMode(url.searchParams.get('sort'));
+    const params = [];
+    const genreWhere = buildGenreWhereClause(url.searchParams.get('genre') || 'all', params);
+    const q = String(url.searchParams.get('q') || '').trim().slice(0, 100);
+    let searchWhere = '';
+    if (q) {
+      searchWhere = ' AND (lower(COALESCE(title, "")) LIKE ? OR lower(COALESCE(artist, "")) LIKE ?)';
+      params.push('%' + q.toLowerCase() + '%', '%' + q.toLowerCase() + '%');
+    }
+    try {
+      const where = ' WHERE file_id IS NOT NULL' + genreWhere + searchWhere;
+      const { results } = await env.MY_DB.prepare(
+        'SELECT rowid AS id, created_at FROM songs' + where + buildOrderByClause(sort)
+      ).bind(...params).all();
+      const rows = results || [];
+      const dates = resolveNewestAnchorDates(rows);
+      const bulk = detectBulkMigrationBuckets(rows);
+      const anchors = [];
+      for (let i = 0; i < rows.length; i += 20) {
+        anchors.push({
+          offset: i,
+          label: formatAnchorDateLabel(dates[i], rows[i] && rows[i].id, bulk),
+        });
+      }
+      return json({ ok: true, total: rows.length, anchors, bulkBuckets: Array.from(bulk) });
+    } catch (e) {
+      return json({ ok: false, total: 0, anchors: [], bulkBuckets: [] }, 500);
+    }
+  }
+
+  if (p === '/api/app/song' && req.method === 'GET') {
+    const id = parseInt(url.searchParams.get('id') || '0', 10);
+    if (!id) return json({ ok: false, error: 'INVALID_ID' }, 400);
+    const gate = await requireChannelMember(req, null, url, env);
+    if (!gate.ok) return gate.response;
+    try {
+      const song = await env.MY_DB.prepare(
+        'SELECT rowid AS id, * FROM songs WHERE rowid=? AND file_id IS NOT NULL'
+      ).bind(id).first();
+      return song ? json({ ok: true, song }) : json({ ok: false, error: 'NOT_FOUND' }, 404);
+    } catch (e) {
+      return json({ ok: false, error: 'SONG_QUERY_FAILED' }, 500);
+    }
+  }
+
+  if (p === '/api/app/me' && req.method === 'POST') {
+    let body = {};
+    try { body = await req.json(); } catch (e) {}
+    const authId = await resolveAuthenticatedUserId(req, body, url, env);
+    if (!authId) return json({ ok: false, error: 'AUTH_REQUIRED' }, 401);
+    const member = await checkChannelMembershipDetailed(authId, env);
+    if (!member.member && !isAdminUser(authId)) {
+      return json({
+        ok: false,
+        error: member.transient ? 'TG_UNAVAILABLE' : 'NOT_CHANNEL_MEMBER',
+        channelUsername: 'Grove_street_music',
+        channelUrl: CHANNEL_URL,
+      }, member.transient ? 503 : 403);
+    }
+    const quota = await getUserDailyQuota(authId, env);
+    return json({
+      ok: true,
+      userId: authId,
+      isAdmin: isAdminUser(authId),
+      isMember: Boolean(member.member),
+      quota,
+    });
+  }
+
   if (p === '/api/app/lyrics/translate' && req.method === 'POST') {
     let b = {};
     try { b = await req.json(); } catch (e) {}
