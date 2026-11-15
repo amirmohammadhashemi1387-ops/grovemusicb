@@ -996,20 +996,39 @@ function normalizeLyricIdentity(value) {
   return normalizeLyricsText(value).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim();
 }
 
+function translateKnownVocalization(value, targetLang) {
+  const source = String(value || '').trim();
+  const cleanedSource = source.replace(/\b(?:x\s*\d+|\d+\s*x)\b/gi, '').trim();
+  const tokens = cleanedSource.toLowerCase().match(/[a-z]+/g) || [];
+  if (!tokens.length || tokens.length > 12) return '';
+  const maps = {
+    fa: { yeah: 'آره', yea: 'آره', yep: 'آره', yup: 'آره', ya: 'آره', oh: 'اوه', ooh: 'اووه', ah: 'آه', eh: 'اِ', uh: 'اِ', hey: 'هی', huh: 'ها؟', hmm: 'هوم', mmm: 'هوم', la: 'لا', na: 'نا', woo: 'ووو', whoa: 'وای', ha: 'ها', gaga: 'گاگا', gaho: 'گَهو', doo: 'دو', da: 'دا', dum: 'دام', bam: 'بَم' },
+    ar: { yeah: 'إيه', yea: 'إيه', yep: 'نعم', yup: 'نعم', ya: 'يا', oh: 'أوه', ooh: 'أوووه', ah: 'آه', eh: 'إيه', uh: 'آه', hey: 'هيه', huh: 'ها؟', hmm: 'همم', mmm: 'ممم', la: 'لا', na: 'نا', woo: 'ووو', whoa: 'واو', ha: 'ها', gaga: 'غاغا', gaho: 'غاهو', doo: 'دو', da: 'دا', dum: 'دام', bam: 'بام' },
+    ru: { yeah: 'да', yea: 'да', yep: 'ага', yup: 'ага', ya: 'да', oh: 'ох', ooh: 'ууу', ah: 'ах', eh: 'э', uh: 'э', hey: 'эй', huh: 'а?', hmm: 'хм', mmm: 'ммм', la: 'ла', na: 'на', woo: 'ууу', whoa: 'ого', ha: 'ха', gaga: 'гага', gaho: 'гахо', doo: 'ду', da: 'да', dum: 'дам', bam: 'бам' },
+    en: { yeah: 'yeah', yea: 'yeah', yep: 'yep', yup: 'yup', ya: 'ya', oh: 'oh', ooh: 'ooh', ah: 'ah', eh: 'eh', uh: 'uh', hey: 'hey', huh: 'huh', hmm: 'hmm', mmm: 'mmm', la: 'la', na: 'na', woo: 'woo', whoa: 'whoa', ha: 'ha', gaga: 'gaga', gaho: 'gaho', doo: 'doo', da: 'da', dum: 'dum', bam: 'bam' }
+  };
+  const map = maps[targetLang] || maps.fa;
+  if (!tokens.every((token) => Object.prototype.hasOwnProperty.call(map, token))) return '';
+  const translated = tokens.map((token) => map[token]);
+  let idx = 0;
+  return cleanedSource.replace(/[A-Za-z]+/g, () => translated[idx++] || '');
+}
+
 function shouldPreserveLyricText(value, songTitle, songArtist) {
   const lineKey = normalizeLyricIdentity(value);
   if (!lineKey) return false;
   const artistKey = normalizeLyricIdentity(songArtist);
-  // A lyric line can be identical to the track title and still needs translating
-  // (for example, “I'm still standing”). Preserve only actual artist-name lines
-  // and non-lexical sung vocalizations, not ordinary title phrases.
+  // Preserve a genuine standalone artist-name reference only. Common sung
+  // interjections such as "yeah" are handled by translateKnownVocalization().
   if (artistKey && lineKey === artistKey) return true;
-  return isLikelyVocalizationText(value);
+  return false;
 }
 
 export function normalizeKnownLyricTranslation(orig, translated, targetLang) {
   const source = String(orig || '').trim().replace(/[’‘]/g, "'");
   const output = String(translated || '').trim();
+  const knownVocal = translateKnownVocalization(source, targetLang);
+  if (knownVocal) return knownVocal;
   if (targetLang === 'fa') {
     const compactSource = source.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (/^i[' ]?m still standing$/.test(compactSource)) return 'من هنوز سرِ پام';
@@ -1130,14 +1149,17 @@ export async function handleMiniApp(req, env) {
         'Content-Type': 'application/javascript; charset=utf-8',
         // The HTML references a versioned URL. Cache the large client bundle
         // briefly so Telegram does not have to rebuild/re-download it on every open.
-        'Cache-Control': 'public, max-age=3600, stale-while-revalidate=600',
+        'Cache-Control': 'public, max-age=300, stale-while-revalidate=120',
         'X-Content-Type-Options': 'nosniff',
       },
     });
   }
 
-  // Initialize database schema only for API/audio routes, not static app assets.
-  await ensureMiniAppSchema(env);
+  // The first screen must not wait for D1 schema migrations. /api/app/me only
+  // needs authenticated membership verification and getUserDailyQuota already
+  // safely returns the default quota when its table is not ready. All data,
+  // lyrics, and upload routes still initialize the schema before touching D1.
+  if (p !== '/api/app/me') await ensureMiniAppSchema(env);
 
   if (p.startsWith('/audio/')) {
     const fileId = decodeURIComponent(p.slice('/audio/'.length));
@@ -1559,7 +1581,7 @@ export async function handleMiniApp(req, env) {
     }
 
     const linesHash = computeServerLinesHash(rawLines);
-    const trCacheKey = 'v8:' + targetLang + ':' + linesHash;
+    const trCacheKey = 'v9:' + targetLang + ':' + linesHash;
     let cachedPartial = null;
 
     if (!isChunk && env && env.MY_DB) {
@@ -1621,7 +1643,9 @@ export async function handleMiniApp(req, env) {
     // Names, repeated song-title hooks, and non-lexical vocalizations should not
     // be mistranslated into unrelated target-language words.
     uniqueEntries.forEach((entry, uIdx) => {
-      if (shouldPreserveLyricText(entry.text, titleMeta, artistMeta)) uniqueTrs[uIdx] = entry.text;
+      const knownVocal = translateKnownVocalization(entry.text, targetLang);
+      if (knownVocal) uniqueTrs[uIdx] = knownVocal;
+      else if (shouldPreserveLyricText(entry.text, titleMeta, artistMeta)) uniqueTrs[uIdx] = entry.text;
     });
 
     const BATCH_SIZE = 6;
@@ -1658,10 +1682,10 @@ export async function handleMiniApp(req, env) {
         'Use the song title, artist, and neighboring lyric lines to understand slang, metaphors, idioms, references, and the speaker. ' +
         'Preserve original meaning, emotional tone, profanity, idioms, slang, and wordplay; translate naturally, not word-for-word. ' +
         'Use the neighboring lines to choose the intended meaning of ambiguous words; never invent a different object, action, or sense just to make the sentence sound natural. ' +
-        (targetLang === 'fa' ? 'For Persian, use contemporary conversational Persian, not archaic or literal dictionary phrasing. For example, translate Guess whos back? as حدس بزن کی برگشته؟; do not translate guess as گویی. ' : '') +
+        (targetLang === 'fa' ? 'For Persian, write in fluent everyday spoken Persian, warm and natural, not bookish, stiff, archaic, or word-for-word. Prefer natural colloquial forms when they fit the singer and emotion: نمی‌دونم rather than نمی‌دانم, می‌خوام rather than می‌خواهم, دلم برات تنگ شده rather than مشتاق دیدار تو هستم. Do not overuse slang; make it sound like a native Persian speaker would actually say it. For example, Guess whos back? means حدس بزن کی برگشته؟; never translate guess as گویی. Translate ordinary interjections too: Yeah = آره, Hey = هی, Oh = اوه. ' : '') +
         'Do not summarize, omit, censor, explain, or invent content. Do not append labels, ads, download notices, or commentary. ' +
         'Keep artist names, person names, and brand names unchanged, but translate ordinary words even when a lyric line repeats the song title; do not treat a whole title phrase as a proper name unless it is genuinely a name. ' +
-        'Preserve sung syllables, chants, ad-libs, and onomatopoeia (such as ooh, ah, la, yeah, or elongated sounds) or transliterate them phonetically; never turn them into unrelated words. ' +
+        'Translate meaningful spoken ad-libs and interjections into the target language (for Persian: yeah=آره, hey=هی, oh=اوه, whoa=وای); only non-lexical humming or melody syllables should be transliterated phonetically. Never leave ordinary English words untranslated merely because they are short or repeated. ' +
         'Each output must translate the WHOLE corresponding lyric, not just its first phrase. ' +
         'Use only the target language writing system for translated words; never insert words from unrelated scripts. ' +
         ((targetLang === 'fa' || targetLang === 'ar') ? 'Translate every ordinary word fully into the requested language; do not mix in Turkish, Hindi, English, or other foreign-language vocabulary. Leave Latin text only for clearly identifiable proper names, acronyms, or sung vocalizations. ' : '') +
@@ -1715,9 +1739,9 @@ export async function handleMiniApp(req, env) {
                 content:
                   'Translate every supplied lyric completely into ' + targetName + '. ' +
                   'Use context to resolve slang, idioms, metaphors, and references. Translate naturally, not word-for-word, and never invent a different meaning. ' +
-                  'Keep genuine proper names unchanged, but translate ordinary lyric phrases even when they repeat the song title; preserve sung syllables and ad-libs or transliterate them phonetically. ' +
+                  'Keep genuine proper names unchanged, but translate ordinary lyric phrases even when they repeat the song title. Translate lexical ad-libs and interjections too (for Persian: yeah=آره, hey=هی, oh=اوه); transliterate only non-lexical sung syllables. ' +
                   'Never output promotional text, captions, download words, explanations, or numbering. ' +
-                  (targetLang === 'fa' ? 'Use fluent contemporary Persian, not archaic or literal phrasing; for example, Guess whos back? means حدس بزن کی برگشته؟, not گویی کی برگشته؟. ' : '') +
+                  (targetLang === 'fa' ? 'Use natural everyday spoken Persian, not formal/bookish or literal language. Prefer colloquial native phrasing such as نمی‌دونم and می‌خوام where natural, without forcing slang. Translate Yeah as آره, Hey as هی, and Oh as اوه. Guess whos back? means حدس بزن کی برگشته؟, not گویی کی برگشته؟. ' : '') +
                   'Never mix scripts or insert words from Hindi/Devanagari when translating Persian or Arabic. ' +
                   ((targetLang === 'fa' || targetLang === 'ar') ? 'Do not leave ordinary Turkish, English, Hindi, or other foreign-language words inside Persian/Arabic output; only keep clear proper names, acronyms, or sung vocalizations in Latin letters. ' : '') +
                   'Return ONLY a JSON object: {"translations":[...]} with exactly ' + items.length + ' strings in order.',
@@ -1957,7 +1981,45 @@ export function buildMiniAppHTML() {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Grove Music</title>
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script>
+  (function () {
+    window.__groveLoadTelegramSdk = function () {
+      if (window.Telegram && window.Telegram.WebApp) return Promise.resolve(true);
+      if (window.__groveTelegramSdkPromise) return window.__groveTelegramSdkPromise;
+      window.__groveTelegramSdkPromise = new Promise(function (resolve) {
+        var attempt = 0;
+        var delays = [250, 550, 1000, 1800, 2800];
+        function finish(ok) {
+          window.__groveTelegramSdkReady = Boolean(ok && window.Telegram && window.Telegram.WebApp);
+          resolve(window.__groveTelegramSdkReady);
+        }
+        function retry() {
+          if (window.Telegram && window.Telegram.WebApp) { finish(true); return; }
+          if (attempt >= delays.length) { finish(false); return; }
+          var wait = delays[attempt++];
+          setTimeout(load, wait);
+        }
+        function load() {
+          if (window.Telegram && window.Telegram.WebApp) { finish(true); return; }
+          var script = document.createElement('script');
+          script.async = true;
+          script.src = 'https://telegram.org/js/telegram-web-app.js?grove_retry=' + attempt;
+          script.onload = function () {
+            if (window.Telegram && window.Telegram.WebApp) finish(true);
+            else retry();
+          };
+          script.onerror = retry;
+          document.head.appendChild(script);
+        }
+        load();
+      }).finally(function () {
+        window.__groveTelegramSdkPromise = null;
+      });
+      return window.__groveTelegramSdkPromise;
+    };
+    window.__groveTelegramSdkPromise = window.__groveLoadTelegramSdk();
+  })();
+</script>
   <script>
     (function () {
       try {
@@ -2002,19 +2064,10 @@ export function buildMiniAppHTML() {
           }
           return run();
         }
-        if ((uid && uid !== 'guest') || initData) {
-          window.__groveEarlyMePromise = earlyFetchWithRetry('/api/app/me', {
-            method: 'POST',
-            cache: 'no-store',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-gm-uid': uid || '',
-              'x-gm-sig': sig || '',
-              'x-telegram-init-data': initData || ''
-            },
-            body: JSON.stringify({ uid: uid || '', userId: uid || '', sig: sig || '', initData: initData || '' })
-          }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
-        }
+        // Do not preflight /api/app/me in the document head. Telegram may expose
+        // initDataUnsafe.user before initData is ready; sending that early request
+        // can produce a permanent 401 on the very first Mini App open. The app
+        // performs membership verification after the bundle has initialized.
         var earlyStartParam = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) ? String(tg.initDataUnsafe.start_param).trim() : '';
         if (!earlyStartParam) earlyStartParam = (sp.get('tgWebAppStartParam') || sp.get('startapp') || '').trim();
         if (!earlyStartParam && location.hash) {
@@ -2113,7 +2166,7 @@ export function buildMiniAppHTML() {
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent !important; outline: none !important; user-select: none; -webkit-user-select: none; }
     html, body { max-width: 100%; overflow-x: clip; scrollbar-width: none; }
     html::-webkit-scrollbar:horizontal, body::-webkit-scrollbar:horizontal { height: 0 !important; display: none !important; }
-    body { background-color: var(--bg); color: var(--text); font-family: 'Vazirmatn', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; min-height: 100vh; min-height: 100dvh; padding-top: 0; padding-bottom: calc(var(--safe-bottom) + 158px); transition: background-color 0.3s ease; }
+    body { background-color: var(--bg); color: var(--text); font-family: 'Vazirmatn', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; min-height: 100vh; min-height: 100dvh; padding-top: 0; padding-bottom: calc(var(--safe-bottom) + 158px); transition: background-color 0.3s ease; touch-action: pan-y; }
     body.overlay-scroll-lock { overflow: hidden !important; overscroll-behavior: none; }
     button, input, select { font-family: inherit; border: none; outline: none !important; background: none; color: inherit; }
     button, a, .song-item, .nav-item, .chip, .p-action-btn, .player-close-btn, .player-share-btn, .ctrl-sub-btn, .ctrl-step-btn, .ctrl-play-btn, .mini-btn, .icon-btn, .sort-btn, .lib-shuffle-btn, .sort-option, .sheet-menu-item, .sheet-close-btn, .duration-toggle-btn, .channel-gate-card, .channel-gate-btn, .channel-gate-check-btn, .lyrics-fullscreen-btn, .guide-btn { touch-action: manipulation; }
@@ -2158,7 +2211,7 @@ export function buildMiniAppHTML() {
     .sort-option:hover, .sort-option:active { background: rgba(255, 255, 255, 0.06); }
     .sort-option.active { color: var(--primary); background: rgba(168, 85, 247, 0.14); font-weight: 700; }
 
-    .tab-view { display: none; padding: 6px 4px 16px; position: relative; }
+    .tab-view { display: none; padding: 6px 4px 16px; position: relative; touch-action: pan-y; }
     .tab-view.active { display: block; }
     .tab-head-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin: 6px 0 14px; padding: 0 32px 0 12px; position: relative; z-index: 30; }
     .tab-head-title { font-size: 16px; font-weight: 800; }
@@ -2166,7 +2219,7 @@ export function buildMiniAppHTML() {
     .lib-load-newer-btn { display: none; margin: 2px auto 10px; padding: 8px 16px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border-light); color: var(--text); font-size: 12px; font-weight: 700; cursor: pointer; }
     .lib-load-newer-btn.visible { display: inline-flex; align-items: center; gap: 6px; }
 
-    .list-scrub-wrap { position: relative; padding-right: 22px; }
+    .list-scrub-wrap { position: relative; padding-right: 22px; touch-action: pan-y; }
     #songList { transition: opacity 0.16s ease; }
     #songList.scrub-loading { opacity: 0.84; }
     .fast-scrubber { position: fixed; right: 2px; top: 194px; bottom: calc(var(--safe-bottom) + 162px); width: 24px; z-index: 35; display: none; align-items: center; justify-content: center; touch-action: none; cursor: ns-resize; }
@@ -2527,12 +2580,12 @@ export function buildMiniAppHTML() {
     .pl-card-name { font-size: 14px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .pl-card-count { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
 
-    .playlist-detail-view { position: fixed; inset: 0; z-index: 80; background: var(--bg); display: flex; flex-direction: column; overflow: hidden; transform: translateX(100%); transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1); }
+    .playlist-detail-view { position: fixed; inset: 0; z-index: 80; background: var(--bg); display: none; flex-direction: column; overflow: hidden; transform: translateX(100%); visibility: hidden; pointer-events: none; transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 0.28s; }
     [dir="rtl"] .playlist-detail-view { transform: translateX(-100%); }
-    .playlist-detail-view.open { transform: translateX(0); }
+    .playlist-detail-view.open { display: flex; transform: translateX(0); visibility: visible; pointer-events: auto; transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 0s; }
     .pl-detail-header { position: relative; z-index: 10; flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: calc(var(--safe-top) + 12px) 16px 12px; background: rgba(14, 10, 24, 0.95); border-bottom: 1px solid var(--border); direction: ltr; }
     .pl-detail-body-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-    .pl-detail-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: calc(var(--safe-bottom) + 115px); padding-right: 26px; position: relative; scrollbar-width: none; }
+    .pl-detail-scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior-y: contain; padding-bottom: calc(var(--safe-bottom) + 115px); padding-right: 26px; position: relative; scrollbar-width: none; }
     .pl-detail-scroll::-webkit-scrollbar { display: none; }
     .pl-detail-hero { padding: 20px 16px 16px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; }
     .pl-detail-cover { width: 152px; height: 152px; border-radius: 22px; display: flex; align-items: center; justify-content: center; font-size: 52px; font-weight: 900; color: #fff; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5); }
@@ -3586,30 +3639,86 @@ export function buildMiniAppHTML() {
   <script>
     (function () {
       var attempt = 0;
-      var base = '/app/app.js?v=20261115v16';
+      var maxAttempts = 6;
+      var base = '/app/app.js?v=20261115v18';
+      var retryDelays = [450, 900, 1600, 2800, 4500];
+      function showRetryButton() {
+        var box = document.getElementById('groveBootError');
+        if (!box) {
+          box = document.createElement('div');
+          box.id = 'groveBootError';
+          box.style.cssText = 'position:fixed;z-index:99999;left:14px;right:14px;top:14px;padding:14px;border-radius:14px;background:#991b1b;color:#fff;font:600 13px/1.6 system-ui;text-align:center';
+          document.body.appendChild(box);
+        }
+        box.textContent = 'اتصال اولیه برقرار نشد. برای تلاش دوباره لمس کنید.';
+        box.onclick = function () {
+          attempt = 0;
+          box.remove();
+          var retrySdk = window.__groveLoadTelegramSdk ? window.__groveLoadTelegramSdk() : Promise.resolve(Boolean(window.Telegram && window.Telegram.WebApp));
+          Promise.resolve(retrySdk).then(function (ready) {
+            if (ready && window.Telegram && window.Telegram.WebApp) loadBundle();
+            else showRetryButton();
+          }).catch(showRetryButton);
+        };
+      }
+      function scheduleRetry() {
+        if (window.__groveBootDone) return;
+        if (attempt >= maxAttempts) { showRetryButton(); return; }
+        var wait = retryDelays[Math.min(attempt, retryDelays.length - 1)];
+        attempt += 1;
+        setTimeout(loadBundle, wait);
+      }
       function loadBundle() {
+        if (window.__groveBootDone) return;
         var script = document.createElement('script');
-        script.src = base + '&retry=' + attempt;
+        var finished = false;
+        var timeoutId = setTimeout(function () {
+          if (finished || window.__groveBootDone) return;
+          finished = true;
+          script.remove();
+          scheduleRetry();
+        }, 12000);
+        script.src = base + '&retry=' + attempt + '&boot=' + Date.now();
         script.async = true;
         script.onerror = function () {
-          if (attempt < 3) {
-            attempt += 1;
-            setTimeout(loadBundle, 300 * Math.pow(2, attempt - 1));
-          } else {
-            var box = document.getElementById('groveBootError');
-            if (!box) {
-              box = document.createElement('div');
-              box.id = 'groveBootError';
-              box.style.cssText = 'position:fixed;z-index:99999;left:14px;right:14px;top:14px;padding:14px;border-radius:14px;background:#991b1b;color:#fff;font:600 13px/1.6 system-ui;text-align:center';
-              document.body.appendChild(box);
-            }
-            box.textContent = 'اتصال اولیه برقرار نشد. برای تلاش دوباره لمس کنید.';
-            box.onclick = function () { attempt = 0; box.remove(); loadBundle(); };
-          }
+          if (finished) return;
+          finished = true;
+          clearTimeout(timeoutId);
+          script.remove();
+          scheduleRetry();
+        };
+        script.onload = function () {
+          if (finished) return;
+          clearTimeout(timeoutId);
+          // A load event can fire even when a WebView aborted script execution.
+          setTimeout(function () {
+            if (window.__groveBootDone) { finished = true; return; }
+            if (finished) return;
+            finished = true;
+            script.remove();
+            scheduleRetry();
+          }, 1800);
         };
         document.body.appendChild(script);
       }
-      loadBundle();
+      // Start only after the Telegram SDK is available. If its first request
+      // was reset on a cold WebView launch, the head loader retries automatically.
+      var sdkPromise = window.__groveTelegramSdkPromise;
+      if (sdkPromise && typeof sdkPromise.then === 'function') {
+        sdkPromise.then(function (ready) {
+          if (ready && window.Telegram && window.Telegram.WebApp) loadBundle();
+          else showRetryButton();
+        }).catch(showRetryButton);
+      } else if (window.Telegram && window.Telegram.WebApp) {
+        loadBundle();
+      } else if (window.__groveLoadTelegramSdk) {
+        window.__groveLoadTelegramSdk().then(function (ready) {
+          if (ready && window.Telegram && window.Telegram.WebApp) loadBundle();
+          else showRetryButton();
+        }).catch(showRetryButton);
+      } else {
+        showRetryButton();
+      }
     })();
   </script>
 </body>
@@ -4195,16 +4304,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var retryable = requestUrl.origin === window.location.origin && requestUrl.pathname.indexOf('/api/app/') === 0 && safeMethod;
       if (!retryable) return nativeFetch(input, init);
       var attempt = 0;
+      var maxRetries = 4;
       function run() {
         return nativeFetch(input, init).then(function (response) {
-          if ((response.status === 502 || response.status === 503 || response.status === 504) && attempt < 2 && !(init && init.signal && init.signal.aborted)) {
-            var delay = 250 * Math.pow(2, attempt++);
+          var transientStatus = response.status === 500 || response.status === 502 || response.status === 503 || response.status === 504 || response.status === 520 || response.status === 522 || response.status === 523 || response.status === 524;
+          if (transientStatus && attempt < maxRetries && !(init && init.signal && init.signal.aborted)) {
+            var delays = [350, 700, 1300, 2200];
+            var delay = delays[attempt++] || 2200;
             return new Promise(function (resolve) { setTimeout(resolve, delay); }).then(run);
           }
           return response;
         }).catch(function (error) {
-          if (attempt >= 2 || (init && init.signal && init.signal.aborted) || !navigator.onLine) throw error;
-          var delay = 250 * Math.pow(2, attempt++);
+          if (attempt >= maxRetries || (init && init.signal && init.signal.aborted) || !navigator.onLine) throw error;
+          var delays = [350, 700, 1300, 2200];
+          var delay = delays[attempt++] || 2200;
           return new Promise(function (resolve) { setTimeout(resolve, delay); }).then(run);
         });
       }
@@ -7640,6 +7753,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         state.queueIndex = cleanCtx.findIndex(function (s) { return isSameSong(s, song); });
         if (state.queueIndex < 0) state.queueIndex = 0;
       }
+      // Preserve a playlist/favorites/library context as an immutable shuffle
+      // pool. When a user taps a track while Shuffle is enabled, that tapped
+      // track plays first and only the remaining tracks from the same section
+      // are shuffled; no tracks from the previously viewed section can leak in.
+      if (state.shuffle && !preservePool) {
+        var sectionSnapshot = Array.isArray(state.sectionQueue) ? state.sectionQueue.slice() : explicitQueueList.slice();
+        var currentInSection = sectionSnapshot.some(function (item) { return isSameSong(item, song); });
+        if (!currentInSection) sectionSnapshot.unshift(song);
+        var remainingSection = sectionSnapshot.filter(function (item) { return !isSameSong(item, song); });
+        state.playbackPool = [song].concat(fisherYatesShuffle(remainingSection));
+        state.playbackPoolIndex = 0;
+      }
       if (state.shuffle) rebuildShuffleOrder(true);
       safeStore.set('gm_queue', JSON.stringify(state.queue));
       renderQueueTab();
@@ -8221,13 +8346,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     syncShuffleUI();
     haptic('light');
     if (state.shuffle) {
-      var poolSrc = (Array.isArray(state.sectionQueue) && state.sectionQueue.length > 0) ? state.sectionQueue : state.queue;
+      // sectionQueue is the authoritative active tab/playlist context. The
+      // rendered queue may also contain user-priority tracks, so never use it
+      // as a fallback shuffle source while a real section context exists.
+      var poolSrc = Array.isArray(state.sectionQueue) && state.sectionQueue.length > 0
+        ? state.sectionQueue.slice()
+        : (Array.isArray(state.queue) ? state.queue.slice() : []);
+      if (state.currentSong && !poolSrc.some(function (s) { return isSameSong(s, state.currentSong); }) && poolSrc.length === 0) {
+        poolSrc = [state.currentSong];
+      }
       if (poolSrc.length > 1) {
         var cur = state.currentSong;
         var hasCur = cur && poolSrc.some(function (s) { return isSameSong(s, cur); });
         var rest = hasCur ? poolSrc.filter(function (s) { return !isSameSong(s, cur); }) : poolSrc.slice();
         state.playbackPool = (hasCur ? [cur] : []).concat(fisherYatesShuffle(rest));
-        state.playbackPoolIndex = 0;
+        state.playbackPoolIndex = hasCur ? 0 : -1;
       } else {
         state.playbackPool = poolSrc.slice();
         state.playbackPoolIndex = poolSrc.length > 0 ? 0 : -1;
@@ -9381,7 +9514,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return String(lines.length) + ':' + String(h >>> 0);
   }
   function buildTranslateCacheKey(targetSong, rawLines, manualFlag) {
-    return 'v8|' + String(targetSong && targetSong.id ? targetSong.id : '') +
+    return 'v9|' + String(targetSong && targetSong.id ? targetSong.id : '') +
       '|' + String(state.lyricsSkipLang || 'none') +
       '|' + String(state.lyricsTargetLang || 'fa') +
       '|' + (manualFlag ? '1' : '0') +
@@ -9457,7 +9590,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var rawLines = getActiveLyricsTextLines();
     if (rawLines.length === 0) return;
     var cacheKey = buildTranslateCacheKey(targetSong, rawLines, manualFlag);
-    var persistCacheKey = 'lyr_tr_v8:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
+    var persistCacheKey = 'lyr_tr_v9:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
     var langMap = { fa: 'langFa', en: 'langEn', ru: 'langRu', ar: 'langAr' };
     var langLabel = t(langMap[state.lyricsTargetLang] || 'langFa');
 
@@ -11313,12 +11446,22 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
   }
 
+  var playlistDetailCloseTimer = 0;
   function openPlaylistDetail(plId) {
+    if (playlistDetailCloseTimer) { clearTimeout(playlistDetailCloseTimer); playlistDetailCloseTimer = 0; }
     state.openPlaylistId = plId;
     renderPlaylistDetail();
+    if (state.openPlaylistId !== plId) return;
     var view = document.getElementById('playlistDetailView');
+    view.style.display = 'flex';
+    view.style.visibility = 'visible';
+    view.inert = false;
+    view.style.pointerEvents = 'auto';
     document.body.classList.add('pl-detail-open');
-    view.classList.add('open');
+    // Force the off-screen start position to be committed before opening.
+    view.classList.remove('open');
+    void view.offsetWidth;
+    requestAnimationFrame(function () { view.classList.add('open'); });
     view.setAttribute('aria-hidden', 'false');
     pushOverlay('playlistDetailView', closePlaylistDetail);
     if (typeof refreshAllScrubbers === 'function') requestAnimationFrame(refreshAllScrubbers);
@@ -11329,7 +11472,31 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     document.body.classList.remove('pl-detail-open');
     view.classList.remove('open');
     view.setAttribute('aria-hidden', 'true');
+    view.inert = true;
+    view.style.pointerEvents = 'none';
     popOverlay('playlistDetailView');
+    if (playlistDetailCloseTimer) clearTimeout(playlistDetailCloseTimer);
+    playlistDetailCloseTimer = setTimeout(function () {
+      if (!state.openPlaylistId) {
+        view.style.display = 'none';
+        view.style.visibility = 'hidden';
+      }
+      playlistDetailCloseTimer = 0;
+    }, 320);
+    // Restore the page's native vertical pan after the fixed playlist screen is
+    // removed. Do not unlock while another registered overlay remains open.
+    if (overlayStack.length === 0 && !state.playerOpen) {
+      document.body.classList.remove('overlay-scroll-lock');
+      document.body.style.removeProperty('overflow');
+      document.documentElement.style.removeProperty('overflow');
+      document.body.style.touchAction = 'pan-y';
+    }
+    requestAnimationFrame(function () {
+      window.dispatchEvent(new Event('resize'));
+      if (document.body.classList.contains('overlay-scroll-lock') && overlayStack.length === 0 && !state.playerOpen) {
+        document.body.classList.remove('overlay-scroll-lock');
+      }
+    });
   }
   document.getElementById('plDetailBackBtn').addEventListener('click', closePlaylistDetail);
 
@@ -11620,6 +11787,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var curObj = hasCur ? baseSec.find(function (s) { return isSameSong(s, curSong); }) : baseSec[0];
         var newQueue = (curObj ? [curObj] : []).concat(fisherYatesShuffle(restQ));
         state.sectionQueue = newQueue;
+        state.sectionSource = 'queue';
         state.priorityQueue = [];
         state.sectionIndex = 0;
         state.playingFromPriority = false;
@@ -11627,6 +11795,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         state.playbackPoolIndex = 0;
       } else {
         state.sectionQueue = baseSec.slice();
+        state.sectionSource = 'queue';
         state.playbackPool = baseSec.slice();
         state.playbackPoolIndex = baseSec.length > 0 ? 0 : -1;
       }
@@ -12190,6 +12359,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   /* Tabs, Search, Chips, Refresh, Pagination & Two-way Lang Sync */
   function switchTab(tabId) {
+    if (state.openPlaylistId != null) closePlaylistDetail();
     if (tabId !== 'tabPlaylists' && state.plSelectMode) exitPlaylistSelectMode();
     document.querySelectorAll('.nav-item').forEach(function (n) {
       n.classList.toggle('active', n.getAttribute('data-tab') === tabId);
@@ -12296,59 +12466,71 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
   });
 
+  async function waitForTelegramAuthReady(timeoutMs) {
+    var until = Date.now() + (Number(timeoutMs) || 2600);
+    while (Date.now() < until) {
+      var initStr = getTgInitDataString();
+      var uid = resolveClientUserId();
+      if (initStr || (uid && uid !== 'guest' && currentUserSig)) return { initData: initStr, userId: uid };
+      await new Promise(function (resolve) { setTimeout(resolve, 120); });
+    }
+    return { initData: getTgInitDataString(), userId: resolveClientUserId() };
+  }
+
   async function fetchAdminStatus(opts) {
     var isManual = Boolean(opts && opts.manual);
-    if (!isManual && window.__groveEarlyMePromise) {
-      var earlyPromise = window.__groveEarlyMePromise;
-      window.__groveEarlyMePromise = null;
+    // On the first Telegram launch initDataUnsafe.user can appear before the
+    // signed initData. Wait briefly so we never send an unauthenticated bootstrap
+    // POST that would otherwise be treated as a definitive 401.
+    var identity = await waitForTelegramAuthReady(isManual ? 700 : 2600);
+    var initStr = identity.initData || getTgInitDataString();
+    currentUserId = identity.userId || resolveClientUserId();
+    var lastRes = null;
+    for (var authAttempt = 0; authAttempt < 4; authAttempt++) {
       try {
-        var earlyData = await earlyPromise;
-        if (earlyData && earlyData.ok) {
-          state.isAdmin = Boolean(earlyData.isAdmin);
-          state.isMember = Boolean(earlyData.isMember);
-          state.channelChecked = true;
-          if (earlyData.quota) {
-            state.mySongsQuota = earlyData.quota;
-            updateMySongsQuotaBadges();
-          }
-          return earlyData;
+        // Re-read Telegram fields every attempt; the WebView can populate initData
+        // while the first-open verification is waiting.
+        initStr = getTgInitDataString() || initStr;
+        currentUserId = resolveClientUserId();
+        lastRes = await fetch('/api/app/me', {
+          method: 'POST',
+          cache: 'no-store',
+          headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            uid: currentUserId,
+            userId: currentUserId,
+            sig: currentUserSig,
+            initData: initStr,
+            manual: isManual
+          })
+        });
+        // Retry 401 only while signed Telegram data may still be arriving.
+        if (lastRes.status === 401 && !initStr && !currentUserSig && authAttempt < 3) {
+          await new Promise(function (resolve) { setTimeout(resolve, 240 * (authAttempt + 1)); });
+          continue;
         }
-      } catch (e0) {}
-    }
-    currentUserId = resolveClientUserId();
-    var initStr = getTgInitDataString();
-    try {
-      var res = await fetch('/api/app/me', {
-        method: 'POST',
-        cache: 'no-store',
-        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          uid: currentUserId,
-          userId: currentUserId,
-          sig: currentUserSig,
-          initData: initStr,
-          manual: isManual
-        })
-      });
-      if (!res.ok) return null;
-      var d = await res.json();
-      if (!d || !d.ok) return null;
-      state.isAdmin = Boolean(d.isAdmin);
-      state.isMember = Boolean(d.isMember);
-      state.channelChecked = true;
-      if (d.quota) {
-        state.mySongsQuota = d.quota;
-        updateMySongsQuotaBadges();
+        if (!lastRes.ok) return null;
+        var d = await lastRes.json();
+        if (!d || !d.ok) return null;
+        state.isAdmin = Boolean(d.isAdmin);
+        state.isMember = Boolean(d.isMember);
+        state.channelChecked = true;
+        if (d.quota) {
+          state.mySongsQuota = d.quota;
+          updateMySongsQuotaBadges();
+        }
+        if (state.selectMode) updateSelectModeUI();
+        if (state.sheetTargetSong && document.getElementById('dwSheet').classList.contains('open')) {
+          var delGlobalEl = document.getElementById('actionDeleteGlobal');
+          if (delGlobalEl) delGlobalEl.style.display = canDeleteSong(state.sheetTargetSong) ? 'flex' : 'none';
+        }
+        return d;
+      } catch (e) {
+        if (authAttempt >= 3 || !navigator.onLine) return null;
+        await new Promise(function (resolve) { setTimeout(resolve, 300 * (authAttempt + 1)); });
       }
-      if (state.selectMode) updateSelectModeUI();
-      if (state.sheetTargetSong && document.getElementById('dwSheet').classList.contains('open')) {
-        var delGlobalEl = document.getElementById('actionDeleteGlobal');
-        if (delGlobalEl) delGlobalEl.style.display = canDeleteSong(state.sheetTargetSong) ? 'flex' : 'none';
-      }
-      return d;
-    } catch (e) {
-      return null;
     }
+    return null;
   }
 
   async function handleStartupDeepLink() {
