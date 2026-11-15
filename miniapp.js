@@ -2698,7 +2698,10 @@ export function buildMiniAppHTML() {
     .mini-mode-layer { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity 0.25s ease; pointer-events: none; }
     .mini-mode-layer.visible { opacity: 1; }
     .mini-cover-img { width: 40px; height: 40px; border-radius: 9px; object-fit: cover; background: var(--surface-3); -webkit-user-drag: none; user-select: none; }
-    .mini-orb { width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, var(--accent), var(--primary) 58%, #3b82f6 100%); box-shadow: 0 0 14px color-mix(in srgb, var(--primary) 65%, transparent); transition: transform 0.1s ease-out; }
+    @property --fp-c1 { syntax: '<color>'; inherits: true; initial-value: #a855f7; }
+    @property --fp-c2 { syntax: '<color>'; inherits: true; initial-value: #ec4899; }
+    @property --fp-c3 { syntax: '<color>'; inherits: true; initial-value: #06b6d4; }
+    .mini-orb { --fp-c1: var(--primary); --fp-c2: var(--accent); --fp-c3: var(--accent-cyan); width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, var(--fp-c2, var(--accent)), var(--fp-c1, var(--primary)) 58%, var(--fp-c3, var(--accent-cyan)) 100%); box-shadow: 0 0 14px color-mix(in srgb, var(--fp-c1, var(--primary)) 65%, transparent); transition: transform 0.1s ease-out; }
     .mini-vinyl { width: 38px; height: 38px; border-radius: 50%; background: repeating-radial-gradient(circle, #0d0d11 0 2px, #25252d 2px 3px); border: 1.5px solid rgba(255, 255, 255, 0.22); display: flex; align-items: center; justify-content: center; transform: rotate(0deg); will-change: transform; }
     .mini-vinyl img { width: 16px; height: 16px; border-radius: 50%; object-fit: cover; border: 1px solid #000; -webkit-user-drag: none; user-select: none; }
     .mini-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -2709,6 +2712,7 @@ export function buildMiniAppHTML() {
     .mini-btn:active { transform: scale(0.9); background: rgba(255, 255, 255, 0.1); }
 
     .full-player { --fp-c1: var(--primary); --fp-c2: var(--accent); --fp-c3: var(--accent-cyan); position: fixed; inset: 0; z-index: 185; background: var(--bg); display: flex; flex-direction: column; padding: calc(var(--safe-top) + 12px) 20px calc(var(--safe-bottom) + 20px); overflow: hidden; transform: translate3d(0, 100%, 0); visibility: hidden; pointer-events: none; contain: layout style; transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+    .full-player.open:not(.fp-opening):not(.fp-sliding):not(.dragging):not(.spring-anim) { transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), --fp-c1 0.42s ease, --fp-c2 0.42s ease, --fp-c3 0.42s ease; }
     .full-player.open { transform: translate3d(0, 0, 0); visibility: visible; pointer-events: auto; }
     body.player-open .full-player { z-index: 205 !important; }
     body.player-open #miniPlayer.active { opacity: 0 !important; pointer-events: none !important; transition: opacity 0.2s ease; }
@@ -2719,7 +2723,7 @@ export function buildMiniAppHTML() {
     @media (max-height: 660px) {
       .full-player.open { overflow-y: auto; overscroll-behavior: contain; }
     }
-    .liquid-bg { position: absolute; inset: 0; height: 100%; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0.96; background: linear-gradient(180deg, color-mix(in srgb, var(--fp-c1) 30%, #07070c) 0%, color-mix(in srgb, var(--fp-c2) 16%, #06060b) 55%, #050509 100%); transition: background 0.6s ease; }
+    .liquid-bg { position: absolute; inset: 0; height: 100%; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0.96; background: linear-gradient(180deg, color-mix(in srgb, var(--fp-c1) 30%, #07070c) 0%, color-mix(in srgb, var(--fp-c2) 16%, #06060b) 55%, #050509 100%); }
     .liquid-blob { position: absolute; border-radius: 50%; opacity: 0.68; pointer-events: none; }
     #fullPlayer:not(.open) .liquid-blob, #fullPlayer.fp-sliding .liquid-blob, #fullPlayer.dragging .liquid-blob, #fullPlayer.spring-anim .liquid-blob, #fullPlayer.is-closing .liquid-blob { animation-play-state: paused !important; }
     .liquid-blob.b1 { --blob-c: var(--primary); width: 420px; height: 420px; top: -110px; left: -110px; background: radial-gradient(circle, var(--blob-c) 0%, color-mix(in srgb, var(--blob-c) 46%, transparent) 38%, transparent 72%); animation: blobDrift1 14s ease-in-out infinite alternate; }
@@ -2739,17 +2743,17 @@ export function buildMiniAppHTML() {
     #fullPlayer.cover-mode-active .cover-ambient-canvas { opacity: 1; }
     .bass-orb-wrapper { position: relative; width: 240px; height: 240px; display: flex; align-items: center; justify-content: center; z-index: 2; }
     .bass-orb-scale { position: relative; width: 184px; height: 184px; display: flex; align-items: center; justify-content: center; will-change: transform; }
-    .orb-glow { position: absolute; inset: -36px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--fp-c1, var(--primary)) 68%, transparent) 0%, color-mix(in srgb, var(--fp-c2, var(--accent)) 36%, transparent) 44%, transparent 72%); opacity: 0.72; pointer-events: none; will-change: transform, opacity; transition: background 0.55s ease; }
+    .orb-glow { position: absolute; inset: -36px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--fp-c1, var(--primary)) 68%, transparent) 0%, color-mix(in srgb, var(--fp-c2, var(--accent)) 36%, transparent) 44%, transparent 72%); opacity: 0.72; pointer-events: none; will-change: transform, opacity; }
     #fullPlayer.is-playing .orb-glow { animation: groveOrbPulse 1.15s ease-in-out infinite; }
     @keyframes groveOrbPulse { 0%,100% { opacity: .56; transform: scale(.96); } 50% { opacity: 1; transform: scale(1.18); } }
-    .bass-orb { width: 184px; height: 184px; border-radius: 50%; background: radial-gradient(circle at 34% 32%, var(--fp-c2, var(--accent)), var(--fp-c1, var(--primary)) 52%, var(--fp-c3, #3b82f6) 95%); box-shadow: inset 0 0 32px rgba(255, 255, 255, 0.34); position: relative; transition: background 0.55s ease; }
+    .bass-orb { width: 184px; height: 184px; border-radius: 50%; background: radial-gradient(circle at 34% 32%, var(--fp-c2, var(--accent)), var(--fp-c1, var(--primary)) 52%, var(--fp-c3, #3b82f6) 95%); box-shadow: inset 0 0 32px rgba(255, 255, 255, 0.34); position: relative; }
 
     .vinyl-wrapper { width: 268px; height: 268px; position: relative; display: flex; align-items: center; justify-content: center; z-index: 2; }
     .vinyl-disc { width: 246px; height: 246px; border-radius: 50%; background: radial-gradient(circle at center, transparent 43%, rgba(255, 255, 255, 0.06) 44%, transparent 45%), repeating-radial-gradient(circle at center, #08080c 0px, #08080c 2px, #16161f 2.5px, #0c0c12 4px), #09090d; border: 2px solid rgba(255, 255, 255, 0.14); box-shadow: 0 18px 42px rgba(0, 0, 0, 0.85), inset 0 0 14px rgba(255, 255, 255, 0.12); position: relative; display: flex; align-items: center; justify-content: center; will-change: transform; }
     @keyframes spinVinyl { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
     .vinyl-sheen { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 0deg, transparent 0deg, rgba(255,255,255,0.09) 35deg, transparent 70deg, transparent 180deg, rgba(255,255,255,0.08) 215deg, transparent 255deg); pointer-events: none; }
     .vinyl-dust { position: absolute; inset: 0; border-radius: 50%; background-image: radial-gradient(rgba(255,255,255,0.08) 1px, transparent 0); background-size: 26px 26px; opacity: 0.25; pointer-events: none; }
-    .vinyl-label-ring { width: 102px; height: 102px; border-radius: 50%; background: linear-gradient(135deg, var(--fp-c1, var(--primary)), var(--fp-c2, var(--accent))); padding: 4px; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px rgba(0,0,0,0.7); position: relative; z-index: 2; transition: background 0.55s ease; }
+    .vinyl-label-ring { width: 102px; height: 102px; border-radius: 50%; background: linear-gradient(135deg, var(--fp-c1, var(--primary)), var(--fp-c2, var(--accent))); padding: 4px; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px rgba(0,0,0,0.7); position: relative; z-index: 2; }
     .vinyl-center-art { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; background: #111; -webkit-user-drag: none; user-select: none; }
     .vinyl-center-hole { position: absolute; width: 16px; height: 16px; background: var(--bg); border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.45); z-index: 3; }
     .vinyl-tonearm { position: absolute; top: 4px; right: 2px; width: 84px; height: 140px; transform-origin: 64px 18px; transform: rotate(1deg) scale(1.015); transition: transform 0.85s cubic-bezier(0.22, 1, 0.36, 1), filter 0.6s ease; pointer-events: none; z-index: 6; }
@@ -2832,13 +2836,13 @@ export function buildMiniAppHTML() {
     .is-playing .pp-icon-stack .pp-play-svg { opacity: 0; transform: translate3d(-50%, -50%, 0) scale(0.55) rotate(22deg); }
     .is-playing .pp-icon-stack .pp-pause-svg { opacity: 1; transform: translate3d(-50%, -50%, 0) scale(1) rotate(0deg); }
 
-    .lyrics-view { position: fixed; inset: 0; z-index: 215; isolation: isolate; background: #07080c; display: none; flex-direction: column; overflow: hidden; width: 100%; height: 100vh; height: 100dvh; max-height: 100dvh; padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); }
+    .lyrics-view { position: fixed; inset: 0; z-index: 215; isolation: isolate; background: radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--fp-c1, #181926) 24%, #07080c) 0%, #07080c 70%); display: none; flex-direction: column; overflow: hidden; width: 100%; height: 100vh; height: 100dvh; max-height: 100dvh; padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); }
     .lyrics-view.open { display: flex; }
     .lyrics-backdrop { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; contain: strict; will-change: transform; }
     .lyrics-backdrop-img { position: absolute; inset: -12%; width: 124%; height: 124%; object-fit: cover; filter: blur(28px) saturate(135%) brightness(0.54); transform: translate3d(0, 0, 0) scale(1.1); will-change: transform; transition: opacity 0.35s ease; }
-    .lyrics-backdrop-scrim { position: absolute; inset: 0; background: radial-gradient(ellipse 85% 52% at 50% 45%, rgba(255, 255, 255, 0.06) 0%, rgba(7, 8, 13, 0.38) 58%, rgba(5, 6, 10, 0.80) 100%), linear-gradient(180deg, rgba(6, 7, 11, 0.70) 0%, rgba(7, 8, 12, 0.14) 26%, rgba(7, 8, 12, 0.14) 70%, rgba(5, 6, 10, 0.86) 100%); }
-    .lyrics-top-bar { position: relative; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 18px; background: rgba(10, 11, 17, 0.72); border-bottom: 1px solid rgba(255, 255, 255, 0.08); flex-shrink: 0; touch-action: none; }
-    .lyrics-view.is-fullscreen .lyrics-top-bar { padding: 8px 16px; background: rgba(10, 11, 17, 0.52); }
+    .lyrics-backdrop-scrim { position: absolute; inset: 0; background: radial-gradient(ellipse 85% 52% at 50% 45%, color-mix(in srgb, var(--fp-c1, #ffffff) 14%, rgba(255, 255, 255, 0.05)) 0%, rgba(7, 8, 13, 0.38) 58%, rgba(5, 6, 10, 0.80) 100%), linear-gradient(180deg, rgba(6, 7, 11, 0.70) 0%, rgba(7, 8, 12, 0.14) 26%, rgba(7, 8, 12, 0.14) 70%, rgba(5, 6, 10, 0.86) 100%); }
+    .lyrics-top-bar { position: relative; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 18px; background: color-mix(in srgb, var(--fp-c1, #0a0b11) 10%, rgba(10, 11, 17, 0.74)); border-bottom: 1px solid rgba(255, 255, 255, 0.08); flex-shrink: 0; touch-action: none; }
+    .lyrics-view.is-fullscreen .lyrics-top-bar { padding: 8px 16px; background: color-mix(in srgb, var(--fp-c1, #0a0b11) 12%, rgba(10, 11, 17, 0.54)); }
     .lyrics-track-info { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
     .lyrics-thumb { width: 44px; height: 44px; border-radius: 11px; object-fit: cover; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32); flex-shrink: 0; }
     .lyrics-track-meta { display: flex; flex-direction: column; min-width: 0; }
@@ -2888,9 +2892,10 @@ export function buildMiniAppHTML() {
     .lyrics-content.is-manual-scrolling button.lyrics-line .lyrics-line-main { color: rgba(255, 255, 255, 0.92); }
     .lyrics-content.is-manual-scrolling button.lyrics-line.active .lyrics-line-main { color: #ffffff; }
     .lyrics-content.is-manual-scrolling .lyrics-line-sub { color: rgba(255, 255, 255, 0.84); }
-    .lyrics-view.lyrics-style-classic .lyrics-backdrop-img { display: none; }
-    .lyrics-view.lyrics-style-classic .lyrics-backdrop-scrim { background: radial-gradient(circle at 50% 24%, color-mix(in srgb, var(--primary) 22%, #110c24) 0%, #090812 60%, #05050a 100%); }
-    .lyrics-view.lyrics-style-classic .lyrics-top-bar { background: rgba(14, 12, 24, 0.84); }
+    .lyrics-view.lyrics-style-classic .lyrics-backdrop-img { display: block; opacity: 0.94; }
+    .lyrics-view.lyrics-style-classic .lyrics-backdrop-scrim { background: radial-gradient(ellipse 85% 52% at 50% 45%, color-mix(in srgb, var(--fp-c1, var(--primary)) 22%, transparent) 0%, rgba(7, 8, 13, 0.44) 58%, rgba(5, 6, 10, 0.86) 100%), linear-gradient(180deg, rgba(6, 7, 11, 0.72) 0%, rgba(7, 8, 12, 0.12) 26%, rgba(7, 8, 12, 0.12) 70%, rgba(5, 6, 10, 0.88) 100%); }
+    .lyrics-view.lyrics-style-classic .lyrics-top-bar { background: color-mix(in srgb, var(--fp-c1, #0a0b11) 12%, rgba(10, 11, 17, 0.78)); }
+    .lyrics-view.lyrics-style-classic .lyrics-bottom-bar { background: linear-gradient(180deg, rgba(10, 11, 17, 0.52) 0%, color-mix(in srgb, var(--fp-c1, #08090e) 14%, rgba(8, 9, 14, 0.92)) 100%); }
     .lyrics-view.lyrics-style-classic .lyrics-content { gap: 8px; }
     .lyrics-view.lyrics-style-classic button.lyrics-line { min-width: 0; min-height: 44px; padding: 10px 18px; border-radius: 14px; gap: 5px; }
     .lyrics-view.lyrics-style-classic button.lyrics-line.active { background-color: transparent; border-color: transparent; box-shadow: none; }
@@ -2898,7 +2903,7 @@ export function buildMiniAppHTML() {
     .lyrics-view.lyrics-style-classic button.lyrics-line.near .lyrics-line-main { color: rgba(255, 255, 255, 0.64); }
     .lyrics-view.lyrics-style-classic button.lyrics-line.mid .lyrics-line-main { color: rgba(255, 255, 255, 0.46); }
     .lyrics-view.lyrics-style-classic button.lyrics-line.far .lyrics-line-main { color: rgba(255, 255, 255, 0.28); }
-    .lyrics-view.lyrics-style-classic button.lyrics-line.active .lyrics-line-main { color: #ffffff; text-shadow: 0 0 18px color-mix(in srgb, var(--primary) 62%, rgba(255, 255, 255, 0.22)); }
+    .lyrics-view.lyrics-style-classic button.lyrics-line.active .lyrics-line-main { color: #ffffff; text-shadow: 0 0 18px color-mix(in srgb, var(--fp-c1, var(--primary)) 62%, rgba(255, 255, 255, 0.22)); }
     .lyrics-view.lyrics-style-classic .lyrics-content.is-manual-scrolling button.lyrics-line .lyrics-line-main { color: rgba(255, 255, 255, 0.92); }
     .lyrics-unsynced-note { flex-shrink: 0; align-self: center; margin: 12px 0 4px; padding: 6px 12px; border-radius: 999px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); color: rgba(255,255,255,.62); font-size: 11px; font-weight: 600; text-align: center; }
     .lyrics-translate-badge { flex-shrink: 0; align-self: center; font-size: 11px; font-weight: 600; color: rgba(255, 255, 255, 0.84); background: rgba(255, 255, 255, 0.11); border: 1px solid rgba(255, 255, 255, 0.18); padding: 5px 14px; border-radius: 999px; animation: lyricSubReveal 0.24s cubic-bezier(0.22, 1, 0.36, 1); }
@@ -3080,12 +3085,13 @@ export function buildMiniAppHTML() {
     .lyrics-style-option.selected { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 16%, rgba(255, 255, 255, 0.04)); box-shadow: 0 6px 18px color-mix(in srgb, var(--primary) 20%, transparent); }
     .lyrics-style-preview { position: relative; height: 86px; border-radius: 11px; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 6px; }
     .lyrics-style-preview.is-glass { background: radial-gradient(circle at 28% 22%, rgba(226, 152, 92, 0.36), rgba(20, 17, 28, 0.94) 68%), #0c0d14; border: 1px solid rgba(255, 255, 255, 0.12); }
-    .lyrics-style-preview.is-classic { background: radial-gradient(circle at 50% 25%, color-mix(in srgb, var(--primary) 30%, #120d26), #080710 72%); border: 1px solid rgba(255, 255, 255, 0.08); }
+    .lyrics-style-preview.is-classic { background: radial-gradient(circle at 50% 25%, rgba(226, 152, 92, 0.32), #080710 72%); border: 1px solid rgba(255, 255, 255, 0.08); }
     .lsp-dim { font-size: 8.5px; line-height: 1.2; color: rgba(255, 255, 255, 0.38); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
     .lsp-active-glass { padding: 4px 9px; border-radius: 8px; background: linear-gradient(135deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.09)); border: 1px solid rgba(255, 255, 255, 0.28); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 4px 10px rgba(0, 0, 0, 0.28); text-align: center; }
-    .lsp-active-classic { padding: 3px 6px; text-align: center; text-shadow: 0 0 10px color-mix(in srgb, var(--primary) 75%, #fff); }
+    .lsp-active-classic { padding: 3px 6px; text-align: center; text-shadow: 0 0 10px rgba(226, 152, 92, 0.85); }
     .lsp-main { display: block; font-size: 9px; font-weight: 800; color: #fff; line-height: 1.25; }
-    .lsp-sub { display: block; font-size: 7.5px; color: rgba(255, 255, 255, 0.78); line-height: 1.3; margin-top: 1px; }
+    .lsp-sub { display: block; font-size: 7.5px; color: rgba(255, 255, 255, 0.78); line-height: 1.3; margin-top: 1px; transition: opacity 0.18s ease; }
+    .lsp-sub.is-off { opacity: 0.45; }
     .lyrics-style-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
     .lyrics-style-title { font-size: 12px; font-weight: 800; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .lyrics-style-sub { font-size: 10.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -3921,15 +3927,15 @@ export function buildMiniAppHTML() {
               <div class="lyrics-style-preview is-glass" aria-hidden="true">
                 <span class="lsp-dim">De nos corps dans le sombre</span>
                 <div class="lsp-active-glass">
-                  <span class="lsp-main">Et la nuit je pleure</span>
-                  <span class="lsp-sub">شب که می‌شه، گریه می‌کنم</span>
+                  <span class="lsp-main" dir="ltr">Et la nuit je pleure</span>
+                  <span class="lsp-sub" dir="rtl">شب که می‌شه، گریه می‌کنم</span>
                 </div>
                 <span class="lsp-dim">Je ne pense à toi que</span>
               </div>
               <div class="lyrics-style-meta">
                 <div style="min-width:0;">
                   <div class="lyrics-style-title" data-i18n="lyricsStyleGlass">New (Glass)</div>
-                  <div class="lyrics-style-sub" data-i18n="lyricsStyleGlassSub">Frosted card + cinema fade</div>
+                  <div class="lyrics-style-sub" data-i18n="lyricsStyleGlassSub">Soft frosted card</div>
                 </div>
                 <span class="row-mark"></span>
               </div>
@@ -3938,8 +3944,8 @@ export function buildMiniAppHTML() {
               <div class="lyrics-style-preview is-classic" aria-hidden="true">
                 <span class="lsp-dim">De nos corps dans le sombre</span>
                 <div class="lsp-active-classic">
-                  <span class="lsp-main">Et la nuit je pleure</span>
-                  <span class="lsp-sub">شب که می‌شه، گریه می‌کنم</span>
+                  <span class="lsp-main" dir="ltr">Et la nuit je pleure</span>
+                  <span class="lsp-sub" dir="rtl">شب که می‌شه، گریه می‌کنم</span>
                 </div>
                 <span class="lsp-dim">Je ne pense à toi que</span>
               </div>
@@ -5174,7 +5180,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       optLyricsTranslate: 'Lyrics Subtitle Translation', lyrSkipLabel: 'Do not translate', lyrTargetLabel: 'Translate to',
       langNone: 'None (Always)', langFa: 'Persian', langEn: 'English', langRu: 'Russian', langAr: 'Arabic',
       lyricsTranslating: 'Translating subtitles...', lyricsTranslatedBadge: 'AI Subtitles · {lang}', lyricsAlreadyInTarget: 'Lyrics are already in the target language',
-      optLyricsStyle: 'Lyrics View Style', lyricsStyleGlass: 'New (Glass)', lyricsStyleGlassSub: 'Frosted card + cinema fade', lyricsStyleClassic: 'Old (Classic)', lyricsStyleClassicSub: 'Clean & lightweight', lyricsStyleChanged: 'Lyrics style updated',
+      optLyricsStyle: 'Lyrics View Style', lyricsStyleGlass: 'New (Glass)', lyricsStyleGlassSub: 'Soft frosted card', lyricsStyleClassic: 'Old (Classic)', lyricsStyleClassicSub: 'Clean & lightweight', lyricsStyleChanged: 'Lyrics style updated',
       gamePaused: 'Game Paused', resumeGame: '▶ Resume Game', restartGame: '🔄 Restart', exitGame: '✕ Exit', scorePrefix: 'SCORE',
       arcadeTitle: 'NEON PULSE', playNowBtn: 'START ARCADE', diffChill: 'Chill', diffArcade: 'Arcade', diffHyper: 'Hyper',
       bestScore: 'BEST', comboLabel: 'COMBO', orbsLabel: 'ORBS', gameOverTitle: 'SHIELD SHATTERED', tryAgain: '↻ Try Again',
@@ -5592,6 +5598,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (lyrStyleStatusEl) {
       lyrStyleStatusEl.textContent = t(state.lyricsStyle === 'classic' ? 'lyricsStyleClassic' : 'lyricsStyleGlass');
     }
+    var previewTranslations = {
+      fa: { text: 'شب که می‌شه، گریه می‌کنم', dir: 'rtl' },
+      en: { text: 'And at night I cry', dir: 'ltr' },
+      ru: { text: 'И ночью я плачу', dir: 'ltr' },
+      ar: { text: 'وفي الليل أبكي', dir: 'rtl' }
+    };
+    var activeTargetKey = previewTranslations[state.lyricsTargetLang] ? state.lyricsTargetLang : 'fa';
+    var activePreviewTr = previewTranslations[activeTargetKey];
+    document.querySelectorAll('#optLyricsStyleCard .lsp-sub').forEach(function (subEl) {
+      subEl.textContent = activePreviewTr.text;
+      subEl.dir = activePreviewTr.dir;
+      subEl.style.direction = activePreviewTr.dir;
+      subEl.classList.toggle('is-off', !state.lyricsTranslateEnabled);
+    });
     document.querySelectorAll('#optLyricsStyleCard .lyrics-style-option').forEach(function (optBtn) {
       var act = optBtn.getAttribute('data-lyrics-style') === state.lyricsStyle;
       optBtn.classList.toggle('selected', act);
@@ -5670,9 +5690,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
     var fpEl = document.getElementById('fullPlayer');
     var fpC1 = fpEl ? fpEl.style.getPropertyValue('--fp-c1').trim() : '';
-    if (!fpC1 || fpC1.indexOf('var(') === 0) {
+    if (!fpC1 || fpC1.indexOf('var(') === 0 || (typeof paletteIsCoverDerived !== 'undefined' && !paletteIsCoverDerived)) {
       if (typeof setLiquidColors === 'function') {
-        setLiquidColors('var(--primary)', 'var(--accent)', 'var(--accent-cyan)');
+        var themeCols = typeof getThemeLiquidColors === 'function' ? getThemeLiquidColors(nextTheme) : [pal.primary, pal.accent, pal.cyan];
+        setLiquidColors(themeCols[0], themeCols[1], themeCols[2], false);
       }
     }
     updateOptionsLabels();
@@ -6214,6 +6235,35 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   /* Cover Palette Extraction + /api/app/art CORS proxy fallback (Req #8b) */
   var coverParticleColors = getThemeParticleFallback(state && state.theme);
+  var paletteIsCoverDerived = false;
+  var paletteRequestSeq = 0;
+  var PALETTE_STORAGE_KEY = 'gm_cover_palettes_v1';
+  var songCoverPaletteCache = new Map();
+  (function hydrateSongCoverPaletteCache() {
+    var saved = safeParse(safeStore.get(PALETTE_STORAGE_KEY, ''), null);
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
+    Object.keys(saved).forEach(function (k) {
+      var v = saved[k];
+      if (Array.isArray(v) && v.length === 3 && typeof v[0] === 'string' && typeof v[1] === 'string' && typeof v[2] === 'string' && v[0].indexOf('var(') !== 0) {
+        songCoverPaletteCache.set(k, [v[0], v[1], v[2]]);
+      }
+    });
+  })();
+  function persistSongCoverPaletteCache() {
+    try {
+      var out = {};
+      var entries = Array.from(songCoverPaletteCache.entries());
+      var start = Math.max(0, entries.length - 120);
+      for (var i = start; i < entries.length; i++) {
+        out[entries[i][0]] = entries[i][1];
+      }
+      safeStore.set(PALETTE_STORAGE_KEY, JSON.stringify(out));
+    } catch (e) {}
+  }
+  function getThemeLiquidColors(themeName) {
+    var pal = THEME_PALETTES[normalizeThemeName(themeName || (state && state.theme))] || THEME_PALETTES.violet;
+    return [pal.primary, pal.accent, pal.cyan || pal.accent];
+  }
   function parseColorRgbTriplet(col, fallback) {
     if (!col) return fallback;
     var m = String(col).match(/rgb\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
@@ -6227,15 +6277,29 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     return fallback;
   }
-  function setLiquidColors(c1, c2, c3) {
-    var col1 = c1 || 'var(--primary)';
-    var col2 = c2 || 'var(--accent)';
-    var col3 = c3 || 'var(--accent-cyan)';
+  function setLiquidColors(c1, c2, c3, isCoverDerived) {
+    var themeDefaults = getThemeLiquidColors(state && state.theme);
+    var col1 = (c1 && String(c1).indexOf('var(') !== 0) ? c1 : themeDefaults[0];
+    var col2 = (c2 && String(c2).indexOf('var(') !== 0) ? c2 : themeDefaults[1];
+    var col3 = (c3 && String(c3).indexOf('var(') !== 0) ? c3 : themeDefaults[2];
+    paletteIsCoverDerived = Boolean(isCoverDerived);
     var fpEl = document.getElementById('fullPlayer');
     if (fpEl) {
       fpEl.style.setProperty('--fp-c1', col1);
       fpEl.style.setProperty('--fp-c2', col2);
       fpEl.style.setProperty('--fp-c3', col3);
+    }
+    var lyrView = document.getElementById('lyricsView');
+    if (lyrView) {
+      lyrView.style.setProperty('--fp-c1', col1);
+      lyrView.style.setProperty('--fp-c2', col2);
+      lyrView.style.setProperty('--fp-c3', col3);
+    }
+    var miniOrb = document.getElementById('miniOrbEl');
+    if (miniOrb) {
+      miniOrb.style.setProperty('--fp-c1', col1);
+      miniOrb.style.setProperty('--fp-c2', col2);
+      miniOrb.style.setProperty('--fp-c3', col3);
     }
     var b1 = document.getElementById('blob1');
     var b2 = document.getElementById('blob2');
@@ -6360,6 +6424,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
     smartCoverBlobUrls.clear();
     smartCoverInFlight.clear();
+    if (typeof songCoverPaletteCache !== 'undefined') songCoverPaletteCache.clear();
+    safeStore.set('gm_cover_palettes_v1', '{}');
     smartAssetBytes = 0;
     safeStore.set('gm_smart_asset_bytes', '0');
     if (typeof resolvedCoverCache !== 'undefined') resolvedCoverCache.clear();
@@ -6430,51 +6496,209 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return job;
   }
 
-  function extractPaletteFromCover(url) {
-    if (!url || url.indexOf('data:') === 0) {
-      setLiquidColors('var(--primary)', 'var(--accent)', 'var(--accent-cyan)');
+  function getSongPaletteCacheKeys(song, playerUrl, listUrl) {
+    var keys = [];
+    if (song) {
+      var sKey = songCacheId(song);
+      if (sKey) keys.push('song:' + sKey);
+    }
+    if (playerUrl && playerUrl.indexOf('data:') !== 0) keys.push('url:' + playerUrl);
+    if (listUrl && listUrl.indexOf('data:') !== 0 && listUrl !== playerUrl) keys.push('url:' + listUrl);
+    return keys;
+  }
+
+  function getCachedCoverPalette(song, playerUrl, listUrl) {
+    var keys = getSongPaletteCacheKeys(song, playerUrl, listUrl);
+    for (var i = 0; i < keys.length; i++) {
+      var hit = songCoverPaletteCache.get(keys[i]);
+      if (hit && hit.length === 3) {
+        songCoverPaletteCache.delete(keys[i]);
+        songCoverPaletteCache.set(keys[i], hit);
+        return hit;
+      }
+    }
+    return null;
+  }
+
+  function cacheCoverPalette(song, playerUrl, listUrl, cols) {
+    if (!Array.isArray(cols) || cols.length < 3) return;
+    var clean = [cols[0], cols[1], cols[2]];
+    var keys = getSongPaletteCacheKeys(song, playerUrl, listUrl);
+    keys.forEach(function (k) {
+      if (songCoverPaletteCache.has(k)) songCoverPaletteCache.delete(k);
+      songCoverPaletteCache.set(k, clean);
+    });
+    persistSongCoverPaletteCache();
+  }
+
+  function trySampleExistingCoverForSong(song) {
+    if (!song) return null;
+    var sKey = songCacheId(song);
+    var candidates = [];
+    ['playerCoverImg', 'miniCover', 'vinylCenterArt', 'miniVinylImg'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el && el.dataset && el.dataset.songKey === sKey) {
+        candidates.push(el);
+      }
+    });
+    if (song.id != null) {
+      var targetIdStr = String(song.id);
+      var rows = document.querySelectorAll('.song-item');
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].dataset && rows[i].dataset.id === targetIdStr) {
+          var rowImg = rows[i].querySelector('.song-cover img');
+          if (rowImg) candidates.push(rowImg);
+        }
+      }
+    }
+    for (var j = 0; j < candidates.length; j++) {
+      var img = candidates[j];
+      var curSrc = (img && (img.currentSrc || img.src)) || '';
+      if (!img || !img.complete || img.naturalWidth <= 0 || isDefaultCoverSrc(curSrc)) continue;
+      try {
+        var cols = sampleImagePalette(img);
+        if (cols) return cols;
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function extractPaletteFromCover(url, song, fallbackListUrl) {
+    var seq = ++paletteRequestSeq;
+    var cached = getCachedCoverPalette(song, url, fallbackListUrl);
+    if (cached) {
+      setLiquidColors(cached[0], cached[1], cached[2], true);
       return;
     }
-    function sampleSrc(imgSrc, allowProxyFallback) {
+
+    var syncCols = trySampleExistingCoverForSong(song);
+    if (syncCols) {
+      cacheCoverPalette(song, url, fallbackListUrl, syncCols);
+      setLiquidColors(syncCols[0], syncCols[1], syncCols[2], true);
+      return;
+    }
+
+    if (!url || url.indexOf('data:') === 0) {
+      var themeCols = getThemeLiquidColors();
+      setLiquidColors(themeCols[0], themeCols[1], themeCols[2], false);
+      return;
+    }
+
+    function applyPaletteResult(cols) {
+      if (seq !== paletteRequestSeq || paletteIsCoverDerived) return false;
+      cacheCoverPalette(song, url, fallbackListUrl, cols);
+      setLiquidColors(cols[0], cols[1], cols[2], true);
+      return true;
+    }
+
+    function applyFallbackTheme() {
+      if (seq !== paletteRequestSeq) return;
+      var themeCols = getThemeLiquidColors();
+      setLiquidColors(themeCols[0], themeCols[1], themeCols[2], false);
+    }
+
+    function sampleSrc(imgSrc, allowProxyFallback, retryListUrl) {
+      if (seq !== paletteRequestSeq) return;
       var img = new Image();
-      if (imgSrc.indexOf('blob:') !== 0) img.crossOrigin = 'anonymous';
+      if (imgSrc.indexOf('blob:') !== 0 && imgSrc.indexOf('/') !== 0) img.crossOrigin = 'anonymous';
       img.onload = function () {
+        if (seq !== paletteRequestSeq) return;
         try {
           var cols = sampleImagePalette(img);
           if (cols) {
-            setLiquidColors(cols[0], cols[1], cols[2]);
+            applyPaletteResult(cols);
             return;
           }
         } catch (err) {
           if (allowProxyFallback && /^https?:\/\//i.test(imgSrc)) {
-            extractPaletteFromCover('/api/app/art?url=' + encodeURIComponent(imgSrc));
+            sampleSrc('/api/app/art?url=' + encodeURIComponent(imgSrc), false, retryListUrl);
             return;
           }
         }
-        setLiquidColors('var(--primary)', 'var(--accent)', 'var(--accent-cyan)');
+        if (retryListUrl && retryListUrl !== imgSrc) {
+          sampleCoverUrl(retryListUrl, '');
+          return;
+        }
+        applyFallbackTheme();
       };
       img.onerror = function () {
+        if (seq !== paletteRequestSeq) return;
         if (allowProxyFallback && /^https?:\/\//i.test(imgSrc)) {
-          extractPaletteFromCover('/api/app/art?url=' + encodeURIComponent(imgSrc));
+          sampleSrc('/api/app/art?url=' + encodeURIComponent(imgSrc), false, retryListUrl);
+        } else if (retryListUrl && retryListUrl !== imgSrc) {
+          sampleCoverUrl(retryListUrl, '');
         } else {
-          setLiquidColors('var(--primary)', 'var(--accent)', 'var(--accent-cyan)');
+          applyFallbackTheme();
         }
       };
       img.src = imgSrc;
     }
 
-    var cachedBlob = smartCoverBlobUrls.get(url);
-    if (cachedBlob) {
-      sampleSrc(cachedBlob, false);
+    function sampleCoverUrl(targetUrl, nextFallbackUrl) {
+      if (seq !== paletteRequestSeq || !targetUrl) return;
+      var cachedBlob = smartCoverBlobUrls.get(targetUrl);
+      if (cachedBlob) {
+        sampleSrc(cachedBlob, false, nextFallbackUrl);
+        return;
+      }
+      if (targetUrl.indexOf('/api/app/art') === 0) {
+        smartFetchCoverBlobUrl(targetUrl).then(function (blobUrl) {
+          if (seq !== paletteRequestSeq) return;
+          sampleSrc(blobUrl || targetUrl, false, nextFallbackUrl);
+        });
+        return;
+      }
+      sampleSrc(targetUrl, true, nextFallbackUrl);
+    }
+
+    // Reset stale palette from a previous song only after sync cache/DOM misses,
+    // and attach direct onload listeners on miniCover/playerCoverImg for instant reaction.
+    applyFallbackTheme();
+    var targetSongKey = song ? songCacheId(song) : '';
+    ['miniCover', 'playerCoverImg'].forEach(function (imgId) {
+      var imgEl = document.getElementById(imgId);
+      if (!imgEl) return;
+      imgEl.addEventListener('load', function onCoverLoadedForPalette() {
+        if (seq !== paletteRequestSeq || paletteIsCoverDerived) return;
+        if (targetSongKey && imgEl.dataset && imgEl.dataset.songKey !== targetSongKey) return;
+        var curSrc = imgEl.currentSrc || imgEl.src || '';
+        if (!curSrc || isDefaultCoverSrc(curSrc)) return;
+        try {
+          var loadedCols = sampleImagePalette(imgEl);
+          if (loadedCols) applyPaletteResult(loadedCols);
+        } catch (e) {}
+      }, { once: true });
+    });
+
+    var playerBlob = smartCoverBlobUrls.get(url);
+    var listBlob = fallbackListUrl ? smartCoverBlobUrls.get(fallbackListUrl) : '';
+    if (playerBlob) {
+      sampleSrc(playerBlob, false, fallbackListUrl);
       return;
     }
-    if (url.indexOf('/api/app/art') === 0) {
-      smartFetchCoverBlobUrl(url).then(function (blobUrl) {
-        sampleSrc(blobUrl || url, false);
-      });
+    if (listBlob) {
+      sampleSrc(listBlob, false, '');
       return;
     }
-    sampleSrc(url, true);
+    sampleCoverUrl(url, fallbackListUrl);
+  }
+
+  function ensurePlayerPaletteReady() {
+    if (!state || !state.currentSong) return;
+    if (paletteIsCoverDerived) return;
+    var song = state.currentSong;
+    var playerUrl = resolveSongCoverRawSrc(song, 'player');
+    var listUrl = resolveSongCoverRawSrc(song, 'list');
+    var cached = getCachedCoverPalette(song, playerUrl, listUrl);
+    if (cached) {
+      setLiquidColors(cached[0], cached[1], cached[2], true);
+      return;
+    }
+    var syncCols = trySampleExistingCoverForSong(song);
+    if (syncCols) {
+      cacheCoverPalette(song, playerUrl, listUrl, syncCols);
+      setLiquidColors(syncCols[0], syncCols[1], syncCols[2], true);
+    }
   }
 
   var PL_GRADIENTS = [
@@ -7420,6 +7644,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           resolvedCoverCache.set(k, rawSrc);
         }
       }
+      if (state.currentSong && isSameSong(state.currentSong, song) && !paletteIsCoverDerived && !isDefaultCoverSrc(imgEl.currentSrc || imgEl.src)) {
+        try {
+          var colsNow = sampleImagePalette(imgEl);
+          if (colsNow) {
+            cacheCoverPalette(song, resolveSongCoverRawSrc(song, 'player'), rawSrc, colsNow);
+            setLiquidColors(colsNow[0], colsNow[1], colsNow[2], true);
+          }
+        } catch (e) {}
+      }
       // The <img> request is the primary request. Once it has completed, the
       // browser HTTP cache can satisfy this optional CacheStorage copy without
       // competing with the first visible paint.
@@ -8143,15 +8376,25 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   function updatePlayerUI(song) {
     var rawCoverUrl = resolveSongCoverRawSrc(song, 'player');
+    var listRawUrl = resolveSongCoverRawSrc(song, 'list');
     var coverUrl = getBestCoverDisplaySrc(rawCoverUrl);
+    var miniCoverUrl = smartCoverBlobUrls.has(rawCoverUrl)
+      ? smartCoverBlobUrls.get(rawCoverUrl)
+      : (smartCoverBlobUrls.has(listRawUrl) ? smartCoverBlobUrls.get(listRawUrl) : coverUrl);
+    var sKey = songCacheId(song);
+    // Extract cover palette BEFORE overwriting miniCover.src if the track row or previous img already has decoded pixels
+    extractPaletteFromCover(rawCoverUrl, song, listRawUrl);
     ['miniCover', 'miniVinylImg', 'vinylCenterArt', 'playerCoverImg', 'lyricsThumb', 'lyricsBackdropImg'].forEach(function (imgId) {
       var imgEl = document.getElementById(imgId);
-      if (imgEl && imgEl.dataset) imgEl.dataset.retriedDirect = '';
+      if (imgEl && imgEl.dataset) {
+        imgEl.dataset.retriedDirect = '';
+        imgEl.dataset.songKey = sKey;
+      }
     });
     document.getElementById('miniTitle').textContent = song.title;
     document.getElementById('miniArtist').textContent = song.artist || 'Grove Music';
-    document.getElementById('miniCover').src = coverUrl;
-    document.getElementById('miniVinylImg').src = coverUrl;
+    document.getElementById('miniCover').src = miniCoverUrl;
+    document.getElementById('miniVinylImg').src = miniCoverUrl;
     document.getElementById('miniPlayer').classList.add('active');
     document.body.classList.add('has-mini-player');
     document.getElementById('playerTitle').textContent = song.title;
@@ -8160,12 +8403,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     document.getElementById('vinylCenterArt').src = coverUrl;
     document.getElementById('lyricsTrackTitle').textContent = song.title;
     document.getElementById('lyricsTrackArtist').textContent = song.artist || 'Grove Music';
-    document.getElementById('lyricsThumb').src = coverUrl;
+    document.getElementById('lyricsThumb').src = miniCoverUrl;
     var lyrBackdropEl = document.getElementById('lyricsBackdropImg');
-    if (lyrBackdropEl) lyrBackdropEl.src = coverUrl;
+    if (lyrBackdropEl) lyrBackdropEl.src = miniCoverUrl || coverUrl;
     updateFavoriteButtonsForSong(song);
     applyPlayerMode(state.playerMode);
-    extractPaletteFromCover(rawCoverUrl);
     syncTimeLabels();
   }
 
@@ -9568,8 +9810,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var targetY = shouldOpen ? 0 : vh;
 
     if (shouldOpen) {
-      if (fullPlayerEl) fullPlayerEl.scrollTop = 0;
+      if (fullPlayerEl) {
+        fullPlayerEl.scrollTop = 0;
+        fullPlayerEl.classList.add('fp-opening');
+      }
       ensurePlayerCoverReady();
+      ensurePlayerPaletteReady();
       document.body.classList.add('overlay-scroll-lock');
       if (!state.playerOpen) {
         state.playerOpen = true;
@@ -9581,6 +9827,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       fullPlayerEl.setAttribute('aria-hidden', 'false');
       fullPlayerEl.classList.remove('spring-closing', 'is-closing');
       fullPlayerEl.classList.add('open');
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          if (fullPlayerEl) fullPlayerEl.classList.remove('fp-opening');
+        });
+      });
     } else {
       state.playerOpen = false;
       document.body.classList.remove('player-open');
@@ -9641,10 +9892,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     stopPlayerSpring();
     state.playerOpen = true;
     document.body.classList.add('player-open');
-    if (fullPlayerEl) fullPlayerEl.style.zIndex = '215';
+    if (fullPlayerEl) {
+      fullPlayerEl.style.zIndex = '215';
+      fullPlayerEl.scrollTop = 0;
+      fullPlayerEl.classList.add('fp-opening');
+    }
     document.body.classList.add('overlay-scroll-lock');
-    if (fullPlayerEl) fullPlayerEl.scrollTop = 0;
     ensurePlayerCoverReady();
+    ensurePlayerPaletteReady();
     fullPlayerEl.inert = false;
     fullPlayerEl.classList.remove('dragging', 'spring-anim', 'spring-closing', 'is-closing');
     fullPlayerEl.style.transform = '';
@@ -9658,6 +9913,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     requestAnimationFrame(function () {
       measureCoverCanvas();
       flushWebViewHitTest();
+      requestAnimationFrame(function () {
+        if (fullPlayerEl) fullPlayerEl.classList.remove('fp-opening');
+      });
     });
   }
   function closeFullPlayer() {
@@ -9749,6 +10007,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           if (dy < 0) {
             mpMoved = true;
             miniPlayerMoved = true;
+            ensurePlayerCoverReady();
+            ensurePlayerPaletteReady();
             fullPlayerEl.inert = false;
             fullPlayerEl.classList.add('dragging');
           } else {
@@ -10984,9 +11244,28 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     clearManualLyricsScrolling();
     state.lyricsUserScrollUntil = 0;
     state.lyricsSeekLockUntil = 0;
+    if (typeof ensurePlayerPaletteReady === 'function') ensurePlayerPaletteReady();
     var lyrView = document.getElementById('lyricsView');
-    lyrView.classList.add('open');
-    lyrView.classList.toggle('lyrics-style-classic', state.lyricsStyle === 'classic');
+    if (lyrView) {
+      var fpEl = document.getElementById('fullPlayer');
+      if (fpEl) {
+        var c1 = fpEl.style.getPropertyValue('--fp-c1');
+        var c2 = fpEl.style.getPropertyValue('--fp-c2');
+        var c3 = fpEl.style.getPropertyValue('--fp-c3');
+        if (c1) lyrView.style.setProperty('--fp-c1', c1);
+        if (c2) lyrView.style.setProperty('--fp-c2', c2);
+        if (c3) lyrView.style.setProperty('--fp-c3', c3);
+      }
+      var lyrBackdrop = document.getElementById('lyricsBackdropImg');
+      if (lyrBackdrop && state.currentSong) {
+        var rawCoverUrl = resolveSongCoverRawSrc(state.currentSong, 'player');
+        var listRawUrl = resolveSongCoverRawSrc(state.currentSong, 'list');
+        var curSrc = smartCoverBlobUrls.get(rawCoverUrl) || smartCoverBlobUrls.get(listRawUrl) || getBestCoverDisplaySrc(rawCoverUrl);
+        if (curSrc && lyrBackdrop.src !== curSrc) lyrBackdrop.src = curSrc;
+      }
+      lyrView.classList.add('open');
+      lyrView.classList.toggle('lyrics-style-classic', state.lyricsStyle === 'classic');
+    }
     pushOverlay('lyricsView', closeLyricsView);
     wakeVisualLoop();
     syncLyricsAnchorPadding();
