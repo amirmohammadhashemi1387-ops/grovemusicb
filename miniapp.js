@@ -1206,8 +1206,10 @@ export async function handleMiniApp(req, env) {
     return new Response(buildMiniAppHTML(), {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        // Always serve the latest shell; the large JS bundle is separately versioned.
-        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        // Do not let Telegram's WebView or an intermediary reuse a failed/stale shell.
+        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+        'Pragma': 'no-cache',
+        'Expires': '0',
         'X-Content-Type-Options': 'nosniff',
       },
     });
@@ -1218,9 +1220,10 @@ export async function handleMiniApp(req, env) {
     return new Response(buildMiniAppJS(), {
       headers: {
         'Content-Type': 'application/javascript; charset=utf-8',
-        // The HTML references a versioned URL. Cache the large client bundle
-        // briefly so Telegram does not have to rebuild/re-download it on every open.
-        'Cache-Control': 'public, max-age=300, stale-while-revalidate=120',
+        // Keep the active Telegram WebView from restoring an older JS bundle.
+        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+        'Pragma': 'no-cache',
+        'Expires': '0',
         'X-Content-Type-Options': 'nosniff',
       },
     });
@@ -1370,6 +1373,101 @@ export async function handleMiniApp(req, env) {
       isMember: Boolean(member.member),
       quota,
     });
+  }
+
+  // My Songs API: these routes are required by the Mini App's + button and
+  // personal-library loader. Keep every query scoped to the authenticated owner.
+  if (p === '/api/app/mysongs' && req.method === 'GET') {
+    const gate = await requireChannelMember(req, null, url, env);
+    if (!gate.ok) return gate.response;
+    const ownerId = Number(gate.authId);
+    if (!Number.isSafeInteger(ownerId) || ownerId <= 0) {
+      return json({ ok: false, error: 'AUTH_REQUIRED' }, 401);
+    }
+    try {
+      const [songRows, quota] = await Promise.all([
+        env.MY_DB.prepare(
+          "SELECT rowid AS id, file_id, title, artist, album, genre, artwork_url, source, owner_id, created_at " +
+          "FROM songs WHERE lower(COALESCE(source, ''))='user' AND owner_id=? AND file_id IS NOT NULL ORDER BY rowid DESC"
+        ).bind(ownerId).all(),
+        getUserDailyQuota(ownerId, env),
+      ]);
+      const songs = (songRows && songRows.results) || [];
+      return json({ ok: true, songs, total: songs.length, quota });
+    } catch (e) {
+      console.error('My Songs query failed:', e && e.message ? e.message : e);
+      return json({ ok: false, songs: [], total: 0, error: 'MYSONGS_QUERY_FAILED' }, 500);
+    }
+  }
+
+  if (p === '/api/app/mysongs/start' && req.method === 'POST') {
+    let body = {};
+    try { body = await req.json(); } catch (e) {}
+    const gate = await requireChannelMember(req, body, url, env);
+    if (!gate.ok) return gate.response;
+    const ownerId = Number(gate.authId);
+    if (!Number.isSafeInteger(ownerId) || ownerId <= 0) {
+      return json({ ok: false, error: 'AUTH_REQUIRED' }, 401);
+    }
+
+    const quota = await getUserDailyQuota(ownerId, env);
+    if (!quota.isAdmin && quota.remaining <= 0) {
+      return json({ ok: false, error: 'QUOTA_EXCEEDED', quota }, 429);
+    }
+
+    // Start the upload state directly and send the prompt through Bot API.
+    // This avoids relying on Telegram's deep-link Start button inside WebViews.
+    const userRow = await env.MY_DB.prepare(
+      'SELECT lang FROM user_states WHERE chat_id=?'
+    ).bind(ownerId).first();
+    const lang = sanitizeLang(userRow && userRow.lang, 'fa');
+    const remainingLabel = quota.isAdmin ? '∞' : (quota.remaining + '/' + quota.limit);
+    const messages = {
+      fa: '🎵 <b>افزودن به آهنگ‌های من</b>\n\nفایل‌های صوتی <b>MP3</b> یا <b>M4A</b> خود را ارسال کنید.\nسهمیه امروز شما: <b>' + remainingLabel + '</b>\n\nپس از ارسال فایل‌ها، روی دکمه <b>ذخیره</b> بزنید:',
+      en: '🎵 <b>Add to My Songs</b>\n\nSend your <b>MP3</b> or <b>M4A</b> audio files here.\nRemaining today: <b>' + remainingLabel + '</b>\n\nWhen finished, tap <b>Save</b>:',
+      ru: '🎵 <b>Добавить в Мои треки</b>\n\nОтправьте аудиофайлы <b>MP3</b> или <b>M4A</b>.\nОсталось сегодня: <b>' + remainingLabel + '</b>\n\nКогда закончите, нажмите <b>Сохранить</b>:',
+      ar: '🎵 <b>إضافة إلى أغانيّ</b>\n\nأرسل ملفات الصوت <b>MP3</b> أو <b>M4A</b> هنا.\nالمتبقي اليوم: <b>' + remainingLabel + '</b>\n\nبعد الإرسال اضغط على <b>حفظ</b>:'
+    };
+    const labels = {
+      fa: ['💾 ذخیره (0)', '❌ لغو'],
+      en: ['💾 Save (0)', '❌ Cancel'],
+      ru: ['💾 Сохранить (0)', '❌ Отмена'],
+      ar: ['💾 حفظ (0)', '❌ إلغاء']
+    };
+    try {
+      await env.MY_DB.prepare(
+        'INSERT INTO user_states(chat_id,state_type,payload) VALUES(?,?,?) ' +
+        'ON CONFLICT(chat_id) DO UPDATE SET state_type=excluded.state_type,payload=excluded.payload'
+      ).bind(ownerId, 'mysongs_upload', JSON.stringify({ draft: [] })).run();
+
+      const buttonLabels = labels[lang] || labels.fa;
+      await tgApiLocal('sendMessage', {
+        chat_id: ownerId,
+        text: messages[lang] || messages.fa,
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[
+            { text: buttonLabels[0], callback_data: 'mysongs_save' },
+            { text: buttonLabels[1], callback_data: 'mysongs_cancel' }
+          ]]
+        }
+      }, env);
+
+      return json({
+        ok: true,
+        sent: true,
+        botUrl: 'https://t.me/grovemusicbot',
+        quota,
+      });
+    } catch (e) {
+      console.error('My Songs upload prompt failed:', e && e.stack ? e.stack : e);
+      try {
+        await env.MY_DB.prepare(
+          'UPDATE user_states SET state_type=NULL,payload=NULL WHERE chat_id=? AND state_type=?'
+        ).bind(ownerId, 'mysongs_upload').run();
+      } catch (clearErr) {}
+      return json({ ok: false, error: 'BOT_MESSAGE_FAILED' }, 502);
+    }
   }
 
   // Public lyrics lookup used by the player. The previous Mini App bundle called
@@ -2294,7 +2392,7 @@ export function buildMiniAppHTML() {
     .search-icon { position: absolute; inset-inline-start: 13px; top: 50%; transform: translateY(-50%); color: var(--text-dim); pointer-events: none; display: flex; }
     .search-clear { position: absolute; inset-inline-end: 12px; top: 50%; transform: translateY(-50%); width: 22px; height: 22px; border-radius: var(--radius-full); background: rgba(255, 255, 255, 0.14); display: none; align-items: center; justify-content: center; font-size: 11px; cursor: pointer; color: #fff; }
 
-    .chips-row { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding: 0 16px 6px; scroll-padding-inline: 16px; scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%); mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%); }
+    .chips-row { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding: 12px 16px 6px; scroll-padding-inline: 16px; scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%); mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%); }
     .chips-row::-webkit-scrollbar { display: none; }
     .chip { padding: 6px 14px; border-radius: var(--radius-full); background: var(--surface); border: 1px solid var(--border); color: var(--text-dim); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: all 0.2s; }
     .chip.active { background: var(--primary); color: #fff; border-color: var(--primary); box-shadow: 0 2px 10px color-mix(in srgb, var(--primary) 34%, transparent); }
@@ -2725,6 +2823,9 @@ export function buildMiniAppHTML() {
     body.queue-sheet-open #miniPlayer.active { z-index: 260 !important; pointer-events: auto !important; visibility: visible !important; opacity: 1; bottom: calc(var(--safe-bottom) + 12px); transform: translateZ(0); }
     body.queue-sheet-open.select-mode #miniPlayer.active { opacity: 0 !important; pointer-events: none !important; visibility: hidden !important; transform: translate3d(0, 14px, 0) !important; }
     body.queue-sheet-open #queueSheet { z-index: 194; }
+    /* The Queue mini-player is visible above the Queue sheet, but must leave the
+       full player and its share/send sheets interactive when the full player opens. */
+    body.queue-sheet-open.player-open #miniPlayer.active { z-index: 90 !important; pointer-events: none !important; visibility: hidden !important; opacity: 0 !important; transform: translate3d(0, 14px, 0) !important; }
     body.queue-sheet-open.has-mini-player #queueSheet .sheet-body { padding-bottom: calc(var(--safe-bottom) + 86px); }
     #queueSheet .sheet-body { display: flex; flex-direction: column; overflow: hidden; max-height: 86vh; }
     .queue-sheet-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-shrink: 0; }
@@ -3752,7 +3853,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261115v21';
+      var base = '/app/app.js?v=20261115v22';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -7108,6 +7209,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var inQueue = document.getElementById('queueSheet').classList.contains('open');
     var inPlaylist = !inQueue && Boolean(state.openPlaylistId);
     var inMySongs = !inQueue && !inPlaylist && state.activeTab === 'tabMySongs';
+    var inFavorites = !inQueue && !inPlaylist && state.activeTab === 'tabFavorites';
     var addBtn = document.getElementById('msAddToQueue');
     var plBtn = document.getElementById('msAddToPlaylist');
     var remBtn = document.getElementById('msRemoveSelected');
@@ -7119,8 +7221,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       plBtn.disabled = state.selectedSongs.size === 0;
     }
     if (remBtn) {
-      remBtn.style.display = (inQueue || inPlaylist) ? 'inline-flex' : 'none';
-      remBtn.textContent = inPlaylist ? t('removeFromPlaylist') : (inQueue ? t('removeFromQueue') : t('remove'));
+      remBtn.style.display = (inQueue || inPlaylist || inFavorites) ? 'inline-flex' : 'none';
+      remBtn.textContent = inPlaylist ? t('removeFromPlaylist') : (inQueue ? t('removeFromQueue') : (inFavorites ? t('removeFromFav') : t('remove')));
       remBtn.disabled = state.selectedSongs.size === 0;
     }
     if (delBtn) {
@@ -7304,6 +7406,25 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       });
       return;
     }
+    if (!document.getElementById('queueSheet').classList.contains('open') && !state.openPlaylistId && state.activeTab === 'tabFavorites') {
+      var previousFavorites = state.favorites.slice();
+      state.favorites = state.favorites.filter(function (song) { return !selIds.has(String(song.id)); });
+      safeStore.set('gm_favorites', JSON.stringify(state.favorites));
+      exitSelectMode();
+      renderFavoritesTab();
+      updateFavoriteButtonsForSong(state.currentSong);
+      showToast(t('removedFav'), '🤍', function () {
+        var restored = state.favorites.slice();
+        previousFavorites.forEach(function (song) {
+          if (!restored.some(function (item) { return isSameSong(item, song); })) restored.push(song);
+        });
+        state.favorites = restored;
+        safeStore.set('gm_favorites', JSON.stringify(state.favorites));
+        renderFavoritesTab();
+        updateFavoriteButtonsForSong(state.currentSong);
+      });
+      return;
+    }
     if (state.openPlaylistId) {
       var pl = state.playlists.find(function (p) { return p.id === state.openPlaylistId; });
       if (!pl) return;
@@ -7323,6 +7444,75 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   });
 
   var audio = document.getElementById('audioEngine');
+  // Playback intent is independent from the media request/cache sequence. A user
+  // pause/stop invalidates every delayed canplay, timer, and stream-recovery play().
+  var playbackIntentSeq = 0;
+  var playbackWanted = false;
+  var playbackStartPending = false;
+  var pendingPlaybackRetryTimer = 0;
+  var pendingPlaybackCanPlayHandler = null;
+  var pendingPlaybackGestureHandler = null;
+  var activeStreamPlaybackToken = 0;
+  var activeStreamRetryCancel = null;
+  var playbackGestureEvents = ['pointerdown', 'touchstart', 'click', 'keydown'];
+  function clearPendingPlaybackRetries() {
+    if (pendingPlaybackRetryTimer) {
+      clearTimeout(pendingPlaybackRetryTimer);
+      pendingPlaybackRetryTimer = 0;
+    }
+    if (pendingPlaybackCanPlayHandler) {
+      audio.removeEventListener('canplay', pendingPlaybackCanPlayHandler);
+      pendingPlaybackCanPlayHandler = null;
+    }
+    if (pendingPlaybackGestureHandler) {
+      playbackGestureEvents.forEach(function (eventName) {
+        document.removeEventListener(eventName, pendingPlaybackGestureHandler, true);
+      });
+      pendingPlaybackGestureHandler = null;
+    }
+  }
+  function beginPlaybackIntent(wantsPlayback) {
+    playbackIntentSeq += 1;
+    playbackWanted = Boolean(wantsPlayback);
+    playbackStartPending = playbackWanted;
+    activeStreamPlaybackToken = playbackIntentSeq;
+    clearPendingPlaybackRetries();
+    if (!playbackWanted && typeof activeStreamRetryCancel === 'function') activeStreamRetryCancel();
+    if (!playbackWanted) state.deepLinkAutoplayPending = false;
+    return playbackIntentSeq;
+  }
+  function isCurrentPlaybackIntent(token, song) {
+    return playbackWanted && token === playbackIntentSeq && Boolean(state.currentSong) && (!song || isSameSong(state.currentSong, song));
+  }
+  function armPlaybackCanPlayRetry(token, song, delayMs) {
+    if (!isCurrentPlaybackIntent(token, song)) return;
+    clearPendingPlaybackRetries();
+    var retry = function () {
+      if (pendingPlaybackCanPlayHandler === retry) {
+        audio.removeEventListener('canplay', retry);
+        pendingPlaybackCanPlayHandler = null;
+      }
+      if (pendingPlaybackRetryTimer) {
+        clearTimeout(pendingPlaybackRetryTimer);
+        pendingPlaybackRetryTimer = 0;
+      }
+      if (!isCurrentPlaybackIntent(token, song) || !audio.paused) return;
+      try {
+        var retryPromise = audio.play();
+        if (retryPromise && typeof retryPromise.then === 'function') {
+          retryPromise.then(function () {
+            if (isCurrentPlaybackIntent(token, song)) {
+              playbackStartPending = false;
+              setPlayingVisuals(true);
+            }
+          }).catch(function () {});
+        }
+      } catch (e) {}
+    };
+    pendingPlaybackCanPlayHandler = retry;
+    audio.addEventListener('canplay', retry, { once: true });
+    pendingPlaybackRetryTimer = setTimeout(retry, Math.max(0, Number(delayMs) || 0));
+  }
   // The previous track's duration must never be shown while the next source loads.
   var audioDurationReadyForSong = false;
   audio.volume = 1;
@@ -7651,17 +7841,38 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   async function hydrateAudioCacheIndex() {
     var db = await openAudioCacheDb();
     if (!db) return;
-    var entries = await listAudioCacheMeta(db);
+    var records = await new Promise(function (resolve) {
+      try {
+        var tx = db.transaction([AUDIO_META_STORE, AUDIO_BLOB_STORE], 'readonly');
+        var metaReq = tx.objectStore(AUDIO_META_STORE).getAll();
+        var blobReq = tx.objectStore(AUDIO_BLOB_STORE).getAll();
+        var metas = [], blobs = [];
+        metaReq.onsuccess = function () { metas = Array.isArray(metaReq.result) ? metaReq.result : []; };
+        blobReq.onsuccess = function () { blobs = Array.isArray(blobReq.result) ? blobReq.result : []; };
+        tx.oncomplete = function () { resolve({ metas: metas, blobs: blobs }); };
+        tx.onerror = function () { resolve({ metas: [], blobs: [] }); };
+        tx.onabort = function () { resolve({ metas: [], blobs: [] }); };
+      } catch (e) { resolve({ metas: [], blobs: [] }); }
+    });
+    var blobByKey = new Map();
+    records.blobs.forEach(function (record) { if (record && record.key) blobByKey.set(String(record.key), record); });
     var nextKeys = new Set();
     var total = 0;
-    for (var i = 0; i < entries.length; i++) {
-      if (entries[i] && entries[i].key) {
-        nextKeys.add(entries[i].key);
-        total += Number(entries[i].size) || 0;
-      }
-    }
+    var minBytes = audioCacheRules ? audioCacheRules.MIN_VALID_BYTES : 4096;
+    var maxBytes = audioCacheRules ? audioCacheRules.MAX_SINGLE_TRACK_BYTES : (45 * 1024 * 1024);
+    records.metas.forEach(function (meta) {
+      if (!meta || !meta.key || meta.complete === false) return;
+      var blobRecord = blobByKey.get(String(meta.key));
+      if (!blobRecord || !blobRecord.bytes) return;
+      var bytes = blobRecord.bytes;
+      var byteLength = Number(bytes.byteLength || bytes.size) || 0;
+      var expectedLength = Number(meta.size) || 0;
+      if (byteLength < minBytes || byteLength > maxBytes || !expectedLength || byteLength !== expectedLength) return;
+      nextKeys.add(String(meta.key));
+      total += byteLength;
+    });
     cachedAudioKeys = nextKeys;
-    cachedAudioStats = { count: entries.length, totalBytes: total };
+    cachedAudioStats = { count: nextKeys.size, totalBytes: total };
     refreshCachedSongMarkers();
     updateAudioCacheStatsUI();
   }
@@ -7679,12 +7890,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         metaReq.onsuccess = function () { metaRes = metaReq.result || null; };
         blobReq.onsuccess = function () { blobRes = blobReq.result || null; };
         tx.oncomplete = function () {
-          if (blobRes && blobRes.bytes) {
-            var mime = (metaRes && metaRes.mime) || blobRes.mime || 'audio/mpeg';
-            try {
-              resolve({ meta: metaRes, blob: new Blob([blobRes.bytes], { type: mime }) });
-              return;
-            } catch (err) {}
+          if (blobRes && blobRes.bytes && metaRes && metaRes.complete !== false) {
+            var storedLength = Number(blobRes.bytes.byteLength || blobRes.bytes.size) || 0;
+            var expectedLength = Number(metaRes.size) || 0;
+            var minimumLength = audioCacheRules ? audioCacheRules.MIN_VALID_BYTES : 4096;
+            var maximumLength = audioCacheRules ? audioCacheRules.MAX_SINGLE_TRACK_BYTES : (45 * 1024 * 1024);
+            var mime = metaRes.mime || blobRes.mime || 'audio/mpeg';
+            if (storedLength >= minimumLength && storedLength <= maximumLength && storedLength === expectedLength) {
+              try {
+                resolve({ meta: metaRes, blob: new Blob([blobRes.bytes], { type: mime }) });
+                return;
+              } catch (err) {}
+            }
           }
           resolve(null);
         };
@@ -7779,6 +7996,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var db = await openAudioCacheDb();
     if (!db) return false;
     var byteLen = arrayBuf.byteLength || 0;
+    var minValidBytes = audioCacheRules.MIN_VALID_BYTES || 4096;
+    var maxSingleTrackBytes = audioCacheRules.MAX_SINGLE_TRACK_BYTES || (45 * 1024 * 1024);
+    if (byteLen < minValidBytes || byteLen > maxSingleTrackBytes) return false;
     var estQuota = 0;
     try {
       if (navigator.storage && typeof navigator.storage.estimate === 'function') {
@@ -7814,6 +8034,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           artist: song && song.artist ? String(song.artist) : '',
           mime: mime || 'audio/mpeg',
           size: byteLen,
+          complete: true,
           cachedAt: now,
           lastAccessedAt: now
         });
@@ -7881,11 +8102,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       activeCacheAbortCtrl = ctrl;
       try {
         var res = await fetch(streamUrl, ctrl ? { signal: ctrl.signal } : undefined);
-        if (!res.ok) return;
+        // A 206 body is only a range, not the complete track; never badge it as offline.
+        if (!res.ok || res.status === 206 || res.type === 'opaque') return;
         var ct = res.headers.get('content-type') || 'audio/mpeg';
         if (!audioCacheRules.isCacheableContentType(ct)) return;
+        var advertisedLength = parseInt(res.headers.get('content-length') || '0', 10) || 0;
         var buf = await res.arrayBuffer();
+        var receivedLength = buf && buf.byteLength ? buf.byteLength : 0;
         if (reqSeq !== playRequestSeq) return;
+        if (receivedLength < audioCacheRules.MIN_VALID_BYTES || receivedLength > audioCacheRules.MAX_SINGLE_TRACK_BYTES) return;
+        if (advertisedLength > 0 && advertisedLength !== receivedLength) return;
         await writeAudioToCache(song, cacheKey, buf, ct);
       } catch (e) {
       } finally {
@@ -7945,6 +8171,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       state.playbackPoolIndex = -1;
     }
     var isDeepLinkAutoplay = Boolean(playOpts.autoplayDeepLink);
+    var intentToken = beginPlaybackIntent(true);
     var reqSeq = ++playRequestSeq;
     clearTimeout(activeCacheDelayTimer);
     if (activeCacheAbortCtrl) {
@@ -8039,74 +8266,105 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
     function startPlaybackWithAutoplaySupport() {
       function cancelPendingAutoplayUnlock() {
-        ['pointerdown', 'touchstart', 'click', 'keydown'].forEach(function (evName) {
-          document.removeEventListener(evName, unlockAutoplayOnGesture, true);
-        });
-        audio.removeEventListener('canplay', retryAutoplayOnCanPlay);
+        if (pendingPlaybackGestureHandler === unlockAutoplayOnGesture) {
+          playbackGestureEvents.forEach(function (eventName) {
+            document.removeEventListener(eventName, unlockAutoplayOnGesture, true);
+          });
+          pendingPlaybackGestureHandler = null;
+        }
+        if (pendingPlaybackCanPlayHandler === retryAutoplayOnCanPlay) {
+          audio.removeEventListener('canplay', retryAutoplayOnCanPlay);
+          pendingPlaybackCanPlayHandler = null;
+        }
+        if (pendingPlaybackRetryTimer) {
+          clearTimeout(pendingPlaybackRetryTimer);
+          pendingPlaybackRetryTimer = 0;
+        }
       }
       function unlockAutoplayOnGesture(ev) {
-        if (reqSeq !== playRequestSeq || !state.deepLinkAutoplayPending) {
+        if (!isCurrentPlaybackIntent(intentToken, song) || !state.deepLinkAutoplayPending) {
           cancelPendingAutoplayUnlock();
           return;
         }
         var target = ev && ev.target;
-        if (target && target.closest && target.closest('#ctrlPlay, #miniPlayBtn, #lyrPlayBtn')) {
-          cancelPendingAutoplayUnlock();
-          return;
-        }
+        if (target && target.closest && target.closest('#ctrlPlay, #miniPlayBtn, #lyrPlayBtn')) return;
         initAudioContext(true);
         audio.muted = false;
         audio.volume = 1;
         if (audio.paused) {
-          audio.play().then(function () {
-            state.deepLinkAutoplayPending = false;
-            setPlayingVisuals(true);
-            cancelPendingAutoplayUnlock();
-          }).catch(function () {});
+          try {
+            var unlockPromise = audio.play();
+            if (unlockPromise && typeof unlockPromise.then === 'function') {
+              unlockPromise.then(function () {
+                if (!isCurrentPlaybackIntent(intentToken, song)) return;
+                state.deepLinkAutoplayPending = false;
+                playbackStartPending = false;
+                setPlayingVisuals(true);
+                cancelPendingAutoplayUnlock();
+              }).catch(function () {});
+            }
+          } catch (e) {}
         } else {
           state.deepLinkAutoplayPending = false;
           cancelPendingAutoplayUnlock();
         }
       }
       function retryAutoplayOnCanPlay() {
-        if (reqSeq !== playRequestSeq || !state.deepLinkAutoplayPending || !audio.paused) return;
+        if (!isCurrentPlaybackIntent(intentToken, song) || !state.deepLinkAutoplayPending || !audio.paused) return;
         audio.muted = false;
         audio.volume = 1;
-        audio.play().then(function () {
-          state.deepLinkAutoplayPending = false;
-          setPlayingVisuals(true);
-          cancelPendingAutoplayUnlock();
-        }).catch(function () {});
+        try {
+          var retryPromise = audio.play();
+          if (retryPromise && typeof retryPromise.then === 'function') {
+            retryPromise.then(function () {
+              if (!isCurrentPlaybackIntent(intentToken, song)) return;
+              state.deepLinkAutoplayPending = false;
+              playbackStartPending = false;
+              setPlayingVisuals(true);
+              cancelPendingAutoplayUnlock();
+            }).catch(function () {});
+          }
+        } catch (e) {}
       }
       function armAutoplayRecovery() {
+        if (!isCurrentPlaybackIntent(intentToken, song)) return;
         state.deepLinkAutoplayPending = true;
+        if (pendingPlaybackCanPlayHandler) audio.removeEventListener('canplay', pendingPlaybackCanPlayHandler);
+        pendingPlaybackCanPlayHandler = retryAutoplayOnCanPlay;
         audio.addEventListener('canplay', retryAutoplayOnCanPlay, { once: true });
-        ['pointerdown', 'touchstart', 'click', 'keydown'].forEach(function (evName) {
-          document.addEventListener(evName, unlockAutoplayOnGesture, true);
+        if (pendingPlaybackGestureHandler) {
+          playbackGestureEvents.forEach(function (eventName) {
+            document.removeEventListener(eventName, pendingPlaybackGestureHandler, true);
+          });
+        }
+        pendingPlaybackGestureHandler = unlockAutoplayOnGesture;
+        playbackGestureEvents.forEach(function (eventName) {
+          document.addEventListener(eventName, unlockAutoplayOnGesture, true);
         });
       }
       state.deepLinkAutoplayPending = isDeepLinkAutoplay;
-
-      var playPromise = audio.play();
-      if (playPromise && typeof playPromise.then === 'function') {
-        playPromise.then(function () {
-          if (reqSeq === playRequestSeq) {
-            setPlayingVisuals(true);
-            cancelPendingAutoplayUnlock();
-          }
-        }).catch(function (err) {
-          if (reqSeq !== playRequestSeq) return;
-
-          if (isDeepLinkAutoplay && err && err.name === 'NotAllowedError') {
-            audio.muted = true;
-            audio.play().then(function () {
-              if (reqSeq !== playRequestSeq) return;
+      var playPromise;
+      try { playPromise = audio.play(); } catch (playErr) { playPromise = Promise.reject(playErr); }
+      if (!playPromise || typeof playPromise.then !== 'function') return;
+      playPromise.then(function () {
+        if (!isCurrentPlaybackIntent(intentToken, song)) return;
+        playbackStartPending = false;
+        setPlayingVisuals(true);
+        cancelPendingAutoplayUnlock();
+      }).catch(function (err) {
+        if (!isCurrentPlaybackIntent(intentToken, song)) return;
+        if (isDeepLinkAutoplay && err && err.name === 'NotAllowedError') {
+          audio.muted = true;
+          try {
+            var mutedPromise = audio.play();
+            Promise.resolve(mutedPromise).then(function () {
+              if (!isCurrentPlaybackIntent(intentToken, song)) return;
               setTimeout(function () {
-                if (reqSeq !== playRequestSeq) return;
+                if (!isCurrentPlaybackIntent(intentToken, song)) return;
                 audio.muted = false;
                 audio.volume = 1;
                 setTimeout(function () {
-                  if (reqSeq !== playRequestSeq) return;
+                  if (!isCurrentPlaybackIntent(intentToken, song)) return;
                   if (audio.paused) {
                     try { audio.currentTime = 0; } catch (e0) {}
                     setPlayingVisuals(false);
@@ -8117,29 +8375,24 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
                 }, 80);
               }, 30);
             }).catch(function () {
-              if (reqSeq !== playRequestSeq) return;
+              if (!isCurrentPlaybackIntent(intentToken, song)) return;
               audio.muted = false;
               setPlayingVisuals(false);
               armAutoplayRecovery();
             });
-          } else if (isDeepLinkAutoplay) {
+          } catch (mutedError) {
+            audio.muted = false;
             setPlayingVisuals(false);
             armAutoplayRecovery();
-          } else {
-            setPlayingVisuals(false);
-            if (audio.paused) {
-              var autoRetryPlay = function() {
-                if (reqSeq === playRequestSeq && state.currentSong && isSameSong(state.currentSong, song) && audio.paused) {
-                  var retryP = audio.play();
-                  if (retryP && retryP.catch) retryP.catch(function(){});
-                }
-              };
-              audio.addEventListener('canplay', autoRetryPlay, { once: true });
-              setTimeout(autoRetryPlay, 350);
-            }
           }
-        });
-      }
+        } else if (isDeepLinkAutoplay) {
+          setPlayingVisuals(false);
+          armAutoplayRecovery();
+        } else {
+          setPlayingVisuals(false);
+          armPlaybackCanPlayRetry(intentToken, song, 350);
+        }
+      });
     }
 
     if (typeof activeStreamCleanup === 'function') { activeStreamCleanup(); activeStreamCleanup = null; }
@@ -8151,34 +8404,42 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var streamRetryTimer = 0;
     var waitingRetryTimer = 0;
     var streamRetryHandler = function () {
-      if (reqSeq !== playRequestSeq || !state.currentSong || !isSameSong(state.currentSong, song)) return;
+      if (reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) return;
       if (streamRetryCount >= 2 || !navigator.onLine) return;
       streamRetryCount += 1;
       clearTimeout(streamRetryTimer);
       streamRetryTimer = setTimeout(function () {
-        if (reqSeq !== playRequestSeq || !state.currentSong || !isSameSong(state.currentSong, song)) return;
+        if (reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) return;
         try { audio.load(); } catch (e) {}
-        if (audio.paused) {
+        if (audio.paused && isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) {
           var retryPlay = audio.play();
           if (retryPlay && retryPlay.catch) retryPlay.catch(function () {});
         }
       }, streamRetryCount * 700);
     };
     var clearWaitingRetry = function () { clearTimeout(waitingRetryTimer); waitingRetryTimer = 0; };
-    audio.addEventListener('error', streamRetryHandler);
-    audio.addEventListener('stalled', streamRetryHandler);
-    audio.addEventListener('waiting', function () {
-      if (reqSeq !== playRequestSeq) return;
+    var clearStreamRetryTimers = function () {
+      clearTimeout(streamRetryTimer);
+      streamRetryTimer = 0;
+      clearWaitingRetry();
+    };
+    activeStreamRetryCancel = clearStreamRetryTimers;
+    var waitingRetryHandler = function () {
+      if (reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) return;
       clearWaitingRetry();
       waitingRetryTimer = setTimeout(streamRetryHandler, 4500);
-    });
+    };
+    audio.addEventListener('error', streamRetryHandler);
+    audio.addEventListener('stalled', streamRetryHandler);
+    audio.addEventListener('waiting', waitingRetryHandler);
     audio.addEventListener('playing', clearWaitingRetry);
     audio.addEventListener('canplay', clearWaitingRetry);
     activeStreamCleanup = function () {
-      clearTimeout(streamRetryTimer);
-      clearWaitingRetry();
+      clearStreamRetryTimers();
+      if (activeStreamRetryCancel === clearStreamRetryTimers) activeStreamRetryCancel = null;
       audio.removeEventListener('error', streamRetryHandler);
       audio.removeEventListener('stalled', streamRetryHandler);
+      audio.removeEventListener('waiting', waitingRetryHandler);
       audio.removeEventListener('playing', clearWaitingRetry);
       audio.removeEventListener('canplay', clearWaitingRetry);
     };
@@ -8197,16 +8458,35 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function togglePlayPause() {
-    state.deepLinkAutoplayPending = false;
     if (!state.currentSong) {
       if (state.songs.length > 0) playSong(state.songs[0]);
       return;
     }
     initAudioContext(true);
-    if (audio.paused) {
-      audio.play().catch(function () {});
+    if (audio.paused && !(playbackWanted && playbackStartPending && !state.deepLinkAutoplayPending)) {
+      state.deepLinkAutoplayPending = false;
+      var intentToken = beginPlaybackIntent(true);
+      var songAtIntent = state.currentSong;
+      audio.muted = false;
+      audio.volume = 1;
+      try {
+        var playPromise = audio.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          playPromise.then(function () {
+            if (isCurrentPlaybackIntent(intentToken, songAtIntent)) {
+              playbackStartPending = false;
+              setPlayingVisuals(true);
+            }
+          }).catch(function () {
+            if (isCurrentPlaybackIntent(intentToken, songAtIntent)) armPlaybackCanPlayRetry(intentToken, songAtIntent, 250);
+          });
+        }
+      } catch (e) {
+        armPlaybackCanPlayRetry(intentToken, songAtIntent, 250);
+      }
       setPlayingVisuals(true);
     } else {
+      beginPlaybackIntent(false);
       audio.pause();
       setPlayingVisuals(false);
     }
@@ -8237,7 +8517,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       });
       if (res && res.song) {
         if (res.restartOnly) {
-          try { audio.currentTime = 0; audio.play().catch(function(){}); } catch (e) {}
+          var restartIntent = beginPlaybackIntent(true);
+          var restartSong = state.currentSong;
+          try { audio.currentTime = 0; var restartPromise = audio.play(); if (restartPromise && restartPromise.catch) restartPromise.catch(function () { if (isCurrentPlaybackIntent(restartIntent, restartSong)) armPlaybackCanPlayRetry(restartIntent, restartSong, 250); }); } catch (e) { armPlaybackCanPlayRetry(restartIntent, restartSong, 250); }
           return;
         }
         playSong(res.song, { preservePool: true, fromQueueEngine: true });
@@ -8262,7 +8544,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       return;
     }
     if (state.queue.length === 1) {
-      try { audio.currentTime = 0; audio.play().catch(function(){}); } catch (e) {}
+      var singleQueueIntent = beginPlaybackIntent(true);
+      var singleQueueSong = state.currentSong;
+      try { audio.currentTime = 0; var singleQueuePromise = audio.play(); if (singleQueuePromise && singleQueuePromise.catch) singleQueuePromise.catch(function () { if (isCurrentPlaybackIntent(singleQueueIntent, singleQueueSong)) armPlaybackCanPlayRetry(singleQueueIntent, singleQueueSong, 250); }); } catch (e) { armPlaybackCanPlayRetry(singleQueueIntent, singleQueueSong, 250); }
       return;
     }
     state.queueIndex = (state.queueIndex + 1) % state.queue.length;
@@ -8270,7 +8554,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function playPrevSong() {
-    if (audio.currentTime > 3) { audio.currentTime = 0; return; }
+    if (audio.currentTime > 3) {
+      var prevRestartIntent = beginPlaybackIntent(true);
+      var prevRestartSong = state.currentSong;
+      audio.currentTime = 0;
+      try { var prevRestartPromise = audio.play(); if (prevRestartPromise && prevRestartPromise.catch) prevRestartPromise.catch(function () { if (isCurrentPlaybackIntent(prevRestartIntent, prevRestartSong)) armPlaybackCanPlayRetry(prevRestartIntent, prevRestartSong, 250); }); } catch (e) { armPlaybackCanPlayRetry(prevRestartIntent, prevRestartSong, 250); }
+      return;
+    }
     if (playbackQueueRules) {
       var res = playbackQueueRules.stepPrev(state, { shuffle: state.shuffle });
       if (res && res.song) {
@@ -8329,6 +8619,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function advancePlaybackAfterEnd() {
+    if (!playbackWanted) return;
     var endedSong = state.currentSong;
     if (!endedSong) return;
     var endedKey = getPlaybackSongKey(endedSong);
@@ -8343,6 +8634,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     if (state.autoPlay === false) {
       endedTransitionSongKey = endedKey;
+      playbackStartPending = false;
       setPlayingVisuals(false);
       return;
     }
@@ -8364,12 +8656,27 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }, 420);
   }
   audio.addEventListener('play', function () {
+    if (!playbackWanted) {
+      try { audio.pause(); } catch (e) {}
+      playbackStartPending = false;
+      setPlayingVisuals(false);
+      return;
+    }
     audio.volume = 1;
     audio.muted = false;
     endedTransitionSongKey = '';
     setPlayingVisuals(true);
   });
-  audio.addEventListener('playing', function () { setPlayingVisuals(true); syncTimeLabels(); });
+  audio.addEventListener('playing', function () {
+    if (!playbackWanted) {
+      try { audio.pause(); } catch (e) {}
+      playbackStartPending = false;
+      return;
+    }
+    playbackStartPending = false;
+    setPlayingVisuals(true);
+    syncTimeLabels();
+  });
   function rememberEndProgress() {
     if (!state.currentSong || audio.seeking || Date.now() < suppressEndDetectionUntil) return;
     var key = getPlaybackSongKey(state.currentSong);
@@ -8393,7 +8700,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (c >= d - tailWindow) playbackEndEvidence.nearEndAt = now;
   }
   function maybeAdvanceAfterTerminalPause() {
-    if (!state.currentSong || state.autoPlay === false || audio.seeking || Date.now() < suppressEndDetectionUntil) return;
+    if (!playbackWanted || !state.currentSong || state.autoPlay === false || audio.seeking || Date.now() < suppressEndDetectionUntil) return;
     var key = getPlaybackSongKey(state.currentSong);
     if (endedTransitionSongKey === key) return;
     var d = Number(audio.duration);
@@ -9383,10 +9690,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (vinylActive) {
         if (vinylSpeed > 0) vinylAngle = (vinylAngle + vinylSpeed * dt) % 360;
         var rotStr = 'rotate(' + vinylAngle.toFixed(2) + 'deg)';
-        if (state.playerOpen && vinylDiscEl && !isPlayerTransitioning) {
-          if (vinylDiscEl.style.transform !== rotStr) vinylDiscEl.style.transform = rotStr;
-        } else if (state.currentSong && !state.playerOpen && miniVinylEl) {
-          if (miniVinylEl.style.transform !== rotStr) miniVinylEl.style.transform = rotStr;
+        if (state.currentSong) {
+          if (vinylDiscEl && vinylDiscEl.style.transform !== rotStr) vinylDiscEl.style.transform = rotStr;
+          if (miniVinylEl && miniVinylEl.style.transform !== rotStr) miniVinylEl.style.transform = rotStr;
         }
       }
 
@@ -11465,13 +11771,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           initData: initStr
         })
       });
-      var d = await res.json();
+      var d = await res.json().catch(function () { return null; });
       if (handleApiMembershipDenied(res, d)) return;
       if (d && d.quota) {
         state.mySongsQuota = d.quota;
         updateMySongsQuotaBadges();
       }
-      if (!d || !d.ok || !d.botUrl) {
+      if (res.status === 429 || (d && d.error === 'QUOTA_EXCEEDED')) {
+        showToast(t('mySongsQuotaExceeded'), '⚠️');
+        return;
+      }
+      if (!res.ok || !d || !d.ok || !d.botUrl) {
         showToast(t(d && d.error === 'NO_USER_ID' ? 'mySongsStartErr' : 'connErr'), '⚠️');
         return;
       }
@@ -11949,7 +12259,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
               return;
             }
           }
-          playSong(track, { preservePool: true });
+          // Older/restored Queue entries may not yet be represented in the
+          // section/priority engine. Promote the visible Queue order to the
+          // playback section so Previous/Next traverse the actual Queue.
+          var queueSnapshot = state.queue.slice();
+          state.priorityQueue = [];
+          playSong(track, { queueList: queueSnapshot, sectionSource: 'queue' });
         },
         onReorder: function (fromIdx, toIdx) {
           var priIds = new Set(state.priorityQueue.map(function (p) { return String(p.id); }));
@@ -13156,7 +13471,51 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   applyI18n();
   verifyMembershipAndBoot();
 
+  var GROVE_REENTRY_HIDDEN_KEY = 'gm_webview_hidden_at_v1';
+  var GROVE_REENTRY_RELOAD_KEY = 'gm_webview_reload_at_v1';
+  var GROVE_REENTRY_PENDING_KEY = 'gm_webview_reload_pending_v1';
+  var GROVE_REENTRY_ATTEMPTS_KEY = 'gm_webview_reload_attempts_v1';
+  function markGroveWebViewInactive() {
+    if (window.__groveResumeReloading) return;
+    try { localStorage.setItem(GROVE_REENTRY_HIDDEN_KEY, String(Date.now())); } catch (e) {}
+  }
+  function recoverGroveTopLevelDocumentIfNeeded() {
+    if (window.__groveResumeReloading) return true;
+    var hiddenAt = 0, lastReloadAt = 0, pendingAt = 0, attempts = 0;
+    try {
+      hiddenAt = Number(localStorage.getItem(GROVE_REENTRY_HIDDEN_KEY)) || 0;
+      lastReloadAt = Number(localStorage.getItem(GROVE_REENTRY_RELOAD_KEY)) || 0;
+      pendingAt = Number(localStorage.getItem(GROVE_REENTRY_PENDING_KEY)) || 0;
+      attempts = Number(localStorage.getItem(GROVE_REENTRY_ATTEMPTS_KEY)) || 0;
+    } catch (e) {}
+    var now = Date.now();
+    var firstResume = Boolean(hiddenAt && now - hiddenAt >= 1800 && !pendingAt);
+    // If the first top-level navigation itself hit a transient connection reset,
+    // allow one more attempt on the next activation, but never loop indefinitely.
+    var retryFailedResume = Boolean(pendingAt && now - pendingAt >= 15000 && attempts < 2);
+    if (!firstResume && !retryFailedResume) return false;
+    // Telegram may fire focus, pageshow, visibilitychange and activated together.
+    if (lastReloadAt && now - lastReloadAt < 12000) return false;
+    window.__groveResumeReloading = true;
+    try {
+      localStorage.setItem(GROVE_REENTRY_RELOAD_KEY, String(now));
+      localStorage.setItem(GROVE_REENTRY_PENDING_KEY, String(now));
+      localStorage.setItem(GROVE_REENTRY_ATTEMPTS_KEY, String(attempts + 1));
+      localStorage.removeItem(GROVE_REENTRY_HIDDEN_KEY);
+    } catch (e) {}
+    try {
+      var resumeUrl = new URL(window.location.href);
+      resumeUrl.searchParams.set('_gm_resume', String(now));
+      window.location.replace(resumeUrl.toString());
+      return true;
+    } catch (e) {
+      try { window.location.reload(); return true; } catch (reloadErr) {}
+    }
+    window.__groveResumeReloading = false;
+    return false;
+  }
   function onAppForegrounded() {
+    if (recoverGroveTopLevelDocumentIfNeeded()) return;
     verifyMembershipAndBoot({ silent: true }).then(function (ok) {
       if (!ok) return;
       syncLangFromServer();
@@ -13165,14 +13524,29 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   window.addEventListener('focus', onAppForegrounded);
   window.addEventListener('pageshow', onAppForegrounded);
+  window.addEventListener('pagehide', markGroveWebViewInactive);
+  window.addEventListener('beforeunload', markGroveWebViewInactive);
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible') onAppForegrounded();
+    if (document.visibilityState === 'hidden') markGroveWebViewInactive();
+    else if (document.visibilityState === 'visible') onAppForegrounded();
   });
+  if (TG && typeof TG.onEvent === 'function') {
+    try {
+      TG.onEvent('deactivated', markGroveWebViewInactive);
+      TG.onEvent('activated', onAppForegrounded);
+    } catch (e) {}
+  }
   setInterval(function () {
     if (document.visibilityState === 'visible' && state.isMember) syncLangFromServer();
   }, 25000);
 
   window.__groveBootDone = true;
+  // A successful client boot confirms that the document navigation recovered.
+  try {
+    localStorage.removeItem(GROVE_REENTRY_PENDING_KEY);
+    localStorage.removeItem(GROVE_REENTRY_ATTEMPTS_KEY);
+    localStorage.removeItem(GROVE_REENTRY_HIDDEN_KEY);
+  } catch (e) {}
   var oldErr = document.getElementById('groveBootError');
   if (oldErr) oldErr.remove();
 })();`;
