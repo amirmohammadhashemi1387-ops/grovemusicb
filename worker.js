@@ -123,15 +123,15 @@ const T = {
     no_failed_songs: '✅ همه آهنگ‌ها دارای لینک کانال هستند و هیچ آهنگ ناموفقی وجود ندارد.',
     failed_songs_header: '⚠️ <b>آهنگ‌های فاقد لینک کانال ({n}):</b>\nبرای هر آهنگ روی «اضافه کردن لینک» بزنید:',
     next_failed_btn: '➡️ صفحه بعدی آهنگ‌های ناموفق',
-    mysongs_prompt: '🎵 <b>افزودن به آهنگ‌های من</b>\n\nفایل‌های صوتی <b>MP3</b> یا <b>M4A</b> خود را ارسال کنید.\nسهمیه امروز شما: <b>{rem}</b>\n\nپس از ارسال فایل‌ها، روی دکمه <b>ذخیره</b> بزنید:',
+    mysongs_prompt: '🎵 <b>افزودن به آهنگ‌های من</b>\n\nفایل‌های صوتی <b>MP3</b> یا <b>M4A</b> خود را ارسال کنید تا فوراً به کتابخانه آهنگ‌های شما افزوده شوند.\nسهمیه امروز شما: <b>{rem}</b>',
     mysongs_quota_full: '⚠️ سهمیه روزانه شما (۱۰ آهنگ در روز به وقت تهران) تکمیل شده است.',
     mysongs_bad_format: '⚠️ فقط فایل‌های صوتی <b>MP3</b> یا <b>M4A</b> پذیرفته می‌شوند.',
-    mysongs_added: '✅ به لیست پیش‌نویس اضافه شد ({count}): <b>{song}</b>\nفایل بعدی را بفرستید یا دکمه <b>ذخیره</b> را بزنید.',
-    mysongs_save_btn: '💾 ذخیره ({count})',
+    mysongs_added: '✅ آهنگ <b>{song}</b> به آهنگ‌های شما افزوده شد!',
+    mysongs_save_btn: '💾 ذخیره',
     mysongs_cancel_btn: '❌ لغو',
-    mysongs_empty_draft: '⚠️ هنوز فایلی ارسال نکرده‌اید.',
-    mysongs_saved: '✅ <b>{n}</b> آهنگ با موفقیت در «آهنگ‌های من» ثبت شد!',
-    mysongs_cancelled: '❌ ارسال آهنگ لغو شد.',
+    mysongs_empty_draft: '⚠️ فایلی یافت نشد.',
+    mysongs_saved: '✅ آهنگ با موفقیت در «آهنگ‌های من» ثبت شد!',
+    mysongs_cancelled: '❌ عملیات لغو شد.',
     mysongs_open_btn: '🎵 مشاهده در آهنگ‌های من'
   },
   en: {
@@ -234,14 +234,14 @@ const T = {
     no_failed_songs: '✅ All songs already have a valid channel link.',
     failed_songs_header: '⚠️ <b>Songs without channel link ({n}):</b>\nTap "Add Link" on any track:',
     next_failed_btn: '➡️ Next Unlinked Songs',
-    mysongs_prompt: '🎵 <b>Add to My Songs</b>\n\nSend your <b>MP3</b> or <b>M4A</b> audio files here.\nRemaining today: <b>{rem}</b>\n\nWhen finished, tap <b>Save</b>:',
+    mysongs_prompt: '🎵 <b>Add to My Songs</b>\n\nSend your <b>MP3</b> or <b>M4A</b> audio files here to instantly add them to your music library.\nRemaining today: <b>{rem}</b>',
     mysongs_quota_full: '⚠️ Your daily upload quota (10 songs/day Tehran time) is full.',
     mysongs_bad_format: '⚠️ Only <b>MP3</b> or <b>M4A</b> audio files are accepted.',
-    mysongs_added: '✅ Added to draft ({count}): <b>{song}</b>\nSend another file or tap <b>Save</b>.',
-    mysongs_save_btn: '💾 Save ({count})',
+    mysongs_added: '✅ <b>{song}</b> added to your songs!',
+    mysongs_save_btn: '💾 Save',
     mysongs_cancel_btn: '❌ Cancel',
-    mysongs_empty_draft: '⚠️ You have not sent any audio files yet.',
-    mysongs_saved: '✅ <b>{n}</b> song(s) saved to My Songs!',
+    mysongs_empty_draft: '⚠️ No audio files found.',
+    mysongs_saved: '✅ Song(s) saved to My Songs!',
     mysongs_cancelled: '❌ Upload cancelled.',
     mysongs_open_btn: '🎵 Open My Songs'
   },
@@ -337,15 +337,15 @@ const T = {
     no_failed_songs: '✅ У всех треков есть ссылка канала.',
     failed_songs_header: '⚠️ <b>Треки без ссылки канала ({n}):</b>',
     next_failed_btn: '➡️ Следующие треки',
-    mysongs_prompt: '🎵 <b>Добавить в Мои треки</b>\n\nОтправьте аудиофайлы <b>MP3</b> или <b>M4A</b>.\nОсталось сегодня: <b>{rem}</b>\n\nКогда закончите, нажмите <b>Сохранить</b>:',
+    mysongs_prompt: '🎵 <b>Добавить в Мои треки</b>\n\nОтправьте аудиофайлы <b>MP3</b> или <b>M4A</b>, чтобы сразу добавить их в свою библиотеку.\nОсталось сегодня: <b>{rem}</b>',
     mysongs_quota_full: '⚠️ Дневной лимит (10 треков в день по Тегерану) исчерпан.',
     mysongs_bad_format: '⚠️ Принимаются только файлы <b>MP3</b> и <b>M4A</b>.',
-    mysongs_added: '✅ Добавлено в черновик ({count}): <b>{song}</b>\nОтправьте ещё или нажмите <b>Сохранить</b>.',
-    mysongs_save_btn: '💾 Сохранить ({count})',
+    mysongs_added: '✅ Трек <b>{song}</b> добавлен в ваши треки!',
+    mysongs_save_btn: '💾 Сохранить',
     mysongs_cancel_btn: '❌ Отмена',
-    mysongs_empty_draft: '⚠️ Вы ещё не отправили аудиофайлы.',
-    mysongs_saved: '✅ Сохранено треков в «Мои треки»: <b>{n}</b>!',
-    mysongs_cancelled: '❌ Загрузка отменена.',
+    mysongs_empty_draft: '⚠️ Аудиофайлы не найдены.',
+    mysongs_saved: '✅ Трек успешно сохранён в «Мои треки»!',
+    mysongs_cancelled: '❌ Отменено.',
     mysongs_open_btn: '🎵 Открыть Мои треки'
   },
   ar: {
@@ -440,15 +440,15 @@ const T = {
     no_failed_songs: '✅ جميع الأغاني تحتوي على رابط قناة.',
     failed_songs_header: '⚠️ <b>الأغاني بدون رابط قناة ({n}):</b>',
     next_failed_btn: '➡️ الأغاني التالية',
-    mysongs_prompt: '🎵 <b>إضافة إلى أغانيّ</b>\n\nأرسل ملفات الصوت <b>MP3</b> أو <b>M4A</b> هنا.\nالمتبقي اليوم: <b>{rem}</b>\n\nبعد الإرسال اضغط على <b>حفظ</b>:',
-    mysongs_quota_full: '⚠️ لقد استهلكت حصتك اليومية (١٠ أغاني يومياً بتوقيت طهران).',
+    mysongs_prompt: '🎵 <b>إضافة إلى أغانيّ</b>\n\nأرسل ملفات الصوت <b>MP3</b> أو <b>M4A</b> وستتم إضافتها فوراً إلى مكتبتك.\nالمتبقي اليوم: <b>{rem}</b>',
+    mysongs_quota_full: '⚠️ لقد استهلكت حصتك اليومية (١٠ أغاني يومياً بتوقیت طهران).',
     mysongs_bad_format: '⚠️ يتم قبول ملفات <b>MP3</b> أو <b>M4A</b> فقط.',
-    mysongs_added: '✅ تمت الإضافة للمسودة ({count}): <b>{song}</b>\nأرسل ملفاً آخر أو اضغط <b>حفظ</b>.',
-    mysongs_save_btn: '💾 حفظ ({count})',
+    mysongs_added: '✅ تمت إضافة <b>{song}</b> إلى أغانيّ!',
+    mysongs_save_btn: '💾 حفظ',
     mysongs_cancel_btn: '❌ إلغاء',
-    mysongs_empty_draft: '⚠️ لم ترسل أي ملف صوتي بعد.',
-    mysongs_saved: '✅ تم حفظ <b>{n}</b> أغنية في «أغانيّ»!',
-    mysongs_cancelled: '❌ تم إلغاء الإرسال.',
+    mysongs_empty_draft: '⚠️ لم يتم العثور على ملفات صوتية.',
+    mysongs_saved: '✅ تم حفظ الأغنية في «أغانيّ» بنجاح!',
+    mysongs_cancelled: '❌ تم الإلغاء.',
     mysongs_open_btn: '🎵 فتح أغانيّ'
   }
 };
@@ -773,6 +773,233 @@ async function incrementUserDailyQuota(chatId, env, delta = 1) {
   }
 }
 
+const AUTOGENRE_DAILY_LIMIT = 200;
+const AUTOGENRE_SAFE_QUOTA_PCT = 0.60;
+const AUTOGENRE_MAX_DAILY_CALLS = Math.floor(AUTOGENRE_DAILY_LIMIT * AUTOGENRE_SAFE_QUOTA_PCT); // 120 calls per day
+
+async function getAutoGenreDailyUsage(env) {
+  const dayKey = getTehranDayKey();
+  const settingKey = 'autogenre_usage_' + dayKey;
+  try {
+    const row = await env.MY_DB.prepare('SELECT value FROM settings WHERE key=?').bind(settingKey).first();
+    const parsed = Number(row && row.value) || 0;
+    return { dayKey, used: Math.max(0, parsed), max: AUTOGENRE_MAX_DAILY_CALLS };
+  } catch (e) {
+    return { dayKey, used: 0, max: AUTOGENRE_MAX_DAILY_CALLS };
+  }
+}
+
+async function incrementAutoGenreDailyUsage(env, count = 1) {
+  const dayKey = getTehranDayKey();
+  const settingKey = 'autogenre_usage_' + dayKey;
+  try {
+    const existing = await env.MY_DB.prepare('SELECT value FROM settings WHERE key=?').bind(settingKey).first();
+    const current = Number(existing && existing.value) || 0;
+    const next = current + Math.max(1, count);
+    await env.MY_DB.prepare(
+      'INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value'
+    ).bind(settingKey, String(next)).run();
+    return next;
+  } catch (e) {
+    return 0;
+  }
+}
+
+async function runAutoGenreClassification(chatId, env, lang, opts = {}) {
+  const isPersian = (lang || 'fa') === 'fa';
+  
+  // Total unclassified songs remaining
+  const countRow = await env.MY_DB.prepare(
+    "SELECT COUNT(*) AS c FROM songs WHERE file_id IS NOT NULL AND (genre IS NULL OR trim(genre) = '' OR lower(trim(genre)) IN ('other', 'trend', 'remix', 'bass', 'all', 'music', 'audio', 'unknown')) AND rowid NOT IN (SELECT song_rowid FROM autogenre_jobs WHERE status = 'done')"
+  ).first();
+  const initialRemaining = Number(countRow && countRow.c) || 0;
+
+  if (initialRemaining === 0) {
+    const emptyText = isPersian
+      ? '✅ تمام آهنگ‌های مینی‌اپ قبلاً بررسی شده‌اند یا دارای دسته‌بندی مشخص هستند و موردی برای پردازش وجود ندارد.'
+      : '✅ All library songs have already been checked or categorized.';
+    return tgApi('sendMessage', { chat_id: chatId, text: emptyText, parse_mode: 'HTML' }, env);
+  }
+
+  const quotaInfo = await getAutoGenreDailyUsage(env);
+  if (quotaInfo.used >= quotaInfo.max) {
+    const quotaMsg = isPersian
+      ? `⚠️ <b>توقف هوشمند به دلیل سقف ۶۰٪ سهمیه:</b>\nسقف ۶۰٪ سهمیه روزانه منابع خارجی (${quotaInfo.used}/${quotaInfo.max} درخواست در روز) استفاده شده است.\nبرای حفظ سهمیه روزهای بعد، پردازش متوقف شد. لطفاً فردا مجدداً دستور <code>/setgener</code> را ارسال فرمایید.`
+      : `⚠️ Daily 60% source quota reached (${quotaInfo.used}/${quotaInfo.max}). Please run /setgener again tomorrow.`;
+    return tgApi('sendMessage', { chat_id: chatId, text: quotaMsg, parse_mode: 'HTML' }, env);
+  }
+
+  let statusMsgId = opts.messageId || null;
+  if (!statusMsgId) {
+    const startedNotice = await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: isPersian
+        ? `⏳ <b>در حال بررسی و دسته‌بندی خودکار ژانرها...</b>\nصف باقی‌مانده: <b>${initialRemaining}</b> آهنگ\nلطفاً شکیبا باشید.`
+        : `⏳ <b>Classifying genres...</b>\nQueued: <b>${initialRemaining}</b> tracks. Please wait.`,
+      parse_mode: 'HTML'
+    }, env);
+    statusMsgId = startedNotice && startedNotice.result && startedNotice.result.message_id;
+  }
+
+  const batchLimit = Math.min(30, Math.max(1, quotaInfo.max - quotaInfo.used));
+  const { results: candidates } = await env.MY_DB.prepare(
+    "SELECT rowid AS id, file_id, title, artist, album, genre, source FROM songs WHERE file_id IS NOT NULL AND (genre IS NULL OR trim(genre) = '' OR lower(trim(genre)) IN ('other', 'trend', 'remix', 'bass', 'all', 'music', 'audio', 'unknown')) AND rowid NOT IN (SELECT song_rowid FROM autogenre_jobs WHERE status = 'done') ORDER BY rowid ASC LIMIT ?"
+  ).bind(batchLimit).all();
+
+  let processedCount = 0;
+  let updatedCount = 0;
+  let unresolvedCount = 0;
+  let stoppedDueToQuota = false;
+  const C = cfg(env);
+
+  for (const song of candidates || []) {
+    const songRowId = Number(song.id);
+    const artist = String(song.artist || '').trim();
+    const title = String(song.title || '').trim();
+
+    // Fast local heuristic first (free, no quota consumed)
+    let detected = inferMultiGenres(artist, title, []).filter(g => !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase()));
+
+    if (!detected.length) {
+      if (quotaInfo.used >= quotaInfo.max) {
+        stoppedDueToQuota = true;
+        break;
+      }
+
+      quotaInfo.used = await incrementAutoGenreDailyUsage(env, 1);
+      const rawGenres = [];
+      const query = [artist === 'Unknown Artist' ? '' : artist, title === 'Unknown Title' ? '' : title].filter(Boolean).join(' ').trim();
+
+      if (query) {
+        // Source 1: iTunes
+        try {
+          const it = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(query) + '&entity=song&limit=1', { signal: AbortSignal.timeout(3500) });
+          const id = await it.json();
+          const tr = id && id.results && id.results[0];
+          if (tr && tr.primaryGenreName) rawGenres.push(tr.primaryGenreName);
+        } catch (e) {}
+
+        // Source 2: Deezer
+        if (!rawGenres.length) {
+          try {
+            const ds = await fetch('https://api.deezer.com/search?q=' + encodeURIComponent(query) + '&limit=1', { signal: AbortSignal.timeout(3500) });
+            const dd = await ds.json();
+            const tr = dd && dd.data && dd.data[0];
+            if (tr && tr.id) {
+              const td = await (await fetch('https://api.deezer.com/track/' + tr.id, { signal: AbortSignal.timeout(3500) })).json();
+              if (td && td.genres && td.genres.data && td.genres.data[0] && td.genres.data[0].name) {
+                rawGenres.push(td.genres.data[0].name);
+              }
+            }
+          } catch (e) {}
+        }
+
+        // Source 3: Last.fm
+        if (!rawGenres.length && C.LASTFM) {
+          try {
+            const lf = await fetch('https://ws.audioscrobbler.com/2.0/?method=artist.getTopTags&api_key=' + encodeURIComponent(C.LASTFM) + '&artist=' + encodeURIComponent(artist) + '&format=json', { signal: AbortSignal.timeout(3500) });
+            const ld = await lf.json();
+            if (ld && ld.toptags && ld.toptags.tag) {
+              const tags = Array.isArray(ld.toptags.tag) ? ld.toptags.tag : [ld.toptags.tag];
+              tags.slice(0, 4).forEach(x => { if (x.name) rawGenres.push(x.name); });
+            }
+          } catch (e) {}
+        }
+
+        // Source 4: Workers AI
+        if (!rawGenres.length && env.AI) {
+          try {
+            const ai = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+              messages: [
+                { role: 'system', content: 'Reply ONLY with 2-4 comma-separated music genres (e.g. Phonk, Pop, Hip-Hop, Rock, Electronic, Rap, Funk). No explanations.' },
+                { role: 'user', content: 'Artist: ' + artist + ', Title: ' + title }
+              ],
+              temperature: 0.1,
+              max_tokens: 30
+            });
+            if (ai && ai.response) {
+              String(ai.response).split(',').map(g => g.trim().replace(/^[-*\s]+/, '')).filter(g => g.length > 1 && g.length < 25).forEach(g => rawGenres.push(g));
+            }
+          } catch (e) {}
+        }
+      }
+
+      detected = inferMultiGenres(artist, title, rawGenres).filter(g => !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase()));
+    }
+
+    if (detected.length > 0) {
+      const genreString = detected.slice(0, 5).join(', ');
+      await env.MY_DB.prepare('UPDATE songs SET genre=? WHERE rowid=?').bind(genreString, songRowId).run();
+      updatedCount++;
+    } else {
+      await env.MY_DB.prepare("UPDATE songs SET genre='Other' WHERE rowid=? AND (genre IS NULL OR trim(genre)='')").bind(songRowId).run();
+      unresolvedCount++;
+    }
+
+    // Mark done in autogenre_jobs so this song is NEVER retried
+    await env.MY_DB.prepare(
+      "INSERT INTO autogenre_jobs(song_rowid, status, attempts, updated_at) VALUES(?, 'done', 1, datetime('now')) ON CONFLICT(song_rowid) DO UPDATE SET status='done', attempts=attempts+1, updated_at=datetime('now')"
+    ).bind(songRowId).run();
+
+    processedCount++;
+    await new Promise(r => setTimeout(r, 100));
+  }
+
+  // Count remaining after this batch
+  const remCountRow = await env.MY_DB.prepare(
+    "SELECT COUNT(*) AS c FROM songs WHERE file_id IS NOT NULL AND (genre IS NULL OR trim(genre) = '' OR lower(trim(genre)) IN ('other', 'trend', 'remix', 'bass', 'all', 'music', 'audio', 'unknown')) AND rowid NOT IN (SELECT song_rowid FROM autogenre_jobs WHERE status = 'done')"
+  ).first();
+  const remainingAfter = Number(remCountRow && remCountRow.c) || 0;
+
+  let report = isPersian ? '🎧 <b>گزارش بررسی و دسته‌بندی ژانرها (/setgener):</b>\n' : '🎧 <b>Auto Genre Classification Report (/setgener):</b>\n';
+  report += '━━━━━━━━━━━━━━━━━━━━\n';
+  report += isPersian ? `✅ آهنگ‌های بررسی‌شده در این نوبت: <b>${processedCount}</b>\n` : `✅ Processed this batch: <b>${processedCount}</b>\n`;
+  report += isPersian ? `🎯 دسته‌بندی موفق در ژانرها: <b>${updatedCount}</b>\n` : `🎯 Categorized: <b>${updatedCount}</b>\n`;
+  report += isPersian ? `📁 نامشخص (تعیین‌شده به عنوان Other): <b>${unresolvedCount}</b>\n` : `📁 Unclassified (set to Other): <b>${unresolvedCount}</b>\n`;
+  report += isPersian ? `📊 مصرف سهمیه امروز: <b>${quotaInfo.used}/${quotaInfo.max}</b> (سقف ۶۰٪)\n` : `📊 Daily quota used: <b>${quotaInfo.used}/${quotaInfo.max}</b> (60% cap)\n`;
+  report += isPersian ? `📦 باقی‌مانده در صف بررسی: <b>${remainingAfter}</b> آهنگ\n` : `📦 Remaining in queue: <b>${remainingAfter}</b>\n`;
+  report += '━━━━━━━━━━━━━━━━━━━━\n';
+
+  if (stoppedDueToQuota) {
+    report += isPersian
+      ? '⚠️ <b>توقف به دلیل سقف ۶۰٪:</b> سهمیه ۶۰٪ روزانه منابع خارجی مصرف شد. برای حفظ پایداری و سهمیه روزهای بعد، پردازش متوقف گردید. لطفاً فردا مجدداً دستور را اجرا فرمایید.'
+      : '⚠️ <b>60% Daily cap reached:</b> Processing paused to protect quotas. Run /setgener again tomorrow.';
+  } else if (remainingAfter > 0) {
+    report += isPersian
+      ? '💡 برای بررسی دسته بعدی آهنگ‌های باقی‌مانده روی دکمه زیر بزنید:'
+      : '💡 Tap below to process the next batch:';
+  } else {
+    report += isPersian
+      ? '✨ تمامی آهنگ‌های مینی‌اپ با موفقیت بررسی و در بخش‌های مربوطه قرار گرفتند!'
+      : '✨ All library songs are now classified and mapped to their respective genre tabs!';
+  }
+
+  const replyMarkup = (remainingAfter > 0 && !stoppedDueToQuota) ? sanitizeKeyboard({
+    inline_keyboard: [[
+      btn(isPersian ? '🔄 ادامه بررسی دسته بعدی' : '🔄 Process Next Batch', { callback_data: 'autogenre_batch' }, 'primary')
+    ]]
+  }, false) : undefined;
+
+  if (statusMsgId) {
+    try {
+      return await tgApi('editMessageText', {
+        chat_id: chatId,
+        message_id: statusMsgId,
+        text: report,
+        parse_mode: 'HTML',
+        reply_markup: replyMarkup
+      }, env);
+    } catch (e) {}
+  }
+
+  return tgApi('sendMessage', {
+    chat_id: chatId,
+    text: report,
+    parse_mode: 'HTML',
+    reply_markup: replyMarkup
+  }, env);
+}
+
 function isAcceptedMySongsAudio(media) {
   if (!media || !media.file_id) return false;
   const name = String(media.file_name || '').trim();
@@ -837,7 +1064,7 @@ function parseArtistTitleFromMedia(media) {
   };
 }
 
-async function handleMySongsIncomingAudio(m, env) {
+async function handleMySongsIncomingAudio(m, env, origin) {
   const chatId = m.chat.id;
   const senderId = Number((m.from && m.from.id) || chatId);
   const l = await getUserLang(chatId, env);
@@ -851,50 +1078,60 @@ async function handleMySongsIncomingAudio(m, env) {
       reply_to_message_id: m.message_id
     }, env);
   }
-  const st = await getState(chatId, env);
-  let payload = { draft: [] };
-  try {
-    const parsed = JSON.parse((st && st.payload) || '{}');
-    if (Array.isArray(parsed.draft)) payload.draft = parsed.draft;
-  } catch (e) {}
 
   const quota = await getUserDailyQuota(senderId, env);
-  if (!quota.isAdmin && quota.used + payload.draft.length >= quota.limit) {
+  if (!quota.isAdmin && quota.remaining <= 0) {
     return tgApi('sendMessage', {
       chat_id: chatId,
       text: t.mysongs_quota_full,
       parse_mode: 'HTML',
-      reply_to_message_id: m.message_id,
-      reply_markup: payload.draft.length ? sanitizeKeyboard({
-        inline_keyboard: [[
-          btn(t.mysongs_save_btn.replace('{count}', String(payload.draft.length)), { callback_data: 'mysongs_save' }, 'success'),
-          btn(t.mysongs_cancel_btn, { callback_data: 'mysongs_cancel' }, 'danger')
-        ]]
-      }, false) : undefined
+      reply_to_message_id: m.message_id
     }, env);
   }
 
   const parsedMeta = parseArtistTitleFromMedia(media);
-  payload.draft.push({
-    fileId: media.file_id,
-    title: parsedMeta.title,
-    artist: parsedMeta.artist,
-    album: parsedMeta.album,
-    date: resolveMessageTimestamp(m)
-  });
-  await setState(chatId, 'mysongs_upload', JSON.stringify(payload), env);
+  let detected = { album: '', genre: '', artworkUrl: '' };
+  try {
+    detected = await detectSongMetadataFast(parsedMeta.artist, parsedMeta.title, env);
+  } catch (e) {}
 
-  const countStr = String(payload.draft.length);
+  const songRowId = await saveSongToIndex(
+    media.file_id,
+    parsedMeta.title,
+    parsedMeta.artist,
+    null,
+    env,
+    parsedMeta.album || detected.album || '',
+    detected.genre || '',
+    detected.artworkUrl || '',
+    { source: 'user', ownerId: senderId, createdAt: resolveMessageTimestamp(m) }
+  );
+
+  if (!quota.isAdmin) {
+    await incrementUserDailyQuota(senderId, env, 1);
+  }
+
+  try {
+    const st = await getState(chatId, env);
+    if (st && st.state_type === 'mysongs_upload') {
+      await clearState(chatId, env);
+    }
+  } catch (e) {}
+
   const labelStr = escapeHtml(parsedMeta.artist) + ' - ' + escapeHtml(parsedMeta.title);
+  const replyText = (t.mysongs_added || '✅ آهنگ <b>{song}</b> به آهنگ‌های شما افزوده شد!')
+    .replace('{song}', labelStr)
+    .replace('{count}', '1');
+  const mySongsUrl = await buildMiniAppUrl(origin, l, chatId, env, songRowId, 'mysongs');
+
   return tgApi('sendMessage', {
     chat_id: chatId,
-    text: t.mysongs_added.replace('{count}', countStr).replace('{song}', labelStr),
+    text: replyText,
     parse_mode: 'HTML',
     reply_to_message_id: m.message_id,
     reply_markup: sanitizeKeyboard({
       inline_keyboard: [[
-        btn(t.mysongs_save_btn.replace('{count}', countStr), { callback_data: 'mysongs_save' }, 'success'),
-        btn(t.mysongs_cancel_btn, { callback_data: 'mysongs_cancel' }, 'danger')
+        btn(t.mysongs_open_btn || '🎵 مشاهده در آهنگ‌های من', { web_app: { url: mySongsUrl } }, 'primary')
       ]]
     }, false)
   }, env);
@@ -1125,42 +1362,25 @@ async function sendMiniAppLaunchMessage(chatId, lang, origin, env, opts = {}) {
   }, env);
 }
 
-async function sendMySongsUploadPrompt(chatId, senderId, l, env) {
+async function sendMySongsUploadPrompt(chatId, senderId, l, env, origin) {
   const t = T[l] || T.fa;
   const quota = await getUserDailyQuota(senderId, env);
   if (!quota.isAdmin && quota.remaining <= 0) {
     return tgApi('sendMessage', { chat_id: chatId, text: t.mysongs_quota_full, parse_mode: 'HTML' }, env);
   }
-  await setState(chatId, 'mysongs_upload', JSON.stringify({ draft: [] }), env);
   const remLabel = quota.isAdmin ? '∞' : (quota.remaining + '/' + quota.limit);
   const promptText = t.mysongs_prompt.replace('{rem}', remLabel);
-  const saveText = t.mysongs_save_btn.replace('{count}', '0');
-  const cancelText = t.mysongs_cancel_btn;
-  try {
-    return await tgApi('sendMessage', {
-      chat_id: chatId,
-      text: promptText,
-      parse_mode: 'HTML',
-      reply_markup: sanitizeKeyboard({
-        inline_keyboard: [[
-          btn(saveText, { callback_data: 'mysongs_save' }, 'success'),
-          btn(cancelText, { callback_data: 'mysongs_cancel' }, 'danger')
-        ]]
-      }, false)
-    }, env);
-  } catch (sendErr) {
-    return tgApi('sendMessage', {
-      chat_id: chatId,
-      text: promptText,
-      parse_mode: 'HTML',
-      reply_markup: {
-        inline_keyboard: [[
-          { text: saveText, callback_data: 'mysongs_save' },
-          { text: cancelText, callback_data: 'mysongs_cancel' }
-        ]]
-      }
-    }, env);
-  }
+  const mySongsUrl = await buildMiniAppUrl(origin, l, chatId, env, null, 'mysongs');
+  return tgApi('sendMessage', {
+    chat_id: chatId,
+    text: promptText,
+    parse_mode: 'HTML',
+    reply_markup: sanitizeKeyboard({
+      inline_keyboard: [[
+        btn(t.mysongs_open_btn || '🎵 مشاهده در آهنگ‌های من', { web_app: { url: mySongsUrl } }, 'primary')
+      ]]
+    }, false)
+  }, env);
 }
 
 async function deliverPendingOrWelcome(chatId, actorId, l, origin, env) {
@@ -1177,7 +1397,7 @@ async function deliverPendingOrWelcome(chatId, actorId, l, origin, env) {
     });
   }
   if (pending && pending.type === 'mysongs') {
-    return sendMySongsUploadPrompt(chatId, actorId, l, env);
+    return sendMySongsUploadPrompt(chatId, actorId, l, env, effectiveOrigin);
   }
   if (pending && pending.type === 'song' && pending.songId) {
     const song = await env.MY_DB.prepare('SELECT rowid AS id, artist, title FROM songs WHERE rowid=?').bind(Number(pending.songId)).first();
@@ -1626,7 +1846,7 @@ async function handleTextCommand(m, origin, env) {
       await cleanupForceJoinMsg(chatId, env);
       await consumeForceJoinPending(chatId, env);
     }
-    return sendMySongsUploadPrompt(chatId, senderId, l, env);
+    return sendMySongsUploadPrompt(chatId, senderId, l, env, origin);
   }
 
   if (/^\/start song_\d+$/i.test(text)) {
@@ -2027,18 +2247,26 @@ async function handleTextCommand(m, origin, env) {
     return send(`✅ <b>${r.artist} - ${r.title}</b> linked to ${msgId}`);
   }
 
-  if (text.startsWith('/setgenre ') && isAdmin) {
-    const raw = text.slice(10).trim();
-    const parts = raw.split('|').map(s => s.trim());
-    if (parts.length < 2) return send(t.usage_setgenre);
-    const target = parts[0], g = parts[1];
-    if (target.startsWith('#')) {
-      const rowid = parseInt(target.slice(1));
-      await env.MY_DB.prepare('UPDATE songs SET genre=? WHERE rowid=?').bind(g, rowid).run();
-      return send(`✅ #${rowid} genre set to: ${g}`);
+  if (
+    (text === '/setgener' || text === '/setgenre' || text === '/autogenre' ||
+     /^\/setgener(?:\s|$)/i.test(text) || /^\/setgenre(?:\s|$)/i.test(text) || /^\/autogenre(?:\s|$)/i.test(text))
+  ) {
+    if (!isAdmin) return send(t.only_private);
+    if (text.includes('|')) {
+      const raw = text.replace(/^\/(?:setgenre|setgener)\s*/i, '').trim();
+      const parts = raw.split('|').map(s => s.trim());
+      if (parts.length < 2) return send(t.usage_setgenre);
+      const target = parts[0], g = parts[1];
+      if (target.startsWith('#')) {
+        const rowid = parseInt(target.slice(1));
+        await env.MY_DB.prepare('UPDATE songs SET genre=? WHERE rowid=?').bind(g, rowid).run();
+        return send(`✅ #${rowid} genre set to: ${g}`);
+      }
+      await env.MY_DB.prepare('UPDATE songs SET genre=? WHERE lower(title)=lower(?) OR lower(artist)=lower(?)').bind(g, target, target).run();
+      return send(`✅ Genre updated to: ${g}`);
     }
-    await env.MY_DB.prepare('UPDATE songs SET genre=? WHERE lower(title)=lower(?) OR lower(artist)=lower(?)').bind(g, target, target).run();
-    return send(`✅ Genre updated to: ${g}`);
+    const l = await getUserLang(chatId, env);
+    return runAutoGenreClassification(chatId, env, l, { origin });
   }
 
   if (text === '/purge' && isAdmin) {
@@ -2170,59 +2398,25 @@ async function handleCallbackQuery(cq, origin, env) {
   }
 
   if (data === 'mysongs_save') {
-    const st = await getState(chatId, env);
-    let payload = { draft: [] };
-    if (st && st.state_type === 'mysongs_upload') {
-      try {
-        const parsed = JSON.parse(st.payload || '{}');
-        if (Array.isArray(parsed.draft)) payload.draft = parsed.draft;
-      } catch (e) {}
-    }
-    if (!payload.draft.length) {
-      return ack(t.mysongs_empty_draft, true);
-    }
-    const quota = await getUserDailyQuota(actorId, env);
-    if (!quota.isAdmin && quota.remaining <= 0) {
-      await clearState(chatId, env);
-      return ack(t.mysongs_quota_full, true);
-    }
-    const toSave = quota.isAdmin ? payload.draft : payload.draft.slice(0, quota.remaining);
-    const batchCache = new Map();
-    let savedCount = 0;
-    for (const item of toSave) {
-      try {
-        const meta = await detectSongMetadataFast(item.artist, item.title, env, batchCache);
-        await saveSongToIndex(
-          item.fileId,
-          item.title,
-          item.artist,
-          null,
-          env,
-          item.album || meta.album || '',
-          meta.genre || '',
-          meta.artworkUrl || '',
-          { source: 'user', ownerId: actorId, createdAt: Number(item.date) || Math.floor(Date.now() / 1000) }
-        );
-        savedCount++;
-      } catch (e) {}
-    }
-    if (savedCount > 0 && !quota.isAdmin) {
-      await incrementUserDailyQuota(actorId, env, savedCount);
-    }
     await clearState(chatId, env);
-    await ack(t.sent);
+    await ack(t.sent || '✅');
     try {
       await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } }, env);
     } catch (e) {}
     const mySongsUrl = await buildMiniAppUrl(origin, l, chatId, env, null, 'mysongs');
     return tgApi('sendMessage', {
       chat_id: chatId,
-      text: t.mysongs_saved.replace('{n}', String(savedCount)),
+      text: t.mysongs_saved || '✅',
       parse_mode: 'HTML',
       reply_markup: sanitizeKeyboard({
-        inline_keyboard: [[btn(t.mysongs_open_btn, { web_app: { url: mySongsUrl } }, 'success')]]
+        inline_keyboard: [[btn(t.mysongs_open_btn || '🎵 مشاهده در آهنگ‌های من', { web_app: { url: mySongsUrl } }, 'primary')]]
       }, false)
     }, env);
+  }
+
+  if (data === 'autogenre_batch' && isAdminActor) {
+    await ack('⏳ در حال بررسی...');
+    return runAutoGenreClassification(chatId, env, l, { messageId: msgId, origin });
   }
 
   if (data === 'start_search') {
@@ -2522,16 +2716,22 @@ async function handleBotRequest(req, env) {
       const senderId = Number((m.from && m.from.id) || m.chat.id);
       const senderIsAdmin = isAdminUser(senderId);
       if (m.audio) {
-        const currentState = await getState(m.chat.id, env);
-        if (currentState && currentState.state_type === 'mysongs_upload') {
-          if (!senderIsAdmin) {
-            const isMember = await checkMembership(senderId, env);
-            if (!isMember) return sendForceJoin(m.chat.id, env);
-            await cleanupForceJoinMsg(m.chat.id, env);
+        if (!senderIsAdmin) {
+          const isMember = await checkMembership(senderId, env);
+          if (!isMember) {
+            await saveForceJoinPending(m.chat.id, { type: 'mysongs', origin }, env);
+            return sendForceJoin(m.chat.id, env);
           }
-          await handleMySongsIncomingAudio(m, env);
-        } else if (senderIsAdmin) {
-          await handleAudioMessage(m, origin, env);
+          await cleanupForceJoinMsg(m.chat.id, env);
+          await consumeForceJoinPending(m.chat.id, env);
+          await handleMySongsIncomingAudio(m, env, origin);
+        } else {
+          const currentState = await getState(m.chat.id, env);
+          if (currentState && currentState.state_type === 'mysongs_upload') {
+            await handleMySongsIncomingAudio(m, env, origin);
+          } else {
+            await handleAudioMessage(m, origin, env);
+          }
         }
       } else if (m.video || m.video_note) {
         if (!senderIsAdmin) return new Response('OK', { status: 200 });
@@ -2548,19 +2748,34 @@ async function handleBotRequest(req, env) {
       } else if (m.document) {
         const chatId = m.chat.id;
         const currentState = await getState(chatId, env);
-        if (currentState && currentState.state_type === 'mysongs_upload') {
-          if (!senderIsAdmin) {
+        const isAudioDoc = isAcceptedMySongsAudio(m.document);
+        if (!senderIsAdmin) {
+          if (isAudioDoc) {
             const isMember = await checkMembership(senderId, env);
-            if (!isMember) return sendForceJoin(chatId, env);
+            if (!isMember) {
+              await saveForceJoinPending(chatId, { type: 'mysongs', origin }, env);
+              return sendForceJoin(chatId, env);
+            }
             await cleanupForceJoinMsg(chatId, env);
+            await consumeForceJoinPending(chatId, env);
+            await handleMySongsIncomingAudio(m, env, origin);
+          } else {
+            const lang = await getUserLang(chatId, env);
+            const t = T[lang] || T.fa;
+            await tgApi('sendMessage', {
+              chat_id: chatId,
+              text: t.document_received,
+              parse_mode: 'HTML'
+            }, env);
           }
-          await handleMySongsIncomingAudio(m, env);
         } else if (senderIsAdmin) {
           const lang = await getUserLang(chatId, env);
           const t = T[lang] || T.fa;
           const docName = m.document.file_name || '';
           const isAudioDocument = /^audio\//i.test(m.document.mime_type || '') || /\.(mp3|m4a|ogg|wav|flac|aac)$/i.test(docName);
-          if (currentState && currentState.state_type === 'version' && isAudioDocument) {
+          if (currentState && currentState.state_type === 'mysongs_upload' && isAudioDocument) {
+            await handleMySongsIncomingAudio(m, env, origin);
+          } else if (currentState && currentState.state_type === 'version' && isAudioDocument) {
             // Telegram may deliver an MP3 sent as a document instead of m.audio.
             await handleAudioMessage({ chat: m.chat, audio: m.document, from: m.from, date: m.date, forward_date: m.forward_date, forward_origin: m.forward_origin }, origin, env);
           } else {
