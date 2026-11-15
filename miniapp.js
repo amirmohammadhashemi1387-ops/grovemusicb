@@ -253,8 +253,8 @@ function sanitizeSortMode(raw) {
 }
 
 function buildOrderByClause(sort) {
-  if (sort === 'title') return ' ORDER BY lower(COALESCE(title, "")) ASC, rowid DESC';
-  if (sort === 'artist') return ' ORDER BY lower(COALESCE(artist, "")) ASC, lower(COALESCE(title, "")) ASC, rowid DESC';
+  if (sort === 'title') return " ORDER BY lower(COALESCE(title, '')) ASC, rowid DESC";
+  if (sort === 'artist') return " ORDER BY lower(COALESCE(artist, '')) ASC, lower(COALESCE(title, '')) ASC, rowid DESC";
   return ' ORDER BY rowid DESC';
 }
 
@@ -270,8 +270,8 @@ function buildGenreWhereClause(rawGenre, params) {
 
   const aliases = GENRE_ALIAS_MAP[slug];
   if (aliases && aliases.length > 0) {
-    const uncatSql = '(genre IS NULL OR trim(genre) = "" OR lower(trim(genre)) IN ("other", "trend", "remix", "bass"))';
-    const conds = aliases.map(() => '(lower(COALESCE(genre, "")) LIKE ? OR (' + uncatSql + ' AND (lower(COALESCE(title, "")) LIKE ? OR lower(COALESCE(artist, "")) LIKE ?)))');
+    const uncatSql = "(genre IS NULL OR trim(genre) = '' OR lower(trim(genre)) IN ('other', 'trend', 'remix', 'bass'))";
+    const conds = aliases.map(() => "(lower(COALESCE(genre, '')) LIKE ? OR (" + uncatSql + " AND (lower(COALESCE(title, '')) LIKE ? OR lower(COALESCE(artist, '')) LIKE ?)))");
     for (const term of aliases) {
       const likeTerm = '%' + term + '%';
       params.push(likeTerm, likeTerm, likeTerm);
@@ -281,7 +281,7 @@ function buildGenreWhereClause(rawGenre, params) {
     return ' AND (' + conds.join(' OR ') + ')';
   }
   params.push('%' + slug + '%');
-  return ' AND lower(COALESCE(genre, "")) LIKE ?';
+  return " AND lower(COALESCE(genre, '')) LIKE ?";
 }
 
 function sanitizeLang(raw, fallback = 'fa') {
@@ -1193,14 +1193,15 @@ export function isValidTranslationText(orig, translated, targetLang, songTitle, 
   if (scriptRe && !scriptRe.test(trStr)) {
     const origWords = origStr.split(/\s+/).filter(Boolean).length;
     // Short names, proper nouns, and hooks may legitimately remain in Latin script.
-    if (origStr.length <= 16 && origWords <= 2 && !/^(?:unknown|error|null|undefined)$/i.test(trStr)) return true;
+    if (origStr.length <= 24 && origWords <= 4 && !/^(?:unknown|error|null|undefined)$/i.test(trStr)) return true;
     return false;
   }
   if (scriptRe && !scriptRe.test(origStr)) {
     const targetChars = (trStr.match(new RegExp(scriptRe.source, 'gu')) || []).length;
     const allLetters = (trStr.match(/\p{L}/gu) || []).length;
-    // Reject translations that merely copy the source with a single stray token.
-    if (origStr.length > 10 && (targetChars < 2 || targetChars / Math.max(1, allLetters) < 0.35)) return false;
+    // Allow translations that keep Latin brand/artist/city names as long as target script is present;
+    // only reject responses that barely contain any target-script characters on long non-trivial lines.
+    if (origStr.length > 18 && targetChars < 2 && (targetChars / Math.max(1, allLetters)) < 0.15) return false;
   }
   if (trStr.toLowerCase() === origStr.toLowerCase() && !(scriptRe && scriptRe.test(origStr))) return false;
   return true;
@@ -1380,7 +1381,7 @@ export async function handleMiniApp(req, env) {
     if (!found) return new Response('Artwork not found', { status: 404, headers: { 'Cache-Control': 'public, max-age=300' } });
     if (songId > 0) {
       try {
-        await env.MY_DB.prepare('UPDATE songs SET artwork_url=? WHERE rowid=? AND (artwork_url IS NULL OR trim(artwork_url)="")')
+        await env.MY_DB.prepare("UPDATE songs SET artwork_url=? WHERE rowid=? AND (artwork_url IS NULL OR trim(artwork_url)='')")
           .bind(found, songId).run();
       } catch (e) {}
     }
@@ -1480,7 +1481,7 @@ export async function handleMiniApp(req, env) {
     const q = String(url.searchParams.get('q') || '').trim().slice(0, 100);
     let searchWhere = '';
     if (q) {
-      searchWhere = ' AND (lower(COALESCE(title, "")) LIKE ? OR lower(COALESCE(artist, "")) LIKE ?)';
+      searchWhere = " AND (lower(COALESCE(title, '')) LIKE ? OR lower(COALESCE(artist, '')) LIKE ?)";
       params.push('%' + q.toLowerCase() + '%', '%' + q.toLowerCase() + '%');
     }
     try {
@@ -1509,7 +1510,7 @@ export async function handleMiniApp(req, env) {
     const q = String(url.searchParams.get('q') || '').trim().slice(0, 100);
     let searchWhere = '';
     if (q) {
-      searchWhere = ' AND (lower(COALESCE(title, "")) LIKE ? OR lower(COALESCE(artist, "")) LIKE ?)';
+      searchWhere = " AND (lower(COALESCE(title, '')) LIKE ? OR lower(COALESCE(artist, '')) LIKE ?)";
       params.push('%' + q.toLowerCase() + '%', '%' + q.toLowerCase() + '%');
     }
     try {
@@ -2023,7 +2024,7 @@ export async function handleMiniApp(req, env) {
     }
 
     const linesHash = computeServerLinesHash(rawLines);
-    const trCacheKey = 'v11:' + targetLang + ':' + linesHash;
+    const trCacheKey = 'v12:' + targetLang + ':' + linesHash;
     let cachedPartial = null;
 
     if (!isChunk && env && env.MY_DB) {
@@ -2090,7 +2091,7 @@ export async function handleMiniApp(req, env) {
       else if (shouldPreserveLyricText(entry.text, titleMeta, artistMeta)) uniqueTrs[uIdx] = entry.text;
     });
 
-    const BATCH_SIZE = 16;
+    const BATCH_SIZE = 20;
 
     const runPool = async (tasks, concurrency) => {
       let nextIdx = 0;
@@ -2103,23 +2104,76 @@ export async function handleMiniApp(req, env) {
       await Promise.all(workers);
     };
 
-    // Guard against Cloudflare Workers 50-subrequest limit & repeated dead-tier calls
+    // Guard against Cloudflare Workers subrequest limits & repeated dead-tier calls
     let subrequestsUsed = 1; // count initial membership check
-    const MAX_SUBREQUESTS = 32;
+    const MAX_SUBREQUESTS = 44;
     const takeSubrequestBudget = () => {
       if (subrequestsUsed >= MAX_SUBREQUESTS) return false;
       subrequestsUsed++;
       return true;
     };
+    let disableGemini = !(env && env.GEMINI_API_KEY);
     let disable70b = false;
     let disable8bFast = false;
     let disable8b = false;
     let disableM2m = false;
-    let disableGoogle = false;
+    let disableGoogleMulti = false;
+    let disableYandex = false;
+    let disableGoogleSingle = false;
+    let disableBing = false;
 
     const isFatalAiError = (err) => {
       const msg = String((err && err.message) || err || '').toLowerCase();
       return /quota|neuron|limit|rate|429|unauthorized|forbidden|binding|not found|404|model|unavailable/.test(msg);
+    };
+
+    // Tier 0: Direct Gemini REST API (when GEMINI_API_KEY is configured in Worker/Node env)
+    const runGeminiBatch = async (indices) => {
+      if (disableGemini || !env || !env.GEMINI_API_KEY || !takeSubrequestBudget()) return;
+      const items = indices.map((uIdx) => uniqueEntries[uIdx].text);
+      const userPayload = JSON.stringify({
+        song: { artist: artistMeta, title: titleMeta },
+        target_language: targetName,
+        lines: items.map((lyric, idx) => ({ id: idx + 1, lyric })),
+      });
+      const sysPrompt =
+        'You are an expert song-lyrics translator. Translate EVERY line into fluent, complete, natural, idiomatic ' + targetName + '. ' +
+        (targetLang === 'fa' ? 'For Persian, write in smooth spoken conversational Persian (فارسی محاوره‌ای و روان امروزی: می‌خوام، نمی‌دونم، برام، می‌شه، آره، اوه، هی). ' : '') +
+        'Keep artist/person/place names natural. Never skip or omit any line. ' +
+        'Return ONLY valid JSON: {"translations":[...]} with exactly ' + items.length + ' strings in the same order.';
+      try {
+        const gApiUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(String(env.GEMINI_API_KEY));
+        const gRes = await fetch(gApiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: sysPrompt }] },
+            contents: [{ role: 'user', parts: [{ text: userPayload }] }],
+            generationConfig: {
+              temperature: 0.15,
+              responseMimeType: 'application/json',
+            },
+          }),
+          signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(9000) : undefined,
+        });
+        if (!gRes.ok) {
+          if (gRes.status === 401 || gRes.status === 403 || gRes.status === 429) disableGemini = true;
+          return;
+        }
+        const gData = await gRes.json();
+        const rawText = gData && gData.candidates && gData.candidates[0] && gData.candidates[0].content && gData.candidates[0].content.parts
+          ? gData.candidates[0].content.parts.map((pt) => pt.text || '').join('')
+          : '';
+        const parsed = parseTranslatedLinesOutput(rawText, items.length);
+        indices.forEach((uIdx, j) => {
+          if (uniqueTrs[uIdx]) return;
+          const orig = uniqueEntries[uIdx].text;
+          const tr = parsed[j] ? normalizeKnownLyricTranslation(orig, parsed[j], targetLang) : '';
+          if (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) {
+            uniqueTrs[uIdx] = tr;
+          }
+        });
+      } catch (eGem) {}
     };
 
     const runLlamaBatch = async (items, sourcePositions, assignFn) => {
@@ -2232,37 +2286,6 @@ export async function handleMiniApp(req, env) {
       });
     };
 
-    const batches = [];
-    for (let start = 0; start < uniqueEntries.length; start += BATCH_SIZE) {
-      const batchEntries = uniqueEntries.slice(start, start + BATCH_SIZE);
-      batches.push({
-        start,
-        items: batchEntries.map((it) => it.text),
-        positions: batchEntries.map((it) => it.indices[0] || 0),
-      });
-    }
-
-    const hasAi = Boolean(env && env.AI && typeof env.AI.run === 'function');
-    const initialMissingCount = uniqueTrs.filter((x) => !x).length;
-    if (hasAi && batches.length > 0 && initialMissingCount > 0) {
-      const aiBatches = batches.length <= 10 ? batches : batches.slice(0, 6);
-      await runPool(
-        aiBatches.map(({ start, items, positions }) => async () => {
-          if (disable70b && disable8bFast && disable8b) return;
-          const allReady = items.every((_, j) => Boolean(uniqueTrs[start + j]));
-          if (allReady) return;
-          try {
-            await runLlamaBatch(items, positions, (j, tr) => {
-              if (!uniqueTrs[start + j]) uniqueTrs[start + j] = tr;
-            });
-          } catch (e) {
-            console.warn('Lyrics AI translate batch error:', e && e.message ? e.message : e);
-          }
-        }),
-        2
-      );
-    }
-
     const collectMissing = () => {
       const idxList = [];
       const texts = [];
@@ -2275,12 +2298,55 @@ export async function handleMiniApp(req, env) {
       return { idxList, texts };
     };
 
+    // Run Gemini REST if configured (handles 30 lines per call cleanly)
+    if (!disableGemini) {
+      const gemMissing = collectMissing().idxList;
+      const gemChunks = [];
+      for (let i = 0; i < gemMissing.length; i += 30) {
+        gemChunks.push(gemMissing.slice(i, i + 30));
+      }
+      if (gemChunks.length > 0) {
+        await runPool(gemChunks.map((ch) => () => runGeminiBatch(ch)), 2);
+      }
+    }
+
+    const hasAi = Boolean(env && env.AI && typeof env.AI.run === 'function');
+    if (hasAi) {
+      const aiMissing = collectMissing().idxList;
+      const aiBatches = [];
+      for (let start = 0; start < aiMissing.length; start += BATCH_SIZE) {
+        const slice = aiMissing.slice(start, start + BATCH_SIZE);
+        aiBatches.push({
+          indices: slice,
+          items: slice.map((uIdx) => uniqueEntries[uIdx].text),
+          positions: slice.map((uIdx) => uniqueEntries[uIdx].indices[0] || 0),
+        });
+      }
+      if (aiBatches.length > 0) {
+        await runPool(
+          aiBatches.map(({ indices, items, positions }) => async () => {
+            if (disable70b && disable8bFast && disable8b) return;
+            if (indices.every((uIdx) => Boolean(uniqueTrs[uIdx]))) return;
+            try {
+              await runLlamaBatch(items, positions, (j, tr) => {
+                const uIdx = indices[j];
+                if (!uniqueTrs[uIdx]) uniqueTrs[uIdx] = tr;
+              });
+            } catch (e) {
+              console.warn('Lyrics AI translate batch error:', e && e.message ? e.message : e);
+            }
+          }),
+          2
+        );
+      }
+    }
+
     // Tier 2: Cloudflare M2M100 fallback (bounded & circuit-broken on quota/error)
     let missing = collectMissing();
     const knownM2mSrc = M2M_NAMES[detected] || (detected === 'other' || detected === 'unknown' ? 'en' : '');
     const m2mDst = M2M_NAMES[targetLang] || 'fa';
     if (hasAi && !disableM2m && knownM2mSrc && knownM2mSrc !== m2mDst && missing.texts.length > 0) {
-      const cappedIdx = missing.idxList.slice(0, 10);
+      const cappedIdx = missing.idxList.slice(0, 8);
       await runPool(
         cappedIdx.map((uIdx) => async () => {
           if (disableM2m || !takeSubrequestBudget()) return;
@@ -2304,16 +2370,121 @@ export async function handleMiniApp(req, env) {
       );
     }
 
-    // Tier 3: Resilient HTTPS batch translation fallback (Bing Translator -> Google -> MyMemory).
-    // Preserves 1-to-1 line alignment with indexed 【i】 markers even when newlines wrap.
+    // Tier 3: Multi-source HTTPS translation pipeline:
+    // 1) Google translate_a/t Multi-q POST (1-to-1 JSON array, zero marker loss)
+    // 2) Yandex Browser NMT Multi-text POST (new independent NMT engine)
+    // 3) Google translate_a/single POST (with original segment alignment)
+    // 4) Bing Translator -> Translate.com AJAX -> MyMemory for stubborn lines
     missing = collectMissing();
     if (missing.idxList.length > 0) {
       const browserUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-      const applyGoogleCombinedText = (combinedText, indices) => {
+
+      const assignValidTranslation = (uIdx, rawTr) => {
+        if (uniqueTrs[uIdx]) return false;
+        const orig = uniqueEntries[uIdx].text;
+        const tr = normalizeKnownLyricTranslation(orig, rawTr, targetLang);
+        if (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) {
+          uniqueTrs[uIdx] = tr;
+          return true;
+        }
+        return false;
+      };
+
+      // 3A. Google translate_a/t Multi-q POST: sends N separate q= params and receives a 1-to-1 JSON array
+      const fetchGoogleMultiQBatch = async (indices) => {
+        if (disableGoogleMulti || indices.length === 0) return false;
+        const params = new URLSearchParams();
+        for (const uIdx of indices) {
+          params.append('q', uniqueEntries[uIdx].text.replace(/\r?\n/g, ' ').trim());
+        }
+        const endpoints = [
+          'https://translate.googleapis.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=' + encodeURIComponent(targetLang),
+          'https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=' + encodeURIComponent(targetLang),
+        ];
+        let blockedCount = 0;
+        for (const ep of endpoints) {
+          if (!takeSubrequestBudget()) break;
+          try {
+            const gRes = await fetch(ep, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+                'User-Agent': browserUa,
+                'Accept': 'application/json,text/plain,*/*',
+              },
+              body: params.toString(),
+              signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5500) : undefined,
+            });
+            if (gRes.status === 429 || gRes.status === 403) {
+              blockedCount++;
+              continue;
+            }
+            if (!gRes.ok) continue;
+            const gJson = await gRes.json();
+            if (!Array.isArray(gJson)) continue;
+            let applied = 0;
+            if (indices.length === 1 && typeof gJson[0] === 'string') {
+              if (assignValidTranslation(indices[0], gJson[0])) applied++;
+            } else {
+              for (let k = 0; k < indices.length && k < gJson.length; k++) {
+                const item = gJson[k];
+                const rawTr = Array.isArray(item) ? String(item[0] || '') : (typeof item === 'string' ? item : '');
+                if (rawTr && assignValidTranslation(indices[k], rawTr)) applied++;
+              }
+            }
+            if (applied > 0) return true;
+          } catch (e) {}
+        }
+        if (blockedCount >= endpoints.length) disableGoogleMulti = true;
+        return false;
+      };
+
+      // 3B. Yandex Browser NMT Multi-text POST (new independent translation source)
+      const fetchYandexBatch = async (indices) => {
+        if (disableYandex || indices.length === 0 || !takeSubrequestBudget()) return false;
+        const ySrc = M2M_NAMES[detected] && M2M_NAMES[detected] !== targetLang ? M2M_NAMES[detected] : '';
+        const langParam = ySrc ? (ySrc + '-' + targetLang) : targetLang;
+        const params = new URLSearchParams();
+        for (const uIdx of indices) {
+          params.append('text', uniqueEntries[uIdx].text.replace(/\r?\n/g, ' ').trim());
+        }
+        try {
+          const yRes = await fetch(
+            'https://browser.translate.yandex.net/api/v1/tr.json/translate?srv=browser_video_translation&lang=' + encodeURIComponent(langParam),
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+                'User-Agent': browserUa,
+                'Accept': 'application/json',
+              },
+              body: params.toString(),
+              signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
+            }
+          );
+          if (yRes.status === 403 || yRes.status === 429) {
+            disableYandex = true;
+            return false;
+          }
+          if (!yRes.ok) return false;
+          const yData = await yRes.json();
+          const arr = yData && Array.isArray(yData.text) ? yData.text : [];
+          if (arr.length === indices.length) {
+            let applied = 0;
+            for (let k = 0; k < indices.length; k++) {
+              if (arr[k] && assignValidTranslation(indices[k], arr[k])) applied++;
+            }
+            return applied > 0;
+          }
+        } catch (e) {}
+        return false;
+      };
+
+      // 3C. Google translate_a/single POST (marker-aligned + newline-aligned fallback)
+      const applyMarkedOrSplitText = (combinedText, indices) => {
         const text = String(combinedText || '').trim();
         if (!text) return 0;
         let applied = 0;
-        // Extract by explicit 【i】 or [i] markers regardless of wrapped/merged newlines
         const markerRe = /(?:【\s*(\d+)\s*】|\[\s*(\d+)\s*\])/g;
         const hits = [];
         let mm;
@@ -2331,31 +2502,52 @@ export async function handleMiniApp(req, env) {
         }
         if (byMarker.size > 0) {
           byMarker.forEach((rawBody, slot) => {
-            const uIdx = indices[slot];
-            const orig = uniqueEntries[uIdx].text;
-            const tr = normalizeKnownLyricTranslation(orig, rawBody, targetLang);
-            if (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) {
-              uniqueTrs[uIdx] = tr;
-              applied++;
-            }
+            if (assignValidTranslation(indices[slot], rawBody)) applied++;
           });
           if (applied > 0) return applied;
         }
         const strippedLines = text.split(/\r?\n/).map((ln) => ln.replace(/^(?:【\s*\d+\s*】|\[\s*\d+\s*\])\s*/, '').trim()).filter(Boolean);
         if (strippedLines.length === indices.length) {
           indices.forEach((uIdx, pos) => {
-            const orig = uniqueEntries[uIdx].text;
-            const tr = normalizeKnownLyricTranslation(orig, strippedLines[pos] || '', targetLang);
-            if (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) {
-              uniqueTrs[uIdx] = tr;
-              applied++;
-            }
+            if (assignValidTranslation(uIdx, strippedLines[pos] || '')) applied++;
           });
         }
         return applied;
       };
 
-      let disableBing = false;
+      const fetchGoogleSinglePostBatch = async (indices) => {
+        if (disableGoogleSingle || indices.length === 0 || !takeSubrequestBudget()) return false;
+        const tagged = indices.map((uIdx, pos) => '【' + pos + '】 ' + uniqueEntries[uIdx].text.replace(/\r?\n/g, ' ').trim()).join('\n');
+        try {
+          const gRes = await fetch(
+            'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' + encodeURIComponent(targetLang) + '&dt=t',
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+                'User-Agent': browserUa,
+                'Accept': 'application/json,text/plain,*/*',
+              },
+              body: 'q=' + encodeURIComponent(tagged),
+              signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
+            }
+          );
+          if (gRes.status === 429 || gRes.status === 403) {
+            disableGoogleSingle = true;
+            return false;
+          }
+          if (!gRes.ok) return false;
+          const gJson = await gRes.json();
+          let combined = '';
+          if (Array.isArray(gJson) && Array.isArray(gJson[0])) {
+            combined = gJson[0].map((seg) => (Array.isArray(seg) && seg[0] ? String(seg[0]) : (typeof seg === 'string' ? seg : ''))).join('');
+          }
+          return applyMarkedOrSplitText(combined, indices) > 0;
+        } catch (e) {}
+        return false;
+      };
+
+      // 3D. Bing Translator fallback
       let bingSessionPromise = null;
       const getBingSession = async () => {
         const now = Date.now();
@@ -2400,7 +2592,7 @@ export async function handleMiniApp(req, env) {
       };
 
       const fetchBingBatch = async (indices) => {
-        if (disableBing) return false;
+        if (disableBing || indices.length === 0) return false;
         const auth = await getBingSession();
         if (!auth || !takeSubrequestBudget()) {
           disableBing = true;
@@ -2437,93 +2629,83 @@ export async function handleMiniApp(req, env) {
           }
           const combined = Array.isArray(bData) && bData[0] && Array.isArray(bData[0].translations) && bData[0].translations[0]
             ? String(bData[0].translations[0].text || '') : '';
-          if (applyGoogleCombinedText(combined, indices) > 0) return true;
+          if (applyMarkedOrSplitText(combined, indices) > 0) return true;
         } catch (errBing) {}
         return false;
       };
 
-      const fetchGoogleBatch = async (indices) => {
-        if (disableGoogle) return false;
-        const tagged = indices.map((uIdx, pos) => '【' + pos + '】 ' + uniqueEntries[uIdx].text.replace(/\r?\n/g, ' ').trim()).join('\n');
-        const endpoints = [
-          'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' + encodeURIComponent(targetLang) + '&dt=t&q=' + encodeURIComponent(tagged),
-          'https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=' + encodeURIComponent(targetLang) + '&q=' + encodeURIComponent(tagged),
-        ];
-        let blockedCount = 0;
-        for (const gUrl of endpoints) {
-          if (!takeSubrequestBudget()) break;
-          try {
-            const gRes = await fetch(gUrl, {
-              method: 'GET',
-              headers: { 'User-Agent': browserUa, 'Accept': 'application/json,text/plain,*/*' },
-              signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4800) : undefined,
-            });
-            if (gRes.status === 429 || gRes.status === 403) {
-              blockedCount++;
-              continue;
+      // 3E. Translate.com AJAX + MyMemory single-line fallback for any stubborn lines
+      const fetchSingleLineFallback = async (uIdx) => {
+        if (uniqueTrs[uIdx] || !takeSubrequestBudget()) return;
+        const orig = uniqueEntries[uIdx].text;
+        const pairSrc = knownM2mSrc && knownM2mSrc !== targetLang ? knownM2mSrc : (targetLang === 'en' ? 'fa' : 'en');
+        try {
+          const tcRes = await fetch('https://www.translate.com/translator/ajax_translate', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+              'User-Agent': browserUa,
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: 'text_to_translate=' + encodeURIComponent(orig.slice(0, 300)) +
+              '&source_lang=' + encodeURIComponent(pairSrc) +
+              '&translated_lang=' + encodeURIComponent(targetLang) +
+              '&use_cache_only=false',
+            signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined,
+          });
+          if (tcRes.ok) {
+            const tcData = await tcRes.json();
+            if (tcData && tcData.result === 'success' && tcData.translated_text) {
+              if (assignValidTranslation(uIdx, String(tcData.translated_text))) return;
             }
-            if (!gRes.ok) continue;
-            const gJson = await gRes.json();
-            let combined = '';
-            if (Array.isArray(gJson) && Array.isArray(gJson[0])) {
-              combined = gJson[0].map((seg) => (Array.isArray(seg) && seg[0] ? String(seg[0]) : (typeof seg === 'string' ? seg : ''))).join('');
-            } else if (Array.isArray(gJson) && typeof gJson[0] === 'string') {
-              combined = gJson[0];
+          }
+        } catch (e) {}
+        if (!takeSubrequestBudget() || pairSrc === targetLang) return;
+        try {
+          const mmUrl = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(orig.slice(0, 300)) +
+            '&langpair=' + encodeURIComponent(pairSrc + '|' + targetLang) +
+            '&de=support@grovemusic.app';
+          const mmRes = await fetch(mmUrl, {
+            headers: { 'User-Agent': browserUa, 'Accept': 'application/json' },
+            signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(3500) : undefined,
+          });
+          if (mmRes.ok) {
+            const mmData = await mmRes.json();
+            const rawTr = mmData && mmData.responseData && mmData.responseData.translatedText
+              ? String(mmData.responseData.translatedText).trim() : '';
+            if (rawTr && !/MYMEMORY WARNING/i.test(rawTr)) {
+              assignValidTranslation(uIdx, rawTr);
             }
-            if (applyGoogleCombinedText(combined, indices) > 0) return true;
-          } catch (gErr) {}
-        }
-        if (blockedCount >= endpoints.length) disableGoogle = true;
-        return false;
+          }
+        } catch (e) {}
       };
 
       const translateBatchViaHttps = async (indices) => {
-        const bOk = await fetchBingBatch(indices);
-        const afterBing = indices.filter((uIdx) => !uniqueTrs[uIdx]);
-        if (bOk && afterBing.length === 0) return;
+        await fetchGoogleMultiQBatch(indices);
+        let rem = indices.filter((uIdx) => !uniqueTrs[uIdx]);
+        if (rem.length === 0) return;
 
-        const gOk = await fetchGoogleBatch(afterBing.length > 0 ? afterBing : indices);
-        const remainingInBatch = indices.filter((uIdx) => !uniqueTrs[uIdx]);
-        if ((bOk || gOk) && remainingInBatch.length === 0) return;
+        await fetchYandexBatch(rem);
+        rem = indices.filter((uIdx) => !uniqueTrs[uIdx]);
+        if (rem.length === 0) return;
 
-        // Bounded MyMemory fallback for unresolved lines within strict subrequest budget
-        const pairSrc = knownM2mSrc && knownM2mSrc !== targetLang ? knownM2mSrc : (targetLang === 'en' ? 'fa' : 'en');
-        if (pairSrc !== targetLang) {
-          await runPool(
-            remainingInBatch.slice(0, 6).map((uIdx) => async () => {
-              if (uniqueTrs[uIdx] || !takeSubrequestBudget()) return;
-              const orig = uniqueEntries[uIdx].text;
-              try {
-                const mmUrl = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(orig.slice(0, 300)) +
-                  '&langpair=' + encodeURIComponent(pairSrc + '|' + targetLang) +
-                  '&de=support@grovemusic.app';
-                const mmRes = await fetch(mmUrl, {
-                  headers: { 'User-Agent': browserUa, 'Accept': 'application/json' },
-                  signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(3500) : undefined,
-                });
-                if (mmRes.ok) {
-                  const mmData = await mmRes.json();
-                  const rawTr = mmData && mmData.responseData && mmData.responseData.translatedText
-                    ? String(mmData.responseData.translatedText).trim() : '';
-                  if (!rawTr || /MYMEMORY WARNING/i.test(rawTr)) return;
-                  const tr = normalizeKnownLyricTranslation(orig, rawTr, targetLang);
-                  if (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) {
-                    uniqueTrs[uIdx] = tr;
-                  }
-                }
-              } catch (mmErr) {}
-            }),
-            3
-          );
+        await fetchGoogleSinglePostBatch(rem);
+        rem = indices.filter((uIdx) => !uniqueTrs[uIdx]);
+        if (rem.length === 0) return;
+
+        await fetchBingBatch(rem);
+        rem = indices.filter((uIdx) => !uniqueTrs[uIdx]);
+        if (rem.length > 0) {
+          await runPool(rem.slice(0, 6).map((uIdx) => () => fetchSingleLineFallback(uIdx)), 3);
         }
       };
 
-      const chunkSize = 18;
+      const chunkSize = 24;
       const missingChunks = [];
       for (let i = 0; i < missing.idxList.length; i += chunkSize) {
         missingChunks.push(missing.idxList.slice(i, i + chunkSize));
       }
-      await runPool(missingChunks.slice(0, 5).map((ch) => () => translateBatchViaHttps(ch)), 2);
+      await runPool(missingChunks.map((ch) => () => translateBatchViaHttps(ch)), 3);
     }
 
     const translations = new Array(rawLines.length).fill('');
@@ -3736,7 +3918,7 @@ export function buildMiniAppHTML() {
   </section>
 
   <section id="tabMySongs" class="tab-view">
-    <div id="mySongsEmptyState" class="mysongs-empty">
+    <div id="mySongsEmptyState" class="mysongs-empty" style="display:none;">
       <button id="mySongsCenterAddBtn" class="mysongs-center-plus" type="button" aria-label="Add My Songs">+</button>
       <div class="mysongs-empty-title" data-i18n="mySongsEmptyTitle">No uploaded songs yet</div>
       <div class="mysongs-empty-sub" data-i18n="mySongsEmptySub">Tap + to open the bot and upload MP3 or M4A tracks to your library</div>
@@ -5454,7 +5636,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // Re-run the authenticated bootstrap after the SDK finally provides
         // initData; the initial request may have happened before Telegram was ready.
         if (typeof verifyMembershipAndBoot === 'function') {
-          try { verifyMembershipAndBoot({ silent: true }); } catch (e) {}
+          try {
+            verifyMembershipAndBoot({ silent: true }).then(function (ok) {
+              if (ok && typeof fetchMySongs === 'function') fetchMySongs({ forceNetwork: true, silent: true });
+            });
+          } catch (e) {}
         }
         clearInterval(lateTgAdoptTimer);
       } else if (lateTgAdoptCount >= 80) {
@@ -6024,6 +6210,40 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   if (Array.isArray(state.queue) && state.queue.length > 0) {
     state.sectionQueue = state.queue.slice();
   }
+  var _mySongsHydratedUid = '';
+  function getMySongsSnapKey(uid) {
+    return 'gm_mysongs_snap_v1:' + String(uid || currentUserId || 'guest');
+  }
+  function saveMySongsSnapshotSync() {
+    try {
+      var uidStr = String(currentUserId || 'guest');
+      if (!uidStr || uidStr === 'guest') return;
+      safeStore.set(getMySongsSnapKey(uidStr), JSON.stringify({
+        songs: Array.isArray(state.mySongs) ? state.mySongs : [],
+        quota: state.mySongsQuota || null,
+        savedAt: Date.now()
+      }));
+    } catch (e) {}
+  }
+  function hydrateMySongsSnapshotSync() {
+    try {
+      var uidStr = String(currentUserId || 'guest');
+      if (!uidStr || uidStr === 'guest') return false;
+      if (_mySongsHydratedUid === uidStr && state.mySongsLoaded) return true;
+      var raw = safeStore.get(getMySongsSnapKey(uidStr), '');
+      if (!raw) return false;
+      var parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.songs)) return false;
+      state.mySongs = parsed.songs;
+      if (parsed.quota) state.mySongsQuota = parsed.quota;
+      state.mySongsLoaded = true;
+      _mySongsHydratedUid = uidStr;
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+  hydrateMySongsSnapshotSync();
 
   function t(key, vars) {
     var dict = I18N[currentLang] || I18N.fa;
@@ -8568,6 +8788,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var delSet = new Set(deletedList.map(function (n) { return String(n); }));
       state.songs = state.songs.filter(function (s) { return !delSet.has(String(s.id)); });
       state.mySongs = state.mySongs.filter(function (s) { return !delSet.has(String(s.id)); });
+      saveMySongsSnapshotSync();
       state.favorites = state.favorites.filter(function (s) { return !delSet.has(String(s.id)); });
       safeStore.set('gm_favorites', JSON.stringify(state.favorites));
       state.queue = state.queue.filter(function (s) { return !delSet.has(String(s.id)); });
@@ -11620,7 +11841,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return String(lines.length) + ':' + String(h >>> 0);
   }
   function buildTranslateCacheKey(targetSong, rawLines, manualFlag) {
-    return 'v11|' + String(targetSong && targetSong.id ? targetSong.id : '') +
+    return 'v12|' + String(targetSong && targetSong.id ? targetSong.id : '') +
       '|' + String(state.lyricsSkipLang || 'none') +
       '|' + String(state.lyricsTargetLang || 'fa') +
       '|' + (manualFlag ? '1' : '0') +
@@ -11704,7 +11925,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var rawLines = getActiveLyricsTextLines();
     if (rawLines.length === 0) return;
     var cacheKey = buildTranslateCacheKey(targetSong, rawLines, manualFlag);
-    var persistCacheKey = 'lyr_tr_v11:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
+    var persistCacheKey = 'lyr_tr_v12:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
     var langMap = { fa: 'langFa', en: 'langEn', ru: 'langRu', ar: 'langAr' };
     var langLabel = t(langMap[state.lyricsTargetLang] || 'langFa');
 
@@ -11855,9 +12076,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
       }
 
-      // Client-side direct residential-IP fallback if backend translation tiers failed completely
-      if (!hasNonEmptyTranslations(merged) && missingByText.size > 0) {
-        var clientKeys = Array.from(missingByText.keys());
+      // Client-side direct residential-IP fallback for ANY remaining missing lines (partial or full)
+      var remainingMissing = new Map();
+      rawLines.forEach(function (ln, idx) {
+        var clean = String(ln || '').trim();
+        if (clean && !merged[idx]) {
+          if (!remainingMissing.has(clean)) remainingMissing.set(clean, []);
+          remainingMissing.get(clean).push(idx);
+        }
+      });
+      if (remainingMissing.size > 0) {
+        var clientKeys = Array.from(remainingMissing.keys());
         var dstLang = state.lyricsTargetLang || 'fa';
         var applyClientBatchText = function (cgCombined, sliceKeys) {
           if (!cgCombined) return 0;
@@ -11877,7 +12106,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
               var trBody = cgCombined.slice(mHits[mh].bodyStart, endI).replace(/\r?\n+/g, ' ').trim();
               if (trBody) {
                 addedCount++;
-                (missingByText.get(sliceKeys[mHits[mh].slot]) || []).forEach(function (pos) {
+                (remainingMissing.get(sliceKeys[mHits[mh].slot]) || []).forEach(function (pos) {
                   merged[pos] = trBody;
                 });
               }
@@ -11890,7 +12119,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
               sliceKeys.forEach(function (origK, kPos) {
                 if (plainLines[kPos]) {
                   addedCount++;
-                  (missingByText.get(origK) || []).forEach(function (pos) {
+                  (remainingMissing.get(origK) || []).forEach(function (pos) {
                     merged[pos] = plainLines[kPos];
                   });
                 }
@@ -11899,31 +12128,70 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           }
           return addedCount;
         };
-        for (var ck = 0; ck < clientKeys.length && ck < 64; ck += 16) {
+        for (var ck = 0; ck < clientKeys.length; ck += 20) {
           if (mySeq !== lyricsTransSeq) return;
-          var sliceKeys = clientKeys.slice(ck, ck + 16);
-          var taggedQ = sliceKeys.map(function (lnTxt, pIdx) {
-            return '【' + pIdx + '】 ' + lnTxt.replace(/\r?\n/g, ' ').trim();
-          }).join('\n');
-          var clientEndpoints = [
-            'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' + encodeURIComponent(dstLang) + '&dt=t&q=' + encodeURIComponent(taggedQ),
-            'https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=' + encodeURIComponent(dstLang) + '&q=' + encodeURIComponent(taggedQ)
-          ];
+          var sliceKeys = clientKeys.slice(ck, ck + 20);
           var batchSolved = false;
-          for (var epIdx = 0; epIdx < clientEndpoints.length; epIdx++) {
+          // Prefer multi-q POST (1-to-1 JSON array, zero marker loss)
+          var mqParams = new URLSearchParams();
+          sliceKeys.forEach(function (lnTxt) {
+            mqParams.append('q', lnTxt.replace(/\r?\n/g, ' ').trim());
+          });
+          var multiEndpoints = [
+            'https://translate.googleapis.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=' + encodeURIComponent(dstLang),
+            'https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=' + encodeURIComponent(dstLang)
+          ];
+          for (var meIdx = 0; meIdx < multiEndpoints.length; meIdx++) {
             try {
-              var cgRes = await fetch(clientEndpoints[epIdx]);
-              if (!cgRes.ok) continue;
-              var cgJson = await cgRes.json();
-              var cgCombined = '';
-              if (Array.isArray(cgJson) && Array.isArray(cgJson[0])) {
-                cgCombined = cgJson[0].map(function (seg) { return Array.isArray(seg) && seg[0] ? String(seg[0]) : (typeof seg === 'string' ? seg : ''); }).join('');
-              } else if (Array.isArray(cgJson) && typeof cgJson[0] === 'string') {
-                cgCombined = cgJson[0];
+              var mqRes = await fetch(multiEndpoints[meIdx], {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+                body: mqParams.toString()
+              });
+              if (!mqRes.ok) continue;
+              var mqJson = await mqRes.json();
+              if (Array.isArray(mqJson)) {
+                var mqAdded = 0;
+                if (sliceKeys.length === 1 && typeof mqJson[0] === 'string') {
+                  var oneTr = String(mqJson[0] || '').trim();
+                  if (oneTr) {
+                    mqAdded++;
+                    (remainingMissing.get(sliceKeys[0]) || []).forEach(function (pos) { merged[pos] = oneTr; });
+                  }
+                } else {
+                  for (var mk = 0; mk < sliceKeys.length && mk < mqJson.length; mk++) {
+                    var itemM = mqJson[mk];
+                    var trM = Array.isArray(itemM) ? String(itemM[0] || '').trim() : (typeof itemM === 'string' ? itemM.trim() : '');
+                    if (trM) {
+                      mqAdded++;
+                      (remainingMissing.get(sliceKeys[mk]) || []).forEach(function (pos) { merged[pos] = trM; });
+                    }
+                  }
+                }
+                if (mqAdded > 0) {
+                  batchSolved = true;
+                  break;
+                }
               }
-              if (applyClientBatchText(cgCombined, sliceKeys) > 0) {
-                batchSolved = true;
-                break;
+            } catch (mqErr) {}
+          }
+          if (!batchSolved) {
+            var taggedQ = sliceKeys.map(function (lnTxt, pIdx) {
+              return '【' + pIdx + '】 ' + lnTxt.replace(/\r?\n/g, ' ').trim();
+            }).join('\n');
+            try {
+              var cgRes = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' + encodeURIComponent(dstLang) + '&dt=t', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+                body: 'q=' + encodeURIComponent(taggedQ)
+              });
+              if (cgRes.ok) {
+                var cgJson = await cgRes.json();
+                var cgCombined = '';
+                if (Array.isArray(cgJson) && Array.isArray(cgJson[0])) {
+                  cgCombined = cgJson[0].map(function (seg) { return Array.isArray(seg) && seg[0] ? String(seg[0]) : (typeof seg === 'string' ? seg : ''); }).join('');
+                }
+                if (applyClientBatchText(cgCombined, sliceKeys) > 0) batchSolved = true;
               }
             } catch (cgErr) {}
           }
@@ -13406,9 +13674,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!emptyEl || !activeEl || !listEl) return;
     var allMy = Array.isArray(state.mySongs) ? state.mySongs : [];
     if (allMy.length === 0) {
+      if (!state.mySongsLoaded) {
+        // Initial fetch still in flight: keep empty screen hidden to avoid flash
+        emptyEl.style.display = 'none';
+        activeEl.style.display = 'none';
+        return;
+      }
       emptyEl.style.display = 'flex';
       activeEl.style.display = 'none';
-      listEl.innerHTML = '';
+      if (listEl.innerHTML !== '') listEl.innerHTML = '';
       if (typeof refreshAllScrubbers === 'function') refreshAllScrubbers();
       return;
     }
@@ -13420,47 +13694,117 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (typeof refreshAllScrubbers === 'function') refreshAllScrubbers();
       return;
     }
-    var currentIds = Array.from(listEl.querySelectorAll('.song-item')).map(function(el) { return el.dataset.id; }).join(',');
-    var newIds = visible.map(function(s) { return String(s.id); }).join(',');
-    if (currentIds === newIds && listEl.children.length > 0) {
-      return;
-    }
-    listEl.innerHTML = '';
-    visible.forEach(function (s, idx) {
-      listEl.appendChild(createSongElement(s, {
-        itemIndex: idx,
-        onPlay: function (track) { playSong(track, { queueList: visible, sectionSource: 'mysongs' }); }
-      }));
+
+    // In-place DOM reconciliation: reuse existing song nodes so background updates
+    // never flash, wipe, or reload cover images.
+    var existingById = new Map();
+    Array.from(listEl.children).forEach(function (el) {
+      if (el.classList && el.classList.contains('song-item') && el.dataset && el.dataset.id) {
+        var keyId = String(el.dataset.id);
+        if (!existingById.has(keyId)) existingById.set(keyId, el);
+        else el.remove();
+      } else {
+        el.remove();
+      }
     });
+    var targetNodes = [];
+    var targetSet = new Set();
+    for (var i = 0; i < visible.length; i++) {
+      var track = visible[i];
+      var tid = String(track.id);
+      var existingEl = existingById.get(tid);
+      var sig = String(track.title || '') + '|' + String(track.artist || '');
+      if (existingEl && existingEl.dataset.songSig === sig) {
+        var isPlayingNow = Boolean(state.currentSong && String(state.currentSong.id) === tid);
+        existingEl.classList.toggle('playing', isPlayingNow);
+        var favBtn = existingEl.querySelector('.song-fav-btn');
+        if (favBtn) {
+          var isLikedNow = isSongFav(track.id);
+          favBtn.classList.toggle('liked', isLikedNow);
+          favBtn.innerHTML = heartSvg(isLikedNow);
+        }
+        targetNodes.push(existingEl);
+        targetSet.add(existingEl);
+      } else {
+        var freshEl = createSongElement(track, {
+          itemIndex: i,
+          onPlay: function (tItem) { playSong(tItem, { queueList: getSortedMySongs(false), sectionSource: 'mysongs' }); }
+        });
+        freshEl.dataset.songSig = sig;
+        targetNodes.push(freshEl);
+        targetSet.add(freshEl);
+      }
+    }
+    Array.from(listEl.children).forEach(function (ch) {
+      if (!targetSet.has(ch)) ch.remove();
+    });
+    for (var j = 0; j < targetNodes.length; j++) {
+      var node = targetNodes[j];
+      var currentAtPos = listEl.children[j];
+      if (currentAtPos !== node) {
+        listEl.insertBefore(node, currentAtPos || null);
+      }
+    }
     if (typeof refreshAllScrubbers === 'function') refreshAllScrubbers();
   }
+  var _lastMySongsNetworkSyncAt = 0;
   async function fetchMySongs(opts) {
-    if (state.mySongsLoading) return;
     var forceNet = Boolean(opts && opts.forceNetwork);
-    state.mySongsLoading = true;
+    var silent = Boolean(opts && opts.silent);
+    if (state.mySongsLoading) return;
     currentUserId = resolveClientUserId();
+    // Hydrate from synchronous snapshot if state is still empty (or uid resolved late)
+    if (!state.mySongsLoaded || _mySongsHydratedUid !== String(currentUserId || 'guest')) {
+      hydrateMySongsSnapshotSync();
+    }
+    var myKey = 'mysongs:' + String(currentUserId || 'guest');
     var initStr = (TG && typeof TG.initData === 'string') ? TG.initData : '';
+    state.mySongsLoading = true;
     try {
-      var myKey = 'mysongs:' + String(currentUserId || 'guest');
-      var d = !forceNet ? await smartCacheReadJson(myKey, 5 * 60 * 1000) : null;
-      if (!d) {
-        var u = '/api/app/mysongs?userId=' + encodeURIComponent(currentUserId) +
-          (currentUserSig ? ('&sig=' + encodeURIComponent(currentUserSig)) : '') +
-          (initStr ? ('&initData=' + encodeURIComponent(initStr)) : '');
-        var res = await fetch(u, { cache: 'no-store', headers: buildAuthHeaders() });
-        if (res.status === 403) {
-          var errMy = await res.json().catch(function () { return null; });
-          if (handleApiMembershipDenied(res, errMy)) return;
+      // Seed quickly from CacheStorage if not yet loaded
+      if (!state.mySongsLoaded) {
+        var cachedD = await smartCacheReadJson(myKey, 0);
+        if (cachedD && cachedD.ok && Array.isArray(cachedD.songs)) {
+          state.mySongs = cachedD.songs;
+          if (cachedD.quota) state.mySongsQuota = cachedD.quota;
+          state.mySongsLoaded = true;
+          saveMySongsSnapshotSync();
+          renderMySongsTab();
         }
-        if (!res.ok) return;
-        d = await res.json();
-        if (d && d.ok) smartCacheWriteJson(myKey, d);
       }
+      // Background network update (stale-while-revalidate): always keeps songs up-to-date
+      // silently without flashing the UI, throttled only within 3s unless forced.
+      var nowMs = Date.now();
+      if (!forceNet && state.mySongsLoaded && (nowMs - _lastMySongsNetworkSyncAt) < 3000) {
+        return;
+      }
+      var u = '/api/app/mysongs?userId=' + encodeURIComponent(currentUserId) +
+        (currentUserSig ? ('&sig=' + encodeURIComponent(currentUserSig)) : '') +
+        (initStr ? ('&initData=' + encodeURIComponent(initStr)) : '');
+      var res = await fetch(u, { cache: 'no-store', headers: buildAuthHeaders() });
+      if (res.status === 403) {
+        var errMy = await res.json().catch(function () { return null; });
+        if (handleApiMembershipDenied(res, errMy)) return;
+      }
+      if (!res.ok) return;
+      var d = await res.json();
       if (d && d.ok) {
-        if (Array.isArray(d.songs)) state.mySongs = d.songs;
+        _lastMySongsNetworkSyncAt = Date.now();
+        var nextSongs = Array.isArray(d.songs) ? d.songs : state.mySongs;
+        var prevJson = JSON.stringify(state.mySongs || []);
+        var nextJson = JSON.stringify(nextSongs || []);
+        var songsChanged = prevJson !== nextJson;
+        var wasLoaded = state.mySongsLoaded;
+        state.mySongs = nextSongs;
         if (d.quota) state.mySongsQuota = d.quota;
         state.mySongsLoaded = true;
-        renderMySongsTab();
+        smartCacheWriteJson(myKey, d);
+        saveMySongsSnapshotSync();
+        if (!wasLoaded || songsChanged || !silent) {
+          renderMySongsTab();
+        } else {
+          updateMySongsQuotaBadges();
+        }
       }
     } catch (e) {
     } finally {
@@ -14724,6 +15068,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     setOtherSectionChromeHidden(false);
     var targetTabScrollY = Math.max(0, Number(tabScrollPositions[tabId]) || 0);
     smartLibLastScrollY = targetTabScrollY;
+    // Pre-render cached state synchronously BEFORE activating the tab so there is zero flash.
+    if (tabId === 'tabFavorites') renderFavoritesTab();
+    if (tabId === 'tabPlaylists') renderPlaylistsTab();
+    if (tabId === 'tabMySongs') renderMySongsTab();
     document.querySelectorAll('.tab-view').forEach(function (v) {
       v.classList.toggle('active', v.id === tabId);
     });
@@ -14740,18 +15088,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // A second frame lets the browser recalculate the newly visible section height.
     requestAnimationFrame(function () {
       if (state.activeTab !== tabId) return;
-      window.scrollTo(0, targetTabScrollY);
+      if (Math.abs((window.scrollY || window.pageYOffset || 0) - targetTabScrollY) > 1) {
+        window.scrollTo(0, targetTabScrollY);
+      }
       smartLibLastScrollY = Math.max(0, window.scrollY || window.pageYOffset || 0);
       if (isLib) scheduleLibraryLoadCheck(80);
     });
-    // Paint the selected tab immediately; defer potentially expensive list rendering
-    // so the bottom navigation never feels blocked by a large song list.
+    // Trigger background updates silently without blocking or flashing UI.
     requestAnimationFrame(function () {
       if (state.activeTab !== tabId) return;
       if (isLib && state.lastLibraryFetchKey !== (state.query.trim() + '|' + state.genre + '|' + state.sort)) fetchSongs(true);
-      if (tabId === 'tabFavorites') renderFavoritesTab();
-      if (tabId === 'tabPlaylists') renderPlaylistsTab();
-      if (tabId === 'tabMySongs') { renderMySongsTab(); fetchMySongs(); }
+      if (tabId === 'tabMySongs') fetchMySongs({ silent: true });
       if (typeof refreshAllScrubbers === 'function') requestAnimationFrame(refreshAllScrubbers);
     });
   }
@@ -15190,6 +15537,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     requestPersistentStorageOnce();
     refreshGenreChips();
     var initialLoadPromise = fetchSongs(true);
+    // Silently preload My Songs at boot so switching to the My Songs tab is instant and flicker-free.
+    fetchMySongs({ forceNetwork: true, silent: true });
     var deepLinkJob = handleStartupDeepLink();
     Promise.resolve(initialLoadPromise).then(function () {
       if (state.currentSong && (!state.sectionQueue || state.sectionQueue.length <= 1) && state.songs && state.songs.length > 0) {
@@ -15420,7 +15769,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       syncLangFromServer();
       if (state.activeTab === 'tabMySongs' && !state.playerOpen && now - lastForegroundLibraryRefreshAt > 60000) {
         lastForegroundLibraryRefreshAt = now;
-        fetchMySongs({ forceNetwork: true });
+        fetchMySongs({ forceNetwork: true, silent: true });
       } else if (state.activeTab === 'tabLibrary' && !state.playerOpen && (state.songs.length === 0 || now - lastForegroundLibraryRefreshAt > 300000)) {
         lastForegroundLibraryRefreshAt = now;
         smartCacheDeletePrefix('songs_v2:');
