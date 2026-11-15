@@ -1302,6 +1302,19 @@ async function getTelegramFilePath(fileId, env) {
   const now = Date.now();
   const cached = TELEGRAM_FILE_PATH_CACHE.get(key);
   if (cached && cached.expiresAt > now) return cached.path;
+  if (typeof caches !== 'undefined' && caches && caches.default) {
+    try {
+      const cacheUrl = 'https://tg-path-cache.internal/' + encodeURIComponent(key);
+      const match = await caches.default.match(cacheUrl);
+      if (match) {
+        const text = await match.text();
+        if (text) {
+          TELEGRAM_FILE_PATH_CACHE.set(key, { path: text, expiresAt: now + 45 * 60 * 1000 });
+          return text;
+        }
+      }
+    } catch (e) {}
+  }
   let lastError = null;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
@@ -1309,6 +1322,14 @@ async function getTelegramFilePath(fileId, env) {
       const path = result && result.result && result.result.file_path;
       if (!path) throw new Error('Telegram did not return file_path');
       TELEGRAM_FILE_PATH_CACHE.set(key, { path, expiresAt: now + 45 * 60 * 1000 });
+      if (typeof caches !== 'undefined' && caches && caches.default) {
+        try {
+          const cacheUrl = 'https://tg-path-cache.internal/' + encodeURIComponent(key);
+          await caches.default.put(cacheUrl, new Response(path, {
+            headers: { 'Cache-Control': 'public, max-age=2700', 'Content-Type': 'text/plain' }
+          }));
+        } catch (e) {}
+      }
       if (TELEGRAM_FILE_PATH_CACHE.size > 1200) {
         for (const [cacheKey, value] of TELEGRAM_FILE_PATH_CACHE) {
           if (!value || value.expiresAt <= now) TELEGRAM_FILE_PATH_CACHE.delete(cacheKey);
@@ -1411,7 +1432,12 @@ export async function handleMiniApp(req, env) {
     let skipRange = false;
     let resolvedFilePath = '';
     const fetchTelegramFile = async (forceRefresh) => {
-      if (forceRefresh) TELEGRAM_FILE_PATH_CACHE.delete(fileId);
+      if (forceRefresh) {
+        TELEGRAM_FILE_PATH_CACHE.delete(fileId);
+        if (typeof caches !== 'undefined' && caches && caches.default) {
+          try { caches.default.delete('https://tg-path-cache.internal/' + encodeURIComponent(fileId)); } catch (e) {}
+        }
+      }
       const filePath = await getTelegramFilePath(fileId, env);
       resolvedFilePath = filePath;
       const fileUrl = 'https://api.telegram.org/file/bot' + env.BOT_TOKEN + '/' + filePath;
@@ -1425,8 +1451,16 @@ export async function handleMiniApp(req, env) {
           try { ctrl.abort(); } catch (e) {}
         }, 15000);
       }
+      const fetchOpts = {
+        headers,
+        signal: ctrl ? ctrl.signal : undefined,
+        cf: {
+          cacheEverything: true,
+          cacheTtl: 604800,
+        }
+      };
       try {
-        return await fetch(fileUrl, ctrl ? { headers, signal: ctrl.signal } : { headers });
+        return await fetch(fileUrl, fetchOpts);
       } finally {
         if (connectTimer) clearTimeout(connectTimer);
       }
@@ -1439,6 +1473,9 @@ export async function handleMiniApp(req, env) {
           upstream = await fetchTelegramFile(attempt === 2 && !skipRange);
           if ([400, 401, 403, 404].includes(upstream.status) && attempt < 3) {
             TELEGRAM_FILE_PATH_CACHE.delete(fileId);
+            if (typeof caches !== 'undefined' && caches && caches.default) {
+              try { caches.default.delete('https://tg-path-cache.internal/' + encodeURIComponent(fileId)); } catch (e) {}
+            }
             try { if (upstream.body && upstream.body.cancel) await upstream.body.cancel(); } catch (e) {}
             continue;
           }
@@ -1478,7 +1515,7 @@ export async function handleMiniApp(req, env) {
       outHeaders.set('Vary', 'Range');
       outHeaders.set('Access-Control-Allow-Origin', '*');
       outHeaders.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges, ETag');
-      outHeaders.set('Cache-Control', 'private, max-age=1800, stale-while-revalidate=300');
+      outHeaders.set('Cache-Control', 'public, max-age=604800, s-maxage=604800, stale-while-revalidate=86400, immutable');
       outHeaders.set('X-Content-Type-Options', 'nosniff');
       return new Response(upstream.body, { status: upstream.status, headers: outHeaders });
     } catch (e) {
@@ -9998,7 +10035,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // Prefer a complete Smart Cache copy when it is already available. The
     // bounded lookup keeps a slow IndexedDB transaction from blocking streaming.
     var cachedRecordForPlayback = null;
-    if (state.offlineCache && cacheKey) {
+    if (state.offlineCache && cacheKey && cachedAudioKeys.has(cacheKey)) {
       try {
         var cacheReadOutcome = await Promise.race([
           readCachedAudioRecord(cacheKey).then(function (record) { return { completed: true, record: record }; }),
@@ -10076,7 +10113,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         activeAudioBlobUrl = blobUrl;
         usingCachedAudioBlob = true;
         audio.src = blobUrl;
-        try { audio.load(); } catch (e) {}
         if (previous) revokeActiveBlobUrl(previous);
         var restoredOnce = false;
         var onReady = function () {
@@ -10109,7 +10145,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             activeAudioBlobUrl = blobUrl;
             usingCachedAudioBlob = true;
             audio.src = blobUrl;
-            try { audio.load(); } catch (e) {}
             if (previous) revokeActiveBlobUrl(previous);
             audio.addEventListener('canplay', function () { restoreTimeAndPlay(savedTime); }, { once: true });
             setTimeout(function () { restoreTimeAndPlay(savedTime); }, 600);
@@ -10162,7 +10197,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         activeAudioBlobUrl = '';
         audio.src = appendStreamUrlParam(streamUrl, '_r', 1);
         if (failedBlobUrl) revokeActiveBlobUrl(failedBlobUrl);
-        try { audio.load(); } catch (e) {}
         restoreTimeAndPlay(savedTime);
         return;
       }
@@ -10191,7 +10225,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var resumePos = Number(audio.currentTime) || savedTime || 0;
         var nextSrc = appendStreamUrlParam(streamUrl, '_r', streamRetryCount);
         audio.src = nextSrc;
-        try { audio.load(); } catch (e) {}
         var applied = false;
         var onRetryCanPlay = function () {
           if (applied) return;
@@ -10268,12 +10301,38 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     audioDurationReadyForSong = false;
     audio.src = selectedPlaybackUrl;
     revokeActiveBlobUrl(prevBlobUrl);
-    try { audio.load(); } catch (e) {}
     syncTimeLabels();
     startPlaybackWithAutoplaySupport();
     if (audioCacheRules && !cachedAudioKeys.has(cacheKey)) {
       scheduleBackgroundAudioCache(song, cacheKey, streamUrl, reqSeq);
     }
+    scheduleNextTrackPrewarm(song);
+  }
+
+  var activeNextPrewarmTimer = 0;
+  function scheduleNextTrackPrewarm(currentPlayingSong) {
+    clearTimeout(activeNextPrewarmTimer);
+    activeNextPrewarmTimer = setTimeout(function () {
+      if (!state.currentSong || !isSameSong(state.currentSong, currentPlayingSong)) return;
+      var nextSong = null;
+      if (playbackQueueRules && typeof playbackQueueRules.peekNextSong === 'function') {
+        nextSong = playbackQueueRules.peekNextSong(state);
+      } else if (Array.isArray(state.queue) && state.queue.length > 1) {
+        var idx = state.queueIndex + 1;
+        if (idx < state.queue.length) nextSong = state.queue[idx];
+        else if (state.repeat === 1) nextSong = state.queue[0];
+      }
+      if (!nextSong || isSameSong(nextSong, currentPlayingSong)) return;
+      var nextCacheKey = audioCacheRules ? audioCacheRules.getAudioCacheKey(nextSong) : '';
+      if (nextCacheKey && cachedAudioKeys.has(nextCacheKey)) return;
+      var nextStreamUrl = nextSong.stream_url || ('/audio/' + encodeURIComponent(nextSong.file_id));
+      if (nextStreamUrl && typeof fetch === 'function') {
+        fetch(appendStreamUrlParam(nextStreamUrl, 'prewarm', '1'), {
+          headers: { Range: 'bytes=0-16383' },
+          priority: 'low'
+        }).catch(function () {});
+      }
+    }, 2800);
   }
 
   function togglePlayPause() {
