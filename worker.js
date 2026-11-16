@@ -2453,11 +2453,6 @@ async function handleTextCommand(m, origin, env, ctx = null) {
   if (/^\/start(?:@\w+)?\s+mysongs(?:\s|$)/i.test(text)) {
     const l = await getUserLang(chatId, env);
     if (!isAdmin) {
-      const isMember = await checkMembership(senderId, env);
-      if (!isMember) {
-        await saveForceJoinPending(chatId, { type: 'mysongs', origin }, env);
-        return sendForceJoin(chatId, env);
-      }
       await cleanupForceJoinMsg(chatId, env);
       await consumeForceJoinPending(chatId, env);
     }
@@ -2481,8 +2476,8 @@ async function handleTextCommand(m, origin, env, ctx = null) {
     });
   }
 
-  // Members get only the public music features AND must pass a live channel
-  // membership check on every request so leaving the channel re-gates access.
+  // Members can chat with the bot without channel membership checks;
+  // channel membership remains enforced inside the Mini App.
   if (!isAdmin) {
     const l = await getUserLang(chatId, env);
     const t = T[l] || T.fa;
@@ -2493,30 +2488,11 @@ async function handleTextCommand(m, origin, env, ctx = null) {
     if (text === '/start') {
       const hasLangRow = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id=?').bind(chatId).first();
       if (!hasLangRow || !hasLangRow.lang) return sendLanguageMenu(chatId, env);
-      const isMember = await checkMembership(senderId, env);
-      if (!isMember) {
-        await saveForceJoinPending(chatId, { type: 'welcome', origin }, env);
-        return sendForceJoin(chatId, env);
-      }
       await cleanupForceJoinMsg(chatId, env);
       await consumeForceJoinPending(chatId, env);
       return sendWelcome(chatId, env, origin);
     }
 
-    const isMember = await checkMembership(senderId, env);
-    if (!isMember) {
-      if (text === t.app_btn || text === '/player') {
-        await saveForceJoinPending(chatId, { type: 'open_app', origin }, env);
-      } else if (text === t.my_files || text === '📁 فایل‌های من' || text === '📁 My files' || text === '📁 Мои файлы' || text === '📁 ملفاتي') {
-        await saveForceJoinPending(chatId, { type: 'mysongs_tab', origin }, env);
-      } else if (text.startsWith('/start ')) {
-        const p = text.split(' ')[1] || '';
-        if (p.startsWith('ver_')) {
-          await saveForceJoinPending(chatId, { type: 'ver', key: p.slice(4), origin }, env);
-        }
-      }
-      return sendForceJoin(chatId, env);
-    }
     await cleanupForceJoinMsg(chatId, env);
     await consumeForceJoinPending(chatId, env);
 
@@ -3002,22 +2978,14 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
     const n = data.slice(8);
     await setUserLang(chatId, n, env);
     await ack(T[n].lang_changed);
-    if (!isAdminActor) {
-      const isM = await checkMembership(actorId, env);
-      if (!isM) return sendForceJoin(chatId, env);
-      await cleanupForceJoinMsg(chatId, env);
-    }
+    await cleanupForceJoinMsg(chatId, env);
     return deliverPendingOrWelcome(chatId, actorId, n, origin, env);
   }
 
   if (data === 'check_join') {
-    const isM = await checkMembership(actorId, env);
-    if (isM) {
-      await ack(t.joined);
-      await cleanupForceJoinMsg(chatId, env, msgId);
-      return deliverPendingOrWelcome(chatId, actorId, l, origin, env);
-    }
-    return ack(t.not_joined, true);
+    await ack();
+    await cleanupForceJoinMsg(chatId, env, msgId);
+    return deliverPendingOrWelcome(chatId, actorId, l, origin, env);
   }
 
   if (data === 'welcome_lang') {
@@ -3026,11 +2994,6 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
   }
 
   if (!isAdminActor) {
-    const isM = await checkMembership(actorId, env);
-    if (!isM) {
-      await ack(t.not_joined, true);
-      return sendForceJoin(chatId, env);
-    }
     await cleanupForceJoinMsg(chatId, env);
   }
 
@@ -3409,12 +3372,6 @@ export async function handleBotRequest(req, env, ctx = null) {
       const senderIsAdmin = isAdminUser(senderId);
       if (m.audio) {
         if (!senderIsAdmin) {
-          const isMember = await checkMembership(senderId, env);
-          if (!isMember) {
-            await saveForceJoinPending(m.chat.id, { type: 'mysongs', origin }, env);
-            await sendForceJoin(m.chat.id, env);
-            return new Response('OK', { status: 200 });
-          }
           await cleanupForceJoinMsg(m.chat.id, env);
           await consumeForceJoinPending(m.chat.id, env);
           await handleMySongsIncomingAudio(m, env, origin);
@@ -3444,12 +3401,6 @@ export async function handleBotRequest(req, env, ctx = null) {
         const isAudioDoc = isAcceptedMySongsAudio(m.document);
         if (!senderIsAdmin) {
           if (isAudioDoc) {
-            const isMember = await checkMembership(senderId, env);
-            if (!isMember) {
-              await saveForceJoinPending(chatId, { type: 'mysongs', origin }, env);
-              await sendForceJoin(chatId, env);
-              return new Response('OK', { status: 200 });
-            }
             await cleanupForceJoinMsg(chatId, env);
             await consumeForceJoinPending(chatId, env);
             await handleMySongsIncomingAudio(m, env, origin);
@@ -3655,11 +3606,6 @@ export async function dispatchOptInDailyMixNotifications(env, originOverride = '
     if (!userId || !Number.isFinite(numId) || numId <= 0) continue;
 
     try {
-      if (!isAdminUser(numId)) {
-        const isMember = await checkMembership(numId, env);
-        if (!isMember) continue;
-      }
-
       if (catalog.length > 0) {
         const existingMix = await env.MY_DB.prepare(
           'SELECT song_ids_json FROM daily_mixes WHERE user_id=? AND day_key=?'
