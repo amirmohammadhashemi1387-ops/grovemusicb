@@ -600,6 +600,7 @@ async function ensureSchema(env) {
     "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT)",
     "CREATE TABLE IF NOT EXISTS autogenre_jobs(song_rowid INTEGER PRIMARY KEY,status TEXT DEFAULT 'done',attempts INTEGER DEFAULT 0,last_error TEXT,updated_at TEXT)",
     "CREATE TABLE IF NOT EXISTS user_upload_quota(chat_id INTEGER,day_key TEXT,used_count INTEGER DEFAULT 0,PRIMARY KEY(chat_id,day_key))",
+    "CREATE TABLE IF NOT EXISTS user_upload_quota_v2(chat_id INTEGER PRIMARY KEY,day_key TEXT NOT NULL,used_count INTEGER NOT NULL DEFAULT 0,updated_at INTEGER NOT NULL DEFAULT 0)",
     "CREATE TABLE IF NOT EXISTS lyrics_cache(cache_key TEXT PRIMARY KEY,song_id TEXT,artist TEXT,title TEXT,duration_bucket INTEGER,synced INTEGER DEFAULT 0,time_scale REAL DEFAULT 1,lyrics TEXT NOT NULL,source TEXT,created_at INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS lyrics_translations_cache(cache_key TEXT PRIMARY KEY,song_id TEXT,artist TEXT,title TEXT,target_lang TEXT NOT NULL,detected_lang TEXT,lines_hash TEXT NOT NULL,translations_json TEXT NOT NULL,created_at INTEGER NOT NULL,hits INTEGER DEFAULT 1)",
     "CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY,client_ref TEXT,owner_id TEXT NOT NULL,owner_name TEXT NOT NULL DEFAULT '',name TEXT NOT NULL,description TEXT DEFAULT '',artwork_url TEXT NOT NULL DEFAULT '',visibility TEXT NOT NULL DEFAULT 'private',share_token TEXT,play_count INTEGER NOT NULL DEFAULT 0,is_featured INTEGER NOT NULL DEFAULT 0,custom_position INTEGER NOT NULL DEFAULT 0,published_at INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL)",
@@ -822,18 +823,15 @@ export function inferMultiGenres(artist, title, rawGenres = []) {
 
 const MYSONGS_DAILY_LIMIT = 10;
 
-function getTehranDayKey() {
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Tehran',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    }).format(new Date());
-  } catch (e) {
-    const tehranMs = Date.now() + 210 * 60 * 1000;
-    return new Date(tehranMs).toISOString().slice(0, 10);
-  }
+function getTehranDayKey(nowMs = Date.now()) {
+  // Tehran uses UTC+03:30. Calculate the calendar date explicitly rather than
+  // relying on locale-specific Intl formatting, which can vary by runtime.
+  const tehranMs = Number(nowMs) + 210 * 60 * 1000;
+  const d = new Date(tehranMs);
+  const year = d.getUTCFullYear();
+  const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return year + '-' + month + '-' + day;
 }
 
 async function getUserDailyQuota(chatId, env) {
@@ -841,15 +839,15 @@ async function getUserDailyQuota(chatId, env) {
   const isAdm = isAdminUser(chatId);
   let used = 0;
   try {
-    const row = await env.MY_DB.prepare('SELECT used_count FROM user_upload_quota WHERE chat_id=? AND day_key=?')
-      .bind(Number(chatId), dayKey).first();
-    used = Math.max(0, Number(row && row.used_count) || 0);
+    const row = await env.MY_DB.prepare(
+      'SELECT day_key, used_count FROM user_upload_quota_v2 WHERE chat_id=?'
+    ).bind(Number(chatId)).first();
+    // A row from yesterday (or any earlier day) is never counted against today.
+    if (row && String(row.day_key || '') === dayKey) {
+      used = Math.max(0, Number(row.used_count) || 0);
+    }
   } catch (e) {
-    try {
-      const legacy = await env.MY_DB.prepare('SELECT count FROM user_upload_quota WHERE user_id=? AND day_key=?')
-        .bind(Number(chatId), dayKey).first();
-      used = Math.max(0, Number(legacy && legacy.count) || 0);
-    } catch (e2) {}
+    console.error('Daily My Songs quota read failed:', e && e.message ? e.message : e);
   }
   return {
     dayKey,
@@ -863,15 +861,14 @@ async function getUserDailyQuota(chatId, env) {
 async function incrementUserDailyQuota(chatId, env, delta = 1) {
   const dayKey = getTehranDayKey();
   const d = Math.max(1, Number(delta) || 1);
-  try {
-    await env.MY_DB.prepare(
-      'INSERT INTO user_upload_quota(chat_id, day_key, used_count) VALUES(?,?,?) ON CONFLICT(chat_id, day_key) DO UPDATE SET used_count = used_count + excluded.used_count'
-    ).bind(Number(chatId), dayKey, d).run();
-  } catch (e) {
-    await env.MY_DB.prepare(
-      'INSERT INTO user_upload_quota(user_id, day_key, count) VALUES(?,?,?) ON CONFLICT(user_id, day_key) DO UPDATE SET count = count + excluded.count'
-    ).bind(Number(chatId), dayKey, d).run();
-  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  await env.MY_DB.prepare(
+    'INSERT INTO user_upload_quota_v2(chat_id, day_key, used_count, updated_at) VALUES(?,?,?,?) ' +
+    'ON CONFLICT(chat_id) DO UPDATE SET ' +
+    'used_count = CASE WHEN user_upload_quota_v2.day_key = excluded.day_key ' +
+    'THEN user_upload_quota_v2.used_count + excluded.used_count ELSE excluded.used_count END, ' +
+    'day_key = excluded.day_key, updated_at = excluded.updated_at'
+  ).bind(Number(chatId), dayKey, d, nowSec).run();
 }
 
 export const AUTOGENRE_DAILY_LIMIT = 200;
