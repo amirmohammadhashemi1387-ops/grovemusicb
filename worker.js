@@ -2,13 +2,13 @@
 // Grove Music Bot — v6.2 "Violet Ultra" (Full Features + Fixes)
 // ============================================================================
 
-import { handleMiniApp, normalizeArtistTitle, scoreLyricsCandidate } from './miniapp.js';
+import { GENRE_ORDER, handleMiniApp, mapGenresToMiniAppTabs, normalizeArtistTitle, scoreLyricsCandidate } from './miniapp.js';
 
 const CHANNEL_ID = '@Grove_street_music';
 const CHANNEL_USERNAME = 'Grove_street_music';
 const BOT_USERNAME = 'grovemusicbot';
-const ADMIN_IDS = [1113439693, 8480671643];
-const isAdminUser = id => ADMIN_IDS.includes(Number(id));
+export const ADMIN_IDS = [1113439693, 8480671643];
+export const isAdminUser = id => ADMIN_IDS.includes(Number(id));
 const APIFY_ACTOR = 'dev00~shazam-song-recognition-api';
 // Channel posts cannot launch a Telegram Web App directly. Deep-link to the bot;
 // after the user starts the bot, it sends a private message with a real web_app button.
@@ -683,34 +683,36 @@ async function buildMiniAppUrl(origin, lang, userId, env, songId = null, tab = n
   return url;
 }
 
-const UNCLASSIFIED_GENRE_TOKENS = new Set(['', 'other', 'trend', 'remix', 'bass', 'all', 'music', 'audio']);
+export const UNCLASSIFIED_GENRE_TOKENS = new Set(['', 'other', 'trend', 'remix', 'bass', 'all', 'music', 'audio', 'unknown']);
 
-function inferMultiGenres(artist, title, rawGenres = []) {
+export function inferMultiGenres(artist, title, rawGenres = []) {
   const out = new Set();
   const addFromText = (value) => {
     const text = String(value || '').toLowerCase();
     if (!text) return;
-    if (/phonk|drift/.test(text)) out.add('Phonk');
-    if (/\bfunk\b|baile\s*funk|brazilian\s*funk|montagem|memphis\s*funk/.test(text)) out.add('Funk');
-    if (/\brap\b|\btrap\b|\bdrill\b|\bgrime\b|boom bap/.test(text)) out.add('Rap');
+    if (/phonk|drift|krushfunk|super\s*slowed|kordhell|dvrst|mc\s*orsen|interworld|sxmpra|ghostface\s*playa|kslv|moondeity|playaphonk/.test(text)) out.add('Phonk');
+    if (/\bfunk\b|baile\s*funk|brazilian\s*funk|montagem|memphis\s*funk|carioca/.test(text)) out.add('Funk');
+    if (/\brap\b|\btrap\b|\bdrill\b|uk\s*drill|\bgrime\b|boom\s*bap|melodic\s*rap|cloud\s*rap|gangsta\s*rap|persian\s*rap/.test(text)) out.add('Rap');
     if (/hip[\s-]?hop|hiphop/.test(text)) out.add('Hip-Hop');
-    if (/\bpop\b|synth[\s-]?pop|indie pop|dream pop|electropop/.test(text)) out.add('Pop');
-    if (/electronic|electro|edm|\bdance\b|house|techno|trance|dubstep|\bdnb\b|drum and bass|synthwave|future bass/.test(text)) out.add('Electronic');
-    if (/\brock\b|metal|punk|alternative\s*(?:rock|metal)|alt\s*rock|grunge|psychedelic\s*rock/.test(text)) out.add('Rock');
-    if (/r\s*&\s*b|\brnb\b/.test(text)) out.add('R&B');
-    if (/lo-?fi/.test(text)) out.add('Lofi');
-    if (/persian|iranian|farsi/.test(text)) out.add('Persian');
+    if (/\bpop\b|synth[\s-]?pop|indie\s*pop|dance\s*pop|dream\s*pop|electropop|electro-?pop|psychedelic\s*pop|persian\s*pop|afrobeat/.test(text)) out.add('Pop');
+    if (/electronic|electro|edm|\bdance\b|house|techno|trance|dubstep|\bdnb\b|drum\s*(?:and|&)\s*bass|synthwave|future\s*bass|hardstyle|ambient|chillwave|uk\s*garage/.test(text)) out.add('Electronic');
+    if (/\brock\b|metal|punk|alternative\s*(?:rock|metal)|alt\s*(?:rock|metal)|indie\s*rock|hard\s*rock|grunge|psychedelic\s*rock|shoegaze/.test(text)) out.add('Rock');
+    if (/r\s*&\s*b|\brnb\b|\bsoul\b|neo[\s-]?soul/.test(text)) out.add('R&B');
+    if (/lo-?fi|lofi/.test(text)) out.add('Lofi');
   };
 
   for (const raw of rawGenres) {
-    const parts = String(raw || '').split(/[,/|]+/).map((part) => part.trim()).filter(Boolean);
+    const parts = String(raw || '').split(/[,/|;]+/).map((part) => part.trim()).filter(Boolean);
     for (const part of parts) {
       const lower = part.toLowerCase();
       if (UNCLASSIFIED_GENRE_TOKENS.has(lower)) continue;
       const before = out.size;
       addFromText(lower);
       if (out.size === before && !UNCLASSIFIED_GENRE_TOKENS.has(lower)) {
-        out.add(part.split(' ').map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' '));
+        if (/hip[\s/&-]?hop|rap/.test(lower)) out.add('Hip-Hop');
+        else if (/alternative|indie/.test(lower)) out.add('Rock');
+        else if (/rb|rhythm and blues/.test(lower)) out.add('R&B');
+        else out.add(part.split(' ').map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' '));
       }
     }
   }
@@ -773,9 +775,24 @@ async function incrementUserDailyQuota(chatId, env, delta = 1) {
   }
 }
 
-const AUTOGENRE_DAILY_LIMIT = 200;
-const AUTOGENRE_SAFE_QUOTA_PCT = 0.60;
-const AUTOGENRE_MAX_DAILY_CALLS = Math.floor(AUTOGENRE_DAILY_LIMIT * AUTOGENRE_SAFE_QUOTA_PCT); // 120 calls per day
+export const AUTOGENRE_DAILY_LIMIT = 200;
+export const AUTOGENRE_SAFE_QUOTA_PCT = 0.60;
+export const AUTOGENRE_MAX_DAILY_CALLS = Math.floor(AUTOGENRE_DAILY_LIMIT * AUTOGENRE_SAFE_QUOTA_PCT); // 120 calls (60% cap)
+export const MAX_WAVE_SUBREQUESTS = 30; // 60% of Cloudflare Workers' 50-subrequest per-invocation limit
+const RESERVED_REPORT_SUBREQUESTS = 3;
+const AUTOGENRE_JOB_KEY = 'autogenre_active_job';
+const UNCLASSIFIED_GENRE_SQL = "(genre IS NULL OR trim(genre) = '' OR lower(trim(genre)) IN ('other', 'trend', 'remix', 'bass', 'all', 'music', 'audio', 'unknown'))";
+
+function createEmptyTabCounts() {
+  return {
+    funkphonk: 0,
+    hippoppop: 0,
+    rap: 0,
+    electronic: 0,
+    rock: 0,
+    other: 0
+  };
+}
 
 async function getAutoGenreDailyUsage(env) {
   const dayKey = getTehranDayKey();
@@ -783,9 +800,21 @@ async function getAutoGenreDailyUsage(env) {
   try {
     const row = await env.MY_DB.prepare('SELECT value FROM settings WHERE key=?').bind(settingKey).first();
     const parsed = Number(row && row.value) || 0;
-    return { dayKey, used: Math.max(0, parsed), max: AUTOGENRE_MAX_DAILY_CALLS };
+    return {
+      dayKey,
+      used: Math.max(0, parsed),
+      max: AUTOGENRE_MAX_DAILY_CALLS,
+      dailyLimit: AUTOGENRE_DAILY_LIMIT,
+      pctLimit: Math.round(AUTOGENRE_SAFE_QUOTA_PCT * 100)
+    };
   } catch (e) {
-    return { dayKey, used: 0, max: AUTOGENRE_MAX_DAILY_CALLS };
+    return {
+      dayKey,
+      used: 0,
+      max: AUTOGENRE_MAX_DAILY_CALLS,
+      dailyLimit: AUTOGENRE_DAILY_LIMIT,
+      pctLimit: Math.round(AUTOGENRE_SAFE_QUOTA_PCT * 100)
+    };
   }
 }
 
@@ -805,14 +834,526 @@ async function incrementAutoGenreDailyUsage(env, count = 1) {
   }
 }
 
-async function runAutoGenreClassification(chatId, env, lang, opts = {}) {
-  const isPersian = (lang || 'fa') === 'fa';
-  
-  // Total unclassified songs remaining
-  const countRow = await env.MY_DB.prepare(
-    "SELECT COUNT(*) AS c FROM songs WHERE file_id IS NOT NULL AND (genre IS NULL OR trim(genre) = '' OR lower(trim(genre)) IN ('other', 'trend', 'remix', 'bass', 'all', 'music', 'audio', 'unknown')) AND rowid NOT IN (SELECT song_rowid FROM autogenre_jobs WHERE status = 'done')"
+export async function getActiveAutoGenreJob(env) {
+  try {
+    const row = await env.MY_DB.prepare('SELECT value FROM settings WHERE key=?').bind(AUTOGENRE_JOB_KEY).first();
+    if (!row || !row.value) return null;
+    return JSON.parse(row.value);
+  } catch (e) {
+    return null;
+  }
+}
+
+export async function saveActiveAutoGenreJob(env, job) {
+  try {
+    await env.MY_DB.prepare(
+      'INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value'
+    ).bind(AUTOGENRE_JOB_KEY, JSON.stringify(job)).run();
+  } catch (e) {}
+}
+
+async function countRemainingAutoGenreTracks(env) {
+  const row = await env.MY_DB.prepare(
+    `SELECT COUNT(*) AS c FROM songs WHERE file_id IS NOT NULL AND ${UNCLASSIFIED_GENRE_SQL} AND rowid NOT IN (SELECT song_rowid FROM autogenre_jobs WHERE status = 'done')`
   ).first();
-  const initialRemaining = Number(countRow && countRow.c) || 0;
+  return Number(row && row.c) || 0;
+}
+
+function buildProgressBar(ratio, width = 10) {
+  const clamped = Math.max(0, Math.min(1, Number(ratio) || 0));
+  const filled = Math.round(clamped * width);
+  return '█'.repeat(filled) + '░'.repeat(Math.max(0, width - filled));
+}
+
+function formatDurationCompact(ms, isPersian) {
+  const totalSec = Math.max(1, Math.round((Number(ms) || 0) / 1000));
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  if (min <= 0) return isPersian ? `${sec} ثانیه` : `${sec}s`;
+  return isPersian ? `${min} دقیقه و ${sec} ثانیه` : `${min}m ${sec}s`;
+}
+
+export function buildAutoGenreStatusHtml(job, quotaInfo, isPersian = true) {
+  const qMax = Math.max(1, Number(quotaInfo && quotaInfo.max) || AUTOGENRE_MAX_DAILY_CALLS);
+  const qUsed = Math.min(qMax, Math.max(0, Number(quotaInfo && quotaInfo.used) || 0));
+  const capacityRatio = qUsed / qMax;
+  const capacityPctOfCap = Math.min(100, Math.round(capacityRatio * 100));
+  const capacityPctOfTotal = Math.min(60, Math.round((qUsed / AUTOGENRE_DAILY_LIMIT) * 100));
+
+  const processed = Number(job.processedTotal) || 0;
+  const categorized = Number(job.categorizedTotal) || 0;
+  const localMatched = Number(job.localMatchedTotal) || 0;
+  const otherCount = Number(job.otherTotal) || 0;
+  const remaining = Math.max(0, Number(job.remainingAfter) || 0);
+  const initialTotal = Math.max(processed + remaining, Number(job.initialQueued) || 0, 1);
+  const queueRatio = remaining === 0 ? 1 : Math.min(1, processed / initialTotal);
+  const queuePct = Math.round(queueRatio * 100);
+  const tabCounts = Object.assign(createEmptyTabCounts(), job.genreTabCounts || {});
+  const elapsed = formatDurationCompact((job.updatedAt || Date.now()) - (job.startedAt || Date.now()), isPersian);
+
+  const isRunning = job.status === 'running';
+  const isContinuing = job.status === 'continuing';
+  const isFinal = !isRunning && !isContinuing;
+
+  let header = '';
+  if (isRunning) {
+    header = isPersian
+      ? '⚡ <b>پردازش زنده دسته‌بندی خودکار ژانرها (/setgener)</b>'
+      : '⚡ <b>Live Auto Genre Classification (/setgener)</b>';
+  } else if (isContinuing) {
+    header = isPersian
+      ? '🔄 <b>ادامه خودکار موج بعدی دسته‌بندی ژانرها (/setgener)</b>'
+      : '🔄 <b>Auto-Continuing Next Wave (/setgener)</b>';
+  } else if (job.status === 'stopped_capacity') {
+    header = isPersian
+      ? '🛑 <b>گزارش نهایی — توقف در سقف ۶۰٪ ظرفیت پردازش (/setgener)</b>'
+      : '🛑 <b>Final Report — Stopped at 60% Processing Capacity (/setgener)</b>';
+  } else if (job.status === 'stopped_user') {
+    header = isPersian
+      ? '⏹ <b>گزارش نهایی — توقف به درخواست ادمین (/setgener)</b>'
+      : '⏹ <b>Final Report — Stopped by Admin (/setgener)</b>';
+  } else if (job.status === 'error') {
+    header = isPersian
+      ? '⚠️ <b>گزارش وضعیت — توقف با خطای غیرمنتظره (/setgener)</b>'
+      : '⚠️ <b>Status Report — Stopped on Unexpected Error (/setgener)</b>';
+  } else {
+    header = isPersian
+      ? '✅ <b>گزارش کامل پایان دسته‌بندی خودکار ژانرها (/setgener)</b>'
+      : '✅ <b>Complete Auto Genre Classification Report (/setgener)</b>';
+  }
+
+  const lines = [header, '━━━━━━━━━━━━━━━━━━━━'];
+
+  if (!isFinal) {
+    lines.push(
+      isPersian
+        ? `📈 پیشرفت صف: <code>[${buildProgressBar(queueRatio)}]</code> <b>${queuePct}%</b> (${processed} از ${initialTotal})`
+        : `📈 Queue progress: <code>[${buildProgressBar(queueRatio)}]</code> <b>${queuePct}%</b> (${processed}/${initialTotal})`
+    );
+    if (job.lastTrack) {
+      lines.push(
+        isPersian
+          ? `🎵 آخرین آهنگ: <b>${escapeHtml(job.lastTrack)}</b>${job.lastGenres ? ` ← <code>${escapeHtml(job.lastGenres)}</code>` : ''}`
+          : `🎵 Current track: <b>${escapeHtml(job.lastTrack)}</b>${job.lastGenres ? ` → <code>${escapeHtml(job.lastGenres)}</code>` : ''}`
+      );
+    }
+  }
+
+  lines.push(
+    isPersian
+      ? `✅ پردازش‌شده: <b>${processed}</b> آهنگ (تطبیق سریع/محلی: <b>${localMatched}</b>)`
+      : `✅ Processed: <b>${processed}</b> tracks (Fast/DB reuse: <b>${localMatched}</b>)`
+  );
+  lines.push(
+    isPersian
+      ? `🎯 قرارگرفته در ژانرهای مینی‌اپ: <b>${categorized}</b> | 📁 نامشخص (Other): <b>${otherCount}</b>`
+      : `🎯 Placed in Mini App tabs: <b>${categorized}</b> | 📁 Unclassified (Other): <b>${otherCount}</b>`
+  );
+  lines.push(
+    isPersian
+      ? `📦 باقی‌مانده در صف: <b>${remaining}</b> آهنگ`
+      : `📦 Remaining in queue: <b>${remaining}</b> tracks`
+  );
+  lines.push('');
+  lines.push(
+    isPersian
+      ? '🎼 <b>توزیع آهنگ‌ها در بخش‌های مینی‌اپ:</b>'
+      : '🎼 <b>Mini App Tab Placement:</b>'
+  );
+  lines.push(
+    `• Funk & Phonk: <b>${tabCounts.funkphonk}</b> | Hip-Hop & Pop: <b>${tabCounts.hippoppop}</b>`
+  );
+  lines.push(
+    `• Rap: <b>${tabCounts.rap}</b> | Electronic: <b>${tabCounts.electronic}</b> | Rock: <b>${tabCounts.rock}</b>`
+  );
+  lines.push('');
+  lines.push(
+    isPersian
+      ? `⚙️ مصرف ظرفیت مجاز (۶۰٪): <code>[${buildProgressBar(capacityRatio)}]</code> <b>${qUsed}/${qMax}</b> (${capacityPctOfCap}٪ از سقف ۶۰٪ | ${capacityPctOfTotal}٪ کل)`
+      : `⚙️ 60% Capacity used: <code>[${buildProgressBar(capacityRatio)}]</code> <b>${qUsed}/${qMax}</b> (${capacityPctOfCap}% of cap | ${capacityPctOfTotal}% total)`
+  );
+  lines.push(isPersian ? `⏱ زمان سپری‌شده: <b>${elapsed}</b>` : `⏱ Elapsed: <b>${elapsed}</b>`);
+  lines.push('━━━━━━━━━━━━━━━━━━━━');
+
+  if (isRunning) {
+    lines.push(
+      isPersian
+        ? '⏳ در حال پردازش لحظه‌ای و جایگذاری خودکار در بخش‌های مینی‌اپ...'
+        : '⏳ Classifying in real time and placing tracks into Mini App sections...'
+    );
+  } else if (isContinuing) {
+    lines.push(
+      isPersian
+        ? '⏳ این موج به سقف امن زیرساخت رسید؛ موج بعدی تا ۱ دقیقه دیگر خودکار ادامه می‌یابد (یا روی «ادامه فوری» بزنید).'
+        : '⏳ Safe wave limit reached; next wave will auto-resume within 1 minute (or tap Continue Now).'
+    );
+  } else if (job.status === 'stopped_capacity') {
+    lines.push(
+      isPersian
+        ? `🛑 پردازش دقیقاً در سقف <b>۶۰٪ ظرفیت مجاز (${qUsed}/${qMax})</b> متوقف شد. تمامی <b>${categorized}</b> آهنگِ شناسایی‌شده همین الان در تب‌های مربوطه مینی‌اپ قرار گرفتند. برای ادامه ${remaining} آهنگ باقی‌مانده، فردا دوباره <code>/setgener</code> بزنید.`
+        : `🛑 Stopped cleanly at the <b>60% capacity limit (${qUsed}/${qMax})</b>. All <b>${categorized}</b> classified songs are live in their Mini App tabs. Run <code>/setgener</code> tomorrow for the remaining ${remaining} tracks.`
+    );
+  } else if (job.status === 'stopped_user') {
+    lines.push(
+      isPersian
+        ? `⏹ پردازش توسط ادمین متوقف شد. تمام <b>${categorized}</b> آهنگ پردازش‌شده در مینی‌اپ ثبت شده‌اند.`
+        : `⏹ Stopped by admin. All <b>${categorized}</b> classified tracks are saved in the Mini App.`
+    );
+  } else if (job.status === 'error') {
+    lines.push(
+      isPersian
+        ? `⚠️ خطا: <code>${escapeHtml(job.errorMessage || 'Unknown error')}</code>\nپیشرفت تا این لحظه در دیتابیس ذخیره شد.`
+        : `⚠️ Error: <code>${escapeHtml(job.errorMessage || 'Unknown error')}</code>\nProgress up to this point has been saved.`
+    );
+  } else {
+    lines.push(
+      isPersian
+        ? '✨ تمام آهنگ‌های صف با موفقیت دسته‌بندی و در بخش‌های مربوطه مینی‌اپ قرار گرفتند!'
+        : '✨ All queued tracks have been classified and placed in their Mini App sections!'
+    );
+  }
+
+  return lines.join('\n');
+}
+
+function buildAutoGenreKeyboard(job, isPersian = true) {
+  if (job.status === 'running') {
+    return sanitizeKeyboard({
+      inline_keyboard: [[
+        btn(isPersian ? '⏹ توقف و گزارش کامل' : '⏹ Stop & Final Report', { callback_data: 'autogenre_stop' }, 'danger')
+      ]]
+    }, false);
+  }
+  if (job.status === 'continuing') {
+    return sanitizeKeyboard({
+      inline_keyboard: [[
+        btn(isPersian ? '🔄 ادامه فوری موج بعدی' : '🔄 Continue Now', { callback_data: 'autogenre_batch' }, 'primary'),
+        btn(isPersian ? '⏹ توقف و گزارش' : '⏹ Stop & Report', { callback_data: 'autogenre_stop' }, 'danger')
+      ]]
+    }, false);
+  }
+  return undefined;
+}
+
+async function editAutoGenreStatusMessage(chatId, messageId, html, replyMarkup, env) {
+  if (!chatId || !messageId) return false;
+  const payload = {
+    chat_id: chatId,
+    message_id: messageId,
+    text: html,
+    parse_mode: 'HTML'
+  };
+  if (replyMarkup && replyMarkup.inline_keyboard && replyMarkup.inline_keyboard.length) {
+    payload.reply_markup = replyMarkup;
+  }
+  try {
+    await tgApi('editMessageText', payload, env);
+    return true;
+  } catch (e) {
+    const msg = String(e && e.message || e);
+    if (/message is not modified/i.test(msg)) return true;
+    throw e;
+  }
+}
+
+export async function processAutoGenreWave(env, opts = {}) {
+  const isPersian = ((opts && opts.lang) || 'fa') === 'fa';
+  let job = opts.job || await getActiveAutoGenreJob(env);
+  if (!job || !job.chatId || !job.messageId) return null;
+
+  const nowTs = Date.now();
+  if (job.status === 'running' && job.lockTs && (nowTs - Number(job.lockTs) < 45000) && !opts.forceTakeover) {
+    return job;
+  }
+
+  const chatId = job.chatId;
+  const messageId = job.messageId;
+  const effectivePersian = (job.lang || opts.lang || 'fa') === 'fa';
+  const quotaInfo = await getAutoGenreDailyUsage(env);
+  const artistGenreCache = new Map();
+  const C = cfg(env);
+
+  let waveSubrequests = 0;
+  let lastProgressEditAt = Date.now();
+  let lastProgressCount = Number(job.processedTotal) || 0;
+  const waveId = 'w_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+
+  job.status = 'running';
+  job.lockTs = Date.now();
+  job.waveId = waveId;
+  job.updatedAt = Date.now();
+  await saveActiveAutoGenreJob(env, job);
+
+  const pushLiveEdit = async (force = false) => {
+    const now = Date.now();
+    const delta = (Number(job.processedTotal) || 0) - lastProgressCount;
+    if (!force && delta < 5 && (now - lastProgressEditAt) < 2000) return;
+    if (!force && waveSubrequests >= MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS) return;
+    waveSubrequests += 1;
+    lastProgressEditAt = now;
+    lastProgressCount = Number(job.processedTotal) || 0;
+    job.updatedAt = now;
+    try {
+      const rem = await countRemainingAutoGenreTracks(env);
+      job.remainingAfter = rem;
+      await saveActiveAutoGenreJob(env, job);
+      await editAutoGenreStatusMessage(
+        chatId,
+        messageId,
+        buildAutoGenreStatusHtml(job, quotaInfo, effectivePersian),
+        buildAutoGenreKeyboard(job, effectivePersian),
+        env
+      );
+    } catch (e) {}
+  };
+
+  try {
+    if (quotaInfo.used >= quotaInfo.max) {
+      job.status = 'stopped_capacity';
+      job.stopReason = 'capacity_60_limit';
+    } else {
+      const waveFetchLimit = Math.min(60, Math.max(10, Number(opts.maxWaveTracks) || 60));
+      const { results: candidates } = await env.MY_DB.prepare(
+        `SELECT rowid AS id, file_id, title, artist, album, genre, source FROM songs WHERE file_id IS NOT NULL AND ${UNCLASSIFIED_GENRE_SQL} AND rowid NOT IN (SELECT song_rowid FROM autogenre_jobs WHERE status = 'done') ORDER BY rowid ASC LIMIT ?`
+      ).bind(waveFetchLimit).all();
+
+      const list = candidates || [];
+      if (list.length === 0) {
+        job.status = 'completed';
+        job.stopReason = 'queue_empty';
+      } else {
+        for (const song of list) {
+          // Respect admin cancellation pressed mid-wave
+          const latestJob = await getActiveAutoGenreJob(env);
+          if (latestJob && latestJob.stopRequested) {
+            job.status = 'stopped_user';
+            job.stopReason = 'admin_stopped';
+            break;
+          }
+
+          job.lockTs = Date.now();
+          const songRowId = Number(song.id);
+          const artist = String(song.artist || '').trim();
+          const title = String(song.title || '').trim();
+          const normArtistKey = artist.toLowerCase();
+          const isRealArtist = normArtistKey && !['unknown artist', 'unknown', 'various artists', 'various'].includes(normArtistKey);
+
+          let resolvedViaLocal = false;
+          let detected = inferMultiGenres(artist, title, []).filter(g => !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase()));
+
+          // Zero-cost DB artist genre reuse before calling external APIs
+          if (!detected.length && isRealArtist) {
+            if (artistGenreCache.has(normArtistKey)) {
+              detected = artistGenreCache.get(normArtistKey).slice();
+              resolvedViaLocal = detected.length > 0;
+            } else {
+              try {
+                const sameArtist = await env.MY_DB.prepare(
+                  `SELECT genre FROM songs WHERE lower(trim(artist)) = ? AND NOT ${UNCLASSIFIED_GENRE_SQL} LIMIT 1`
+                ).bind(normArtistKey).first();
+                if (sameArtist && sameArtist.genre) {
+                  const reused = inferMultiGenres(artist, title, [sameArtist.genre]).filter(g => !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase()));
+                  if (reused.length) {
+                    detected = reused;
+                    resolvedViaLocal = true;
+                    artistGenreCache.set(normArtistKey, reused);
+                  }
+                }
+              } catch (e) {}
+            }
+          } else if (detected.length) {
+            resolvedViaLocal = true;
+          }
+
+          if (!detected.length) {
+            if (quotaInfo.used >= quotaInfo.max) {
+              job.status = 'stopped_capacity';
+              job.stopReason = 'capacity_60_limit';
+              break;
+            }
+            if (waveSubrequests + 4 > (MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS)) {
+              job.status = 'continuing';
+              job.stopReason = 'wave_subrequest_cap';
+              break;
+            }
+
+            quotaInfo.used = await incrementAutoGenreDailyUsage(env, 1);
+            job.apiCallsUsed = (Number(job.apiCallsUsed) || 0) + 1;
+
+            const rawGenres = [];
+            const query = [
+              artist === 'Unknown Artist' ? '' : artist,
+              title === 'Unknown Title' ? '' : title
+            ].filter(Boolean).join(' ').trim();
+
+            if (query) {
+              // Run iTunes + Deezer concurrently (2 subrequests max)
+              waveSubrequests += 2;
+              const [itRes, dzRes] = await Promise.allSettled([
+                fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(query) + '&entity=song&limit=1', { signal: AbortSignal.timeout(3000) })
+                  .then(r => r.ok ? r.json() : null),
+                fetch('https://api.deezer.com/search?q=' + encodeURIComponent(query) + '&limit=1', { signal: AbortSignal.timeout(3000) })
+                  .then(r => r.ok ? r.json() : null)
+              ]);
+
+              if (itRes.status === 'fulfilled' && itRes.value && itRes.value.results && itRes.value.results[0]) {
+                const tr = itRes.value.results[0];
+                if (tr.primaryGenreName) rawGenres.push(tr.primaryGenreName);
+              }
+
+              if (!rawGenres.length && dzRes.status === 'fulfilled' && dzRes.value && dzRes.value.data && dzRes.value.data[0] && dzRes.value.data[0].id) {
+                if (waveSubrequests + 1 <= (MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS)) {
+                  waveSubrequests += 1;
+                  try {
+                    const tdRes = await fetch('https://api.deezer.com/track/' + dzRes.value.data[0].id, { signal: AbortSignal.timeout(3000) });
+                    if (tdRes.ok) {
+                      const td = await tdRes.json();
+                      if (td && td.genres && td.genres.data && td.genres.data[0] && td.genres.data[0].name) {
+                        rawGenres.push(td.genres.data[0].name);
+                      }
+                    }
+                  } catch (e) {}
+                }
+              }
+
+              if (!rawGenres.length && C.LASTFM && isRealArtist && waveSubrequests + 1 <= (MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS)) {
+                waveSubrequests += 1;
+                try {
+                  const lf = await fetch('https://ws.audioscrobbler.com/2.0/?method=artist.getTopTags&api_key=' + encodeURIComponent(C.LASTFM) + '&artist=' + encodeURIComponent(artist) + '&format=json', { signal: AbortSignal.timeout(3000) });
+                  if (lf.ok) {
+                    const ld = await lf.json();
+                    if (ld && ld.toptags && ld.toptags.tag) {
+                      const tags = Array.isArray(ld.toptags.tag) ? ld.toptags.tag : [ld.toptags.tag];
+                      tags.slice(0, 4).forEach(x => { if (x && x.name) rawGenres.push(x.name); });
+                    }
+                  }
+                } catch (e) {}
+              }
+
+              if (!rawGenres.length && env.AI && waveSubrequests + 1 <= (MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS)) {
+                waveSubrequests += 1;
+                try {
+                  const ai = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+                    messages: [
+                      { role: 'system', content: 'Reply ONLY with 1-3 comma-separated genres chosen from: Phonk, Funk, Hip-Hop, Pop, Rap, Electronic, Rock, R&B, Lofi. No explanations.' },
+                      { role: 'user', content: 'Artist: ' + artist + ', Title: ' + title }
+                    ],
+                    temperature: 0.1,
+                    max_tokens: 28
+                  });
+                  if (ai && ai.response) {
+                    String(ai.response).split(',').map(g => g.trim().replace(/^[-*\s]+/, '')).filter(g => g.length > 1 && g.length < 25).forEach(g => rawGenres.push(g));
+                  }
+                } catch (e) {}
+              }
+            }
+
+            detected = inferMultiGenres(artist, title, rawGenres).filter(g => !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase()));
+            if (detected.length && isRealArtist) {
+              artistGenreCache.set(normArtistKey, detected.slice());
+            }
+          }
+
+          let genreString = 'Other';
+          let mappedTabs = [];
+          if (detected.length > 0) {
+            genreString = detected.slice(0, 5).join(', ');
+            await env.MY_DB.prepare('UPDATE songs SET genre=? WHERE rowid=?').bind(genreString, songRowId).run();
+            job.categorizedTotal = (Number(job.categorizedTotal) || 0) + 1;
+            if (resolvedViaLocal) {
+              job.localMatchedTotal = (Number(job.localMatchedTotal) || 0) + 1;
+            }
+            mappedTabs = mapGenresToMiniAppTabs(genreString, title, artist);
+          } else {
+            await env.MY_DB.prepare("UPDATE songs SET genre='Other' WHERE rowid=? AND (genre IS NULL OR trim(genre)='')").bind(songRowId).run();
+            job.otherTotal = (Number(job.otherTotal) || 0) + 1;
+          }
+
+          if (!job.genreTabCounts) job.genreTabCounts = createEmptyTabCounts();
+          if (mappedTabs.length > 0) {
+            for (const tabKey of mappedTabs) {
+              job.genreTabCounts[tabKey] = (Number(job.genreTabCounts[tabKey]) || 0) + 1;
+            }
+          } else if (detected.length === 0) {
+            job.genreTabCounts.other = (Number(job.genreTabCounts.other) || 0) + 1;
+          }
+
+          await env.MY_DB.prepare(
+            "INSERT INTO autogenre_jobs(song_rowid, status, attempts, updated_at) VALUES(?, 'done', 1, datetime('now')) ON CONFLICT(song_rowid) DO UPDATE SET status='done', attempts=attempts+1, updated_at=datetime('now')"
+          ).bind(songRowId).run();
+
+          job.processedTotal = (Number(job.processedTotal) || 0) + 1;
+          job.lastTrack = [artist === 'Unknown Artist' ? '' : artist, title === 'Unknown Title' ? '' : title].filter(Boolean).join(' - ') || ('Track #' + songRowId);
+          job.lastGenres = genreString;
+
+          if (quotaInfo.used >= quotaInfo.max) {
+            job.status = 'stopped_capacity';
+            job.stopReason = 'capacity_60_limit';
+            break;
+          }
+
+          await pushLiveEdit(false);
+        }
+      }
+    }
+
+    const remAfter = await countRemainingAutoGenreTracks(env);
+    job.remainingAfter = remAfter;
+
+    if (job.status === 'running') {
+      if (remAfter === 0) {
+        job.status = 'completed';
+        job.stopReason = 'queue_empty';
+      } else if (quotaInfo.used >= quotaInfo.max) {
+        job.status = 'stopped_capacity';
+        job.stopReason = 'capacity_60_limit';
+      } else {
+        job.status = 'continuing';
+        job.stopReason = 'wave_batch_complete';
+      }
+    }
+  } catch (err) {
+    job.status = 'error';
+    job.stopReason = 'exception';
+    job.errorMessage = String((err && err.message) || err || 'Unknown error').slice(0, 240);
+  } finally {
+    job.lockTs = 0;
+    job.updatedAt = Date.now();
+    try {
+      job.remainingAfter = await countRemainingAutoGenreTracks(env);
+    } catch (e) {}
+    await saveActiveAutoGenreJob(env, job);
+
+    const latestQuota = await getAutoGenreDailyUsage(env);
+    const reportHtml = buildAutoGenreStatusHtml(job, latestQuota, effectivePersian);
+    const kb = buildAutoGenreKeyboard(job, effectivePersian);
+    try {
+      await editAutoGenreStatusMessage(chatId, messageId, reportHtml, kb, env);
+    } catch (e) {
+      try {
+        await tgApi('sendMessage', {
+          chat_id: chatId,
+          text: reportHtml,
+          parse_mode: 'HTML',
+          reply_markup: kb
+        }, env);
+      } catch (e2) {}
+    }
+  }
+
+  return job;
+}
+
+export async function runAutoGenreClassification(chatId, env, lang, opts = {}) {
+  if (opts && opts.actorId != null && !isAdminUser(opts.actorId)) {
+    const denyText = (lang || 'fa') === 'fa'
+      ? '⛔️ این قابلیت فقط مخصوص ادمین‌های ربات است.'
+      : '⛔️ This feature is restricted to bot admins only.';
+    return tgApi('sendMessage', { chat_id: chatId, text: denyText, parse_mode: 'HTML' }, env);
+  }
+
+  const isPersian = (lang || 'fa') === 'fa';
+  const initialRemaining = await countRemainingAutoGenreTracks(env);
 
   if (initialRemaining === 0) {
     const emptyText = isPersian
@@ -824,180 +1365,78 @@ async function runAutoGenreClassification(chatId, env, lang, opts = {}) {
   const quotaInfo = await getAutoGenreDailyUsage(env);
   if (quotaInfo.used >= quotaInfo.max) {
     const quotaMsg = isPersian
-      ? `⚠️ <b>توقف هوشمند به دلیل سقف ۶۰٪ سهمیه:</b>\nسقف ۶۰٪ سهمیه روزانه منابع خارجی (${quotaInfo.used}/${quotaInfo.max} درخواست در روز) استفاده شده است.\nبرای حفظ سهمیه روزهای بعد، پردازش متوقف شد. لطفاً فردا مجدداً دستور <code>/setgener</code> را ارسال فرمایید.`
-      : `⚠️ Daily 60% source quota reached (${quotaInfo.used}/${quotaInfo.max}). Please run /setgener again tomorrow.`;
+      ? `🛑 <b>توقف در سقف ۶۰٪ ظرفیت پردازش:</b>\nسقف ۶۰٪ سهمیه روزانه (${quotaInfo.used}/${quotaInfo.max} درخواست از ${AUTOGENRE_DAILY_LIMIT}) پر شده است.\nبرای ادامه بقیه صف، لطفاً فردا مجدداً دستور <code>/setgener</code> را ارسال کنید.`
+      : `🛑 <b>60% Capacity Limit Reached:</b>\nDaily 60% quota (${quotaInfo.used}/${quotaInfo.max} of ${AUTOGENRE_DAILY_LIMIT}) has been used. Run /setgener again tomorrow.`;
     return tgApi('sendMessage', { chat_id: chatId, text: quotaMsg, parse_mode: 'HTML' }, env);
   }
 
-  let statusMsgId = opts.messageId || null;
-  if (!statusMsgId) {
-    const startedNotice = await tgApi('sendMessage', {
-      chat_id: chatId,
-      text: isPersian
-        ? `⏳ <b>در حال بررسی و دسته‌بندی خودکار ژانرها...</b>\nصف باقی‌مانده: <b>${initialRemaining}</b> آهنگ\nلطفاً شکیبا باشید.`
-        : `⏳ <b>Classifying genres...</b>\nQueued: <b>${initialRemaining}</b> tracks. Please wait.`,
-      parse_mode: 'HTML'
-    }, env);
-    statusMsgId = startedNotice && startedNotice.result && startedNotice.result.message_id;
-  }
+  let job = await getActiveAutoGenreJob(env);
+  const reuseMessageId = opts.messageId || (job && job.status === 'continuing' ? job.messageId : null);
 
-  const batchLimit = Math.min(30, Math.max(1, quotaInfo.max - quotaInfo.used));
-  const { results: candidates } = await env.MY_DB.prepare(
-    "SELECT rowid AS id, file_id, title, artist, album, genre, source FROM songs WHERE file_id IS NOT NULL AND (genre IS NULL OR trim(genre) = '' OR lower(trim(genre)) IN ('other', 'trend', 'remix', 'bass', 'all', 'music', 'audio', 'unknown')) AND rowid NOT IN (SELECT song_rowid FROM autogenre_jobs WHERE status = 'done') ORDER BY rowid ASC LIMIT ?"
-  ).bind(batchLimit).all();
-
-  let processedCount = 0;
-  let updatedCount = 0;
-  let unresolvedCount = 0;
-  let stoppedDueToQuota = false;
-  const C = cfg(env);
-
-  for (const song of candidates || []) {
-    const songRowId = Number(song.id);
-    const artist = String(song.artist || '').trim();
-    const title = String(song.title || '').trim();
-
-    // Fast local heuristic first (free, no quota consumed)
-    let detected = inferMultiGenres(artist, title, []).filter(g => !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase()));
-
-    if (!detected.length) {
-      if (quotaInfo.used >= quotaInfo.max) {
-        stoppedDueToQuota = true;
-        break;
-      }
-
-      quotaInfo.used = await incrementAutoGenreDailyUsage(env, 1);
-      const rawGenres = [];
-      const query = [artist === 'Unknown Artist' ? '' : artist, title === 'Unknown Title' ? '' : title].filter(Boolean).join(' ').trim();
-
-      if (query) {
-        // Source 1: iTunes
-        try {
-          const it = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(query) + '&entity=song&limit=1', { signal: AbortSignal.timeout(3500) });
-          const id = await it.json();
-          const tr = id && id.results && id.results[0];
-          if (tr && tr.primaryGenreName) rawGenres.push(tr.primaryGenreName);
-        } catch (e) {}
-
-        // Source 2: Deezer
-        if (!rawGenres.length) {
-          try {
-            const ds = await fetch('https://api.deezer.com/search?q=' + encodeURIComponent(query) + '&limit=1', { signal: AbortSignal.timeout(3500) });
-            const dd = await ds.json();
-            const tr = dd && dd.data && dd.data[0];
-            if (tr && tr.id) {
-              const td = await (await fetch('https://api.deezer.com/track/' + tr.id, { signal: AbortSignal.timeout(3500) })).json();
-              if (td && td.genres && td.genres.data && td.genres.data[0] && td.genres.data[0].name) {
-                rawGenres.push(td.genres.data[0].name);
-              }
-            }
-          } catch (e) {}
-        }
-
-        // Source 3: Last.fm
-        if (!rawGenres.length && C.LASTFM) {
-          try {
-            const lf = await fetch('https://ws.audioscrobbler.com/2.0/?method=artist.getTopTags&api_key=' + encodeURIComponent(C.LASTFM) + '&artist=' + encodeURIComponent(artist) + '&format=json', { signal: AbortSignal.timeout(3500) });
-            const ld = await lf.json();
-            if (ld && ld.toptags && ld.toptags.tag) {
-              const tags = Array.isArray(ld.toptags.tag) ? ld.toptags.tag : [ld.toptags.tag];
-              tags.slice(0, 4).forEach(x => { if (x.name) rawGenres.push(x.name); });
-            }
-          } catch (e) {}
-        }
-
-        // Source 4: Workers AI
-        if (!rawGenres.length && env.AI) {
-          try {
-            const ai = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
-              messages: [
-                { role: 'system', content: 'Reply ONLY with 2-4 comma-separated music genres (e.g. Phonk, Pop, Hip-Hop, Rock, Electronic, Rap, Funk). No explanations.' },
-                { role: 'user', content: 'Artist: ' + artist + ', Title: ' + title }
-              ],
-              temperature: 0.1,
-              max_tokens: 30
-            });
-            if (ai && ai.response) {
-              String(ai.response).split(',').map(g => g.trim().replace(/^[-*\s]+/, '')).filter(g => g.length > 1 && g.length < 25).forEach(g => rawGenres.push(g));
-            }
-          } catch (e) {}
-        }
-      }
-
-      detected = inferMultiGenres(artist, title, rawGenres).filter(g => !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase()));
-    }
-
-    if (detected.length > 0) {
-      const genreString = detected.slice(0, 5).join(', ');
-      await env.MY_DB.prepare('UPDATE songs SET genre=? WHERE rowid=?').bind(genreString, songRowId).run();
-      updatedCount++;
-    } else {
-      await env.MY_DB.prepare("UPDATE songs SET genre='Other' WHERE rowid=? AND (genre IS NULL OR trim(genre)='')").bind(songRowId).run();
-      unresolvedCount++;
-    }
-
-    // Mark done in autogenre_jobs so this song is NEVER retried
-    await env.MY_DB.prepare(
-      "INSERT INTO autogenre_jobs(song_rowid, status, attempts, updated_at) VALUES(?, 'done', 1, datetime('now')) ON CONFLICT(song_rowid) DO UPDATE SET status='done', attempts=attempts+1, updated_at=datetime('now')"
-    ).bind(songRowId).run();
-
-    processedCount++;
-    await new Promise(r => setTimeout(r, 100));
-  }
-
-  // Count remaining after this batch
-  const remCountRow = await env.MY_DB.prepare(
-    "SELECT COUNT(*) AS c FROM songs WHERE file_id IS NOT NULL AND (genre IS NULL OR trim(genre) = '' OR lower(trim(genre)) IN ('other', 'trend', 'remix', 'bass', 'all', 'music', 'audio', 'unknown')) AND rowid NOT IN (SELECT song_rowid FROM autogenre_jobs WHERE status = 'done')"
-  ).first();
-  const remainingAfter = Number(remCountRow && remCountRow.c) || 0;
-
-  let report = isPersian ? '🎧 <b>گزارش بررسی و دسته‌بندی ژانرها (/setgener):</b>\n' : '🎧 <b>Auto Genre Classification Report (/setgener):</b>\n';
-  report += '━━━━━━━━━━━━━━━━━━━━\n';
-  report += isPersian ? `✅ آهنگ‌های بررسی‌شده در این نوبت: <b>${processedCount}</b>\n` : `✅ Processed this batch: <b>${processedCount}</b>\n`;
-  report += isPersian ? `🎯 دسته‌بندی موفق در ژانرها: <b>${updatedCount}</b>\n` : `🎯 Categorized: <b>${updatedCount}</b>\n`;
-  report += isPersian ? `📁 نامشخص (تعیین‌شده به عنوان Other): <b>${unresolvedCount}</b>\n` : `📁 Unclassified (set to Other): <b>${unresolvedCount}</b>\n`;
-  report += isPersian ? `📊 مصرف سهمیه امروز: <b>${quotaInfo.used}/${quotaInfo.max}</b> (سقف ۶۰٪)\n` : `📊 Daily quota used: <b>${quotaInfo.used}/${quotaInfo.max}</b> (60% cap)\n`;
-  report += isPersian ? `📦 باقی‌مانده در صف بررسی: <b>${remainingAfter}</b> آهنگ\n` : `📦 Remaining in queue: <b>${remainingAfter}</b>\n`;
-  report += '━━━━━━━━━━━━━━━━━━━━\n';
-
-  if (stoppedDueToQuota) {
-    report += isPersian
-      ? '⚠️ <b>توقف به دلیل سقف ۶۰٪:</b> سهمیه ۶۰٪ روزانه منابع خارجی مصرف شد. برای حفظ پایداری و سهمیه روزهای بعد، پردازش متوقف گردید. لطفاً فردا مجدداً دستور را اجرا فرمایید.'
-      : '⚠️ <b>60% Daily cap reached:</b> Processing paused to protect quotas. Run /setgener again tomorrow.';
-  } else if (remainingAfter > 0) {
-    report += isPersian
-      ? '💡 برای بررسی دسته بعدی آهنگ‌های باقی‌مانده روی دکمه زیر بزنید:'
-      : '💡 Tap below to process the next batch:';
+  if (!opts.resumeOnly || !job || job.chatId !== chatId || ['completed', 'stopped_capacity', 'stopped_user', 'error'].includes(job.status)) {
+    job = {
+      status: 'running',
+      chatId,
+      messageId: reuseMessageId || null,
+      lang: lang || 'fa',
+      startedAt: Date.now(),
+      updatedAt: Date.now(),
+      lockTs: 0,
+      stopRequested: false,
+      initialQueued: initialRemaining,
+      remainingAfter: initialRemaining,
+      processedTotal: 0,
+      categorizedTotal: 0,
+      localMatchedTotal: 0,
+      otherTotal: 0,
+      apiCallsUsed: 0,
+      genreTabCounts: createEmptyTabCounts(),
+      lastTrack: '',
+      lastGenres: '',
+      stopReason: '',
+      errorMessage: ''
+    };
   } else {
-    report += isPersian
-      ? '✨ تمامی آهنگ‌های مینی‌اپ با موفقیت بررسی و در بخش‌های مربوطه قرار گرفتند!'
-      : '✨ All library songs are now classified and mapped to their respective genre tabs!';
+    job.stopRequested = false;
+    job.status = 'running';
+    if (reuseMessageId) job.messageId = reuseMessageId;
   }
 
-  const replyMarkup = (remainingAfter > 0 && !stoppedDueToQuota) ? sanitizeKeyboard({
-    inline_keyboard: [[
-      btn(isPersian ? '🔄 ادامه بررسی دسته بعدی' : '🔄 Process Next Batch', { callback_data: 'autogenre_batch' }, 'primary')
-    ]]
-  }, false) : undefined;
-
-  if (statusMsgId) {
-    try {
-      return await tgApi('editMessageText', {
-        chat_id: chatId,
-        message_id: statusMsgId,
-        text: report,
-        parse_mode: 'HTML',
-        reply_markup: replyMarkup
-      }, env);
-    } catch (e) {}
+  if (!job.messageId) {
+    const initialHtml = buildAutoGenreStatusHtml(job, quotaInfo, isPersian);
+    const initialKb = buildAutoGenreKeyboard(job, isPersian);
+    const sentNotice = await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: initialHtml,
+      parse_mode: 'HTML',
+      reply_markup: initialKb
+    }, env);
+    job.messageId = sentNotice && sentNotice.result && sentNotice.result.message_id;
+  } else {
+    await editAutoGenreStatusMessage(
+      chatId,
+      job.messageId,
+      buildAutoGenreStatusHtml(job, quotaInfo, isPersian),
+      buildAutoGenreKeyboard(job, isPersian),
+      env
+    );
   }
 
-  return tgApi('sendMessage', {
-    chat_id: chatId,
-    text: report,
-    parse_mode: 'HTML',
-    reply_markup: replyMarkup
-  }, env);
+  await saveActiveAutoGenreJob(env, job);
+
+  const wavePromise = processAutoGenreWave(env, {
+    job,
+    lang: lang || 'fa',
+    maxWaveTracks: opts.maxWaveTracks,
+    forceTakeover: Boolean(opts.forceTakeover)
+  });
+
+  if (opts.ctx && typeof opts.ctx.waitUntil === 'function' && !opts.sync) {
+    opts.ctx.waitUntil(wavePromise);
+    return { ok: true, async: true, messageId: job.messageId, job };
+  }
+
+  return wavePromise;
 }
 
 function isAcceptedMySongsAudio(media) {
@@ -1813,7 +2252,13 @@ async function publishPending(postData, env) {
   }
 }
 
-async function handleTextCommand(m, origin, env) {
+/**
+ * @param {any} m
+ * @param {string} origin
+ * @param {any} env
+ * @param {any} [ctx]
+ */
+async function handleTextCommand(m, origin, env, ctx = null) {
   const chatId = m.chat.id;
   let text = (m.text || '').trim();
   const senderId = Number(m.from && m.from.id || chatId);
@@ -1974,6 +2419,14 @@ async function handleTextCommand(m, origin, env) {
         return tgApi('sendMessage', { chat_id: chatId, text: t.mysongs_cancelled, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
       }
       return;
+    } else if (/^\/(?:setgener|setgenre|autogenre)(?:@\w+)?(?:\s|$)/i.test(text)) {
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: l === 'fa'
+          ? '⛔️ دستور <code>/setgener</code> فقط مخصوص ادمین‌های ربات است.'
+          : '⛔️ The <code>/setgener</code> command is restricted to bot admins only.',
+        parse_mode: 'HTML'
+      }, env);
     } else if (text.startsWith('/')) return;
     else return performSearch(chatId, text, env, t, l, origin, m.chat.type === 'private');
   }
@@ -2248,12 +2701,17 @@ async function handleTextCommand(m, origin, env) {
   }
 
   if (
-    (text === '/setgener' || text === '/setgenre' || text === '/autogenre' ||
-     /^\/setgener(?:\s|$)/i.test(text) || /^\/setgenre(?:\s|$)/i.test(text) || /^\/autogenre(?:\s|$)/i.test(text))
+    /^\/(?:setgener|setgenre|autogenre)(?:@\w+)?(?:\s|$)/i.test(text)
   ) {
-    if (!isAdmin) return send(t.only_private);
+    if (!isAdmin) {
+      return send(
+        l === 'fa'
+          ? '⛔️ دستور <code>/setgener</code> فقط مخصوص ادمین‌های ربات است.'
+          : '⛔️ Admin-only command.'
+      );
+    }
     if (text.includes('|')) {
-      const raw = text.replace(/^\/(?:setgenre|setgener)\s*/i, '').trim();
+      const raw = text.replace(/^\/(?:setgenre|setgener)(?:@\w+)?\s*/i, '').trim();
       const parts = raw.split('|').map(s => s.trim());
       if (parts.length < 2) return send(t.usage_setgenre);
       const target = parts[0], g = parts[1];
@@ -2265,8 +2723,7 @@ async function handleTextCommand(m, origin, env) {
       await env.MY_DB.prepare('UPDATE songs SET genre=? WHERE lower(title)=lower(?) OR lower(artist)=lower(?)').bind(g, target, target).run();
       return send(`✅ Genre updated to: ${g}`);
     }
-    const l = await getUserLang(chatId, env);
-    return runAutoGenreClassification(chatId, env, l, { origin });
+    return runAutoGenreClassification(chatId, env, l, { origin, ctx, actorId: senderId });
   }
 
   if (text === '/purge' && isAdmin) {
@@ -2331,13 +2788,23 @@ async function handleTextCommand(m, origin, env) {
   return performSearch(chatId, text, env, t, l, origin, m.chat.type === 'private');
 }
 
-async function handleCallbackQuery(cq, origin, env) {
+/**
+ * @param {any} cq
+ * @param {string} origin
+ * @param {any} env
+ * @param {any} [ctx]
+ */
+async function handleCallbackQuery(cq, origin, env, ctx = null) {
   const id = cq.id, chatId = cq.message.chat.id, data = cq.data || '', msgId = cq.message.message_id;
   const actorId = cq.from.id;
   const isAdminActor = isAdminUser(actorId);
   const l = await getUserLang(chatId, env);
   const t = T[l] || T.fa;
   const ack = (txt, alert = false) => tgApi('answerCallbackQuery', { callback_query_id: id, text: txt, show_alert: alert }, env);
+
+  if (data.startsWith('autogenre_') && !isAdminActor) {
+    return ack(l === 'fa' ? '⛔️ این بخش فقط مخصوص ادمین‌های ربات است.' : '⛔️ Admin-only action.', true);
+  }
 
   // Only these callback actions are public. Every other callback (publishing,
   // importing, version management, database tools, etc.) is admin-only.
@@ -2415,8 +2882,35 @@ async function handleCallbackQuery(cq, origin, env) {
   }
 
   if (data === 'autogenre_batch' && isAdminActor) {
-    await ack('⏳ در حال بررسی...');
-    return runAutoGenreClassification(chatId, env, l, { messageId: msgId, origin });
+    await ack('⚡ در حال ادامه موج بعدی...');
+    return runAutoGenreClassification(chatId, env, l, { messageId: msgId, origin, ctx, actorId, resumeOnly: true, forceTakeover: true });
+  }
+
+  if (data === 'autogenre_stop' && isAdminActor) {
+    await ack('⏹ در حال توقف و صدور گزارش نهایی...');
+    const activeJob = await getActiveAutoGenreJob(env);
+    if (activeJob) {
+      activeJob.stopRequested = true;
+      if (activeJob.status !== 'running') {
+        activeJob.status = 'stopped_user';
+        activeJob.stopReason = 'admin_stopped';
+        activeJob.updatedAt = Date.now();
+        activeJob.remainingAfter = await countRemainingAutoGenreTracks(env);
+        await saveActiveAutoGenreJob(env, activeJob);
+        const qInfo = await getAutoGenreDailyUsage(env);
+        const effFa = (activeJob.lang || l || 'fa') === 'fa';
+        await editAutoGenreStatusMessage(
+          activeJob.chatId || chatId,
+          activeJob.messageId || msgId,
+          buildAutoGenreStatusHtml(activeJob, qInfo, effFa),
+          undefined,
+          env
+        );
+      } else {
+        await saveActiveAutoGenreJob(env, activeJob);
+      }
+    }
+    return;
   }
 
   if (data === 'start_search') {
@@ -2673,7 +3167,13 @@ async function handleCallbackQuery(cq, origin, env) {
   }
 }
 
-async function handleBotRequest(req, env) {
+/**
+ * @param {Request} req
+ * @param {any} env
+ * @param {any} [ctx]
+ * @returns {Promise<Response>}
+ */
+export async function handleBotRequest(req, env, ctx = null) {
   if (req.method !== 'POST') {
     return new Response('Grove Music Bot is active & running.', { status: 200 });
   }
@@ -2720,7 +3220,8 @@ async function handleBotRequest(req, env) {
           const isMember = await checkMembership(senderId, env);
           if (!isMember) {
             await saveForceJoinPending(m.chat.id, { type: 'mysongs', origin }, env);
-            return sendForceJoin(m.chat.id, env);
+            await sendForceJoin(m.chat.id, env);
+            return new Response('OK', { status: 200 });
           }
           await cleanupForceJoinMsg(m.chat.id, env);
           await consumeForceJoinPending(m.chat.id, env);
@@ -2754,7 +3255,8 @@ async function handleBotRequest(req, env) {
             const isMember = await checkMembership(senderId, env);
             if (!isMember) {
               await saveForceJoinPending(chatId, { type: 'mysongs', origin }, env);
-              return sendForceJoin(chatId, env);
+              await sendForceJoin(chatId, env);
+              return new Response('OK', { status: 200 });
             }
             await cleanupForceJoinMsg(chatId, env);
             await consumeForceJoinPending(chatId, env);
@@ -2787,10 +3289,10 @@ async function handleBotRequest(req, env) {
           }
         }
       } else if (m.text) {
-        await handleTextCommand(m, origin, env);
+        await handleTextCommand(m, origin, env, ctx);
       }
     } else if (update.callback_query) {
-      await handleCallbackQuery(update.callback_query, origin, env);
+      await handleCallbackQuery(update.callback_query, origin, env, ctx);
     } else if (update.chat_member) {
       const cm = update.chat_member;
       const cmUser = cm && cm.new_chat_member && cm.new_chat_member.user;
@@ -2811,7 +3313,13 @@ async function handleBotRequest(req, env) {
   return new Response('OK', { status: 200 });
 }
 
-const groveMusicWorker = {
+export const groveMusicWorker = {
+  /**
+   * @param {Request} req
+   * @param {any} env
+   * @param {any} [ctx]
+   * @returns {Promise<Response>}
+   */
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
 
@@ -2872,9 +3380,14 @@ const groveMusicWorker = {
       }
     }
 
-    return handleBotRequest(req, env);
+    return handleBotRequest(req, env, ctx);
   },
 
+  /**
+   * @param {any} event
+   * @param {any} env
+   * @param {any} [ctx]
+   */
   async scheduled(event, env, ctx) {
     await ensureSchema(env);
     const now = Math.floor(Date.now() / 1000);
@@ -2883,6 +3396,19 @@ const groveMusicWorker = {
     for (const row of results || []) {
       try { await publishPending(JSON.parse(row.data), env); } catch (e) {}
       try { await env.MY_DB.prepare('DELETE FROM schedules WHERE id=?').bind(row.id).run(); } catch (e) {}
+    }
+
+    // Automatically resume any pending multi-wave /setgener job on cron ticks
+    try {
+      const job = await getActiveAutoGenreJob(env);
+      if (job && !job.stopRequested && isAdminUser(job.chatId)) {
+        const isStaleRunning = job.status === 'running' && (Date.now() - (Number(job.lockTs) || 0) > 75000);
+        if (job.status === 'continuing' || isStaleRunning) {
+          await processAutoGenreWave(env, { job, lang: job.lang || 'fa', forceTakeover: isStaleRunning });
+        }
+      }
+    } catch (e) {
+      console.error('scheduled autogenre error:', e);
     }
   }
 };
