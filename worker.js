@@ -2056,8 +2056,73 @@ async function performSearch(chatId, q, env, t, lang = 'fa', origin = '', isPriv
   }, env);
 }
 
+async function findParentSongForVersion(songKey, env, preferredSongId = null, preferredFileId = '', channelMessageId = null) {
+  if (preferredSongId) {
+    const byId = await env.MY_DB.prepare('SELECT rowid AS id,* FROM songs WHERE rowid=? AND file_id IS NOT NULL').bind(Number(preferredSongId)).first();
+    if (byId) return byId;
+  }
+  if (preferredFileId) {
+    const byFile = await env.MY_DB.prepare('SELECT rowid AS id,* FROM songs WHERE file_id=? AND file_id IS NOT NULL').bind(String(preferredFileId)).first();
+    if (byFile) return byFile;
+  }
+  if (channelMessageId) {
+    const byMessage = await env.MY_DB.prepare('SELECT rowid AS id,* FROM songs WHERE channel_msg_id=? AND file_id IS NOT NULL ORDER BY rowid DESC LIMIT 1').bind(Number(channelMessageId)).first();
+    if (byMessage) return byMessage;
+  }
+  // Fallback for versions created before the parent song ID was stored in
+  // the add-version state. This path runs only during version management.
+  const allSongs = await env.MY_DB.prepare('SELECT rowid AS id,* FROM songs WHERE file_id IS NOT NULL ORDER BY rowid DESC').all();
+  return ((allSongs && allSongs.results) || []).find((song) => getSongKey(song.artist || '', song.title || '') === String(songKey || '')) || null;
+}
+
+async function mirrorVersionToMiniApp(version, parentSong, env, audioMeta = {}) {
+  if (!version || !version.file_id) return null;
+  const fileId = String(version.file_id);
+  const existing = await env.MY_DB.prepare('SELECT rowid AS id,source FROM songs WHERE file_id=?').bind(fileId).first();
+  // Never overwrite a normal channel track or a user's own upload just because
+  // the same Telegram file was also attached as an alternative version.
+  if (existing && String(existing.source || '').toLowerCase() !== 'version') {
+    return Number(existing.id) || null;
+  }
+
+  const label = String(version.label || 'Alternative version').trim();
+  const labelParts = label.split(/\s+-\s+/);
+  const fallbackArtist = labelParts.length > 1
+    ? labelParts.shift().trim()
+    : String((parentSong && parentSong.artist) || 'Unknown Artist');
+  const fallbackTitle = labelParts.length > 1 ? labelParts.join(' - ').trim() : (labelParts[0] || label);
+  const artist = String(audioMeta.artist || fallbackArtist || (parentSong && parentSong.artist) || 'Unknown Artist').trim();
+  const title = String(audioMeta.title || fallbackTitle || label || 'Alternative version').trim();
+  const linkedChannelMessageId = Number(parentSong && parentSong.channel_msg_id) || null;
+  const album = (parentSong && parentSong.album) || '';
+  const genre = (parentSong && parentSong.genre) || '';
+  const artwork = (parentSong && parentSong.artwork_url) || '';
+  return saveSongToIndex(
+    fileId, title, artist, linkedChannelMessageId, env, album, genre, artwork,
+    { source: 'version', createdAt: Math.floor(Date.now() / 1000) }
+  );
+}
+
+async function syncVersionsToMiniApp(songKey, parentSong, env) {
+  const parent = parentSong || await findParentSongForVersion(songKey, env);
+  if (!parent) return 0;
+  const { results } = await env.MY_DB.prepare('SELECT version_id,label,file_id FROM versions WHERE song_key=? ORDER BY rowid ASC').bind(songKey).all();
+  let synced = 0;
+  for (const version of (results || [])) {
+    try {
+      const id = await mirrorVersionToMiniApp(version, parent, env);
+      if (id) synced++;
+    } catch (e) {
+      console.warn('Mini App version sync failed:', e && e.message ? e.message : e);
+    }
+  }
+  return synced;
+}
+
 async function sendVersionsToUser(chatId, key, env, lang, origin = '') {
   const t = T[lang] || T.fa;
+  const parentSong = await findParentSongForVersion(key, env);
+  if (parentSong) await syncVersionsToMiniApp(key, parentSong, env);
   const { results } = await env.MY_DB.prepare('SELECT version_id,label FROM versions WHERE song_key=? ORDER BY rowid ASC').bind(key).all();
   if (results && results.length) {
     await tgApi('sendMessage', {
@@ -2106,11 +2171,35 @@ async function handleAudioMessage(m, origin, env) {
       await tgApi('sendMessage', { chat_id: chatId, text: t.rec_error }, env);
       return;
     }
-    const label = [m.audio.performer, m.audio.title].filter(Boolean).join(' - ') ||
-      (m.audio.file_name || 'Alternative version').replace(/\.(mp3|m4a|ogg|wav|flac|aac)$/i, '');
+    const fileBase = String(m.audio.file_name || '').replace(/\.(mp3|m4a|ogg|wav|flac|aac)$/i, '').trim();
+    const label = [m.audio.performer, m.audio.title].filter(Boolean).join(' - ') || fileBase || 'Alternative version';
     const versionId = 'v_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
     await env.MY_DB.prepare('INSERT INTO versions(version_id,song_key,label,file_id) VALUES(?,?,?,?)')
       .bind(versionId, versionState.key, label.slice(0, 180), fileId).run();
+
+    // Mirror each alternative version into the main songs catalog so it is
+    // searchable, playable, and eligible for Channel library / Daily Mix.
+    const parentSong = await findParentSongForVersion(
+      versionState.key, env, versionState.parentSongId, versionState.parentFileId, versionState.channelMessageId
+    );
+    let versionArtist = String(m.audio.performer || '').trim();
+    let versionTitle = String(m.audio.title || '').trim();
+    if (!versionTitle && fileBase) {
+      const dash = fileBase.indexOf(' - ');
+      if (!versionArtist && dash > 0) {
+        versionArtist = fileBase.slice(0, dash).trim();
+        versionTitle = fileBase.slice(dash + 3).trim();
+      } else {
+        versionTitle = fileBase;
+      }
+    }
+    if (!versionArtist) versionArtist = String((parentSong && parentSong.artist) || 'Unknown Artist');
+    await mirrorVersionToMiniApp(
+      { version_id: versionId, label: label.slice(0, 180), file_id: fileId },
+      parentSong,
+      env,
+      { artist: versionArtist, title: versionTitle || label }
+    );
     await updateOriginalPost(chatId, versionState, env);
     await tgApi('sendMessage', {
       chat_id: chatId,
@@ -2407,6 +2496,10 @@ async function publishPending(postData, env) {
   const ar = await tgApi('sendAudio', ap, env);
   if (ar.result && ar.result.message_id) {
     await saveSongToIndex(fileId, title, artist, ar.result.message_id, env, album, genre, artworkUrl, { createdAt: fallbackCreatedAt });
+    const parentSong = await env.MY_DB.prepare('SELECT rowid AS id,* FROM songs WHERE file_id=?').bind(fileId).first();
+    // Versions may have been attached before the original upload was posted
+    // to the channel. Link them now so they appear in the Channel tab as well.
+    await syncVersionsToMiniApp(songKey, parentSong, env);
   }
 }
 
@@ -3229,10 +3322,16 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
   }
 
   if (action === 'delver') {
-    const version = await env.MY_DB.prepare('SELECT song_key FROM versions WHERE version_id=?').bind(uid).first();
+    const version = await env.MY_DB.prepare('SELECT song_key,file_id FROM versions WHERE version_id=?').bind(uid).first();
     await ack();
     if (!version) return tgApi('sendMessage', { chat_id: chatId, text: t.no_versions }, env);
     await env.MY_DB.prepare('DELETE FROM versions WHERE version_id=?').bind(uid).run();
+    // Remove only the Mini App mirror created for this alternative version.
+    // Keep any independent song record that happens to share the same file ID.
+    const sameFileVersions = await env.MY_DB.prepare('SELECT COUNT(*) AS c FROM versions WHERE file_id=?').bind(version.file_id).first();
+    if (!Number(sameFileVersions && sameFileVersions.c)) {
+      await env.MY_DB.prepare("DELETE FROM songs WHERE file_id=? AND lower(COALESCE(source,''))='version'").bind(version.file_id).run();
+    }
     const stRow = await getState(actorId, env);
     let st = {};
     try { st = stRow && stRow.state_type === 'version_manage' ? JSON.parse(stRow.payload || '{}') : {}; } catch (_) {}
@@ -3259,7 +3358,16 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
   }
 
   if (action === 'addver') {
-    await setState(actorId, 'version', JSON.stringify({ key: uid, origAudioMsgId: msgId, origKeyboard: cq.message.reply_markup }), env);
+    const parentAudioFileId = String((cq.message && cq.message.audio && cq.message.audio.file_id) || '');
+    const parentSong = await findParentSongForVersion(uid, env, null, parentAudioFileId, msgId);
+    await setState(actorId, 'version', JSON.stringify({
+      key: uid,
+      origAudioMsgId: msgId,
+      origKeyboard: cq.message.reply_markup,
+      parentSongId: parentSong ? Number(parentSong.id) : null,
+      parentFileId: parentAudioFileId,
+      channelMessageId: parentSong ? Number(parentSong.channel_msg_id) || null : null
+    }), env);
     await tgApi('sendMessage', { chat_id: actorId, text: t.send_files }, env);
     return ack();
   }
