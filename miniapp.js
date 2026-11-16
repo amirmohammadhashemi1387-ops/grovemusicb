@@ -35,16 +35,29 @@ const json = (d, s = 200) =>
 const VALID_SORTS = new Set(['newest', 'title', 'artist']);
 const VALID_LANGS = new Set(['fa', 'en', 'ru', 'ar']);
 
-const GENRE_ALIAS_MAP = {
+export const GENRE_ALIAS_MAP = {
   // The visible chips are category groups. A track can match more than one group.
-  funkphonk: ['phonk', 'funk', 'drift phonk', 'baile funk', 'brazilian funk', 'montagem', 'memphis funk'],
-  hippoppop: ['hip-hop', 'hip hop', 'hiphop', 'pop', 'synthpop', 'synth-pop', 'indie pop', 'dance pop', 'dream pop', 'electropop', 'electro-pop', 'psychedelic pop'],
-  rap: ['rap', 'trap', 'drill', 'grime', 'boom bap'],
-  electronic: ['electronic', 'electro', 'edm', 'dance', 'house', 'techno', 'trance', 'dubstep', 'dnb', 'drum and bass', 'synthwave', 'future bass'],
-  rock: ['rock', 'metal', 'punk', 'alternative rock', 'alt rock', 'indie rock', 'psychedelic rock', 'neo-psychedelia', 'grunge'],
+  funkphonk: ['phonk', 'funk', 'drift phonk', 'baile funk', 'brazilian funk', 'montagem', 'memphis funk', 'krushfunk', 'phonk house', 'super slowed'],
+  hippoppop: ['hip-hop', 'hip hop', 'hiphop', 'pop', 'synthpop', 'synth-pop', 'indie pop', 'dance pop', 'dream pop', 'electropop', 'electro-pop', 'psychedelic pop', 'r&b', 'rnb', 'soul', 'afrobeats', 'afrobeat', 'persian pop'],
+  rap: ['rap', 'trap', 'drill', 'uk drill', 'grime', 'boom bap', 'melodic rap', 'cloud rap', 'gangsta rap', 'persian rap'],
+  electronic: ['electronic', 'electro', 'edm', 'dance', 'house', 'techno', 'trance', 'dubstep', 'dnb', 'drum and bass', 'synthwave', 'future bass', 'lofi', 'lo-fi', 'ambient', 'chillwave', 'phonk house'],
+  rock: ['rock', 'metal', 'punk', 'alternative rock', 'alt rock', 'indie rock', 'psychedelic rock', 'neo-psychedelia', 'grunge', 'hard rock', 'alt metal'],
 };
 
-const GENRE_ORDER = ['funkphonk', 'hippoppop', 'rap', 'electronic', 'rock'];
+export const GENRE_ORDER = ['funkphonk', 'hippoppop', 'rap', 'electronic', 'rock'];
+export function mapGenresToMiniAppTabs(genreText, title = '', artist = '') {
+  const gLow = String(genreText || '').toLowerCase();
+  const isUncat = !gLow.trim() || ['other', 'trend', 'remix', 'bass', 'all', 'music', 'audio', 'unknown'].includes(gLow.trim());
+  const taLow = (String(title || '') + ' ' + String(artist || '')).toLowerCase();
+  const tabs = [];
+  for (const key of GENRE_ORDER) {
+    const aliases = GENRE_ALIAS_MAP[key] || [];
+    if (aliases.some((a) => gLow.includes(a) || (isUncat && taLow.includes(a)))) {
+      tabs.push(key);
+    }
+  }
+  return tabs;
+}
 const IGNORED_GENRE_TOKENS = new Set(['trend', 'remix', 'bass', 'other', 'all', 'channel', 'explore', 'music', 'audio']);
 const MONTH_NAMES_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const TRANSLATE_LANGS = new Set(['fa', 'en', 'ru', 'ar']);
@@ -1049,69 +1062,295 @@ function shouldPreserveLyricText(value, songTitle, songArtist) {
   return false;
 }
 
+export function expandClippedAndSlangText(text) {
+  let out = String(text || '').replace(/[’‘]/g, "'");
+  if (!out.trim()) return out;
+
+  // Collapse sung stutters / cut-off syllable prefixes like "w-wait", "W-wait", "b-baby", "f-fuckin'"
+  out = out.replace(/\b([A-Za-z])-\1([A-Za-z]{2,})/gi, '$1$2');
+  out = out.replace(/\b([A-Za-z]{1,2})-\1([A-Za-z]{2,})/gi, '$1$2');
+
+  // Preserve casing roughly while expanding common clipped/contracted lyric words
+  const phraseRules = [
+    [/\bi['’]?ma\b/gi, 'I am going to'],
+    [/\bimma\b/gi, 'I am going to'],
+    [/\bi['’]?mma\b/gi, 'I am going to'],
+    [/\bgonna\b/gi, 'going to'],
+    [/\bwanna\b/gi, 'want to'],
+    [/\bgotta\b/gi, 'got to'],
+    [/\btryna\b/gi, 'trying to'],
+    [/\bfinna\b/gi, 'going to'],
+    [/\boutta\b/gi, 'out of'],
+    [/\bkinda\b/gi, 'kind of'],
+    [/\bsorta\b/gi, 'sort of'],
+    [/\blotta\b/gi, 'lot of'],
+    [/\blemme\b/gi, 'let me'],
+    [/\bgimme\b/gi, 'give me'],
+    [/\bdunno\b/gi, "don't know"],
+    [/\bain['’]?t\b/gi, 'is not'],
+    [/\bwatchu\b/gi, 'what are you'],
+    [/\bwhatcha\b/gi, 'what are you'],
+    [/\bwhat['’]?cha\b/gi, 'what are you'],
+    [/\bgotcha\b/gi, 'got you'],
+    [/\bbetcha\b/gi, 'bet you'],
+    [/\bcoulda\b/gi, 'could have'],
+    [/\bwoulda\b/gi, 'would have'],
+    [/\bshoulda\b/gi, 'should have'],
+    [/\bmusta\b/gi, 'must have'],
+    [/\bhafta\b/gi, 'have to'],
+    [/\boughta\b/gi, 'ought to'],
+    [/\bsupposta\b/gi, 'supposed to'],
+    [/\bneedta\b/gi, 'need to'],
+    [/\bc['’]?mon\b/gi, 'come on'],
+    [/\by['’]all\b/gi, 'you all'],
+    [/\byall\b/gi, 'you all'],
+    [/(^|\s)['’]cause\b/gi, '$1because'],
+    [/\bcuz\b/gi, 'because'],
+    [/(^|\s)['’]bout\b/gi, '$1about'],
+    [/(^|\s)['’]til\b/gi, '$1until'],
+    [/\btil\b/gi, 'until'],
+    [/(^|\s)['’]em\b/gi, '$1them'],
+    [/(^|\s)['’]round\b/gi, '$1around'],
+    [/(^|\s)['’]cross\b/gi, '$1across'],
+    [/(^|\s)['’]fore\b/gi, '$1before'],
+    [/\bo['’]er\b/gi, 'over'],
+    [/\bev['’]ry\b/gi, 'every'],
+    [/\bne['’]er\b/gi, 'never'],
+    [/\blil['’]?(?=\s|$)/gi, 'little'],
+    [/\bbrotha\b/gi, 'brother'],
+    [/\bsista\b/gi, 'sister'],
+    [/\bmothafucka\b/gi, 'motherfucker'],
+    [/\bmotherfuckin['’]?\b/gi, 'motherfucking'],
+    [/\bnigga\b/gi, 'nigga'],
+    [/\bniggaz\b/gi, 'niggas'],
+    [/\bya\b/gi, 'you'],
+    [/(^|\s)n['’](?=\s|$)/gi, '$1and'],
+    [/(^|\s)['’]n['’](?=\s|$)/gi, '$1and'],
+  ];
+  for (const [re, rep] of phraseRules) {
+    out = out.replace(re, rep);
+  }
+
+  // Clipped -in' words where standard spelling drops trailing silent 'e' vs adds 'g'
+  const silentEStems = {
+    mak: 'making', tak: 'taking', com: 'coming', lov: 'loving', liv: 'living',
+    giv: 'giving', hav: 'having', hid: 'hiding', rid: 'riding', slid: 'sliding',
+    shin: 'shining', smok: 'smoking', mov: 'moving', los: 'losing', us: 'using',
+    chok: 'choking', wak: 'waking', shak: 'shaking', bak: 'baking', fakin: 'faking',
+    fak: 'faking', hat: 'hating', dat: 'dating', chas: 'chasing', rac: 'racing',
+    danc: 'dancing', driv: 'driving', div: 'diving', surviv: 'surviving',
+    bounc: 'bouncing', glidin: 'gliding', glid: 'gliding', smilin: 'smiling', smil: 'smiling',
+    starin: 'staring', star: 'staring', car: 'caring', dar: 'daring',
+    leav: 'leaving', believ: 'believing', breath: 'breathing', pleas: 'pleasing',
+    teas: 'teasing', freez: 'freezing', squeez: 'squeezing',
+    dy: 'dying', ly: 'lying', ty: 'tying',
+  };
+  out = out.replace(/\b([A-Za-z]{2,})in['’](?=\s|$|[,.;:!?…)"\]])/gi, (m, stem) => {
+    const low = stem.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(silentEStems, low)) {
+      return silentEStems[low];
+    }
+    return stem + 'ing';
+  });
+
+  // Clipped word endings missing apostrophe (nothin, somethin, everythin, anythin, fuckin, runnin)
+  out = out.replace(/\b(noth|someth|everyth|anyth|fuck|motherfuck|muthafuck|bullshitt|runn|wait|walk|talk|look|think|feel|fall|call|ball|chill|kill|shoot|roll|hold|play|say|go|do|be|cry|fly|try|sleep|dream|scream|drink|smok|mak|tak|com|lov|liv|mov|giv|hav|rid|hid|slid|shin|los)in\b/gi, (m, stem) => {
+    const low = stem.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(silentEStems, low)) return silentEStems[low];
+    return stem + 'ing';
+  });
+
+  return out.replace(/\s{2,}/g, ' ').trim();
+}
+
 export function normalizeConversationalPersian(text) {
   let out = String(text || '').trim();
   if (!out) return '';
-  const verbMap = [
-    ['نمی‌دانم', 'نمی‌دونم'],
-    ['نمیدانم', 'نمی‌دونم'],
-    ['می‌دانم', 'می‌دونم'],
-    ['میدانم', 'می‌دونم'],
-    ['نمی‌دانی', 'نمی‌دونی'],
-    ['نمیدانی', 'نمی‌دونی'],
-    ['می‌دانی', 'می‌دونی'],
-    ['میدانی', 'می‌دونی'],
-    ['نمی‌خواهم', 'نمی‌خوام'],
-    ['نمیخواهم', 'نمی‌خوام'],
-    ['می‌خواهم', 'می‌خوام'],
-    ['میخواهم', 'می‌خوام'],
-    ['نمی‌خواهی', 'نمی‌خوای'],
-    ['نمیخواهی', 'نمی‌خوای'],
-    ['می‌خواهی', 'می‌خوای'],
-    ['میخواهی', 'می‌خوای'],
-    ['نمی‌توانم', 'نمی‌تونم'],
-    ['نمیتوانم', 'نمی‌تونم'],
-    ['می‌توانم', 'می‌تونم'],
-    ['میتوانم', 'می‌تونم'],
-    ['نمی‌توانی', 'نمی‌تونی'],
-    ['می‌توانی', 'می‌تونی'],
-    ['نمی‌گویم', 'نمی‌گم'],
-    ['می‌گویم', 'می‌گم'],
-    ['نمی‌گوید', 'نمی‌گه'],
-    ['می‌گوید', 'می‌گه'],
-    ['نمی‌روم', 'نمی‌رم'],
-    ['می‌روم', 'می‌رم'],
-    ['نمی‌روم', 'نمی‌رم'],
-    ['نمی‌شود', 'نمی‌شه'],
-    ['نمی‌شد', 'نمی‌شد'],
-    ['می‌شود', 'می‌شه'],
-    ['می‌خواهد', 'می‌خواد'],
-    ['نمی‌خواهد', 'نمی‌خواد'],
-    ['می‌دانیم', 'می‌دونیم'],
-    ['نمی‌دانیم', 'نمی‌دونیم'],
-    ['می‌خواهیم', 'می‌خوایم'],
-    ['نمی‌خواهیم', 'نمی‌خوایم'],
-    ['می‌توانیم', 'می‌تونیم'],
-    ['نمی‌توانیم', 'نمی‌تونیم'],
-    ['بگویم', 'بگم'],
-    ['نگویم', 'نگم'],
-    ['بگویی', 'بگی'],
-    ['نگویی', 'نگی'],
-    ['بگوید', 'بگه'],
-    ['بروم', 'برم'],
-    ['نروم', 'نرم'],
-    ['بروی', 'بری'],
-    ['برود', 'بره'],
-    ['می‌بارد', 'می‌باره'],
-    ['باران', 'بارون']
+
+  // Phrase & pronoun-preposition natural spoken contractions (multi-word first)
+  const phraseMap = [
+    ['برای من', 'برام'],
+    ['برای تو', 'برات'],
+    ['برای او', 'براش'],
+    ['برای ما', 'برامون'],
+    ['برای شما', 'براتون'],
+    ['برایشان', 'براشون'],
+    ['برای آنها', 'براشون'],
+    ['برای اونا', 'براشون'],
+    ['به من', 'بهم'],
+    ['به تو', 'بهت'],
+    ['به او', 'بهش'],
+    ['به ما', 'بهمون'],
+    ['به شما', 'بهتون'],
+    ['بهشان', 'بهشون'],
+    ['به آنها', 'بهشون'],
+    ['به اونا', 'بهشون'],
+    ['از من', 'ازم'],
+    ['از تو', 'ازت'],
+    ['از او', 'ازش'],
+    ['از ما', 'ازمون'],
+    ['از شما', 'ازتون'],
+    ['ازشان', 'ازشون'],
+    ['از آنها', 'ازشون'],
+    ['با من', 'باهام'],
+    ['با تو', 'باهات'],
+    ['با او', 'باهاش'],
+    ['با ما', 'باهامون'],
+    ['با شما', 'باهاتون'],
+    ['باهاشون', 'باهاشون'],
+    ['با آنها', 'باهاشون'],
+    ['همه چیز', 'همه‌چی'],
+    ['همه‌چیز', 'همه‌چی'],
+    ['هیچ چیز', 'هیچ‌چی'],
+    ['هیچ‌چیز', 'هیچ‌چی'],
+    ['یک چیز', 'یه چیز'],
+    ['یک نفر', 'یه نفر'],
+    ['یک بار', 'یه بار'],
+    ['یک روز', 'یه روز'],
+    ['یک شب', 'یه شب'],
+    ['یک کم', 'یه کم'],
+    ['یک ذره', 'یه ذره'],
+    ['یک دنیا', 'یه دنیا'],
+    ['چیز دیگری', 'چیز دیگه‌ای'],
+    ['بار دیگر', 'یه بار دیگه'],
+    ['این گونه', 'اینجوری'],
+    ['اینگونه', 'اینجوری'],
+    ['آن گونه', 'اونجوری'],
+    ['آنگونه', 'اونجوری'],
+    ['من را', 'منو'],
+    ['تو را', 'تورو'],
+    ['او را', 'اونو'],
+    ['ما را', 'مارو'],
+    ['شما را', 'شمارو'],
+    ['آن را', 'اونو'],
+    ['این را', 'اینو'],
+    ['خود را', 'خودشو'],
+    ['خودم را', 'خودمو'],
+    ['خودت را', 'خودتو'],
+    ['خودش را', 'خودشو'],
+    ['همه را', 'همه رو'],
+    ['چرا که', 'آخه'],
+    ['زیرا که', 'آخه'],
+    ['در حال حاضر', 'الان'],
+    ['هم اکنون', 'همین الان'],
+    ['تا زمانی که', 'تا وقتی که'],
+    ['به خاطر اینکه', 'واسه اینکه'],
+    ['به دلیل اینکه', 'واسه اینکه'],
+    ['برای اینکه', 'واسه اینکه'],
+    ['به هر حال', 'به هرحال'],
+    ['آیا می‌دانی', 'می‌دونی'],
+    ['آیا می‌توانی', 'می‌تونی'],
+    ['آیا می‌خواهی', 'می‌خوای'],
   ];
-  for (const [formal, spoken] of verbMap) {
+  for (const [formal, spoken] of phraseMap) {
     if (out.includes(formal)) {
-      out = out.replace(new RegExp(formal, 'g'), spoken);
+      out = out.replace(new RegExp('(?<![\\u0600-\\u06FF])' + escapeRegExpLyrics(formal) + '(?![\\u0600-\\u06FF])', 'g'), spoken);
     }
   }
-  out = out.replace(/(^|\s)چه(?=\s+(?:می‌|نمی‌|ب|ن)?(?:خوا|گو|گ|دون|تون|شه|شه|کن|شه|ر))/g, '$1چی');
-  return out;
+
+  const verbAndWordMap = [
+    ['نمی‌دانم', 'نمی‌دونم'], ['نمیدانم', 'نمی‌دونم'],
+    ['می‌دانم', 'می‌دونم'], ['میدانم', 'می‌دونم'],
+    ['نمی‌دانی', 'نمی‌دونی'], ['نمیدانی', 'نمی‌دونی'],
+    ['می‌دانی', 'می‌دونی'], ['میدانی', 'می‌دونی'],
+    ['نمی‌داند', 'نمی‌دونه'], ['نمیداند', 'نمی‌دونه'],
+    ['می‌داند', 'می‌دونه'], ['میداند', 'می‌دونه'],
+    ['می‌دانیم', 'می‌دونیم'], ['نمی‌دانیم', 'نمی‌دونیم'],
+    ['می‌دانند', 'می‌دونن'], ['نمی‌دانند', 'نمی‌دونن'],
+    ['بدانم', 'بدونم'], ['ندونم', 'ندونم'], ['بدانی', 'بدونی'], ['بداند', 'بدونه'],
+    ['نمی‌خواهم', 'نمی‌خوام'], ['نمیخواهم', 'نمی‌خوام'],
+    ['می‌خواهم', 'می‌خوام'], ['میخواهم', 'می‌خوام'],
+    ['نمی‌خواهی', 'نمی‌خوای'], ['نمیخواهی', 'نمی‌خوای'],
+    ['می‌خواهی', 'می‌خوای'], ['میخواهی', 'می‌خوای'],
+    ['می‌خواهد', 'می‌خواد'], ['میخواهد', 'می‌خواد'],
+    ['نمی‌خواهد', 'نمی‌خواد'], ['نمیخواهد', 'نمی‌خواد'],
+    ['می‌خواهیم', 'می‌خوایم'], ['نمی‌خواهیم', 'نمی‌خوایم'],
+    ['می‌خواهند', 'می‌خوان'], ['نمی‌خواهند', 'نمی‌خوان'],
+    ['بخواهم', 'بخوام'], ['بخواهی', 'بخوای'], ['بخواهد', 'بخواد'],
+    ['نمی‌توانم', 'نمی‌تونم'], ['نمیتوانم', 'نمی‌تونم'],
+    ['می‌توانم', 'می‌تونم'], ['میتوانم', 'می‌تونم'],
+    ['نمی‌توانی', 'نمی‌تونی'], ['نمیتوانی', 'نمی‌تونی'],
+    ['می‌توانی', 'می‌تونی'], ['میتوانی', 'می‌تونی'],
+    ['می‌تواند', 'می‌تونه'], ['نمی‌تواند', 'نمی‌تونه'],
+    ['می‌توانیم', 'می‌تونیم'], ['نمی‌توانیم', 'نمی‌تونیم'],
+    ['می‌توانند', 'می‌تونن'], ['نمی‌توانند', 'نمی‌تونن'],
+    ['بتوانم', 'بتونم'], ['بتوانی', 'بتونی'], ['بتواند', 'بتونه'],
+    ['نمی‌گویم', 'نمی‌گم'], ['نمیگویم', 'نمی‌گم'],
+    ['می‌گویم', 'می‌گم'], ['میگویم', 'می‌گم'],
+    ['می‌گویی', 'می‌گی'], ['نمی‌گویی', 'نمی‌گی'],
+    ['نمی‌گوید', 'نمی‌گه'], ['می‌گوید', 'می‌گه'],
+    ['می‌گویند', 'می‌گن'], ['نمی‌گویند', 'نمی‌گن'],
+    ['بگویم', 'بگم'], ['نگویم', 'نگم'],
+    ['بگویی', 'بگی'], ['نگویی', 'نگی'],
+    ['بگوید', 'بگه'], ['نگوید', 'نگه'],
+    ['نمی‌روم', 'نمی‌رم'], ['می‌روم', 'می‌رم'],
+    ['می‌روی', 'می‌ری'], ['نمی‌روی', 'نمی‌ری'],
+    ['می‌رود', 'می‌ره'], ['نمی‌رود', 'نمی‌ره'],
+    ['می‌روند', 'می‌رن'], ['نمی‌روند', 'نمی‌رن'],
+    ['بروم', 'برم'], ['نروم', 'نرم'],
+    ['بروی', 'بری'], ['نروی', 'نری'],
+    ['برود', 'بره'], ['نرود', 'نره'],
+    ['می‌آیم', 'میام'], ['نمی‌آیم', 'نمیام'],
+    ['می‌آید', 'میاد'], ['نمی‌آید', 'نمیاد'],
+    ['می‌آیند', 'میان'], ['نمی‌آیند', 'نمیان'],
+    ['بیایم', 'بیام'], ['بیاید', 'بیاد'],
+    ['می‌گذارم', 'می‌ذارم'], ['میگذارم', 'می‌ذارم'],
+    ['نمی‌گذارم', 'نمی‌ذارم'], ['نمیگذارم', 'نمی‌ذارم'],
+    ['می‌گذارد', 'می‌ذاره'], ['می‌گذرد', 'می‌گذره'],
+    ['بگذار', 'بذار'], ['بگذارم', 'بذارم'], ['نگذار', 'نذار'],
+    ['نمی‌شود', 'نمی‌شه'], ['نمیشود', 'نمی‌شه'],
+    ['می‌شود', 'می‌شه'], ['میشود', 'می‌شه'],
+    ['بشود', 'بشه'], ['نشود', 'نشه'],
+    ['می‌کند', 'می‌کنه'], ['میکند', 'می‌کنه'],
+    ['نمی‌کند', 'نمی‌کنه'], ['نمیکند', 'نمی‌کنه'],
+    ['می‌کنند', 'می‌کنن'], ['نمی‌کنند', 'نمی‌کنن'],
+    ['بکند', 'بکنه'], ['نکند', 'نکنه'],
+    ['می‌دهد', 'می‌ده'], ['میدهد', 'می‌ده'],
+    ['نمی‌دهد', 'نمی‌ده'], ['می‌دهند', 'می‌دن'],
+    ['بدهد', 'بده'], ['ندهد', 'نده'],
+    ['می‌بینم', 'می‌بینم'], ['می‌بیند', 'می‌بینه'], ['می‌بینند', 'می‌بینن'],
+    ['ببیند', 'ببینه'], ['نبیند', 'نبینه'],
+    ['می‌مانم', 'می‌مونم'], ['می‌مانی', 'می‌مونی'], ['می‌ماند', 'می‌مونه'],
+    ['نمی‌مانم', 'نمی‌مونم'], ['نمی‌ماند', 'نمی‌مونه'],
+    ['بمانم', 'بمونم'], ['بمانی', 'بمونی'], ['بماند', 'بمونه'], ['بمان', 'بمون'],
+    ['می‌فهمد', 'می‌فهمه'], ['نمی‌فهمد', 'نمی‌فهمه'],
+    ['می‌سازد', 'می‌سازه'], ['می‌سوزد', 'می‌سوزه'],
+    ['می‌گیرد', 'می‌گیره'], ['نمی‌گیرد', 'نمی‌گیره'],
+    ['بگیرد', 'بگیره'], ['نگیرد', 'نگیره'],
+    ['می‌برد', 'می‌بره'], ['می‌بارد', 'می‌باره'],
+    ['می‌خورد', 'می‌خوره'], ['می‌افتد', 'می‌افته'],
+    ['می‌زند', 'می‌زنه'], ['نمی‌زند', 'نمی‌زنه'],
+    ['بزند', 'بزنه'], ['نزنم', 'نزنم'],
+    ['می‌دارم', 'می‌دارم'], ['دارد', 'داره'], ['ندارد', 'نداره'],
+    ['می‌باشد', 'هست'], ['نمی‌باشد', 'نیست'],
+    ['باران', 'بارون'], ['خیابان', 'خیابون'], ['آسمان', 'آسمون'],
+    ['میدان', 'میدون'], ['تکان', 'تکون'], ['نشون', 'نشون'], ['نشان', 'نشون'],
+    ['پشیمان', 'پشیمون'], ['مهربان', 'مهربون'], ['دیوانه', 'دیوونه'],
+    ['خانه', 'خونه'], ['شانه', 'شونه'], ['بهانه', 'بهونه'],
+    ['دیگر', 'دیگه'], ['آنها', 'اونا'], ['اینها', 'اینا'],
+    ['چگونه', 'چطور'], ['اکنون', 'الان'], ['زیرا', 'آخه'],
+    ['کدام', 'کدوم'], ['تمام', 'تموم'], ['ارام', 'آروم'], ['آرام', 'آروم'],
+  ];
+  for (const [formal, spoken] of verbAndWordMap) {
+    if (out.includes(formal)) {
+      out = out.replace(new RegExp('(?<![\\u0600-\\u06FF])' + escapeRegExpLyrics(formal) + '(?![\\u0600-\\u06FF])', 'g'), spoken);
+    }
+  }
+
+  // Convert standalone trailing formal " است" -> "ـه" when safe (not after ه/ا/و where ه works differently, keep readable)
+  out = out.replace(/(?<=[\u0622-\u06CC])\s+است(?=$|[،.؟!…\s])/g, (m, offset, full) => {
+    const prev = full.charAt(offset - 1);
+    if (prev === 'ا' || prev === 'و') return 'ست';
+    if (prev === 'ه' || prev === 'ی') return '‌ئه';
+    return 'ه';
+  });
+  // Formal "اگر " -> "اگه " and "آیا " drop/cleanup at sentence start
+  out = out.replace(/(^|\s)اگر(?=\s)/g, '$1اگه');
+  out = out.replace(/(^|\s)آیا(?=\s)/g, '$1');
+  // Formal object marker " را " -> " رو " when preceded by noun/pronoun
+  out = out.replace(/([\u0600-\u06FF]{2,})\s+را(?=$|[،.؟!…\s])/g, '$1 رو');
+  out = out.replace(/(^|\s)چه(?=\s+(?:می‌|نمی‌|ب|ن)?(?:خوا|گو|گ|دون|تون|شه|کن|ر|کار))/g, '$1چی');
+  return out.replace(/\s{2,}/g, ' ').trim();
 }
 
 export function normalizeKnownLyricTranslation(orig, translated, targetLang) {
@@ -1125,14 +1364,11 @@ export function normalizeKnownLyricTranslation(orig, translated, targetLang) {
     if (/^yeah(?:\s+yeah){1,3}$/.test(compactSource)) return new Array((compactSource.match(/\byeah\b/g) || []).length).fill('آره').join('، ');
     if (/^oh(?:\s+oh){1,3}$/.test(compactSource)) return new Array((compactSource.match(/\boh\b/g) || []).length).fill('اوه').join('، ');
     if (/^hey(?:\s+hey){1,3}$/.test(compactSource)) return new Array((compactSource.match(/\bhey\b/g) || []).length).fill('هی').join('، ');
-    // A recurring hook that was repeatedly translated too literally by the model.
-    // Keep the translation conversational Persian rather than archaic/ambiguous.
     if (/^guess\s+who(?:'s|\s+is)\s+back[?!.,…]*$/i.test(source)) return 'حدس بزن کی برگشته؟';
     if (/^guess\s+who(?:'s|\s+is)\s+back\s+again[?!.,…]*$/i.test(source)) return 'حدس بزن کی دوباره برگشته؟';
     if (/^guess\s+what[?!.,…]*$/i.test(source)) return 'حدس بزن چی؟';
     if (/^who'?s\s+back[?!.,…]*$/i.test(source)) return 'کی برگشته؟';
     if (/^back\s+again[?!.,…]*$/i.test(source)) return 'دوباره برگشته';
-    // Correct a common false-friend: "guess" is not "گویی" in this context.
     if (/\bguess\b/i.test(source) && /^گویی\b/.test(output)) {
       return normalizeConversationalPersian(output.replace(/^گویی/, 'حدس بزن'));
     }
@@ -1169,20 +1405,24 @@ export function extractWorkersAiText(aiRes) {
   return '';
 }
 
+const LEFTOVER_ENGLISH_SLANG_RE = /(?:^|[\s"'(\[])(?:gonna|wanna|gotta|tryna|finna|outta|kinda|sorta|lotta|lemme|gimme|dunno|ain['’]?t|cuz|['’]cause|['’]bout|['’]til|['’]em|y['’]?all|whatcha|watchu|gotcha|coulda|woulda|shoulda|[a-z]{2,}in['’]|fuckin['’]?|nothin['’]?|somethin['’]?|everythin['’]?|runnin['’]?|waitin['’]?|bitch|shit|fuck|motherfucker|asshole|damn|yeah|baby|the|and|you|that|with|this|have|from|what|when|your|just|like|know|never|always|feel|love)(?=$|[\s"'.,!?…)\]])/i;
+const STUTTER_WORD_RE = /\b([a-z])-\1[a-z]{2,}/i;
+
 export function isValidTranslationText(orig, translated, targetLang, songTitle, songArtist) {
   const origStr = String(orig || '').trim();
   const trStr = String(translated || '').trim();
   if (!trStr) return false;
-  if (trStr.toLowerCase() === origStr.toLowerCase() && isLikelyVocalizationText(origStr)) return true;
-  if (/(?:دانلود\s*(?:فیلم|آهنگ)|زیرنویس\s*فارسی|download\s*(?:the\s*)?(?:movie|film|song)|free\s+download|watch\s+now|I cannot translate|I'm sorry)/i.test(trStr)) {
+  if (trStr.toLowerCase() === origStr.toLowerCase() && (isLikelyVocalizationText(origStr) || shouldPreserveLyricText(origStr, songTitle, songArtist))) return true;
+  if (/(?:دانلود\s*(?:فیلم|آهنگ)|زیرنویس\s*فارسی|download\s*(?:the\s*)?(?:movie|film|song)|free\s+download|watch\s+now|I cannot translate|I can't translate|I'm sorry|as an AI|explicit content|offensive language|نمی‌توانم ترجمه|امکان ترجمه|محتوای نامناسب|سانسور)/i.test(trStr)) {
+    return false;
+  }
+  // Reject censored asterisk masking like f***, f*ck, s***, *** unless present in source
+  if (!/\*/.test(origStr) && /(?:\*{2,}|[a-zA-Z\u0600-\u06FF]\*+[a-zA-Z\u0600-\u06FF]|[a-zA-Z\u0600-\u06FF]\*{2,}|\[censored\]|\[بوق\])/.test(trStr)) {
     return false;
   }
   if (!/\p{L}/u.test(origStr)) return true;
+
   const scriptRe = TARGET_SCRIPT_RE[targetLang];
-  // Lyric translations must not mix in unrelated writing systems (for example,
-  // a stray Devanagari/Hindi word inside a Persian sentence). Latin proper nouns
-  // and occasional untranslated hooks/loanwords are allowed as long as the
-  // majority of letters are in the target script.
   const allowedLetterScript = targetLang === 'ru'
     ? /[\p{Script=Cyrillic}\p{Script=Latin}]/u
     : (targetLang === 'fa' || targetLang === 'ar')
@@ -1190,19 +1430,26 @@ export function isValidTranslationText(orig, translated, targetLang, songTitle, 
       : /\p{Script=Latin}/u;
   const translatedLetters = Array.from(trStr).filter((ch) => /\p{L}/u.test(ch));
   if (translatedLetters.some((ch) => !allowedLetterScript.test(ch))) return false;
+
   if (scriptRe && !scriptRe.test(trStr)) {
-    const origWords = origStr.split(/\s+/).filter(Boolean).length;
-    // Short names, proper nouns, and hooks may legitimately remain in Latin script.
-    if (origStr.length <= 24 && origWords <= 4 && !/^(?:unknown|error|null|undefined)$/i.test(trStr)) return true;
+    if (shouldPreserveLyricText(origStr, songTitle, songArtist) || isLikelyVocalizationText(origStr)) {
+      return true;
+    }
     return false;
   }
+
   if (scriptRe && !scriptRe.test(origStr)) {
     const targetChars = (trStr.match(new RegExp(scriptRe.source, 'gu')) || []).length;
     const allLetters = (trStr.match(/\p{L}/gu) || []).length;
-    // Allow translations that keep Latin brand/artist/city names as long as target script is present;
-    // only reject responses that barely contain any target-script characters on long non-trivial lines.
-    if (origStr.length > 18 && targetChars < 2 && (targetChars / Math.max(1, allLetters)) < 0.15) return false;
+    const latinWords = trStr.match(/[A-Za-z][A-Za-z'’\-]*/g) || [];
+    // Reject leftover untranslated English slang, clipped words, or common function words inside target translation
+    if (targetLang !== 'en' && (LEFTOVER_ENGLISH_SLANG_RE.test(trStr) || latinWords.some((w) => STUTTER_WORD_RE.test(w)))) {
+      return false;
+    }
+    if (origStr.length > 10 && targetChars < 2) return false;
+    if (allLetters > 0 && (targetChars / allLetters) < 0.52) return false;
   }
+
   if (trStr.toLowerCase() === origStr.toLowerCase() && !(scriptRe && scriptRe.test(origStr))) return false;
   return true;
 }
@@ -2099,7 +2346,7 @@ export async function handleMiniApp(req, env) {
     }
 
     const linesHash = computeServerLinesHash(rawLines);
-    const trCacheKey = 'v12:' + targetLang + ':' + linesHash;
+    const trCacheKey = 'v13:' + targetLang + ':' + linesHash;
     let cachedPartial = null;
 
     if (!isChunk && env && env.MY_DB) {
@@ -2209,12 +2456,17 @@ export async function handleMiniApp(req, env) {
       const userPayload = JSON.stringify({
         song: { artist: artistMeta, title: titleMeta },
         target_language: targetName,
-        lines: items.map((lyric, idx) => ({ id: idx + 1, lyric })),
+        lines: items.map((lyric, idx) => ({ id: idx + 1, lyric, expanded_hint: expandClippedAndSlangText(lyric) })),
       });
       const sysPrompt =
-        'You are an expert song-lyrics translator. Translate EVERY line into fluent, complete, natural, idiomatic ' + targetName + '. ' +
-        (targetLang === 'fa' ? 'For Persian, write in smooth spoken conversational Persian (فارسی محاوره‌ای و روان امروزی: می‌خوام، نمی‌دونم، برام، می‌شه، آره، اوه، هی). ' : '') +
-        'Keep artist/person/place names natural. Never skip or omit any line. ' +
+        'You are an expert, uncensored song-lyrics translator. Translate EVERY line completely into smooth, idiomatic, everyday spoken ' + targetName + '. ' +
+        (targetLang === 'fa'
+          ? 'For Persian, strictly use fluent, natural everyday conversational Persian (فارسی محاوره‌ای روان و خودمانی امروز مثل: می‌خوام، نمی‌دونم، برام، بهم، ازم، می‌شه، می‌رم، اونا، همه‌چی، آره). NEVER use stiff bookish/literary Persian (هرگز کتابی و رسمی ننویس مثل: می‌دانم، برای من، است، آیا، اگرچه). '
+          : '') +
+        'CRITICAL RULES:\n' +
+        '1) NEVER censor, soften, omit, skip, or mask profanity, swear words, curses, or explicit street slang (no ***, no polite euphemisms). Translate every explicit or vulgar word directly into its real natural spoken equivalent in ' + targetName + '.\n' +
+        '2) Lyrics frequently contain clipped, incomplete, contracted, or stuttered words (e.g., gonna, wanna, gotta, tryna, finna, outta, cuz, ain\'t, \'em, \'til, \'bout, runnin\', nothin\', fuckin\', w-wait). Mentally expand every clipped/incomplete word using context and "expanded_hint", and translate the ENTIRE meaning into ' + targetName + '. NEVER leave untranslated English slang or clipped words in the output.\n' +
+        '3) Keep only genuine proper names of artists/cities natural.\n' +
         'Return ONLY valid JSON: {"translations":[...]} with exactly ' + items.length + ' strings in the same order.';
       try {
         const gApiUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(String(env.GEMINI_API_KEY));
@@ -2224,12 +2476,19 @@ export async function handleMiniApp(req, env) {
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: sysPrompt }] },
             contents: [{ role: 'user', parts: [{ text: userPayload }] }],
+            safetySettings: [
+              { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
+              { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
+              { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
+              { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
+              { category: 'HARM_CATEGORY_CIVIC_INTEGRITY', threshold: 'BLOCK_NONE' },
+            ],
             generationConfig: {
-              temperature: 0.15,
+              temperature: 0.2,
               responseMimeType: 'application/json',
             },
           }),
-          signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(9000) : undefined,
+          signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(9500) : undefined,
         });
         if (!gRes.ok) {
           if (gRes.status === 401 || gRes.status === 403 || gRes.status === 429) disableGemini = true;
@@ -2257,6 +2516,7 @@ export async function handleMiniApp(req, env) {
         return {
           id: idx + 1,
           lyric,
+          expanded_hint: expandClippedAndSlangText(lyric),
           before: pos > 0 ? rawLines[pos - 1] : '',
           after: pos + 1 < rawLines.length ? rawLines[pos + 1] : '',
         };
@@ -2267,11 +2527,15 @@ export async function handleMiniApp(req, env) {
         lines: contextualLines,
       });
       const systemPrompt =
-        'You are an expert song-lyrics translator. Translate every lyric into fluent, complete, natural, idiomatic ' + targetName + '. ' +
-        'Use the song title, artist, and neighboring lyric lines to understand slang, metaphors, idioms, and tone. ' +
-        'Preserve original meaning, emotional tone, profanity, idioms, and wordplay; translate naturally, not word-for-word. ' +
-        (targetLang === 'fa' ? 'For Persian, write in smooth, fluent, natural spoken Persian (فارسی محاوره‌ای و روان امروزی), NEVER stiff bookish prose. Use natural conversational forms (نمی‌دونم، می‌خوام، نمی‌تونم، می‌گم، برام، می‌شه، می‌رم، آره، اوه، هی). For example, Guess whos back? = حدس بزن کی برگشته؟. ' : '') +
-        'Do not omit, censor, or add commentary. Keep genuine artist/person names unchanged. ' +
+        'You are an expert, uncensored song-lyrics translator. Translate every lyric into fluent, smooth, natural everyday spoken ' + targetName + '. ' +
+        'Use the song title, artist, expanded_hint, and neighboring lyric lines to understand slang, metaphors, idioms, and tone. ' +
+        'CRITICAL RULES:\n' +
+        '1) NEVER censor, soften, omit, or mask swear words, profanity, or explicit street slang (no ***, no polite replacements). Translate profanity faithfully into natural spoken ' + targetName + ' slang.\n' +
+        '2) Expand and translate ALL clipped, incomplete, contracted, or stuttered words (runnin\', nothin\', fuckin\', gonna, wanna, tryna, finna, \'em, \'til, \'bout, cuz, ain\'t, w-wait) completely into ' + targetName + '. NEVER leave untranslated English/foreign slang words inside the output.\n' +
+        (targetLang === 'fa'
+          ? '3) For Persian, write STRICTLY in smooth everyday spoken Persian (فارسی محاوره‌ای روان، صمیمی و امروزی: نمی‌دونم، می‌خوام، نمی‌تونم، می‌گم، برام، بهم، ازم، می‌شه، می‌رم، اونا، همه‌چی، آره). NEVER write formal or bookish Persian (ننویس: می‌دانم، برای من، است، آیا). For example, "Guess who\'s back?" = "حدس بزن کی برگشته؟".\n'
+          : '') +
+        'Keep only genuine artist/person/city names natural. ' +
         'Return ONLY valid JSON: {"translations":[...]} containing exactly ' + items.length +
         ' strings in order of ids 1 through ' + items.length + '. No markdown fences.';
 
@@ -2302,7 +2566,7 @@ export async function handleMiniApp(req, env) {
               properties: { translations: { type: 'array', items: { type: 'string' } } },
               required: ['translations'],
             },
-          }, systemPrompt, userPayload, 0.1);
+          }, systemPrompt, userPayload, 0.15);
         } catch (err70b) {
           if (isFatalAiError(err70b)) disable70b = true;
           console.warn('Lyrics translate 70B attempt failed:', err70b && err70b.message ? err70b.message : err70b);
@@ -2330,11 +2594,11 @@ export async function handleMiniApp(req, env) {
       if (countMissing(parsed) > 0 && (!disable8bFast || !disable8b)) {
         const compactPayload = JSON.stringify({
           target_language: targetName,
-          lines: contextualLines.map((line) => ({ id: line.id, lyric: line.lyric })),
+          lines: contextualLines.map((line) => ({ id: line.id, lyric: line.lyric, expanded_hint: line.expanded_hint })),
         });
         const compactSystem =
-          'Translate each numbered lyric completely into natural, everyday ' + targetName + '. ' +
-          (targetLang === 'fa' ? 'Use fluent spoken Persian (فارسی محاوره‌ای و روان: می‌خوام، نمی‌دونم، برام، می‌شه، آره، اوه، هی). ' : '') +
+          'Translate each numbered lyric completely into fluent, everyday spoken ' + targetName + ' without censoring profanity and without leaving clipped/incomplete English slang untranslated (use expanded_hint). ' +
+          (targetLang === 'fa' ? 'Strictly use conversational spoken Persian (فارسی محاوره‌ای روان: می‌خوام، نمی‌دونم، برام، بهم، می‌شه، اونا، آره). Never bookish prose. ' : '') +
           'Return ONLY valid JSON: {"translations":[...]} with exactly ' + items.length + ' strings in order.';
         if (!disable8bFast) {
           try {
@@ -2426,9 +2690,10 @@ export async function handleMiniApp(req, env) {
         cappedIdx.map((uIdx) => async () => {
           if (disableM2m || !takeSubrequestBudget()) return;
           const orig = uniqueEntries[uIdx].text;
+          const nmtInput = expandClippedAndSlangText(orig);
           try {
             const resM2 = await env.AI.run('@cf/meta/m2m100-1.2b', {
-              text: orig,
+              text: nmtInput,
               source_lang: knownM2mSrc,
               target_lang: m2mDst,
             });
@@ -2470,7 +2735,7 @@ export async function handleMiniApp(req, env) {
         if (disableGoogleMulti || indices.length === 0) return false;
         const params = new URLSearchParams();
         for (const uIdx of indices) {
-          params.append('q', uniqueEntries[uIdx].text.replace(/\r?\n/g, ' ').trim());
+          params.append('q', expandClippedAndSlangText(uniqueEntries[uIdx].text.replace(/\r?\n/g, ' ').trim()));
         }
         const endpoints = [
           'https://translate.googleapis.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=' + encodeURIComponent(targetLang),
@@ -2521,7 +2786,7 @@ export async function handleMiniApp(req, env) {
         const langParam = ySrc ? (ySrc + '-' + targetLang) : targetLang;
         const params = new URLSearchParams();
         for (const uIdx of indices) {
-          params.append('text', uniqueEntries[uIdx].text.replace(/\r?\n/g, ' ').trim());
+          params.append('text', expandClippedAndSlangText(uniqueEntries[uIdx].text.replace(/\r?\n/g, ' ').trim()));
         }
         try {
           const yRes = await fetch(
@@ -2592,7 +2857,7 @@ export async function handleMiniApp(req, env) {
 
       const fetchGoogleSinglePostBatch = async (indices) => {
         if (disableGoogleSingle || indices.length === 0 || !takeSubrequestBudget()) return false;
-        const tagged = indices.map((uIdx, pos) => '【' + pos + '】 ' + uniqueEntries[uIdx].text.replace(/\r?\n/g, ' ').trim()).join('\n');
+        const tagged = indices.map((uIdx, pos) => '【' + pos + '】 ' + expandClippedAndSlangText(uniqueEntries[uIdx].text.replace(/\r?\n/g, ' ').trim())).join('\n');
         try {
           const gRes = await fetch(
             'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' + encodeURIComponent(targetLang) + '&dt=t',
@@ -2673,7 +2938,7 @@ export async function handleMiniApp(req, env) {
           disableBing = true;
           return false;
         }
-        const tagged = indices.map((uIdx, pos) => '【' + pos + '】 ' + uniqueEntries[uIdx].text.replace(/\r?\n/g, ' ').trim()).join('\n');
+        const tagged = indices.map((uIdx, pos) => '【' + pos + '】 ' + expandClippedAndSlangText(uniqueEntries[uIdx].text.replace(/\r?\n/g, ' ').trim())).join('\n');
         try {
           const trRes = await fetch(
             'https://www.bing.com/ttranslatev3?isVertical=1&&IG=' + encodeURIComponent(auth.ig) + '&IID=translator.5028',
@@ -2712,7 +2977,7 @@ export async function handleMiniApp(req, env) {
       // 3E. Translate.com AJAX + MyMemory single-line fallback for any stubborn lines
       const fetchSingleLineFallback = async (uIdx) => {
         if (uniqueTrs[uIdx] || !takeSubrequestBudget()) return;
-        const orig = uniqueEntries[uIdx].text;
+        const orig = expandClippedAndSlangText(uniqueEntries[uIdx].text);
         const pairSrc = knownM2mSrc && knownM2mSrc !== targetLang ? knownM2mSrc : (targetLang === 'en' ? 'fa' : 'en');
         try {
           const tcRes = await fetch('https://www.translate.com/translator/ajax_translate', {
@@ -7673,7 +7938,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   async function refreshGenreChips(opts) {
     try {
       var forceNet = Boolean(opts && opts.forceNetwork);
-      var data = !forceNet ? await smartCacheReadJson('genres_v2', 6 * 3600 * 1000) : null;
+      var data = !forceNet ? await smartCacheReadJson('genres_v3', 120 * 1000) : null;
       if (!data) {
         var res = await fetch('/api/app/genres', { cache: 'no-store', headers: buildAuthHeaders() });
         if (res.status === 403) {
@@ -7682,7 +7947,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
         if (!res.ok) return;
         data = await res.json();
-        if (data && data.ok) smartCacheWriteJson('genres_v2', data);
+        if (data && data.ok) smartCacheWriteJson('genres_v3', data);
       }
       if (!data || !data.ok) return;
       // The five category chips are navigation destinations, not conditional
@@ -7732,8 +7997,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!forceNet && state.libraryIndexKey === key && state.libraryIndex.length > 0) return;
     state.libraryIndexKey = key;
     try {
-      var cacheKey = 'songs_index_v2:' + key;
-      var data = !forceNet ? await smartCacheReadJson(cacheKey, 6 * 3600 * 1000) : null;
+      var cacheKey = 'songs_index_v3:' + key;
+      var data = !forceNet ? await smartCacheReadJson(cacheKey, 120 * 1000) : null;
       if (!data) {
         var url = '/api/app/songs/index?sort=' + encodeURIComponent(state.sort) + '&genre=' + encodeURIComponent(state.genre);
         if (state.query.trim()) url += '&q=' + encodeURIComponent(state.query.trim());
@@ -8391,8 +8656,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     try {
       var reqOffset = reset ? nextOffset : (state.libraryOffset + state.songs.length);
       var queryClean = state.query.trim();
-      var cacheKey = 'songs_v2:' + reqOffset + ':' + reqLimit + ':' + state.sort + ':' + state.genre + ':' + queryClean;
-      var data = !forceNet ? await smartCacheReadJson(cacheKey, 6 * 3600 * 1000) : null;
+      var cacheKey = 'songs_v3:' + reqOffset + ':' + reqLimit + ':' + state.sort + ':' + state.genre + ':' + queryClean;
+      var data = !forceNet ? await smartCacheReadJson(cacheKey, 120 * 1000) : null;
       if (mySeq !== libFetchSeq) return;
       if (!data) {
         var url = '/api/app/songs?offset=' + reqOffset + '&limit=' + reqLimit + '&sort=' + encodeURIComponent(state.sort) + '&genre=' + encodeURIComponent(state.genre);
@@ -8926,8 +9191,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       await smartCacheDeletePrefix('songs_index:');
       await smartCacheDeletePrefix('songs_v2:');
       await smartCacheDeletePrefix('songs_index_v2:');
+      await smartCacheDeletePrefix('songs_v3:');
+      await smartCacheDeletePrefix('songs_index_v3:');
       await smartCacheDeletePrefix('genres_v1');
       await smartCacheDeletePrefix('genres_v2');
+      await smartCacheDeletePrefix('genres_v3');
       await smartCacheDeletePrefix('mysongs:');
       refreshGenreChips({ forceNetwork: true });
       showToast(t('deletedFromDb', { n: deletedList.length }), '🗑');
@@ -12117,7 +12385,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return String(lines.length) + ':' + String(h >>> 0);
   }
   function buildTranslateCacheKey(targetSong, rawLines, manualFlag) {
-    return 'v12|' + String(targetSong && targetSong.id ? targetSong.id : '') +
+    return 'v13|' + String(targetSong && targetSong.id ? targetSong.id : '') +
       '|' + String(state.lyricsSkipLang || 'none') +
       '|' + String(state.lyricsTargetLang || 'fa') +
       '|' + (manualFlag ? '1' : '0') +
@@ -12201,7 +12469,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var rawLines = getActiveLyricsTextLines();
     if (rawLines.length === 0) return;
     var cacheKey = buildTranslateCacheKey(targetSong, rawLines, manualFlag);
-    var persistCacheKey = 'lyr_tr_v12:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
+    var persistCacheKey = 'lyr_tr_v13:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
     var langMap = { fa: 'langFa', en: 'langEn', ru: 'langRu', ar: 'langAr' };
     var langLabel = t(langMap[state.lyricsTargetLang] || 'langFa');
 
@@ -12364,6 +12632,47 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (remainingMissing.size > 0) {
         var clientKeys = Array.from(remainingMissing.keys());
         var dstLang = state.lyricsTargetLang || 'fa';
+        var expandClippedClient = function (s) {
+          return String(s || '')
+            .replace(/[’‘]/g, "'")
+            .replace(/\b([A-Za-z])-\1([A-Za-z]{2,})/gi, '$1$2')
+            .replace(/\bgonna\b/gi, 'going to')
+            .replace(/\bwanna\b/gi, 'want to')
+            .replace(/\bgotta\b/gi, 'got to')
+            .replace(/\btryna\b/gi, 'trying to')
+            .replace(/\bfinna\b/gi, 'going to')
+            .replace(/\boutta\b/gi, 'out of')
+            .replace(/\bkinda\b/gi, 'kind of')
+            .replace(/\blemme\b/gi, 'let me')
+            .replace(/\bgimme\b/gi, 'give me')
+            .replace(/\bain'?t\b/gi, 'is not')
+            .replace(/(^|\s)'?cause\b|\bcuz\b/gi, '$1because')
+            .replace(/(^|\s)'bout\b/gi, '$1about')
+            .replace(/(^|\s)'?til\b/gi, '$1until')
+            .replace(/(^|\s)'em\b/gi, '$1them')
+            .replace(/\by'?all\b/gi, 'you all')
+            .replace(/\b(mak|tak|com|lov|liv|giv|hav|hid|rid|slid|shin|smok|mov|los)in'?\b/gi, '$1ing')
+            .replace(/\b([A-Za-z]{2,})in'(?=\s|$|[,.;:!?…])/gi, '$1ing')
+            .replace(/\b(noth|someth|everyth|anyth|fuck|runn|wait|walk|talk|look|think|feel|fall|call)in\b/gi, '$1ing');
+        };
+        var normalizeFaClient = function (txt) {
+          if (dstLang !== 'fa') return String(txt || '').trim();
+          return String(txt || '')
+            .replace(/برای من/g, 'برام').replace(/برای تو/g, 'برات').replace(/برای او/g, 'براش')
+            .replace(/به من/g, 'بهم').replace(/به تو/g, 'بهت').replace(/به او/g, 'بهش')
+            .replace(/از من/g, 'ازم').replace(/از تو/g, 'ازت').replace(/از او/g, 'ازش')
+            .replace(/با من/g, 'باهام').replace(/با تو/g, 'باهات').replace(/با او/g, 'باهاش')
+            .replace(/نمی‌?دانم/g, 'نمی‌دونم').replace(/می‌?دانم/g, 'می‌دونم')
+            .replace(/نمی‌?خواهم/g, 'نمی‌خوام').replace(/می‌?خواهم/g, 'می‌خوام')
+            .replace(/نمی‌?توانم/g, 'نمی‌تونم').replace(/می‌?توانم/g, 'می‌تونم')
+            .replace(/می‌?گویم/g, 'می‌گم').replace(/نمی‌?گویم/g, 'نمی‌گم')
+            .replace(/می‌?شود/g, 'می‌شه').replace(/نمی‌?شود/g, 'نمی‌شه')
+            .replace(/می‌?گوید/g, 'می‌گه').replace(/می‌?خواهد/g, 'می‌خواد')
+            .replace(/می‌?کند/g, 'می‌کنه').replace(/نمی‌?کند/g, 'نمی‌کنه')
+            .replace(/همه\s*چیز/g, 'همه‌چی').replace(/هیچ\s*چیز/g, 'هیچ‌چی')
+            .replace(/آنها/g, 'اونا').replace(/اینها/g, 'اینا').replace(/دیگر/g, 'دیگه')
+            .trim();
+        };
         var applyClientBatchText = function (cgCombined, sliceKeys) {
           if (!cgCombined) return 0;
           var addedCount = 0;
@@ -12379,7 +12688,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           if (mHits.length > 0) {
             for (var mh = 0; mh < mHits.length; mh++) {
               var endI = mh + 1 < mHits.length ? mHits[mh + 1].markerStart : cgCombined.length;
-              var trBody = cgCombined.slice(mHits[mh].bodyStart, endI).replace(/\r?\n+/g, ' ').trim();
+              var trBody = normalizeFaClient(cgCombined.slice(mHits[mh].bodyStart, endI).replace(/\r?\n+/g, ' ').trim());
               if (trBody) {
                 addedCount++;
                 (remainingMissing.get(sliceKeys[mHits[mh].slot]) || []).forEach(function (pos) {
@@ -12389,7 +12698,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             }
           } else {
             var plainLines = cgCombined.split(/\r?\n/).map(function (ln) {
-              return ln.replace(/^(?:【\s*\d+\s*】|\[\s*\d+\s*\])\s*/, '').trim();
+              return normalizeFaClient(ln.replace(/^(?:【\s*\d+\s*】|\[\s*\d+\s*\])\s*/, '').trim());
             }).filter(Boolean);
             if (plainLines.length === sliceKeys.length) {
               sliceKeys.forEach(function (origK, kPos) {
@@ -12411,7 +12720,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           // Prefer multi-q POST (1-to-1 JSON array, zero marker loss)
           var mqParams = new URLSearchParams();
           sliceKeys.forEach(function (lnTxt) {
-            mqParams.append('q', lnTxt.replace(/\r?\n/g, ' ').trim());
+            mqParams.append('q', expandClippedClient(lnTxt.replace(/\r?\n/g, ' ').trim()));
           });
           var multiEndpoints = [
             'https://translate.googleapis.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=' + encodeURIComponent(dstLang),
@@ -12429,7 +12738,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
               if (Array.isArray(mqJson)) {
                 var mqAdded = 0;
                 if (sliceKeys.length === 1 && typeof mqJson[0] === 'string') {
-                  var oneTr = String(mqJson[0] || '').trim();
+                  var oneTr = normalizeFaClient(String(mqJson[0] || '').trim());
                   if (oneTr) {
                     mqAdded++;
                     (remainingMissing.get(sliceKeys[0]) || []).forEach(function (pos) { merged[pos] = oneTr; });
@@ -12437,7 +12746,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
                 } else {
                   for (var mk = 0; mk < sliceKeys.length && mk < mqJson.length; mk++) {
                     var itemM = mqJson[mk];
-                    var trM = Array.isArray(itemM) ? String(itemM[0] || '').trim() : (typeof itemM === 'string' ? itemM.trim() : '');
+                    var trM = normalizeFaClient(Array.isArray(itemM) ? String(itemM[0] || '').trim() : (typeof itemM === 'string' ? itemM.trim() : ''));
                     if (trM) {
                       mqAdded++;
                       (remainingMissing.get(sliceKeys[mk]) || []).forEach(function (pos) { merged[pos] = trM; });
@@ -12453,7 +12762,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           }
           if (!batchSolved) {
             var taggedQ = sliceKeys.map(function (lnTxt, pIdx) {
-              return '【' + pIdx + '】 ' + lnTxt.replace(/\r?\n/g, ' ').trim();
+              return '【' + pIdx + '】 ' + expandClippedClient(lnTxt.replace(/\r?\n/g, ' ').trim());
             }).join('\n');
             try {
               var cgRes = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' + encodeURIComponent(dstLang) + '&dt=t', {
@@ -15435,8 +15744,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     await smartCacheDeletePrefix('songs_index:');
     await smartCacheDeletePrefix('songs_v2:');
     await smartCacheDeletePrefix('songs_index_v2:');
+    await smartCacheDeletePrefix('songs_v3:');
+    await smartCacheDeletePrefix('songs_index_v3:');
     await smartCacheDeletePrefix('genres_v1');
     await smartCacheDeletePrefix('genres_v2');
+    await smartCacheDeletePrefix('genres_v3');
     await smartCacheDeletePrefix('mysongs:');
     refreshGenreChips({ forceNetwork: true });
     fetchSongs(true, 0, { forceNetwork: true });
@@ -16098,7 +16410,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         lastForegroundLibraryRefreshAt = now;
         smartCacheDeletePrefix('songs_v2:');
         smartCacheDeletePrefix('songs_index_v2:');
+        smartCacheDeletePrefix('songs_v3:');
+        smartCacheDeletePrefix('songs_index_v3:');
         smartCacheDeletePrefix('genres_v2');
+        smartCacheDeletePrefix('genres_v3');
         fetchSongs(true, 0, { forceNetwork: true });
         refreshGenreChips({ forceNetwork: true });
       }
