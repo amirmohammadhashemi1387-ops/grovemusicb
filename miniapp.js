@@ -6079,14 +6079,16 @@ export function buildMiniAppHTML() {
     .list-scrub-wrap { position: relative; padding-right: 22px; touch-action: pan-y; }
     #songList { transition: opacity 0.16s ease; }
     #songList.scrub-loading { opacity: 0.84; }
-    body.grove-content-booting #dailyMixHeroMount,
-    body.grove-content-booting #songList { position: relative; min-height: 120px; }
-    body.grove-content-booting #dailyMixHeroMount > *,
-    body.grove-content-booting #songList > * { visibility: hidden !important; }
-    body.grove-content-booting #dailyMixHeroMount::before,
-    body.grove-content-booting #songList::before { content: ""; display: block; border-radius: 20px; background: linear-gradient(110deg, color-mix(in srgb, var(--surface) 86%, transparent) 8%, color-mix(in srgb, var(--surface-2) 92%, transparent) 18%, color-mix(in srgb, var(--surface) 86%, transparent) 33%); background-size: 220% 100%; animation: groveBootShimmer 1.25s linear infinite; border: 1px solid var(--border); }
-    body.grove-content-booting #dailyMixHeroMount::before { height: 148px; margin: 8px 4px 14px; }
-    body.grove-content-booting #songList::before { height: 260px; margin: 4px 4px 12px; }
+    /* Each home section reveals as soon as its own data is ready. Do not hold
+       Daily Mix and the library behind one shared startup timer. */
+    #dailyMixHeroMount.grove-section-booting,
+    #songList.grove-section-booting { position: relative; min-height: 120px; }
+    #dailyMixHeroMount.grove-section-booting > *,
+    #songList.grove-section-booting > * { visibility: hidden !important; }
+    #dailyMixHeroMount.grove-section-booting::before,
+    #songList.grove-section-booting::before { content: ""; display: block; border-radius: 20px; background: linear-gradient(110deg, color-mix(in srgb, var(--surface) 86%, transparent) 8%, color-mix(in srgb, var(--surface-2) 92%, transparent) 18%, color-mix(in srgb, var(--surface) 86%, transparent) 33%); background-size: 220% 100%; animation: groveBootShimmer 1.25s linear infinite; border: 1px solid var(--border); }
+    #dailyMixHeroMount.grove-section-booting::before { height: 148px; margin: 8px 4px 14px; }
+    #songList.grove-section-booting::before { height: 260px; margin: 4px 4px 12px; }
     @keyframes groveBootShimmer { to { background-position-x: -220%; } }
     .fast-scrubber { position: fixed; right: 2px; top: 220px; bottom: calc(var(--safe-bottom) + 162px); width: 24px; z-index: 35; display: none; align-items: center; justify-content: center; touch-action: none; cursor: ns-resize; }
     .fast-scrubber.visible { display: flex; }
@@ -22376,19 +22378,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     hydrateAudioCacheIndex();
     requestPersistentStorageOnce();
     refreshGenreChips();
-    // Hold the first library frame steady while its two visible sections load.
-    // This avoids Daily Mix and track rows appearing at noticeably different times.
-    document.body.classList.add('grove-content-booting');
+    // Load the two visible home sections in parallel, but reveal each one
+    // independently as soon as its own request/cache lookup settles. This
+    // removes the old shared 1.6s hold that caused a blank/late first screen.
+    var mixMount = document.getElementById('dailyMixHeroMount');
+    var songsMount = document.getElementById('songList');
+    if (mixMount) mixMount.classList.add('grove-section-booting');
+    if (songsMount) songsMount.classList.add('grove-section-booting');
     var initialLoadPromise = fetchSongs(true);
     var initialMixPromise = fetchDailyMix(false);
-    Promise.race([
-      Promise.allSettled([initialLoadPromise, initialMixPromise]),
-      new Promise(function (resolve) { setTimeout(resolve, 1600); })
-    ]).then(function () {
-      requestAnimationFrame(function () {
-        requestAnimationFrame(function () { document.body.classList.remove('grove-content-booting'); });
-      });
-    }).catch(function () { document.body.classList.remove('grove-content-booting'); });
+    Promise.resolve(initialLoadPromise).finally(function () {
+      requestAnimationFrame(function () { if (songsMount) songsMount.classList.remove('grove-section-booting'); });
+    });
+    Promise.resolve(initialMixPromise).finally(function () {
+      requestAnimationFrame(function () { if (mixMount) mixMount.classList.remove('grove-section-booting'); });
+    });
     fetchDiscoverPlaylists();
     if (state.isMember || state.isAdmin) {
       fetchMySongs({ forceNetwork: true, silent: true });
