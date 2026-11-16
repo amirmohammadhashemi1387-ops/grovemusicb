@@ -5766,20 +5766,38 @@ export function buildMiniAppHTML() {
   <title>Grove Music</title>
   <meta name="theme-color" content="#0e0a18">
   <script>
-  // Paint the user's last selected palette before CSS/layout, avoiding the
-  // default violet -> membership fallback -> saved theme flash on WebViews.
   (function () {
+    // Apply the user's last verified theme before first paint. The Telegram
+    // launch hash identifies the user without making a membership request.
     try {
-      var savedTheme = localStorage.getItem('gm_pref_theme') || localStorage.getItem('gm_theme') || 'violet';
-      savedTheme = String(savedTheme).trim().toLowerCase();
-      if (!/^(violet|midnight|neon|rose|sunset)$/.test(savedTheme)) savedTheme = 'violet';
+      var hashParams = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
+      var initData = hashParams.get('tgWebAppData') || '';
+      var launchUid = '';
+      try {
+        var userRaw = new URLSearchParams(initData).get('user');
+        if (userRaw) { var launchUser = JSON.parse(userRaw); launchUid = String(launchUser && launchUser.id || ''); }
+      } catch (eUser) {}
+      var cachedMember = launchUid && localStorage.getItem('gm_member_verified_v1:' + launchUid);
+      var previousTheme = localStorage.getItem('gm_theme') || '';
+      if (!cachedMember && previousTheme && previousTheme !== 'midnight' && !localStorage.getItem('gm_pref_theme')) {
+        localStorage.setItem('gm_pref_theme', previousTheme);
+      }
+      var savedTheme = cachedMember
+        ? (localStorage.getItem('gm_pref_theme') || localStorage.getItem('gm_theme') || 'midnight')
+        : 'midnight';
+      if (!/^(violet|midnight|neon|rose|sunset)$/.test(savedTheme)) savedTheme = 'midnight';
       document.documentElement.setAttribute('data-theme', savedTheme);
       document.documentElement.classList.add('gm-theme-booting');
-      var colors = { violet: '#0e0a18', midnight: '#060c1a', neon: '#070a12', rose: '#14080f', sunset: '#160c06' };
-      var themeMeta = document.querySelector('meta[name="theme-color"]');
-      if (themeMeta) themeMeta.setAttribute('content', colors[savedTheme] || colors.violet);
-      window.__groveInitialTheme = savedTheme;
-    } catch (e) {}
+      var earlyThemeHeaders = { violet: '#0e0a18', midnight: '#060c1a', neon: '#070a12', rose: '#14080f', sunset: '#160c06' };
+      var earlyThemeMeta = document.querySelector('meta[name="theme-color"]');
+      if (earlyThemeMeta) earlyThemeMeta.setAttribute('content', earlyThemeHeaders[savedTheme] || earlyThemeHeaders.midnight);
+      window.__groveEarlyTheme = savedTheme;
+      window.__groveEarlyMember = Boolean(cachedMember);
+    } catch (e) {
+      document.documentElement.setAttribute('data-theme', 'midnight');
+      window.__groveEarlyTheme = 'midnight';
+      window.__groveEarlyMember = false;
+    }
   })();
   </script>
   <script>
@@ -6147,6 +6165,7 @@ export function buildMiniAppHTML() {
     .sheet-handle-zone, .sheet-header-row, .player-top-bar, .visualizer-area, .player-meta, #miniPlayer, #miniPlayer .mini-avatar, #miniPlayer .mini-info, #miniPlayer .mini-title, #miniPlayer .mini-artist, #miniPlayer .mini-controls { touch-action: none; }
     .mini-player.active { display: flex; }
     body.pl-detail-open .mini-player, body.daily-mix-open .mini-player { bottom: calc(var(--safe-bottom) + 14px); }
+    .mini-player.context-lowered { bottom: calc(var(--safe-bottom) + 14px) !important; }
     .mini-wave-bar { position: absolute; top: 0; left: 10px; right: 10px; height: 3.5px; pointer-events: none; overflow: hidden; border-radius: 999px; background: var(--mini-bar-track, rgba(255, 255, 255, 0.12)); }
     .mini-progress-fill { width: 100%; height: 100%; border-radius: 999px; background: var(--mini-bar-fill, linear-gradient(90deg, #c084fc, #f472b6, #22d3ee)); box-shadow: 0 0 10px color-mix(in srgb, var(--primary) 75%, transparent); transform-origin: left center; transform: scaleX(0); transition: transform 0.14s linear; }
     body.seeking .mini-progress-fill,
@@ -6811,9 +6830,13 @@ export function buildMiniAppHTML() {
     .access-pill.is-error { background: rgba(244, 63, 94, 0.18); border-color: rgba(251, 113, 133, 0.42); color: #fecdd3; }
     .access-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
 
-    /* Feature 2: Daily Mix Hero Card & Detail View */
-    .daily-mix-hero-card { margin: 4px 0 14px; padding: 14px; border-radius: 20px; background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 28%, rgba(24, 18, 44, 0.92)), color-mix(in srgb, var(--accent) 18%, rgba(16, 12, 30, 0.94))); border: 1px solid color-mix(in srgb, var(--primary) 42%, rgba(255, 255, 255, 0.16)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 12px 28px rgba(0, 0, 0, 0.36); display: flex; align-items: center; gap: 13px; cursor: pointer; transition: transform 0.14s ease, border-color 0.18s ease; }
-    .daily-mix-hero-card:active { transform: scale(0.985); }
+    /* Feature 2: Daily Mix Hero Card & Detail View — Liquid Glass */
+    .daily-mix-hero { position: relative; isolation: isolate; overflow: hidden; margin: 8px 0 16px; padding: 14px; border-radius: 24px; display: flex; align-items: center; gap: 13px; background: radial-gradient(140% 150% at 0% 0%, color-mix(in srgb, var(--primary) 20%, transparent), transparent 58%), linear-gradient(145deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.065) 48%, color-mix(in srgb, var(--primary) 9%, rgba(255,255,255,0.035)) 100%); border: 1px solid rgba(255,255,255,0.23); box-shadow: inset 0 1.5px 0 rgba(255,255,255,0.30), inset 0 -1px 0 rgba(255,255,255,0.055), 0 13px 30px rgba(0,0,0,0.38), 0 0 22px color-mix(in srgb, var(--primary) 13%, transparent); -webkit-backdrop-filter: blur(24px) saturate(165%); backdrop-filter: blur(24px) saturate(165%); cursor: pointer; transition: transform 0.16s ease, border-color 0.18s ease, box-shadow 0.18s ease; }
+    .daily-mix-hero::before { content: ''; position: absolute; z-index: 0; top: -58px; right: -42px; width: 190px; height: 150px; border-radius: 50%; background: radial-gradient(ellipse, rgba(255,255,255,0.14) 0%, color-mix(in srgb, var(--accent) 15%, transparent) 36%, transparent 72%); filter: blur(8px); pointer-events: none; }
+    .daily-mix-hero::after { content: ''; position: absolute; z-index: 0; inset: 0; border-radius: inherit; background: linear-gradient(112deg, rgba(255,255,255,0.075), transparent 35%, transparent 70%, rgba(255,255,255,0.025)); pointer-events: none; }
+    .daily-mix-hero > * { position: relative; z-index: 1; }
+    .daily-mix-hero:active { transform: scale(0.985); border-color: rgba(255,255,255,0.32); }
+    .dm-hero-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
     .dm-mosaic { width: 64px; height: 64px; border-radius: 15px; overflow: hidden; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 1.5px; background: rgba(255, 255, 255, 0.08); flex-shrink: 0; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4); }
     .dm-mosaic.is-lg { width: 124px; height: 124px; border-radius: 22px; margin: 0 auto; }
     .dm-mosaic img { width: 100%; height: 100%; object-fit: cover; display: block; background: #141b26; }
@@ -6898,7 +6921,7 @@ export function buildMiniAppHTML() {
     .song-duration-tag { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; margin-inline-start: 6px; flex-shrink: 0; }
   </style>
 </head>
-<body class="channel-checking">
+<body>
   <header class="top-header">
     <div class="header-row">
       <div class="header-brand">
@@ -7989,7 +8012,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261116v29';
+      var base = '/app/app.js?v=20261116v33';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -8973,14 +8996,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           try { TG.onEvent('deactivated', markGroveWebViewInactive); } catch (e) {}
           try { TG.onEvent('activated', onAppForegrounded); } catch (e) {}
         }
-        // Re-run the authenticated bootstrap after the SDK finally provides
-        // initData; the initial request may have happened before Telegram was ready.
-        if (typeof verifyMembershipAndBoot === 'function') {
-          try {
-            verifyMembershipAndBoot({ silent: true }).then(function (ok) {
-              if (ok && typeof fetchMySongs === 'function') fetchMySongs({ forceNetwork: true, silent: true });
-            });
-          } catch (e) {}
+        // Do not check channel membership during Mini App launch.
+        // Authenticated/member-only actions can request verification on demand.
+        if (typeof syncLangFromServer === 'function') {
+          try { syncLangFromServer(); } catch (e) {}
         }
         clearInterval(lateTgAdoptTimer);
       } else if (lateTgAdoptCount >= 80) {
@@ -9153,6 +9172,37 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     get: function (k, def) { try { return localStorage.getItem(k) || def; } catch (e) { return def; } },
     set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
   };
+
+  function memberVerificationCacheKey(uid) {
+    var clean = String(uid || '').trim();
+    return /^\d{1,20}$/.test(clean) ? 'gm_member_verified_v1:' + clean : '';
+  }
+  function hasCachedMemberVerification(uid) {
+    var key = memberVerificationCacheKey(uid);
+    if (!key) return false;
+    var val = safeStore.get(key, '');
+    return Boolean(val && /^\d+$/.test(String(val)));
+  }
+  function memberAdminCacheKey(uid) {
+    var clean = String(uid || '').trim();
+    return /^\d{1,20}$/.test(clean) ? 'gm_admin_verified_v1:' + clean : '';
+  }
+  function hasCachedAdminVerification(uid) {
+    var key = memberAdminCacheKey(uid);
+    return Boolean(key && safeStore.get(key, '') === '1');
+  }
+  function saveMemberVerification(uid, isAdmin) {
+    var key = memberVerificationCacheKey(uid);
+    var adminKey = memberAdminCacheKey(uid);
+    if (key) safeStore.set(key, String(Date.now()));
+    if (adminKey) safeStore.set(adminKey, isAdmin ? '1' : '0');
+  }
+  function clearMemberVerification(uid) {
+    var key = memberVerificationCacheKey(uid);
+    var adminKey = memberAdminCacheKey(uid);
+    if (key) { try { localStorage.removeItem(key); } catch (e) {} }
+    if (adminKey) { try { localStorage.removeItem(adminKey); } catch (e) {} }
+  }
 
   function safeParse(str, fallback) {
     if (!str) return fallback;
@@ -9657,7 +9707,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     shuffleOrder: [],
     shufflePos: -1,
     queueIndex: -1, shuffle: false, repeat: false,
-    theme: safeStore.get('gm_pref_theme', '') || safeStore.get('gm_theme', 'violet'),
+    theme: window.__groveEarlyTheme || safeStore.get('gm_theme', 'midnight'),
     playerMode: safeStore.get('gm_player_mode', 'orb'),
     haptics: safeStore.get('gm_haptics', 'true') !== 'false',
     hqAudio: safeStore.get('gm_hq', 'true') !== 'false',
@@ -10048,17 +10098,28 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   function applyTheme(themeName) {
     var nextTheme = normalizeThemeName(themeName);
-    // Midnight is the only free theme. Never allow a guest to activate a
-    // locked theme, even if applyTheme is called outside the settings UI.
+    // Midnight is the only free theme. A locked theme is remembered as the
+    // user's requested preference and is applied immediately after successful
+    // membership verification, rather than being silently discarded.
     if (!hasMemberFeatureAccess() && nextTheme !== 'midnight') {
+      safeStore.set('gm_pref_theme', nextTheme);
+      state.pendingGateAction = function () { applyTheme(nextTheme); };
       updateOptionsLabels();
-      openContextualGate('featureGateReason', function () { applyTheme(nextTheme); });
+      openContextualGate('featureGateReason', state.pendingGateAction);
       return false;
     }
+
     var pal = THEME_PALETTES[nextTheme] || THEME_PALETTES.violet;
     var prevDefaultCover = DEFAULT_COVER;
+
+    // Commit the theme as one operation. Keep both theme attributes in sync:
+    // the root controls inherited theme tokens and the body controls app-level
+    // component overrides. Persist the member preference as well as the active
+    // theme so a later membership-state refresh cannot lose the selection.
     state.theme = nextTheme;
     safeStore.set('gm_theme', nextTheme);
+    if (hasMemberFeatureAccess()) safeStore.set('gm_pref_theme', nextTheme);
+    document.documentElement.setAttribute('data-theme', nextTheme);
     document.body.setAttribute('data-theme', nextTheme);
 
     var metaTheme = document.querySelector('meta[name="theme-color"]');
@@ -10089,7 +10150,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         setLiquidColors(themeCols[0], themeCols[1], themeCols[2], false);
       }
     }
+
+    // Repaint after both theme scopes have been updated. This also refreshes
+    // the selected checkmark if the settings sheet is currently open.
     updateOptionsLabels();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(function () {
+        document.documentElement.setAttribute('data-theme', nextTheme);
+        document.body.setAttribute('data-theme', nextTheme);
+        updateOptionsLabels();
+      });
+    }
     return true;
   }
 
@@ -11278,6 +11349,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       return true;
     }
     if (res && res.status === 403 && data && (data.error === 'NOT_CHANNEL_MEMBER' || data.error === 'PREVIEW_LIMIT_REACHED' || data.error === 'STREAM_AUTH_REQUIRED')) {
+      if (data.error === 'NOT_CHANNEL_MEMBER') {
+        clearMemberVerification(currentUserId || resolveClientUserId());
+        state.isMember = false;
+        state.isAdmin = false;
+        state.accessState = 'guest_preview';
+        enforceMembershipLossRestrictions();
+        updateAccessStatusPill();
+      }
       var rk = reasonKey || (data.error === 'PREVIEW_LIMIT_REACHED' ? 'previewLimitGateReason' : 'featureGateReason');
       openContextualGate(rk, pendingAction || null);
       return true;
@@ -19220,6 +19299,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return null;
   }
 
+  function syncMiniPlayerOverlayPosition() {
+    var mini = document.getElementById('miniPlayer');
+    if (!mini) return;
+    var lowered = document.body.classList.contains('pl-detail-open') || document.body.classList.contains('daily-mix-open');
+    mini.classList.toggle('context-lowered', lowered);
+  }
+
   function openPlaylistDetail(plId) {
     if (playlistDetailCloseTimer) { clearTimeout(playlistDetailCloseTimer); playlistDetailCloseTimer = 0; }
     state.openPlaylistId = plId;
@@ -19235,6 +19321,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     view.inert = false;
     view.style.pointerEvents = 'auto';
     document.body.classList.add('pl-detail-open');
+    syncMiniPlayerOverlayPosition();
     view.classList.remove('open');
     void view.offsetWidth;
     requestAnimationFrame(function () { view.classList.add('open'); });
@@ -19247,6 +19334,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     state.openPlaylistId = null;
     var view = document.getElementById('playlistDetailView');
     document.body.classList.remove('pl-detail-open');
+    syncMiniPlayerOverlayPosition();
     view.classList.remove('open');
     view.setAttribute('aria-hidden', 'true');
     view.inert = true;
@@ -20684,6 +20772,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var view = document.getElementById('dailyMixView');
     if (!view) return;
     document.body.classList.add('daily-mix-open');
+    syncMiniPlayerOverlayPosition();
     view.style.display = 'flex';
     view.style.visibility = 'visible';
     view.inert = false;
@@ -20697,6 +20786,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function closeDailyMixView() {
     var view = document.getElementById('dailyMixView');
     document.body.classList.remove('daily-mix-open');
+    syncMiniPlayerOverlayPosition();
     if (!view) return;
     view.classList.remove('open');
     view.setAttribute('aria-hidden', 'true');
@@ -22096,6 +22186,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var channelGateBackBtnEl = document.getElementById('channelGateBackBtn');
   var accessStatusPillEl = document.getElementById('accessStatusPill');
 
+  // Open the Mini App directly. Do not request membership status during launch.
+  // The channel gate is only shown when a member-only feature is requested.
+  document.body.classList.remove('channel-checking', 'channel-locked');
+  if (channelGateEl) channelGateEl.setAttribute('aria-hidden', 'true');
+
   if (accessStatusPillEl) {
     accessStatusPillEl.addEventListener('click', function () {
       if (state.accessState === 'tg_unavailable') {
@@ -22160,13 +22255,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     if (channelGateEl) channelGateEl.setAttribute('aria-hidden', 'false');
     if (state.playerOpen) closeFullPlayer();
-    if (!channelPollTimer) {
-      channelPollTimer = setInterval(function () {
-        if (document.visibilityState === 'visible' && !state.isMember && document.body.classList.contains('channel-locked')) {
-          verifyMembershipAndBoot({ silent: true });
-        }
-      }, 2500);
-    }
+    // Membership is checked only after the user presses Verify Membership.
   }
 
   function hideChannelGate() {
@@ -22287,9 +22376,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     hydrateAudioCacheIndex();
     requestPersistentStorageOnce();
     refreshGenreChips();
-    // Keep the first library frame visually stable while its two main sections
-    // hydrate. The themed skeletons prevent Daily Mix and song rows from popping
-    // into the layout at noticeably different times on slower Telegram proxies.
+    // Hold the first library frame steady while its two visible sections load.
+    // This avoids Daily Mix and track rows appearing at noticeably different times.
     document.body.classList.add('grove-content-booting');
     var initialLoadPromise = fetchSongs(true);
     var initialMixPromise = fetchDailyMix(false);
@@ -22357,6 +22445,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       if (me && me.ok && me.isMember) {
         channelTransientFailures = 0;
+        saveMemberVerification(currentUserId || resolveClientUserId(), Boolean(me.isAdmin));
         state.isMember = true;
         state.accessState = 'member';
         state.gateReasonKey = '';
@@ -22386,6 +22475,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       if (me && me.isMember === false) {
         channelTransientFailures = 0;
+        clearMemberVerification(currentUserId || resolveClientUserId());
         state.isMember = false;
         state.isAdmin = false;
         state.accessState = 'guest_preview';
@@ -22493,23 +22583,33 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     audio.addEventListener('play', function () { saveActivePlaybackSnapshot(true); });
   }
 
-  // Membership is still unknown at this point. Do not force the free theme
-  // before the first access response: doing so overwrote the visual palette
-  // briefly and caused a visible theme flash for every returning member.
+  // Restore the last successful membership verification locally. This avoids
+  // asking the user to press Verify on every Mini App opening and performs no
+  // membership request at startup. Member-only APIs still verify membership
+  // server-side and invalidate this cache immediately on a 403 response.
+  var startupUserId = resolveClientUserId();
+  var startupMemberVerified = hasCachedMemberVerification(startupUserId);
+  state.isMember = Boolean(startupMemberVerified);
+  state.isAdmin = Boolean(startupMemberVerified && hasCachedAdminVerification(startupUserId));
+  state.channelChecked = true;
+  state.accessState = startupMemberVerified ? 'member' : 'guest_preview';
+  if (channelGateEl) channelGateEl.setAttribute('aria-hidden', 'true');
+  if (startupMemberVerified) {
+    restoreMemberPreferencesOnJoin();
+  } else {
+    enforceMembershipLossRestrictions();
+  }
+  updateAccessStatusPill();
+  applyTheme(state.theme);
+  requestAnimationFrame(function () {
+    requestAnimationFrame(function () { document.documentElement.classList.remove('gm-theme-booting'); });
+  });
   syncTopHeaderHeight();
   applyPlayerMode(state.playerMode);
   applyI18n();
-  verifyMembershipAndBoot().then(function (ok) {
-    if (ok) restoreActivePlaybackSnapshotIfNeeded();
-  }).catch(function () {}).finally(function () {
-    // Keep startup theme transitions disabled until the first access decision
-    // has applied the correct member/guest palette.
-    requestAnimationFrame(function () {
-      requestAnimationFrame(function () {
-        document.documentElement.classList.remove('gm-theme-booting');
-      });
-    });
-  });
+  document.body.classList.remove('channel-checking', 'channel-locked');
+  bootAppContent();
+  restoreActivePlaybackSnapshotIfNeeded();
 
   var GROVE_REENTRY_HIDDEN_KEY = 'gm_webview_hidden_at_v1';
   var GROVE_REENTRY_RELOAD_KEY = 'gm_webview_reload_at_v1';
@@ -22538,9 +22638,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     try { reanchorFixedChrome(); } catch (e) {}
     try { ensureSwipeLock(true); } catch (e) {}
     try { wakeVisualLoop(); } catch (e) {}
-    verifyMembershipAndBoot({ silent: true }).then(function (ok) {
-      if (!ok) return;
-      syncLangFromServer();
+    // Refresh ordinary app data on resume without requesting membership status.
+    syncLangFromServer();
+    if (state.isMember || state.isAdmin) {
       if (state.openPlaylistId) {
         refreshOpenPlaylistLive(state.openPlaylistId, true);
       }
@@ -22550,18 +22650,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (state.activeTab === 'tabMySongs' && !state.playerOpen && now - lastForegroundLibraryRefreshAt > 60000) {
         lastForegroundLibraryRefreshAt = now;
         fetchMySongs({ forceNetwork: true, silent: true });
-      } else if (state.activeTab === 'tabLibrary' && !state.playerOpen && (state.songs.length === 0 || now - lastForegroundLibraryRefreshAt > 300000)) {
-        lastForegroundLibraryRefreshAt = now;
-        smartCacheDeletePrefix('songs_v2:');
-        smartCacheDeletePrefix('songs_index_v2:');
-        smartCacheDeletePrefix('songs_v3:');
-        smartCacheDeletePrefix('songs_index_v3:');
-        smartCacheDeletePrefix('genres_v2');
-        smartCacheDeletePrefix('genres_v3');
-        fetchSongs(true, 0, { forceNetwork: true });
-        refreshGenreChips({ forceNetwork: true });
       }
-    }).catch(function () {});
+    }
+    if (state.activeTab === 'tabLibrary' && !state.playerOpen && (state.songs.length === 0 || now - lastForegroundLibraryRefreshAt > 300000)) {
+      lastForegroundLibraryRefreshAt = now;
+      smartCacheDeletePrefix('songs_v2:');
+      smartCacheDeletePrefix('songs_index_v2:');
+      smartCacheDeletePrefix('songs_v3:');
+      smartCacheDeletePrefix('songs_index_v3:');
+      smartCacheDeletePrefix('genres_v2');
+      smartCacheDeletePrefix('genres_v3');
+      fetchSongs(true, 0, { forceNetwork: true });
+      refreshGenreChips({ forceNetwork: true });
+    }
   }
   window.addEventListener('focus', onAppForegrounded);
   window.addEventListener('pageshow', onAppForegrounded);
