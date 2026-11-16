@@ -605,6 +605,7 @@ async function ensureSchema(env) {
     "CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY,client_ref TEXT,owner_id TEXT NOT NULL,owner_name TEXT NOT NULL DEFAULT '',name TEXT NOT NULL,description TEXT DEFAULT '',artwork_url TEXT NOT NULL DEFAULT '',visibility TEXT NOT NULL DEFAULT 'private',share_token TEXT,play_count INTEGER NOT NULL DEFAULT 0,is_featured INTEGER NOT NULL DEFAULT 0,custom_position INTEGER NOT NULL DEFAULT 0,published_at INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id TEXT NOT NULL,song_id INTEGER NOT NULL,position INTEGER NOT NULL DEFAULT 0,added_at INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(playlist_id,song_id))",
     "CREATE TABLE IF NOT EXISTS playlist_likes(id INTEGER PRIMARY KEY AUTOINCREMENT,playlist_id TEXT NOT NULL,user_id TEXT NOT NULL,created_at INTEGER NOT NULL,UNIQUE(playlist_id,user_id))",
+    "CREATE TABLE IF NOT EXISTS playlist_follows(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,playlist_id TEXT NOT NULL,followed_at INTEGER NOT NULL,last_seen_updated_at INTEGER NOT NULL DEFAULT 0,UNIQUE(user_id,playlist_id))",
     "CREATE TABLE IF NOT EXISTS playlist_events(id INTEGER PRIMARY KEY AUTOINCREMENT,playlist_id TEXT NOT NULL,user_id TEXT NOT NULL,event_type TEXT NOT NULL,created_at INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS user_favorites(user_id TEXT NOT NULL,song_id INTEGER NOT NULL,added_at INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,song_id))",
     "CREATE TABLE IF NOT EXISTS listening_events(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,song_id INTEGER NOT NULL,event_type TEXT NOT NULL,played_seconds REAL DEFAULT 0,playlist_id TEXT,created_at INTEGER NOT NULL)",
@@ -646,6 +647,10 @@ async function ensureSchema(env) {
     ['created_at', 'INTEGER NOT NULL DEFAULT 0'],
     ['updated_at', 'INTEGER NOT NULL DEFAULT 0']
   ]);
+  await ensureTableColumns(env.MY_DB, 'playlist_follows', [
+    ['followed_at', 'INTEGER NOT NULL DEFAULT 0'],
+    ['last_seen_updated_at', 'INTEGER NOT NULL DEFAULT 0']
+  ]);
   await ensureTableColumns(env.MY_DB, 'user_preferences', [
     ['daily_mix_notify', 'INTEGER NOT NULL DEFAULT 0'],
     ['last_notified_day', 'TEXT'],
@@ -675,6 +680,8 @@ async function ensureSchema(env) {
     "CREATE INDEX IF NOT EXISTS idx_playlist_tracks_song ON playlist_tracks(song_id)",
     "CREATE INDEX IF NOT EXISTS idx_playlist_likes_playlist ON playlist_likes(playlist_id,created_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_playlist_likes_user ON playlist_likes(user_id,playlist_id)",
+    "CREATE INDEX IF NOT EXISTS idx_playlist_follows_user ON playlist_follows(user_id,followed_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_playlist_follows_playlist ON playlist_follows(playlist_id)",
     "CREATE INDEX IF NOT EXISTS idx_playlist_events_pl_type_created ON playlist_events(playlist_id,event_type,created_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_user_favorites_user_added ON user_favorites(user_id,added_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_le_user_created ON listening_events(user_id,created_at DESC)",
