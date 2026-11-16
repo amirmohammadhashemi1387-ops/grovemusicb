@@ -2678,7 +2678,7 @@ export async function handleMiniApp(req, env) {
     return new Response(buildMiniAppJS(), {
       headers: {
         'Content-Type': 'application/javascript; charset=utf-8',
-        'Cache-Control': 'public, max-age=300, stale-while-revalidate=600',
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
         'X-Content-Type-Options': 'nosniff',
       },
     });
@@ -4641,6 +4641,8 @@ export async function handleMiniApp(req, env) {
   // this endpoint, but the handler had been dropped during the backend rebuild;
   // that made every uncached/new song fail with "Error loading lyrics".
   if (p === '/api/app/lyrics' && req.method === 'GET') {
+    const gate = await requireChannelMember(req, null, url, env);
+    if (!gate.ok) return gate.response;
     const rawArtist = String(url.searchParams.get('artist') || '').trim().slice(0, 180);
     const rawTitle = String(url.searchParams.get('title') || '').trim().slice(0, 220);
     const rawAlbum = String(url.searchParams.get('album') || '').trim().slice(0, 180);
@@ -4892,9 +4894,7 @@ export async function handleMiniApp(req, env) {
     let b = {};
     try { b = await req.json(); } catch (e) {}
     const gate = await requireChannelMember(req, b, url, env);
-    if (!gate.ok && (!gate.authId || !gate.response || gate.response.status !== 503)) {
-      return gate.response;
-    }
+    if (!gate.ok) return gate.response;
     const rawLines = Array.isArray(b.lines) ? b.lines.map((x) => String(x || '').trim()).slice(0, 420) : [];
     const targetLang = TRANSLATE_LANGS.has(String(b.targetLang || '').toLowerCase()) ? String(b.targetLang).toLowerCase() : 'fa';
     const rawSkip = String(b.skipLang || 'none').toLowerCase();
@@ -6584,8 +6584,12 @@ export function buildMiniAppHTML() {
     .settings-tab-btn.active svg { opacity: 1; }
     .settings-pane { display: none; flex-direction: column; gap: 10px; }
     .settings-pane.active { display: flex; }
-    .settings-row-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 14px; font-weight: 600; transition: border-color 0.2s, background-color 0.2s; }
+    .settings-row-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 14px; font-weight: 600; transition: border-color 0.2s, background-color 0.2s, opacity 0.2s; }
     .settings-row-card.selected { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 14%, transparent); }
+    .settings-row-card.is-locked, .lyrics-style-option.is-locked { opacity: 0.72; border-color: rgba(255, 255, 255, 0.12); }
+    .settings-row-card.is-locked .row-mark, .lyrics-style-option.is-locked .row-mark { color: rgba(255, 255, 255, 0.55); font-size: 13px; font-weight: 800; }
+    .settings-row-card.is-locked:hover, .lyrics-style-option.is-locked:hover { opacity: 0.92; border-color: color-mix(in srgb, var(--primary) 40%, var(--border)); }
+    .p-action-btn.is-locked { opacity: 0.78; }
     .settings-row-lead { display: inline-flex; align-items: center; gap: 12px; min-width: 0; }
     .theme-swatch { width: 28px; height: 28px; border-radius: 10px; flex-shrink: 0; border: 1px solid rgba(255, 255, 255, 0.28); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 12px rgba(0, 0, 0, 0.38); }
     .swatch-violet { background: linear-gradient(135deg, #a855f7, #ec4899); }
@@ -6761,7 +6765,7 @@ export function buildMiniAppHTML() {
     .channel-gate-alert { width: 100%; max-width: 344px; display: none; align-items: center; gap: 9px; padding: 11px 14px; border-radius: 14px; background: rgba(244, 63, 94, 0.12); border: 1px solid rgba(251, 113, 133, 0.34); color: #fecdd3; font-size: 12.5px; font-weight: 600; line-height: 1.5; text-align: start; }
     .channel-gate-alert.visible { display: flex; }
     .channel-gate-alert svg { flex-shrink: 0; color: #fda4af; }
-    .channel-gate-reason-banner { width: 100%; max-width: 344px; display: none; align-items: center; gap: 9px; padding: 10px 14px; border-radius: 14px; background: color-mix(in srgb, var(--primary) 18%, rgba(20, 14, 36, 0.88)); border: 1px solid color-mix(in srgb, var(--primary) 44%, rgba(255, 255, 255, 0.16)); color: #ede9fe; font-size: 12.5px; font-weight: 700; line-height: 1.5; text-align: start; }
+    .channel-gate-reason-banner { width: 100%; max-width: 344px; display: none; align-items: center; gap: 9px; padding: 10px 14px; border-radius: 14px; background: color-mix(in srgb, var(--primary) 18%, rgba(20, 14, 36, 0.88)); border: 1px solid color-mix(in srgb, var(--primary) 44%, rgba(255, 255, 255, 0.16)); color: #ede9fe; font-size: 12.5px; font-weight: 700; line-height: 1.5; text-align: start; white-space: pre-line; }
     .channel-gate-reason-banner.visible { display: flex; }
     .channel-gate-back-btn { width: 100%; height: 42px; padding: 0 16px; border-radius: 14px; background: transparent; border: 1px solid rgba(255, 255, 255, 0.14); color: rgba(255, 255, 255, 0.78); font-size: 13px; font-weight: 700; cursor: pointer; display: none; align-items: center; justify-content: center; gap: 6px; }
     .channel-gate-back-btn.visible { display: inline-flex; }
@@ -7952,7 +7956,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261115v26';
+      var base = '/app/app.js?v=20261116v28';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -9169,6 +9173,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       accessMember: 'عضو کامل', accessGuest: 'پیش‌نمایش {used}/{limit}', accessChecking: 'در حال بررسی...', accessError: 'خطای موقت تأیید', retry: 'تلاش مجدد', continuePreview: 'ادامه در حالت پیش‌نمایش',
       previewLimitGateReason: 'سهمیه ۳ آهنگ کامل روزانه در حالت مهمان به پایان رسید. برای پخش نامحدود عضو کانال شوید!',
       featureGateReason: 'این قابلیت (ذخیره ابری، پلی‌لیست، کپی یا آپلود) مخصوص اعضای کانال است. بعد از عضویت، کار شما خودکار ادامه پیدا می‌کند.',
+      memberGateReason: '🔒 قابلیت ویژه اعضای Grove\n\nبرای استفاده از این قابلیت، ابتدا در کانال رسمی Grove Music عضو شو.\nبا عضویت می‌تونی از امکانات ویژه این بخش استفاده کنی.',
+      memberOnlyBadge: '🔒 ویژه اعضا',
       dailyMixTitle: 'GROVE DAILY MIX', dailyMixSubtitle: 'پلی‌لیست اختصاصی شما، هر روز تازه می‌شود', dailyMixTaste: 'ساخته‌شده بر اساس سلیقه شنیداری شما', dailyMixRefresh: 'ساخت میکس تازه', dailyMixRefreshed: 'میکس روزانه تازه‌سازی شد', dailyMixNotify: 'اعلان روزانه میکس جدید', dailyMixNotifyOn: 'اعلان میکس روزانه فعال شد', dailyMixNotifyOff: 'اعلان میکس روزانه خاموش شد',
       plPrivate: 'خصوصی', plPublic: 'عمومی', plPrivateBadge: '🔒 خصوصی', plPublicBadge: '🌍 عمومی', makePublic: 'عمومی کردن پلی‌لیست', makePrivate: 'خصوصی کردن پلی‌لیست', sharePlaylist: 'اشتراک‌گذاری', regenerateLink: 'ساخت لینک جدید', linkRegenerated: 'لینک اشتراک جدید ساخته شد', copyToLibrary: '➕ افزودن به پلی‌لیست‌های من', addedToLibraryBtn: '✓ به پلی‌لیست‌های من اضافه شد', playlistCopied: 'پلی‌لیست به کتابخانه شما اضافه شد.', plNewPlaylistBtn: 'پلی‌لیست جدید',
       createdByMeTitle: 'ساخته‌شده توسط من', savedFromOthersTitle: 'ذخیره‌شده از دیگران', followingBadge: '🔗 دنبال‌شده', updatedBadge: '● بروزرسانی شد', createdByCreator: '👤 سازنده: {name}', unfollowPlaylist: 'لغو دنبال کردن پلی‌لیست', confirmUnfollowTitle: 'لغو دنبال کردن پلی‌لیست؟', confirmUnfollowDesc: 'این پلی‌لیست از بخش ذخیره‌شده‌های شما حذف می‌شود اما پلی‌لیست اصلی تغییری نمی‌کند.', playlistUnfollowed: 'از کتابخانه شما حذف شد', playlistNowPrivate: 'این پلی‌لیست توسط سازنده‌اش خصوصی شده و فعلاً در دسترس نیست.', playlistRemovedUnavailable: 'این پلی‌لیست توسط سازنده حذف شده است.',
@@ -9200,9 +9206,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           points: ['ساخت پلی‌لیست‌های نامحدود، صف پخش هوشمند و پخش تصادفی', 'بخش «آهنگ‌های من» برای افزودن MP3 و M4A اختصاصی خودتان', 'امکان آپلود روزانه تا ۱۰ آهنگ شخصی (MP3/M4A) با مدیریت هوشمند سهمیه']
         },
         {
-          title: 'بازی ریتمیک NEON PULSE',
-          desc: 'روی ریتم همان آهنگی که گوش می‌دهید بازی کنید و رکورد بزنید!',
-          points: ['بازی سه‌بعدی هماهنگ با ضرب‌آهنگ موزیک در ۳ سطح سختی', '۵ پوسته نئون مختلف با تغییر رنگ زنده با کاور هر آهنگ', 'هر زمان خواستید از دکمه ؟ بالای صفحه دوباره این راهنما را ببینید']
+          title: 'پلی‌لیست هوشمند و کشف موسیقی',
+          desc: 'موسیقی‌های موردعلاقه‌ات رو دسته‌بندی کن، پلی‌لیست‌های کاربران دیگه رو کشف کن و مجموعه‌های موسیقی خودت رو به اشتراک بگذار.',
+          points: [
+            'پلی‌لیست خصوصی یا عمومی بساز و آهنگ‌هایت را مدیریت کن.',
+            'پلی‌لیست‌های محبوب کاربران Grove را کشف کن.',
+            'پلی‌لیست‌های عمومی دیگران را دنبال کن و تغییرات جدید آن‌ها را به‌صورت خودکار دریافت کن.'
+          ]
         }
       ]
     },
@@ -9254,6 +9264,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       accessMember: 'Full Member', accessGuest: 'Guest {used}/{limit}', accessChecking: 'Checking...', accessError: 'Verify Error', retry: 'Retry', continuePreview: 'Continue Preview',
       previewLimitGateReason: 'You have played 3/3 free preview tracks today. Join @Grove_street_music for unlimited listening!',
       featureGateReason: 'Cloud playlists, copying, favorites sync & uploads require channel membership. Your action will resume automatically after joining.',
+      memberGateReason: '🔒 Exclusive Grove Member Feature\n\nTo use this feature, please join the official Grove Music channel first.\nBy joining, you unlock all premium features and tools.',
+      memberOnlyBadge: '🔒 Members Only',
       dailyMixTitle: 'GROVE DAILY MIX', dailyMixSubtitle: 'Your personal soundtrack, refreshed every day', dailyMixTaste: 'Based on your listening taste', dailyMixRefresh: 'Refresh Mix', dailyMixRefreshed: 'Daily Mix refreshed', dailyMixNotify: 'Daily Mix Notification', dailyMixNotifyOn: 'Daily Mix notifications enabled', dailyMixNotifyOff: 'Daily Mix notifications turned off',
       plPrivate: 'Private', plPublic: 'Public', plPrivateBadge: '🔒 PRIVATE', plPublicBadge: '🌍 Public Playlist', makePublic: 'Make Public', makePrivate: 'Make Private', sharePlaylist: 'Share', regenerateLink: 'Regenerate Share Link', linkRegenerated: 'New share link generated', copyToLibrary: '➕ Add to My Playlists', addedToLibraryBtn: '✓ Added to My Playlists', playlistCopied: 'Playlist added to your library.', plNewPlaylistBtn: 'New Playlist',
       createdByMeTitle: 'CREATED BY ME', savedFromOthersTitle: 'SAVED FROM OTHERS', followingBadge: '🔗 Following', updatedBadge: '● Updated', createdByCreator: '👤 Created by: {name}', unfollowPlaylist: 'Unfollow Playlist', confirmUnfollowTitle: 'Unfollow Playlist?', confirmUnfollowDesc: 'Remove this followed playlist from your library? The creator’s original playlist remains untouched.', playlistUnfollowed: 'Unfollowed playlist', playlistNowPrivate: 'This playlist is now private and its content is unavailable.', playlistRemovedUnavailable: 'This playlist is no longer available.',
@@ -9285,9 +9297,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           points: ['Create playlists, manage the live Queue, and shuffle any section', 'Upload up to 10 personal MP3/M4A tracks daily in My Songs', 'Use the right-edge Fast Scrubber to jump instantly through large lists']
         },
         {
-          title: 'NEON PULSE Rhythm Arcade',
-          desc: 'Play a 3D neon rhythm game synchronized to the track you are listening to!',
-          points: ['3 difficulty modes (Chill, Arcade, Hyper) synced to track beat', '5 neon themes with dynamic ambient colors from album art', 'Reopen this guide anytime using the ? button at the top']
+          title: 'Smart Playlists & Music Discovery',
+          desc: 'Create your own music collections, discover playlists from other users, and share your favorite sounds with the Grove community.',
+          points: [
+            'Create private or public playlists and manage your music collection.',
+            'Discover popular playlists shared by other Grove Music users.',
+            'Follow public playlists and automatically receive updates when their creators make changes.'
+          ]
         }
       ]
     },
@@ -9339,6 +9355,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       accessMember: 'Участник', accessGuest: 'Гость {used}/{limit}', accessChecking: 'Проверка...', accessError: 'Ошибка проверки', retry: 'Повторить', continuePreview: 'Продолжить предпросмотр',
       previewLimitGateReason: 'Дневной лимит 3/3 бесплатных трека исчерпан. Подпишитесь для безлимита!',
       featureGateReason: 'Облачные плейлисты, копирование и загрузки доступны участникам канала. Действие продолжится после подписки.',
+      memberGateReason: '🔒 Эксклюзивная функция для участников Grove\n\nЧтобы использовать эту функцию, сначала подпишитесь на официальный канал Grove Music.\nПодписка откроет доступ ко всем эксклюзивным возможностям.',
+      memberOnlyBadge: '🔒 Для участников',
       dailyMixTitle: 'GROVE DAILY MIX', dailyMixSubtitle: 'Ваш персональный саундтрек каждый день', dailyMixTaste: 'На основе ваших вкусов', dailyMixRefresh: 'Обновить микс', dailyMixRefreshed: 'Daily Mix обновлён', dailyMixNotify: 'Уведомления Daily Mix', dailyMixNotifyOn: 'Уведомления Daily Mix включены', dailyMixNotifyOff: 'Уведомления Daily Mix выключены',
       plPrivate: 'Приватный', plPublic: 'Публичный', plPrivateBadge: '🔒 ПРИВАТНЫЙ', plPublicBadge: '🌍 ПУБЛИЧНЫЙ', makePublic: 'Сделать публичным', makePrivate: 'Сделать приватным', sharePlaylist: 'Поделиться', regenerateLink: 'Обновить ссылку', linkRegenerated: 'Создана новая ссылка', copyToLibrary: '➕ Добавить в мои плейлисты', addedToLibraryBtn: '✓ Добавлено в мои плейлисты', playlistCopied: 'Плейлист добавлен в вашу библиотеку.', plNewPlaylistBtn: 'Новый плейлист',
       createdByMeTitle: 'СОЗДАННЫЕ МНОЙ', savedFromOthersTitle: 'СОХРАНЁННЫЕ ОТ ДРУГИХ', followingBadge: '🔗 Подписка', updatedBadge: '● Обновлён', createdByCreator: '👤 Автор: {name}', unfollowPlaylist: 'Отписаться от плейлиста', confirmUnfollowTitle: 'Отписаться от плейлиста?', confirmUnfollowDesc: 'Удалить этот плейлист из вашей библиотеки? Оригинал у автора останется без изменений.', playlistUnfollowed: 'Вы отписались от плейлиста', playlistNowPrivate: 'Этот плейлист стал приватным и его содержимое недоступно.', playlistRemovedUnavailable: 'Этот плейлист больше недоступен.',
@@ -9370,9 +9388,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           points: ['Плейлисты, живая очередь и случайное перемешивание', 'Загрузка личных MP3 и M4A треков во вкладке «Мои треки»', 'Быстрый скролл по алфавиту и датам справа экрана']
         },
         {
-          title: 'Ритм-игра NEON PULSE',
-          desc: 'Играйте под ритм любимого трека и ставьте рекорды!',
-          points: ['3 уровня сложности, синхронизированные с музыкой', '5 неоновых тем оформления', 'Открыть гид снова можно кнопкой ? наверху']
+          title: 'Умные плейлисты и открытие музыки',
+          desc: 'Создавайте свои музыкальные коллекции, открывайте плейлисты других пользователей и делитесь любимыми треками с сообществом Grove.',
+          points: [
+            'Создавайте приватные или публичные плейлисты и управляйте коллекцией треков.',
+            'Открывайте популярные плейлисты, которыми делятся другие пользователи Grove Music.',
+            'Подписывайтесь на публичные плейлисты и автоматически получайте обновления от авторов.'
+          ]
         }
       ]
     },
@@ -9424,7 +9446,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       accessMember: 'عضو كامل', accessGuest: 'معاينة {used}/{limit}', accessChecking: 'جارٍ التحقق...', accessError: 'خطأ مؤقت', retry: 'إعادة المحاولة', continuePreview: 'متابعة المعاينة',
       previewLimitGateReason: 'انتهت الحصة اليومية (3/3 أغاني) لوضع الضيف. انضم للقناة للاستماع بلا حدود!',
       featureGateReason: 'القوائم السحابية والنسخ والرفع تتطلب الاشتراك في القناة. سيتم إكمال طلبك تلقائياً بعد الانضمام.',
-      dailyMixTitle: 'GROVE DAILY MIX', dailyMixSubtitle: 'موسيقاك المخصصة، تتجدد كل يوم', dailyMixTaste: 'مبني على ذوقك في الاستماع', dailyMixRefresh: 'تحديث المكس', dailyMixRefreshed: 'تم تحديث Daily Mix', dailyMixNotify: 'إشعارات Daily Mix اليومية', dailyMixNotifyOn: 'تم تفعيل إشعارات Daily Mix', dailyMixNotifyOff: 'تم إيقاف إشعارات Daily Mix',
+      memberGateReason: '🔒 ميزة حصرية لأعضاء Grove\n\nلاستخدام هذه الميزة، يرجى الانضمام إلى قناة Grove Music الرسمية أولاً.\nبالانضمام يمكنك الاستفادة من جميع الميزات الحصرية لهذا القسم.',
+      memberOnlyBadge: '🔒 للأعضاء فقط',
+      dailyMixTitle: 'GROVE DAILY MIX', dailyMixSubtitle: 'موسيقاك المخصصة، تتجدد كل يوم', dailyMixTaste: 'مبني على ذوقك في الاستماع', dailyMixRefresh: 'تحديث المكس', dailyMixRefreshed: 'تم تحديث Daily Mix', dailyMixNotify: 'إشعارات Daily Mix اليومية', dailyMixNotifyOn: 'تم تفعيل إشعارات Daily Mix', dailyMixNotifyOff: 'إيقاف إشعارات Daily Mix',
       plPrivate: 'خاص', plPublic: 'عام', plPrivateBadge: '🔒 خاص', plPublicBadge: '🌍 عام', makePublic: 'جعله عاماً', makePrivate: 'جعله خاصاً', sharePlaylist: 'مشاركة', regenerateLink: 'إنشاء رابط جديد', linkRegenerated: 'تم إنشاء رابط جديد', copyToLibrary: '➕ إضافة إلى قوائمي', addedToLibraryBtn: '✓ تمت الإضافة إلى قوائمي', playlistCopied: 'تمت إضافة القائمة إلى مكتبتك.', plNewPlaylistBtn: 'قائمة جديدة',
       createdByMeTitle: 'من إنشائي', savedFromOthersTitle: 'محفوظة من الآخرين', followingBadge: '🔗 متابعة', updatedBadge: '● محدّثة', createdByCreator: '👤 بواسطة: {name}', unfollowPlaylist: 'إلغاء متابعة القائمة', confirmUnfollowTitle: 'إلغاء متابعة القائمة؟', confirmUnfollowDesc: 'هل تريد إزالة هذه القائمة المتابَعة من مكتبتك؟ تبقى القائمة الأصلية لدى المنشئ دون تغيير.', playlistUnfollowed: 'تم إلغاء متابعة القائمة', playlistNowPrivate: 'أصبحت هذه القائمة خاصة ومحتواها غير متاح حالياً.', playlistRemovedUnavailable: 'لم تعد هذه القائمة متاحة.',
       plDiscoverTitle: 'اكتشف القوائم العامة', discPopular: 'الأكثر شعبية', discRecent: 'المشاركة حديثاً', discMostPlayed: 'الأكثر تشغيلاً', discTrending: 'الرائج', discFeatured: 'المميزة', discGenres: 'الأنواع', discSearchPh: 'ابحث في القوائم العامة...', discSortPopular: 'الأشهر', discSortNewest: 'الأحدث', loadMore: 'عرض المزيد', discError: 'تعذر تحميل القوائم العامة', plSynced: 'تمت مزامنة القوائم سحابياً',
@@ -9455,9 +9479,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           points: ['إنشاء قوائم تشغيل غير محدودة وإدارة قائمة الانتظار', 'رفع ملفات MP3 و M4A الخاصة بك يومياً في «أغانيّ»', 'شريط تمرير سريع على الحافة للتنقل الفوري']
         },
         {
-          title: 'لعبة الإيقاع NEON PULSE',
-          desc: 'العب على إيقاع الأغنية التي تستمع إليها وحقق أعلى النقاط!',
-          points: ['3 مستويات صعوبة متزامنة مع الموسيقى', '5 سمات نيون متفاعلة مع ألوان الغلاف', 'يمكنك إعادة فتح الدليل دائماً من أيقونة ؟ في الأعلى']
+          title: 'قوائم التشغيل الذكية واكتشاف الموسيقى',
+          desc: 'أنشئ مجموعاتك الموسيقية الخاصة، واكتشف قوائم التشغيل من المستخدمين الآخرين، وشارك نغماتك المفضلة مع مجتمع Grove.',
+          points: [
+            'أنشئ قوائم تشغيل خاصة أو عامة وأدر مجموعتك الموسيقية.',
+            'اكتشف قوائم التشغيل الشهيرة التي يشاركها مستخدمو Grove Music الآخرون.',
+            'تابع قوائم التشغيل العامة وتلقَّ التحديثات تلقائياً عند قيام المنشئين بإجراء تغييرات.'
+          ]
         }
       ]
     }
@@ -9831,32 +9859,119 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       subEl.style.direction = activePreviewTr.dir;
       subEl.classList.toggle('is-off', !state.lyricsTranslateEnabled);
     });
+    var isMem = Boolean(state.isMember || state.isAdmin);
+
     document.querySelectorAll('#optLyricsStyleCard .lyrics-style-option').forEach(function (optBtn) {
-      var act = optBtn.getAttribute('data-lyrics-style') === state.lyricsStyle;
+      var sName = optBtn.getAttribute('data-lyrics-style');
+      var act = sName === state.lyricsStyle;
+      var isGlass = sName === 'glass';
       optBtn.classList.toggle('selected', act);
       optBtn.setAttribute('aria-pressed', act ? 'true' : 'false');
       var m = optBtn.querySelector('.row-mark');
-      if (m) m.textContent = act ? '✓' : '';
+      if (isMem) {
+        optBtn.classList.remove('is-locked');
+        if (m) m.textContent = act ? '✓' : '';
+      } else {
+        if (isGlass) {
+          optBtn.classList.add('is-locked');
+          if (m) m.textContent = '🔒';
+        } else {
+          optBtn.classList.remove('is-locked');
+          if (m) m.textContent = act ? '✓' : '';
+        }
+      }
     });
+
     if (typeof updateAudioCacheStatsUI === 'function') updateAudioCacheStatsUI();
+
     document.querySelectorAll('#paneThemes .settings-row-card').forEach(function (r) {
-      var act = r.getAttribute('data-theme') === state.theme;
+      var th = r.getAttribute('data-theme');
+      var act = th === state.theme;
+      var isMidnight = th === 'midnight';
       r.classList.toggle('selected', act);
       var m = r.querySelector('.row-mark');
-      if (m) m.textContent = act ? '✓' : '';
+      if (isMem) {
+        r.classList.remove('is-locked');
+        if (m) m.textContent = act ? '✓' : '';
+      } else {
+        if (isMidnight) {
+          r.classList.remove('is-locked');
+          if (m) m.textContent = act ? '✓' : '';
+        } else {
+          r.classList.add('is-locked');
+          if (m) m.textContent = '🔒';
+        }
+      }
     });
+
     document.querySelectorAll('#panePlayer .settings-row-card').forEach(function (r) {
-      var act = r.getAttribute('data-player-mode') === state.playerMode;
+      var pMode = r.getAttribute('data-player-mode');
+      var act = pMode === state.playerMode;
+      var isCover = pMode === 'cover';
       r.classList.toggle('selected', act);
       var m = r.querySelector('.row-mark');
-      if (m) m.textContent = act ? '✓' : '';
+      if (isMem) {
+        r.classList.remove('is-locked');
+        if (m) m.textContent = act ? '✓' : '';
+      } else {
+        if (isCover) {
+          r.classList.remove('is-locked');
+          if (m) m.textContent = act ? '✓' : '';
+        } else {
+          r.classList.add('is-locked');
+          if (m) m.textContent = '🔒';
+        }
+      }
     });
+
     document.querySelectorAll('#paneLanguage .settings-row-card').forEach(function (r) {
       var act = r.getAttribute('data-lang') === currentLang;
       r.classList.toggle('selected', act);
       var m = r.querySelector('.row-mark');
       if (m) m.textContent = act ? '✓' : '';
     });
+
+    var openLyrBtn = document.getElementById('openLyricsBtn');
+    if (openLyrBtn) openLyrBtn.classList.toggle('is-locked', !isMem);
+    var miniLyrBtn = document.getElementById('miniLyricsBtn');
+    if (miniLyrBtn) miniLyrBtn.classList.toggle('is-locked', !isMem);
+  }
+
+  function enforceMembershipLossRestrictions() {
+    if (typeof closeLyricsView === 'function') closeLyricsView();
+    state.lyricsTranslateEnabled = false;
+    var curTheme = state.theme;
+    if (curTheme && curTheme !== 'midnight') {
+      safeStore.set('gm_pref_theme', curTheme);
+    }
+    var curMode = state.playerMode;
+    if (curMode && curMode !== 'cover') {
+      safeStore.set('gm_pref_player_mode', curMode);
+    }
+    var curStyle = state.lyricsStyle;
+    if (curStyle && curStyle !== 'classic') {
+      safeStore.set('gm_pref_lyrics_style', curStyle);
+    }
+    applyTheme('midnight');
+    applyPlayerMode('cover');
+    applyLyricsStyle('classic');
+    updateOptionsLabels();
+  }
+
+  function restoreMemberPreferencesOnJoin() {
+    var prefTheme = safeStore.get('gm_pref_theme', '') || safeStore.get('gm_theme', '');
+    if (prefTheme && prefTheme !== 'midnight') {
+      applyTheme(prefTheme);
+    }
+    var prefMode = safeStore.get('gm_pref_player_mode', '') || safeStore.get('gm_player_mode', '');
+    if (prefMode && prefMode !== 'cover') {
+      applyPlayerMode(prefMode);
+    }
+    var prefStyle = safeStore.get('gm_pref_lyrics_style', '') || safeStore.get('gm_lyrics_style', '');
+    if (prefStyle && prefStyle !== 'classic') {
+      applyLyricsStyle(prefStyle);
+    }
+    updateOptionsLabels();
   }
 
   function applyLyricsStyle(styleName) {
@@ -16247,6 +16362,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function openLyricsView() {
+    if (!state.isMember && !state.isAdmin) {
+      openContextualGate('memberGateReason', function () {
+        openLyricsView();
+      });
+      return;
+    }
     cancelLyricScrollAnim();
     clearManualLyricsScrolling();
     state.lyricsUserScrollUntil = 0;
@@ -16312,6 +16433,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     lyricsFullscreenBtnEl.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
     lyricsFullscreenBtnEl.addEventListener('click', function (e) {
       e.stopPropagation();
+      if (!state.isMember && !state.isAdmin) {
+        openContextualGate('memberGateReason', null);
+        return;
+      }
       var lyrView = document.getElementById('lyricsView');
       if (!lyrView) return;
       programmaticScrollUntil = Math.max(programmaticScrollUntil, performance.now() + 240);
@@ -16331,6 +16456,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var lyricsSubToggleBtn = document.getElementById('lyricsTranslateToggleBtn');
   if (lyricsSubToggleBtn) {
     lyricsSubToggleBtn.addEventListener('click', function () {
+      if (!state.isMember && !state.isAdmin) {
+        openContextualGate('memberGateReason', function () {
+          state.lyricsTranslateEnabled = true;
+          safeStore.set('gm_lyr_tr_on', 'true');
+          updateOptionsLabels();
+          if (state.currentSong) requestLyricsTranslation(state.currentSong, { manual: true });
+        });
+        return;
+      }
       state.lyricsTranslateEnabled = !state.lyricsTranslateEnabled;
       safeStore.set('gm_lyr_tr_on', String(state.lyricsTranslateEnabled));
       state.lyricsTranslatedKey = '';
@@ -21988,7 +22122,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
     '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8 8 0 0 1-8 8H5.5L2.5 22v-9.5a8 8 0 0 1 8-8h2.5a8 8 0 0 1 8 7z"/><path d="M8.5 10.5h7M8.5 14.2h4.5"/></svg>',
     '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h10M3 18h7"/><path d="M16 18V9l5-1v8"/><circle cx="14.5" cy="18" r="1.5"/></svg>',
-    '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4"/><circle cx="15" cy="11" r="1" fill="currentColor"/><circle cx="18" cy="13" r="1" fill="currentColor"/></svg>'
+    '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="17.5" cy="17.5" r="3.5"/><path d="M21 12.5V8.5a1.5 1.5 0 0 0-1.5-1.5H16"/></svg>'
   ];
 
   function renderGuideSlide(idx) {
