@@ -9976,6 +9976,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   function applyLyricsStyle(styleName) {
     var nextStyle = styleName === 'classic' ? 'classic' : 'glass';
+    // Classic is the free lyrics style. Glass is members-only; enforce this
+    // here as well as in the click handler so no other caller can bypass it.
+    if (!hasMemberFeatureAccess() && nextStyle !== 'classic') {
+      safeStore.set('gm_pref_lyrics_style', nextStyle);
+      state.lyricsStyle = 'classic';
+      safeStore.set('gm_lyrics_style', 'classic');
+      var freeLyrViewEl = document.getElementById('lyricsView');
+      if (freeLyrViewEl) freeLyrViewEl.classList.add('lyrics-style-classic');
+      updateOptionsLabels();
+      openContextualGate('featureGateReason', function () { applyLyricsStyle(nextStyle); });
+      return false;
+    }
     state.lyricsStyle = nextStyle;
     safeStore.set('gm_lyrics_style', nextStyle);
     var lyrViewEl = document.getElementById('lyricsView');
@@ -9992,6 +10004,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
       });
     }
+    return true;
   }
 
   function hasMemberFeatureAccess() {
@@ -21472,8 +21485,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   document.querySelectorAll('#optLyricsStyleCard .lyrics-style-option').forEach(function (optBtn) {
     optBtn.addEventListener('click', function () {
       haptic('light');
-      applyLyricsStyle(optBtn.getAttribute('data-lyrics-style'));
-      showToast(t('lyricsStyleChanged'), '✨');
+      var applied = applyLyricsStyle(optBtn.getAttribute('data-lyrics-style'));
+      if (applied !== false) showToast(t('lyricsStyleChanged'), '✨');
     });
   });
 
