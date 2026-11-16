@@ -9994,8 +9994,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
   }
 
+  function hasMemberFeatureAccess() {
+    return Boolean(state.isMember || state.isAdmin);
+  }
+
   function applyTheme(themeName) {
     var nextTheme = normalizeThemeName(themeName);
+    // Midnight is the only free theme. Never allow a guest to activate a
+    // locked theme, even if applyTheme is called outside the settings UI.
+    if (!hasMemberFeatureAccess() && nextTheme !== 'midnight') {
+      updateOptionsLabels();
+      openContextualGate('featureGateReason', function () { applyTheme(nextTheme); });
+      return false;
+    }
     var pal = THEME_PALETTES[nextTheme] || THEME_PALETTES.violet;
     var prevDefaultCover = DEFAULT_COVER;
     state.theme = nextTheme;
@@ -10031,6 +10042,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
     }
     updateOptionsLabels();
+    return true;
   }
 
   async function syncLangFromServer() {
@@ -12899,19 +12911,27 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function applyPlayerMode(mode) {
-    state.playerMode = mode;
-    safeStore.set('gm_player_mode', mode);
-    document.getElementById('bassOrbWrapper').style.display = mode === 'orb' ? 'flex' : 'none';
-    document.getElementById('vinylWrapper').style.display = mode === 'vinyl' ? 'flex' : 'none';
-    document.getElementById('coverArtWrapper').style.display = mode === 'cover' ? 'block' : 'none';
+    var nextMode = String(mode || 'cover');
+    // Cover Art is the only free player visualizer.
+    if (!hasMemberFeatureAccess() && nextMode !== 'cover') {
+      updateOptionsLabels();
+      openContextualGate('featureGateReason', function () { applyPlayerMode(nextMode); });
+      return false;
+    }
+    state.playerMode = nextMode;
+    safeStore.set('gm_player_mode', nextMode);
+    document.getElementById('bassOrbWrapper').style.display = nextMode === 'orb' ? 'flex' : 'none';
+    document.getElementById('vinylWrapper').style.display = nextMode === 'vinyl' ? 'flex' : 'none';
+    document.getElementById('coverArtWrapper').style.display = nextMode === 'cover' ? 'block' : 'none';
     var fpEl = document.getElementById('fullPlayer');
-    if (fpEl) fpEl.classList.toggle('cover-mode-active', mode === 'cover');
+    if (fpEl) fpEl.classList.toggle('cover-mode-active', nextMode === 'cover');
     document.querySelectorAll('.mini-mode-layer').forEach(function (layer) {
-      layer.classList.toggle('visible', layer.getAttribute('data-mini-mode') === mode);
+      layer.classList.toggle('visible', layer.getAttribute('data-mini-mode') === nextMode);
     });
     updateOptionsLabels();
-    if (mode === 'cover') measureCoverCanvas();
+    if (nextMode === 'cover') measureCoverCanvas();
     wakeVisualLoop();
+    return true;
   }
 
   function updatePlayerUI(song) {
@@ -21344,14 +21364,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   });
   document.querySelectorAll('#paneThemes .settings-row-card').forEach(function (row) {
     row.addEventListener('click', function () {
-      applyTheme(row.getAttribute('data-theme'));
-      showToast(t('themeChanged'), '🎨');
+      if (applyTheme(row.getAttribute('data-theme'))) {
+        showToast(t('themeChanged'), '🎨');
+      }
     });
   });
   document.querySelectorAll('#panePlayer .settings-row-card').forEach(function (row) {
     row.addEventListener('click', function () {
-      applyPlayerMode(row.getAttribute('data-player-mode'));
-      showToast(t('playerModeChanged'), '🎛');
+      if (applyPlayerMode(row.getAttribute('data-player-mode'))) {
+        showToast(t('playerModeChanged'), '🎛');
+      }
     });
   });
   document.querySelectorAll('#paneLanguage .settings-row-card').forEach(function (row) {
@@ -22276,6 +22298,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         state.isMember = true;
         state.accessState = 'member';
         state.gateReasonKey = '';
+        restoreMemberPreferencesOnJoin();
         updateAccessStatusPill();
         hideChannelGate();
         bootAppContent();
@@ -22302,7 +22325,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (me && me.isMember === false) {
         channelTransientFailures = 0;
         state.isMember = false;
+        state.isAdmin = false;
         state.accessState = 'guest_preview';
+        enforceMembershipLossRestrictions();
         updateAccessStatusPill();
         if (isManual || document.body.classList.contains('channel-locked')) {
           showChannelGate();
@@ -22318,6 +22343,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       if (!appContentBooted) {
         state.accessState = 'guest_preview';
+        if (!hasMemberFeatureAccess()) enforceMembershipLossRestrictions();
         updateAccessStatusPill();
         hideChannelGate();
         bootAppContent();
@@ -22405,6 +22431,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     audio.addEventListener('play', function () { saveActivePlaybackSnapshot(true); });
   }
 
+  if (!hasMemberFeatureAccess()) enforceMembershipLossRestrictions();
   applyTheme(state.theme);
   syncTopHeaderHeight();
   applyPlayerMode(state.playerMode);
