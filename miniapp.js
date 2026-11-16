@@ -883,6 +883,7 @@ export function createPlaylistRules() {
     if (raw == null) return { ok: true, value: '' };
     var str = String(raw).trim();
     if (!str || str === 'auto' || str === 'grid') return { ok: true, value: str === 'grid' ? 'grid' : '' };
+    if (str === 'first' || str === 'first_track') return { ok: true, value: 'first_track' };
     if (/^song:\d{1,16}$/.test(str)) return { ok: true, value: str };
     if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(str)) {
       if (str.length > MAX_ARTWORK_LEN) return { ok: false, error: 'ARTWORK_TOO_LARGE' };
@@ -5577,11 +5578,11 @@ export function buildMiniAppHTML() {
     .lib-shuffle-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border-light); font-size: 12px; font-weight: 700; color: var(--text); white-space: nowrap; cursor: pointer; transition: transform 0.14s, border-color 0.18s, background 0.18s, color 0.18s; }
     .lib-shuffle-btn:active { transform: scale(0.95); }
     .lib-shuffle-btn.active { background: color-mix(in srgb, var(--primary) 22%, transparent); border-color: var(--primary); color: #fff; box-shadow: 0 2px 12px color-mix(in srgb, var(--primary) 28%, transparent); }
-    .sort-popup { position: absolute; top: calc(100% + 6px); inset-inline-start: 0; min-width: 170px; max-width: calc(100vw - 32px); background: var(--popup-bg); border: 1px solid var(--border-light); border-radius: 16px; padding: 6px; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65); z-index: 60; opacity: 0; pointer-events: none; transform: scale(0.88); transform-origin: top left; transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.15s ease; }
+    .sort-popup { position: absolute; top: calc(100% + 6px); inset-inline-start: 0; min-width: 170px; max-width: calc(100vw - 32px); background: var(--popup-bg); border: 1px solid var(--border-light); border-radius: 16px; padding: 6px; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65); z-index: 60; opacity: 0; pointer-events: none; transform: translateX(var(--sort-shift-x, 0px)) scale(0.88); transform-origin: top left; transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.15s ease; }
     [dir="rtl"] .sort-popup { transform-origin: top right; }
     .sort-popup.sort-popup-end { inset-inline-start: auto; inset-inline-end: 0; transform-origin: top right; }
     [dir="rtl"] .sort-popup.sort-popup-end { transform-origin: top left; }
-    .sort-popup.open { opacity: 1; pointer-events: auto; transform: scale(1); }
+    .sort-popup.open { opacity: 1; pointer-events: auto; transform: translateX(var(--sort-shift-x, 0px)) scale(1); }
     .sort-option { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--text-dim); cursor: pointer; transition: background 0.15s, color 0.15s; text-align: start; }
     .sort-option:hover, .sort-option:active { background: rgba(255, 255, 255, 0.06); }
     .sort-option.active { color: var(--primary); background: color-mix(in srgb, var(--primary) 16%, transparent); font-weight: 700; }
@@ -5676,7 +5677,7 @@ export function buildMiniAppHTML() {
     .mini-player.dragging-player { transition: none !important; will-change: transform, opacity; }
     .sheet-handle-zone, .sheet-header-row, .player-top-bar, .visualizer-area, .player-meta, #miniPlayer, #miniPlayer .mini-avatar, #miniPlayer .mini-info, #miniPlayer .mini-title, #miniPlayer .mini-artist, #miniPlayer .mini-controls { touch-action: none; }
     .mini-player.active { display: flex; }
-    body.pl-detail-open .mini-player { bottom: calc(var(--safe-bottom) + 14px); }
+    body.pl-detail-open .mini-player, body.daily-mix-open .mini-player { bottom: calc(var(--safe-bottom) + 14px); }
     .mini-wave-bar { position: absolute; top: 0; left: 10px; right: 10px; height: 3.5px; pointer-events: none; overflow: hidden; border-radius: 999px; background: var(--mini-bar-track, rgba(255, 255, 255, 0.12)); }
     .mini-progress-fill { width: 100%; height: 100%; border-radius: 999px; background: var(--mini-bar-fill, linear-gradient(90deg, #c084fc, #f472b6, #22d3ee)); box-shadow: 0 0 10px color-mix(in srgb, var(--primary) 75%, transparent); transform-origin: left center; transform: scaleX(0); transition: transform 0.14s linear; }
     body.seeking .mini-progress-fill,
@@ -6112,13 +6113,13 @@ export function buildMiniAppHTML() {
     .lyrics-style-title { font-size: 12px; font-weight: 800; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .lyrics-style-sub { font-size: 10.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-    .sheet-overlay { position: fixed; inset: 0; z-index: 192; background: rgba(5, 3, 12, 0.78); display: flex; align-items: flex-end; justify-content: center; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.28s; }
-    .sheet-overlay.open { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s; }
-    .sheet-body { width: 100%; max-width: 540px; background: var(--sheet-bg); border-top: 1px solid var(--border-light); border-radius: 24px 24px 0 0; padding: 12px 20px calc(var(--safe-bottom) + 24px); max-height: 85vh; overflow-y: auto; transform: translate3d(0, 100%, 0); opacity: 0.96; transition: transform 0.36s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.28s ease; overscroll-behavior: contain; }
-    .sheet-overlay.open .sheet-body { transform: translate3d(0, 0, 0); opacity: 1; transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease; }
+    .sheet-overlay { position: fixed; inset: 0; z-index: 192; background: rgba(5, 3, 12, 0.78); display: flex; align-items: flex-end; justify-content: center; opacity: 0; visibility: hidden; pointer-events: none; will-change: opacity; transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.24s; }
+    .sheet-overlay.open { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s; }
+    .sheet-body { width: 100%; max-width: 540px; background: var(--sheet-bg); border-top: 1px solid var(--border-light); border-radius: 24px 24px 0 0; padding: 12px 20px calc(var(--safe-bottom) + 24px); max-height: 85vh; overflow-y: auto; transform: translate3d(0, 100%, 0); opacity: 0.98; will-change: transform, opacity; backface-visibility: hidden; -webkit-backface-visibility: hidden; transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s ease; overscroll-behavior: contain; }
+    .sheet-overlay.open .sheet-body { transform: translate3d(0, 0, 0); opacity: 1; transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease; }
     .sheet-overlay.dialog-sheet { align-items: flex-start; padding: calc(var(--safe-top) + 12vh) 18px 18px; }
-    .sheet-overlay.dialog-sheet .sheet-body { max-width: 410px; border: 1px solid var(--border-light); border-radius: 24px; padding: 18px 20px 20px; transform: translate3d(0, -10px, 0) scale(0.94); opacity: 0; transition: transform 0.26s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.22s ease; }
-    .sheet-overlay.dialog-sheet.open .sheet-body { transform: translate3d(0, 0, 0) scale(1); opacity: 1; transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease; }
+    .sheet-overlay.dialog-sheet .sheet-body { max-width: 410px; border: 1px solid var(--border-light); border-radius: 24px; padding: 18px 20px 20px; transform: translate3d(0, -10px, 0) scale(0.94); opacity: 0; transition: transform 0.24s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s ease; }
+    .sheet-overlay.dialog-sheet.open .sheet-body { transform: translate3d(0, 0, 0) scale(1); opacity: 1; transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease; }
     .sheet-overlay.dragging, .sheet-body.dragging { transition: none !important; will-change: transform, opacity; }
     .sheet-handle-zone { padding: 4px 0 14px; cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
     .sheet-handle { width: 42px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.24); margin: 0 auto; }
@@ -6401,7 +6402,7 @@ export function buildMiniAppHTML() {
     .pl-art-mode-btn { height: 32px; padding: 0 11px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text-dim); font-size: 11.5px; font-weight: 700; cursor: pointer; }
     .pl-art-mode-btn.active { background: color-mix(in srgb, var(--primary) 28%, transparent); border-color: var(--primary); color: #fff; }
     .pl-vis-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .pl-vis-opt { height: 44px; border-radius: 13px; background: var(--surface-2); border: 1.5px solid var(--border); color: var(--text-dim); font-size: 13px; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; transition: all 0.16s ease; }
+    .pl-vis-opt { height: 44px; border-radius: 13px; background: var(--surface-2); border: 1.5px solid var(--border); color: var(--text-dim); font-size: 13px; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease; }
     .pl-vis-opt.active[data-vis="private"] { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 22%, transparent); color: #fff; }
     .pl-vis-opt.active[data-vis="public"] { border-color: #10b981; background: rgba(16, 185, 129, 0.2); color: #a7f3d0; }
     .picker-check-box { width: 22px; height: 22px; border-radius: 7px; border: 2px solid rgba(255, 255, 255, 0.4); display: inline-flex; align-items: center; justify-content: center; color: transparent; font-size: 12px; font-weight: 900; flex-shrink: 0; transition: all 0.14s ease; }
@@ -6509,7 +6510,7 @@ export function buildMiniAppHTML() {
               <span id="plOwnedSortBtnLabel" class="sort-btn-label" data-i18n="sortRecentUpdated">Updated</span>
               <span aria-hidden="true">▾</span>
             </button>
-            <div id="plOwnedSortPopup" class="sort-popup sort-popup-end" role="listbox">
+            <div id="plOwnedSortPopup" class="sort-popup" role="listbox">
               <button class="sort-option active" type="button" data-sort="recent_updated"><span data-i18n="sortRecentUpdated">Recently Updated</span><span class="sort-check">✓</span></button>
               <button class="sort-option" type="button" data-sort="recent_created"><span data-i18n="sortRecentCreated">Recently Created</span><span class="sort-check"></span></button>
               <button class="sort-option" type="button" data-sort="alpha"><span data-i18n="sortAlpha">Alphabetical</span><span class="sort-check"></span></button>
@@ -7045,9 +7046,6 @@ export function buildMiniAppHTML() {
       <div class="sheet-handle-zone"><div class="sheet-handle"></div></div>
       <div class="sheet-header-row"><div class="sheet-title" data-i18n="playlistSettings">Playlist Settings</div><button id="plSettingsCloseBtn" class="sheet-close-btn" type="button">✕</button></div>
       <div id="plMenuEdit" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></span><span data-i18n="editPlaylist">Edit Playlist</span></div>
-      <div id="plMenuRename" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></span><span data-i18n="renamePlaylist">Rename</span></div>
-      <div id="plMenuEditDesc" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></span><span data-i18n="editDescription">Edit Description</span></div>
-      <div id="plMenuChangeCover" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></span><span data-i18n="changeCover">Change Cover</span></div>
       <div id="plMenuToggleVis" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span><span id="plMenuToggleVisLabel" data-i18n="makePublic">Make Public</span></div>
       <div id="plMenuShare" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></span><span data-i18n="sharePlaylist">Share Playlist</span></div>
       <div id="plMenuDuplicate" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span><span data-i18n="duplicatePlaylist">Duplicate Playlist</span></div>
@@ -9525,13 +9523,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var overlay = document.getElementById(sheetId);
     if (!overlay) return;
     var body = overlay.querySelector('.sheet-body');
-    overlay.classList.remove('dragging');
+    overlay.classList.remove('dragging', 'open');
     overlay.style.opacity = '';
     overlay.style.backgroundColor = '';
     if (body) {
       body.classList.remove('dragging');
       body.style.transform = '';
       body.style.transition = '';
+      void body.offsetHeight;
     }
     overlay.classList.add('open');
     if (sheetId === 'queueSheet') document.body.classList.add('queue-sheet-open');
@@ -9739,7 +9738,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   /* Toast with horizontal-only swipe dismiss + optional Undo button & custom Shuffle banner (Req #4 & #23) */
   function showToast(text, icon, undoCallback, opts) {
     opts = opts || {};
-    icon = icon || 'ℹ️';
     var container = document.getElementById('toastContainer');
     while (container.children.length >= 3) {
       container.removeChild(container.firstChild);
@@ -9764,7 +9762,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       bar.className = 'toast-shuffle-progress';
       card.appendChild(bar);
     } else {
-      main.innerHTML = '<span>' + escapeHtmlLocal(icon) + '</span><span>' + escapeHtmlLocal(text) + '</span>';
+      main.innerHTML = '<span>' + escapeHtmlLocal(text) + '</span>';
       card.appendChild(main);
     }
 
@@ -17458,6 +17456,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function resolvePlaylistCustomCoverUrl(pl) {
     var raw = String((pl && (pl.artworkUrl || pl.artwork_url)) || '').trim();
     if (!raw || raw === 'auto' || raw === 'grid') return '';
+    if (raw === 'first_track' || raw === 'first') {
+      var plSongs = pl && Array.isArray(pl.songs) ? pl.songs : [];
+      var firstTrack = plSongs.length > 0 ? plSongs[0] : null;
+      if (firstTrack) {
+        var firstCover = resolveSongCoverRawSrc(firstTrack, 'list');
+        if (firstCover && !isDefaultCoverSrc(firstCover)) return firstCover;
+        return DEFAULT_COVER;
+      }
+      return '';
+    }
     if (raw.indexOf('song:') === 0) {
       var sid = raw.slice(5).trim();
       var songs = pl && Array.isArray(pl.songs) ? pl.songs : [];
@@ -17708,9 +17716,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       plFormState.visibility = isEdit ? (pl.visibility === 'public' ? 'public' : 'private') : 'private';
       plFormState.origVisibility = plFormState.visibility;
       plFormState.submitting = false;
-      if (plFormState.artworkUrl.indexOf('song:') === 0) plFormState.artMode = 'pick';
-      else if (plFormState.artworkUrl.indexOf('data:image/') === 0 || plFormState.artworkUrl.indexOf('https://') === 0) plFormState.artMode = 'upload';
-      else plFormState.artMode = 'auto';
+      if (plFormState.artworkUrl === 'first_track' || plFormState.artworkUrl === 'first') {
+        plFormState.artworkUrl = 'first_track';
+        plFormState.artMode = 'first';
+      } else if (plFormState.artworkUrl.indexOf('song:') === 0) {
+        plFormState.artMode = 'pick';
+      } else if (plFormState.artworkUrl.indexOf('data:image/') === 0 || plFormState.artworkUrl.indexOf('https://') === 0) {
+        plFormState.artMode = 'upload';
+      } else {
+        plFormState.artMode = 'auto';
+      }
 
       var titleEl = document.getElementById('plFormTitle');
       if (titleEl) titleEl.textContent = t(isEdit ? 'editPlaylist' : 'newPlaylist');
@@ -17724,12 +17739,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       setPlFormArtError('');
       syncPlFormUIState();
       openSheet('playlistFormSheet');
-      setTimeout(function () {
-        try {
-          if (opts.focus === 'desc' && plFormDescInputEl) plFormDescInputEl.focus({ preventScroll: true });
-          else if (opts.focus !== 'cover' && plFormNameInputEl) plFormNameInputEl.focus({ preventScroll: true });
-        } catch (e) {}
-      }, 90);
+      if (window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
+        setTimeout(function () {
+          try {
+            var ov = document.getElementById('playlistFormSheet');
+            if (!ov || !ov.classList.contains('open')) return;
+            if (opts.focus === 'desc' && plFormDescInputEl) plFormDescInputEl.focus({ preventScroll: true });
+            else if (opts.focus !== 'cover' && plFormNameInputEl) plFormNameInputEl.focus({ preventScroll: true });
+          } catch (e) {}
+        }, 320);
+      }
     });
   }
 
@@ -17794,12 +17813,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var coverSrc = resolveSongCoverSrc(song);
       row.innerHTML =
         '<div class="picker-row-main">' +
-          '<img src="' + escapeHtmlLocal(coverSrc) + '" alt="" style="width:44px;height:44px;border-radius:10px;object-fit:cover;flex-shrink:0;" loading="lazy">' +
+          '<div class="song-cover" style="width:44px;height:44px;border-radius:10px;">' +
+            '<img src="' + escapeHtmlLocal(coverSrc) + '" alt="" loading="lazy" decoding="async">' +
+          '</div>' +
           '<div style="min-width:0;flex:1;">' +
             '<div style="font-size:13.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtmlLocal(song.title || '') + '</div>' +
             '<div style="font-size:11.5px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtmlLocal(song.artist || '') + '</div>' +
           '</div>' +
         '</div>';
+      var thumbEl = row.querySelector('.song-cover img');
+      if (thumbEl) bindCoverImageFallback(thumbEl, song, false);
       row.addEventListener('click', function () {
         plFormState.artworkUrl = 'song:' + String(song.id);
         plFormState.artMode = 'pick';
@@ -17823,20 +17846,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         plFormState.artworkUrl = '';
         syncPlFormUIState();
       } else if (mode === 'first') {
-        var targetPl = plFormState.mode === 'edit'
-          ? state.playlists.find(function (p) { return String(p.id) === String(plFormState.playlistId); })
-          : null;
-        var list = (targetPl && Array.isArray(targetPl.songs) && targetPl.songs.length > 0)
-          ? targetPl.songs
-          : (plFormState.initialSongs || []);
-        if (list.length > 0 && list[0] && list[0].id) {
-          plFormState.artMode = 'first';
-          plFormState.artworkUrl = 'song:' + String(list[0].id);
-        } else {
-          plFormState.artMode = 'auto';
-          plFormState.artworkUrl = '';
-          showToast(t('emptyPlaylist'), 'ℹ️');
-        }
+        plFormState.artMode = 'first';
+        plFormState.artworkUrl = 'first_track';
         syncPlFormUIState();
       } else if (mode === 'pick') {
         openTrackCoverPickerSheet();
@@ -18423,20 +18434,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       });
       return;
     }
-    var hasQ = Boolean(state.query.trim());
     var visibleSongs = getSortedPlaylistSongs(pl, false);
     if (visibleSongs.length === 0) {
       tracksEl.innerHTML = '<div style="text-align:center;color:var(--text-dim);padding:32px 16px;font-size:14px;">' + escapeHtmlLocal(t('noSongs')) + '</div>';
       return;
     }
-    var canReorder = isOwner && state.plDetailSort === 'newest' && !hasQ;
     visibleSongs.forEach(function (song, idx) {
       tracksEl.appendChild(createSongElement(song, {
         compact: true,
         itemIndex: idx,
         trackIndex: idx,
         showDuration: true,
-        reorderable: canReorder,
+        reorderable: false,
         playlistId: isOwner ? pl.id : null,
         onPlay: function (track) { playSong(track, { queueList: visibleSongs, sectionSource: 'playlist:' + pl.id, playlistId: pl.id }); },
         onReorder: async function (fromIdx, toIdx) {
@@ -18559,13 +18568,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       row.className = 'picker-row' + (already ? ' added' : '') + (checked ? ' selected' : '');
       row.innerHTML =
         '<div class="picker-row-main">' +
-          '<img src="' + escapeHtmlLocal(resolveSongCoverSrc(song)) + '" alt="" style="width:40px;height:40px;border-radius:10px;object-fit:cover;flex-shrink:0;" loading="lazy">' +
+          '<div class="song-cover compact">' +
+            '<img src="' + escapeHtmlLocal(resolveSongCoverSrc(song)) + '" alt="" loading="lazy" decoding="async">' +
+          '</div>' +
           '<div style="min-width:0;flex:1;">' +
             '<div style="font-size:13.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtmlLocal(song.title || '') + '</div>' +
             '<div style="font-size:11.5px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtmlLocal(song.artist || '') + '</div>' +
           '</div>' +
         '</div>' +
         '<div class="picker-check-box' + (already ? ' is-done' : '') + '">' + (already || checked ? '✓' : '') + '</div>';
+      var addThumbEl = row.querySelector('.song-cover img');
+      if (addThumbEl) bindCoverImageFallback(addThumbEl, song, false);
       row.addEventListener('click', function () {
         if (already) return;
         if (addTracksState.selectedIds.has(sid)) addTracksState.selectedIds.delete(sid);
@@ -18709,27 +18722,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var pl = getSettingsTargetPlaylist();
       closeSheet('plSettingsSheet');
       if (pl) openPlaylistFormSheet({ mode: 'edit', playlist: pl });
-    });
-  }
-  document.getElementById('plMenuRename').addEventListener('click', function () {
-    var pl = getSettingsTargetPlaylist();
-    closeSheet('plSettingsSheet');
-    if (pl) openPlaylistFormSheet({ mode: 'edit', playlist: pl, focus: 'name' });
-  });
-  var plMenuEditDescEl = document.getElementById('plMenuEditDesc');
-  if (plMenuEditDescEl) {
-    plMenuEditDescEl.addEventListener('click', function () {
-      var pl = getSettingsTargetPlaylist();
-      closeSheet('plSettingsSheet');
-      if (pl) openPlaylistFormSheet({ mode: 'edit', playlist: pl, focus: 'desc' });
-    });
-  }
-  var plMenuChangeCoverEl = document.getElementById('plMenuChangeCover');
-  if (plMenuChangeCoverEl) {
-    plMenuChangeCoverEl.addEventListener('click', function () {
-      var pl = getSettingsTargetPlaylist();
-      closeSheet('plSettingsSheet');
-      if (pl) openPlaylistFormSheet({ mode: 'edit', playlist: pl, focus: 'cover' });
     });
   }
   var plMenuShareEl = document.getElementById('plMenuShare');
@@ -19548,6 +19540,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     renderDailyMixView();
     var view = document.getElementById('dailyMixView');
     if (!view) return;
+    document.body.classList.add('daily-mix-open');
     view.style.display = 'flex';
     view.style.visibility = 'visible';
     view.inert = false;
@@ -19560,6 +19553,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   function closeDailyMixView() {
     var view = document.getElementById('dailyMixView');
+    document.body.classList.remove('daily-mix-open');
     if (!view) return;
     view.classList.remove('open');
     view.setAttribute('aria-hidden', 'true');
@@ -20461,6 +20455,25 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       sb.setAttribute('aria-expanded', 'false');
     });
   }
+  function clampSortPopup(popup) {
+    if (!popup) return;
+    popup.style.setProperty('--sort-shift-x', '0px');
+    var parent = popup.offsetParent;
+    if (!parent) return;
+    var wrapRect = parent.getBoundingClientRect();
+    var w = popup.offsetWidth || 170;
+    var vw = window.innerWidth || document.documentElement.clientWidth || 360;
+    var pad = 12;
+    var isRtl = document.documentElement.getAttribute('dir') === 'rtl';
+    var isEnd = popup.classList.contains('sort-popup-end');
+    var anchorRight = (isEnd && !isRtl) || (!isEnd && isRtl);
+    var leftEdge = anchorRight ? (wrapRect.right - w) : wrapRect.left;
+    var rightEdge = leftEdge + w;
+    var shiftX = 0;
+    if (leftEdge < pad) shiftX = pad - leftEdge;
+    else if (rightEdge > vw - pad) shiftX = (vw - pad) - rightEdge;
+    popup.style.setProperty('--sort-shift-x', Math.round(shiftX) + 'px');
+  }
   function bindSortDropdown(btnId, popupId, stateKey, storageKey, onChange) {
     var btn = document.getElementById(btnId);
     var popup = document.getElementById(popupId);
@@ -20471,6 +20484,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       closeAllSortPopups(open ? popupId : '');
       popup.classList.toggle('open', open);
       btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) clampSortPopup(popup);
     });
     popup.querySelectorAll('.sort-option').forEach(function (opt) {
       opt.addEventListener('click', function (e) {
@@ -20499,6 +20513,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       closeAllSortPopups(open ? 'plOwnedSortPopup' : '');
       popup.classList.toggle('open', open);
       btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) clampSortPopup(popup);
     });
     popup.querySelectorAll('.sort-option').forEach(function (opt) {
       opt.addEventListener('click', function (e) {
