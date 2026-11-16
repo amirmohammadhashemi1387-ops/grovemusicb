@@ -2683,7 +2683,7 @@ export async function handleMiniApp(req, env) {
     return new Response(buildMiniAppHTML(), {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        'Cache-Control': 'public, max-age=60, stale-while-revalidate=300',
         'X-Content-Type-Options': 'nosniff',
       },
     });
@@ -2694,7 +2694,7 @@ export async function handleMiniApp(req, env) {
     return new Response(buildMiniAppJS(), {
       headers: {
         'Content-Type': 'application/javascript; charset=utf-8',
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        'Cache-Control': 'public, max-age=31536000, immutable',
         'X-Content-Type-Options': 'nosniff',
       },
     });
@@ -5777,6 +5777,19 @@ export function buildMiniAppHTML() {
         var userRaw = new URLSearchParams(initData).get('user');
         if (userRaw) { var launchUser = JSON.parse(userRaw); launchUid = String(launchUser && launchUser.id || ''); }
       } catch (eUser) {}
+      // Bot-launched Mini Apps may carry the signed uid in the query string,
+      // while Main Mini Apps may only expose Telegram initData in the URL hash.
+      // Resolve the same identity before first paint so the theme does not
+      // briefly fall back to Midnight and then switch after the app bundle runs.
+      if (!launchUid) {
+        try {
+          var earlyQuery = new URLSearchParams(location.search || '');
+          launchUid = String(earlyQuery.get('uid') || earlyQuery.get('userId') || '').trim();
+        } catch (eQuery) {}
+      }
+      if (!launchUid) {
+        try { launchUid = String(localStorage.getItem('gm_uid') || '').trim(); } catch (eStoredUid) {}
+      }
       var cachedMember = launchUid && localStorage.getItem('gm_member_verified_v1:' + launchUid);
       var previousTheme = localStorage.getItem('gm_theme') || '';
       if (!cachedMember && previousTheme && previousTheme !== 'midnight' && !localStorage.getItem('gm_pref_theme')) {
@@ -5954,7 +5967,8 @@ export function buildMiniAppHTML() {
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&family=Inter:wght@400;500;600;700;800;900&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"></noscript>
   <script>
     window.__groveBootDone = false;
     (function () {
@@ -8014,7 +8028,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261116v33';
+      var base = '/app/app.js?v=20261116v34';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -8080,25 +8094,22 @@ export function buildMiniAppHTML() {
         };
         document.body.appendChild(script);
       }
-      // Load Telegram's SDK and our app bundle in parallel with a short SDK
-      // grace period. Some official Telegram WebViews delay or fail the SDK
-      // request; waiting forever left the Mini App on an empty screen. Bot
-      // launch URLs carry a signed uid/sig fallback, which the API validates.
+      // Start the app bundle immediately. The Telegram SDK is already loading
+      // in parallel from the document head, and the bundle has a late-SDK
+      // adoption path. Waiting for telegram.org here delays the entire first
+      // paint, especially when Telegram's in-app proxy is slow.
       var sdkPromise = window.__groveTelegramSdkPromise;
       var sdkReadyPromise = (sdkPromise && typeof sdkPromise.then === 'function')
         ? sdkPromise
         : (window.__groveLoadTelegramSdk
           ? window.__groveLoadTelegramSdk()
           : Promise.resolve(Boolean(window.Telegram && window.Telegram.WebApp)));
-      var sdkFallbackTimer = setTimeout(function () {
+      loadBundle();
+      Promise.resolve(sdkReadyPromise).then(function () {
+        // If the first bundle request failed, the SDK becoming ready is also
+        // a useful retry point. loadBundle() guards against duplicate loads.
         if (!window.__groveBootDone) loadBundle();
-      }, 3200);
-      Promise.resolve(sdkReadyPromise).then(function (ready) {
-        if (sdkFallbackTimer) clearTimeout(sdkFallbackTimer);
-        if (ready && window.Telegram && window.Telegram.WebApp) loadBundle();
-        else if (!window.__groveBootDone) loadBundle();
       }).catch(function () {
-        if (sdkFallbackTimer) clearTimeout(sdkFallbackTimer);
         if (!window.__groveBootDone) loadBundle();
       });
     })();
@@ -12077,12 +12088,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var loadSucceeded = false;
     var songListEl = document.getElementById('songList');
     if (reset) {
-      state.page = 0;
+      var keepExistingDuringRefresh = Boolean(opts && opts.keepExistingDuringRefresh && state.songs.length > 0);
+      state.page = keepExistingDuringRefresh ? Math.max(1, state.page) : 0;
       if (!fromScrub) {
         state.libraryOffset = nextOffset;
-        state.songs = [];
-        songListEl.innerHTML = '';
-        songListEl.classList.remove('scrub-loading');
+        if (!keepExistingDuringRefresh) {
+          state.songs = [];
+          songListEl.innerHTML = '';
+          songListEl.classList.remove('scrub-loading');
+        }
         if (libLoadNewerBtn) libLoadNewerBtn.classList.toggle('visible', state.libraryOffset > 0);
       } else {
         songListEl.classList.add('scrub-loading');
@@ -12124,6 +12138,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       if (!data || data.ok === false || !Array.isArray(data.songs)) {
         throw new Error((data && data.error) || 'Invalid songs response');
+      }
+      if (reset && reqOffset === 0 && !queryClean && state.genre === 'channel' && state.sort === 'newest') {
+        try {
+          safeStore.set(GROVE_HOME_SONGS_CACHE_KEY, JSON.stringify({ cachedAt: Date.now(), data: data }));
+        } catch (eCache) {}
       }
       loadSucceeded = true;
       libraryRetryDelay = 1200;
@@ -12175,7 +12194,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       libraryRetryNotBefore = Date.now() + libraryRetryDelay;
       libraryRetryDelay = Math.min(15000, Math.max(1200, libraryRetryDelay * 2));
       songListEl.classList.remove('scrub-loading');
-      if (reset && !fromScrub) {
+      if (reset && !fromScrub && !(opts && opts.keepExistingDuringRefresh && state.songs.length > 0)) {
         songListEl.innerHTML =
           '<div class="empty-state" style="text-align:center;padding:34px 16px;color:var(--text-dim);font-size:14px;">' + t('loadError') + '</div>';
       }
@@ -20740,6 +20759,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
   }
   async function fetchDailyMix(forceRefresh) {
+    if (!forceRefresh && !state.dailyMix) {
+      try {
+        var savedMix = safeParse(safeStore.get(GROVE_HOME_MIX_CACHE_KEY, ''), null);
+        if (savedMix && savedMix.data && savedMix.data.ok && Array.isArray(savedMix.data.songs) &&
+            Date.now() - (Number(savedMix.cachedAt) || 0) <= 36 * 60 * 60 * 1000) {
+          state.dailyMix = savedMix.data;
+          renderDailyMixHeroCard();
+        }
+      } catch (eCacheMix) {}
+    }
     if (state.dailyMixLoading) return state.dailyMix;
     state.dailyMixLoading = true;
     try {
@@ -20753,6 +20782,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (d && d.guestToken) saveGuestToken(d.guestToken);
       if (res.ok && d && d.ok) {
         state.dailyMix = d;
+        try { safeStore.set(GROVE_HOME_MIX_CACHE_KEY, JSON.stringify({ cachedAt: Date.now(), data: d })); } catch (eCacheMixWrite) {}
         if (typeof d.notifyEnabled === 'boolean') {
           state.dailyMixNotify = d.notifyEnabled;
           updateOptionsLabels();
@@ -22372,6 +22402,38 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
   }
 
+  var GROVE_HOME_SONGS_CACHE_KEY = 'gm_home_songs_firstpaint_v1';
+  var GROVE_HOME_MIX_CACHE_KEY = 'gm_home_mix_firstpaint_v1';
+  function restoreHomeSongsFirstPaint() {
+    try {
+      var saved = safeParse(safeStore.get(GROVE_HOME_SONGS_CACHE_KEY, ''), null);
+      if (!saved || !saved.data || !Array.isArray(saved.data.songs) || !saved.data.songs.length) return false;
+      // The cache is only a first-paint snapshot. The network refresh below
+      // still replaces it as soon as fresh catalog data arrives.
+      if (Date.now() - (Number(saved.cachedAt) || 0) > 48 * 60 * 60 * 1000) return false;
+      var rows = saved.data.songs.slice(0, state.limit);
+      state.songs = rows;
+      state.page = 1;
+      state.libraryOffset = 0;
+      state.libraryTotal = Math.max(rows.length, Number(saved.data.total) || rows.length);
+      state.hasMore = rows.length < state.libraryTotal;
+      renderSongList(rows, true, 0);
+      updateLibraryCount();
+      var loadingEl = document.getElementById('loadingIndicator');
+      if (loadingEl) loadingEl.style.display = 'none';
+      return true;
+    } catch (e) { return false; }
+  }
+  function restoreHomeMixFirstPaint() {
+    try {
+      var saved = safeParse(safeStore.get(GROVE_HOME_MIX_CACHE_KEY, ''), null);
+      if (!saved || !saved.data || !saved.data.ok || !Array.isArray(saved.data.songs)) return false;
+      if (Date.now() - (Number(saved.cachedAt) || 0) > 36 * 60 * 60 * 1000) return false;
+      state.dailyMix = saved.data;
+      renderDailyMixHeroCard();
+      return true;
+    } catch (e) { return false; }
+  }
   function bootAppContent() {
     if (appContentBooted) return;
     appContentBooted = true;
@@ -22383,9 +22445,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // removes the old shared 1.6s hold that caused a blank/late first screen.
     var mixMount = document.getElementById('dailyMixHeroMount');
     var songsMount = document.getElementById('songList');
-    if (mixMount) mixMount.classList.add('grove-section-booting');
-    if (songsMount) songsMount.classList.add('grove-section-booting');
-    var initialLoadPromise = fetchSongs(true);
+    var hasCachedSongs = restoreHomeSongsFirstPaint();
+    var hasCachedMix = restoreHomeMixFirstPaint();
+    if (mixMount && !hasCachedMix) mixMount.classList.add('grove-section-booting');
+    if (songsMount && !hasCachedSongs) songsMount.classList.add('grove-section-booting');
+    // Revalidate the first page in the background while keeping cached rows on
+    // screen. A network miss must not turn the already-visible list blank.
+    var initialLoadPromise = fetchSongs(true, 0, {
+      forceNetwork: true,
+      keepExistingDuringRefresh: hasCachedSongs
+    });
     var initialMixPromise = fetchDailyMix(false);
     Promise.resolve(initialLoadPromise).finally(function () {
       requestAnimationFrame(function () { if (songsMount) songsMount.classList.remove('grove-section-booting'); });
