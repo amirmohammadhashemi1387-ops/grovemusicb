@@ -10084,17 +10084,28 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   function applyTheme(themeName) {
     var nextTheme = normalizeThemeName(themeName);
-    // Midnight is the only free theme. Never allow a guest to activate a
-    // locked theme, even if applyTheme is called outside the settings UI.
+    // Midnight is the only free theme. A locked theme is remembered as the
+    // user's requested preference and is applied immediately after successful
+    // membership verification, rather than being silently discarded.
     if (!hasMemberFeatureAccess() && nextTheme !== 'midnight') {
+      safeStore.set('gm_pref_theme', nextTheme);
+      state.pendingGateAction = function () { applyTheme(nextTheme); };
       updateOptionsLabels();
-      openContextualGate('featureGateReason', function () { applyTheme(nextTheme); });
+      openContextualGate('featureGateReason', state.pendingGateAction);
       return false;
     }
+
     var pal = THEME_PALETTES[nextTheme] || THEME_PALETTES.violet;
     var prevDefaultCover = DEFAULT_COVER;
+
+    // Commit the theme as one operation. Keep both theme attributes in sync:
+    // the root controls inherited theme tokens and the body controls app-level
+    // component overrides. Persist the member preference as well as the active
+    // theme so a later membership-state refresh cannot lose the selection.
     state.theme = nextTheme;
     safeStore.set('gm_theme', nextTheme);
+    if (hasMemberFeatureAccess()) safeStore.set('gm_pref_theme', nextTheme);
+    document.documentElement.setAttribute('data-theme', nextTheme);
     document.body.setAttribute('data-theme', nextTheme);
 
     var metaTheme = document.querySelector('meta[name="theme-color"]');
@@ -10125,7 +10136,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         setLiquidColors(themeCols[0], themeCols[1], themeCols[2], false);
       }
     }
+
+    // Repaint after both theme scopes have been updated. This also refreshes
+    // the selected checkmark if the settings sheet is currently open.
     updateOptionsLabels();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(function () {
+        document.documentElement.setAttribute('data-theme', nextTheme);
+        document.body.setAttribute('data-theme', nextTheme);
+        updateOptionsLabels();
+      });
+    }
     return true;
   }
 
