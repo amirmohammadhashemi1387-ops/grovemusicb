@@ -94,6 +94,7 @@ export async function ensureMiniAppSchema(env) {
       "CREATE TABLE IF NOT EXISTS songs(file_id TEXT PRIMARY KEY,title TEXT,artist TEXT,channel_msg_id INTEGER,album TEXT,genre TEXT,artwork_url TEXT,source TEXT DEFAULT 'channel',owner_id INTEGER,created_at INTEGER)",
       "CREATE TABLE IF NOT EXISTS user_states(chat_id INTEGER PRIMARY KEY, state_type TEXT, payload TEXT, lang TEXT DEFAULT 'fa')",
       "CREATE TABLE IF NOT EXISTS user_upload_quota(chat_id INTEGER, day_key TEXT, used_count INTEGER DEFAULT 0, PRIMARY KEY(chat_id, day_key))",
+      "CREATE TABLE IF NOT EXISTS user_upload_quota_v2(chat_id INTEGER PRIMARY KEY, day_key TEXT NOT NULL, used_count INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)",
       "CREATE TABLE IF NOT EXISTS lyrics_cache(cache_key TEXT PRIMARY KEY, song_id TEXT, artist TEXT, title TEXT, duration_bucket INTEGER, synced INTEGER DEFAULT 0, time_scale REAL DEFAULT 1, lyrics TEXT NOT NULL, source TEXT, created_at INTEGER NOT NULL)",
       "CREATE TABLE IF NOT EXISTS lyrics_translations_cache(cache_key TEXT PRIMARY KEY, song_id TEXT, artist TEXT, title TEXT, target_lang TEXT NOT NULL, detected_lang TEXT, lines_hash TEXT NOT NULL, translations_json TEXT NOT NULL, created_at INTEGER NOT NULL, hits INTEGER DEFAULT 1)",
       "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)",
@@ -216,16 +217,17 @@ async function getUserDailyQuota(chatId, env) {
     return { used: 0, limit: 10, remaining: 10, isAdmin: false, dayKey };
   }
   try {
-    let used = 0;
-    try {
-      const r = await env.MY_DB.prepare('SELECT used_count FROM user_upload_quota WHERE chat_id=? AND day_key=?').bind(uidNum, dayKey).first();
-      used = Math.max(0, Number(r && r.used_count) || 0);
-    } catch (e1) {
-      const r2 = await env.MY_DB.prepare('SELECT count FROM user_upload_quota WHERE user_id=? AND day_key=?').bind(uidNum, dayKey).first();
-      used = Math.max(0, Number(r2 && r2.count) || 0);
-    }
+    const r = await env.MY_DB.prepare(
+      'SELECT day_key, used_count FROM user_upload_quota_v2 WHERE chat_id=?'
+    ).bind(uidNum).first();
+    // Ignore records whose Tehran day key is not today: yesterday's uploads
+    // cannot keep today's quota exhausted.
+    const used = r && String(r.day_key || '') === dayKey
+      ? Math.max(0, Number(r.used_count) || 0)
+      : 0;
     return { used, limit: 10, remaining: Math.max(0, 10 - used), isAdmin: false, dayKey };
   } catch (e) {
+    console.warn('Mini App daily quota read failed:', e && e.message ? e.message : e);
     return { used: 0, limit: 10, remaining: 10, isAdmin: false, dayKey };
   }
 }
@@ -665,6 +667,20 @@ async function resolveSessionAccess(req, bodyObj, urlObj, env, opts = {}) {
         isAdmin: true,
         isMember: true,
         accessState: 'member',
+        transient: false,
+        guestToken: '',
+      };
+    }
+    // Playback-token issuance deliberately skips membership verification. The
+    // channel gate protects premium actions, not listening to the music library.
+    if (opts && opts.skipMembership) {
+      return {
+        authId,
+        sessionKey: authId,
+        isAuthenticated: true,
+        isAdmin: false,
+        isMember: false,
+        accessState: 'guest_preview',
         transient: false,
         guestToken: '',
       };
@@ -2964,7 +2980,7 @@ export async function handleMiniApp(req, env) {
     } catch (e) {}
     if (!song || !song.file_id) return json({ ok: false, error: 'NOT_FOUND' }, 404);
 
-    const access = await resolveSessionAccess(req, body, url, env);
+    const access = await resolveSessionAccess(req, body, url, env, { skipMembership: true });
     if (access.transient) {
       return json({
         ok: false,
@@ -2975,23 +2991,11 @@ export async function handleMiniApp(req, env) {
       }, 503);
     }
 
-    let guestPreview = null;
-    if (!access.isMember) {
-      const consumed = await consumeGuestPreviewTrack(access.sessionKey, Number(song.id) || songId, env);
-      guestPreview = consumed.guestPreview;
-      if (!consumed.allowed) {
-        return json({
-          ok: false,
-          error: 'PREVIEW_LIMIT_REACHED',
-          accessState: 'guest_preview',
-          isMember: false,
-          guestPreview,
-          guestToken: access.guestToken || '',
-          channelUsername: 'Grove_street_music',
-          channelUrl: CHANNEL_URL,
-        }, 403);
-      }
-    }
+    // Music playback is available to everyone. Guest status is reported for the
+    // UI only; it must never block stream-token issuance or audio playback.
+    const guestPreview = !access.isMember
+      ? await getGuestPreviewStatus(access.sessionKey, env)
+      : null;
 
     const expSec = Math.floor(Date.now() / 1000) + 1800;
     const sig = await signAudioStreamToken(song.file_id, access.sessionKey, expSec, env && env.BOT_TOKEN);
@@ -9170,7 +9174,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       themeChanged: 'پوسته تغییر یافت', playerModeChanged: 'حالت نمایش پلیر تغییر یافت', langChanged: 'زبان به فارسی تغییر یافت',
       selectedCount: '{n} انتخاب شده', songsCount: '{n} آهنگ', songSingle: '۱ آهنگ', plNamePrompt: 'نام پلی‌لیست را وارد کنید', refreshing: 'در حال بروزرسانی...',
       channelGateName: 'کانال رسمی Grove Music', joinChannelMsg: 'برای دسترسی کامل به کتابخانه موزیک و امکانات ابری، در کانال رسمی عضو شوید.', joinChannelBtn: 'عضویت در کانال تلگرام', checkJoinBtn: 'تأیید عضویت و ورود', notMemberYet: 'عضویت شما در کانال @Grove_street_music هنوز تأیید نشده است.',
-      accessMember: 'عضو کامل', accessGuest: 'پیش‌نمایش {used}/{limit}', accessChecking: 'در حال بررسی...', accessError: 'خطای موقت تأیید', retry: 'تلاش مجدد', continuePreview: 'ادامه در حالت پیش‌نمایش',
+      accessMember: 'عضو کامل', accessGuest: 'مهمان · پخش آزاد', accessChecking: 'در حال بررسی...', accessError: 'خطای موقت تأیید', retry: 'تلاش مجدد', continuePreview: 'ادامه در حالت پیش‌نمایش',
       previewLimitGateReason: 'سهمیه ۳ آهنگ کامل روزانه در حالت مهمان به پایان رسید. برای پخش نامحدود عضو کانال شوید!',
       featureGateReason: 'این قابلیت (ذخیره ابری، پلی‌لیست، کپی یا آپلود) مخصوص اعضای کانال است. بعد از عضویت، کار شما خودکار ادامه پیدا می‌کند.',
       memberGateReason: '🔒 قابلیت ویژه اعضای Grove\n\nبرای استفاده از این قابلیت، ابتدا در کانال رسمی Grove Music عضو شو.\nبا عضویت می‌تونی از امکانات ویژه این بخش استفاده کنی.',
@@ -9261,7 +9265,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       themeChanged: 'Theme changed', playerModeChanged: 'Player mode changed', langChanged: 'Language changed to English',
       selectedCount: '{n} Selected', songsCount: '{n} songs', songSingle: '1 song', plNamePrompt: 'Enter playlist name', refreshing: 'Refreshing...',
       channelGateName: 'Grove Music Official', joinChannelMsg: 'Join our official Telegram channel to unlock full playback, cloud playlists & uploads.', joinChannelBtn: 'Join Telegram Channel', checkJoinBtn: 'Verify Membership', notMemberYet: 'Your membership in @Grove_street_music has not been confirmed yet.',
-      accessMember: 'Full Member', accessGuest: 'Guest {used}/{limit}', accessChecking: 'Checking...', accessError: 'Verify Error', retry: 'Retry', continuePreview: 'Continue Preview',
+      accessMember: 'Full Member', accessGuest: 'Guest · Free playback', accessChecking: 'Checking...', accessError: 'Verify Error', retry: 'Retry', continuePreview: 'Continue Preview',
       previewLimitGateReason: 'You have played 3/3 free preview tracks today. Join @Grove_street_music for unlimited listening!',
       featureGateReason: 'Cloud playlists, copying, favorites sync & uploads require channel membership. Your action will resume automatically after joining.',
       memberGateReason: '🔒 Exclusive Grove Member Feature\n\nTo use this feature, please join the official Grove Music channel first.\nBy joining, you unlock all premium features and tools.',
@@ -9352,7 +9356,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       themeChanged: 'Тема изменена', playerModeChanged: 'Режим плеера изменён', langChanged: 'Язык: Русский',
       selectedCount: 'Выбрано: {n}', songsCount: '{n} треков', songSingle: '1 трек', plNamePrompt: 'Введите название плейлиста', refreshing: 'Обновление...',
       channelGateName: 'Официальный канал Grove Music', joinChannelMsg: 'Подпишитесь на официальный канал Telegram для безлимитного прослушивания и облачных плейлистов.', joinChannelBtn: 'Подписаться на канал', checkJoinBtn: 'Проверить подписку', notMemberYet: 'Вы ещё не подписались на канал @Grove_street_music.',
-      accessMember: 'Участник', accessGuest: 'Гость {used}/{limit}', accessChecking: 'Проверка...', accessError: 'Ошибка проверки', retry: 'Повторить', continuePreview: 'Продолжить предпросмотр',
+      accessMember: 'Участник', accessGuest: 'Гость · свободное воспроизведение', accessChecking: 'Проверка...', accessError: 'Ошибка проверки', retry: 'Повторить', continuePreview: 'Продолжить предпросмотр',
       previewLimitGateReason: 'Дневной лимит 3/3 бесплатных трека исчерпан. Подпишитесь для безлимита!',
       featureGateReason: 'Облачные плейлисты, копирование и загрузки доступны участникам канала. Действие продолжится после подписки.',
       memberGateReason: '🔒 Эксклюзивная функция для участников Grove\n\nЧтобы использовать эту функцию, сначала подпишитесь на официальный канал Grove Music.\nПодписка откроет доступ ко всем эксклюзивным возможностям.',
@@ -9443,7 +9447,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       themeChanged: 'تم تغيير السمة', playerModeChanged: 'تم تغيير وضع المشغل', langChanged: 'تم تغيير اللغة للعربية',
       selectedCount: '{n} محدد', songsCount: '{n} أغنية', songSingle: 'أغنية واحدة', plNamePrompt: 'أدخل اسم القائمة', refreshing: 'جارٍ التحديث...',
       channelGateName: 'قناة Grove Music الرسمية', joinChannelMsg: 'انضم إلى قناة تيليغرام الرسمية لفتح الاستماع غير المحدود وقوائم التشغيل السحابية.', joinChannelBtn: 'الانضمام إلى القناة', checkJoinBtn: 'تأكيد العضوية والمتابعة', notMemberYet: 'لم يتم تأكيد انضمامك إلى قناة @Grove_street_music بعد.',
-      accessMember: 'عضو كامل', accessGuest: 'معاينة {used}/{limit}', accessChecking: 'جارٍ التحقق...', accessError: 'خطأ مؤقت', retry: 'إعادة المحاولة', continuePreview: 'متابعة المعاينة',
+      accessMember: 'عضو كامل', accessGuest: 'ضيف · تشغيل مجاني', accessChecking: 'جارٍ التحقق...', accessError: 'خطأ مؤقت', retry: 'إعادة المحاولة', continuePreview: 'متابعة المعاينة',
       previewLimitGateReason: 'انتهت الحصة اليومية (3/3 أغاني) لوضع الضيف. انضم للقناة للاستماع بلا حدود!',
       featureGateReason: 'القوائم السحابية والنسخ والرفع تتطلب الاشتراك في القناة. سيتم إكمال طلبك تلقائياً بعد الانضمام.',
       memberGateReason: '🔒 ميزة حصرية لأعضاء Grove\n\nلاستخدام هذه الميزة، يرجى الانضمام إلى قناة Grove Music الرسمية أولاً.\nبالانضمام يمكنك الاستفادة من جميع الميزات الحصرية لهذا القسم.',
@@ -11208,7 +11212,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     } else if (state.accessState === 'guest_preview') {
       pill.classList.add('is-guest');
       var gp = state.guestPreview || { used: 0, limit: 3 };
-      lbl.textContent = t('accessGuest', { used: Math.max(0, Number(gp.used) || 0), limit: Math.max(1, Number(gp.limit) || 3) });
+      lbl.textContent = t('accessGuest');
     } else {
       pill.classList.add('is-checking');
       lbl.textContent = t('accessChecking');
