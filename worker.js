@@ -2,7 +2,15 @@
 // Grove Music Bot — v6.2 "Violet Ultra" (Full Features + Fixes)
 // ============================================================================
 
-import { GENRE_ORDER, handleMiniApp, mapGenresToMiniAppTabs, normalizeArtistTitle, scoreLyricsCandidate } from './miniapp.js';
+import {
+  GENRE_ORDER,
+  computeDailyMixPlan,
+  handleMiniApp,
+  mapGenresToMiniAppTabs,
+  normalizeArtistTitle,
+  scoreLyricsCandidate,
+  signAudioStreamToken
+} from './miniapp.js';
 
 const CHANNEL_ID = '@Grove_street_music';
 const CHANNEL_USERNAME = 'Grove_street_music';
@@ -553,13 +561,12 @@ function channelKeyboard(appUrl, songKey, hasVersions, songRowId = null) {
   return sanitizeKeyboard({ inline_keyboard: kb }, true);
 }
 
-// Keep only a readiness flag at module scope. A Promise shared between
-// separate Worker requests can outlive the request that created it and fail
-// under Cloudflare's cross-request promise isolation rules.
-let schemaReady = false;
+// Track schema initialization per DB binding so separate Worker or test DB
+// instances initialize cleanly without sharing promises across requests.
+const _workerSchemaReadyDbs = new WeakSet();
 async function ensureSchema(env) {
-  if (schemaReady) return;
   if (!env || !env.MY_DB) throw new Error('D1 binding MY_DB is unavailable');
+  if (_workerSchemaReadyDbs.has(env.MY_DB)) return;
 
   const q = [
     "CREATE TABLE IF NOT EXISTS songs(file_id TEXT PRIMARY KEY,title TEXT,artist TEXT,channel_msg_id INTEGER,album TEXT,genre TEXT,artwork_url TEXT,source TEXT DEFAULT 'channel',owner_id INTEGER,created_at INTEGER)",
@@ -571,7 +578,22 @@ async function ensureSchema(env) {
     "CREATE TABLE IF NOT EXISTS autogenre_jobs(song_rowid INTEGER PRIMARY KEY,status TEXT DEFAULT 'done',attempts INTEGER DEFAULT 0,last_error TEXT,updated_at TEXT)",
     "CREATE TABLE IF NOT EXISTS user_upload_quota(chat_id INTEGER,day_key TEXT,used_count INTEGER DEFAULT 0,PRIMARY KEY(chat_id,day_key))",
     "CREATE TABLE IF NOT EXISTS lyrics_cache(cache_key TEXT PRIMARY KEY,song_id TEXT,artist TEXT,title TEXT,duration_bucket INTEGER,synced INTEGER DEFAULT 0,time_scale REAL DEFAULT 1,lyrics TEXT NOT NULL,source TEXT,created_at INTEGER NOT NULL)",
-    "CREATE TABLE IF NOT EXISTS lyrics_translations_cache(cache_key TEXT PRIMARY KEY,song_id TEXT,artist TEXT,title TEXT,target_lang TEXT NOT NULL,detected_lang TEXT,lines_hash TEXT NOT NULL,translations_json TEXT NOT NULL,created_at INTEGER NOT NULL,hits INTEGER DEFAULT 1)"
+    "CREATE TABLE IF NOT EXISTS lyrics_translations_cache(cache_key TEXT PRIMARY KEY,song_id TEXT,artist TEXT,title TEXT,target_lang TEXT NOT NULL,detected_lang TEXT,lines_hash TEXT NOT NULL,translations_json TEXT NOT NULL,created_at INTEGER NOT NULL,hits INTEGER DEFAULT 1)",
+    "CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY,client_ref TEXT,owner_id TEXT NOT NULL,name TEXT NOT NULL,description TEXT DEFAULT '',visibility TEXT NOT NULL DEFAULT 'private',share_token TEXT,play_count INTEGER NOT NULL DEFAULT 0,is_featured INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS idx_playlists_owner ON playlists(owner_id,updated_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_playlists_visibility_updated ON playlists(visibility,updated_at DESC)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_playlists_share_token ON playlists(share_token)",
+    "CREATE INDEX IF NOT EXISTS idx_playlists_popular ON playlists(visibility,play_count DESC,updated_at DESC)",
+    "CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id TEXT NOT NULL,song_id INTEGER NOT NULL,position INTEGER NOT NULL DEFAULT 0,added_at INTEGER NOT NULL,PRIMARY KEY(playlist_id,song_id))",
+    "CREATE INDEX IF NOT EXISTS idx_playlist_tracks_pos ON playlist_tracks(playlist_id,position ASC,added_at ASC)",
+    "CREATE TABLE IF NOT EXISTS user_favorites(user_id TEXT NOT NULL,song_id INTEGER NOT NULL,added_at INTEGER NOT NULL,PRIMARY KEY(user_id,song_id))",
+    "CREATE INDEX IF NOT EXISTS idx_user_favorites_user_added ON user_favorites(user_id,added_at DESC)",
+    "CREATE TABLE IF NOT EXISTS listening_events(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,song_id INTEGER NOT NULL,event_type TEXT NOT NULL,played_seconds REAL DEFAULT 0,playlist_id TEXT,created_at INTEGER NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS idx_le_user_created ON listening_events(user_id,created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_le_song_type ON listening_events(song_id,event_type,created_at DESC)",
+    "CREATE TABLE IF NOT EXISTS daily_mixes(user_id TEXT NOT NULL,day_key TEXT NOT NULL,song_ids_json TEXT NOT NULL,breakdown_json TEXT,created_at INTEGER NOT NULL,refreshed_count INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,day_key))",
+    "CREATE TABLE IF NOT EXISTS user_preferences(user_id TEXT PRIMARY KEY,daily_mix_notify INTEGER NOT NULL DEFAULT 0,last_notified_day TEXT,updated_at INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS guest_preview_usage(user_id TEXT NOT NULL,day_key TEXT NOT NULL,used_count INTEGER NOT NULL DEFAULT 0,played_song_ids_json TEXT NOT NULL DEFAULT '[]',updated_at INTEGER NOT NULL,PRIMARY KEY(user_id,day_key))"
   ];
 
   // IF NOT EXISTS makes concurrent cold-start requests safe for table creation.
@@ -601,10 +623,7 @@ async function ensureSchema(env) {
     }
   }
 
-  // Do not destructively rename/drop user_upload_quota here. Older schemas
-  // are supported by the read/write fallback in the quota helpers below.
-  // This avoids two simultaneous first requests racing a DROP/RENAME sequence.
-  schemaReady = true;
+  _workerSchemaReadyDbs.add(env.MY_DB);
 }
 
 const getUserLang = async (id, env) => {
@@ -663,7 +682,7 @@ async function signMiniAppUid(uid, botToken) {
   }
 }
 
-async function buildMiniAppUrl(origin, lang, userId, env, songId = null, tab = null) {
+async function buildMiniAppUrl(origin, lang, userId, env, songId = null, tab = null, extraParams = null) {
   const safeLang = ['fa', 'en', 'ru', 'ar'].includes(String(lang || '')) ? lang : 'fa';
   let url = origin + '/app?lang=' + encodeURIComponent(safeLang);
   const cleanUid = userId != null ? String(userId).trim() : '';
@@ -680,6 +699,14 @@ async function buildMiniAppUrl(origin, lang, userId, env, songId = null, tab = n
   if (tab && /^[a-z0-9_-]{1,24}$/i.test(String(tab))) {
     url += '&tab=' + encodeURIComponent(String(tab));
   }
+  if (extraParams && typeof extraParams === 'object') {
+    if (extraParams.startapp && /^[a-z0-9_-]{1,64}$/i.test(String(extraParams.startapp))) {
+      url += '&startapp=' + encodeURIComponent(String(extraParams.startapp));
+    }
+    if (extraParams.playlist && /^[a-z0-9_-]{4,64}$/i.test(String(extraParams.playlist))) {
+      url += '&playlist=' + encodeURIComponent(String(extraParams.playlist));
+    }
+  }
   return url;
 }
 
@@ -690,13 +717,13 @@ export function inferMultiGenres(artist, title, rawGenres = []) {
   const addFromText = (value) => {
     const text = String(value || '').toLowerCase();
     if (!text) return;
-    if (/phonk|drift|krushfunk|super\s*slowed|kordhell|dvrst|mc\s*orsen|interworld|sxmpra|ghostface\s*playa|kslv|moondeity|playaphonk/.test(text)) out.add('Phonk');
+    if (/phonk|drift|krushfunk|super\s*slowed|automotivo|kordhell|dvrst|mc\s*orsen|interworld|sxmpra|ghostface\s*playa|kslv|moondeity|playaphonk/.test(text)) out.add('Phonk');
     if (/\bfunk\b|baile\s*funk|brazilian\s*funk|montagem|memphis\s*funk|carioca/.test(text)) out.add('Funk');
-    if (/\brap\b|\btrap\b|\bdrill\b|uk\s*drill|\bgrime\b|boom\s*bap|melodic\s*rap|cloud\s*rap|gangsta\s*rap|persian\s*rap/.test(text)) out.add('Rap');
-    if (/hip[\s-]?hop|hiphop/.test(text)) out.add('Hip-Hop');
-    if (/\bpop\b|synth[\s-]?pop|indie\s*pop|dance\s*pop|dream\s*pop|electropop|electro-?pop|psychedelic\s*pop|persian\s*pop|afrobeat/.test(text)) out.add('Pop');
-    if (/electronic|electro|edm|\bdance\b|house|techno|trance|dubstep|\bdnb\b|drum\s*(?:and|&)\s*bass|synthwave|future\s*bass|hardstyle|ambient|chillwave|uk\s*garage/.test(text)) out.add('Electronic');
-    if (/\brock\b|metal|punk|alternative\s*(?:rock|metal)|alt\s*(?:rock|metal)|indie\s*rock|hard\s*rock|grunge|psychedelic\s*rock|shoegaze/.test(text)) out.add('Rock');
+    if (/\brap\b|\btrap\b|\bdrill\b|uk\s*drill|\bgrime\b|boom\s*bap|melodic\s*rap|cloud\s*rap|gangsta\s*rap|persian\s*rap|رپ/.test(text)) out.add('Rap');
+    if (/hip[\s-]?hop|hiphop|هیپ\s*هاپ/.test(text)) out.add('Hip-Hop');
+    if (/\bpop\b|synth[\s-]?pop|indie\s*pop|dance\s*pop|dream\s*pop|electropop|electro-?pop|psychedelic\s*pop|persian\s*pop|afrobeat|پاپ/.test(text)) out.add('Pop');
+    if (/electronic|electro|edm|\bdance\b|house|techno|trance|dubstep|\bdnb\b|drum\s*(?:and|&)\s*bass|synthwave|future\s*bass|hardstyle|ambient|chillwave|uk\s*garage|الکترونیک/.test(text)) out.add('Electronic');
+    if (/\brock\b|metal|punk|alternative\s*(?:rock|metal)|alt\s*(?:rock|metal)|indie\s*rock|hard\s*rock|grunge|psychedelic\s*rock|shoegaze|راک/.test(text)) out.add('Rock');
     if (/r\s*&\s*b|\brnb\b|\bsoul\b|neo[\s-]?soul/.test(text)) out.add('R&B');
     if (/lo-?fi|lofi/.test(text)) out.add('Lofi');
   };
@@ -1074,6 +1101,7 @@ export async function processAutoGenreWave(env, opts = {}) {
   const C = cfg(env);
 
   let waveSubrequests = 0;
+  let anyGenresUpdated = false;
   let lastProgressEditAt = Date.now();
   let lastProgressCount = Number(job.processedTotal) || 0;
   const waveId = 'w_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
@@ -1181,9 +1209,12 @@ export async function processAutoGenreWave(env, opts = {}) {
             job.apiCallsUsed = (Number(job.apiCallsUsed) || 0) + 1;
 
             const rawGenres = [];
+            const cleanMeta = normalizeArtistTitle(artist, title);
+            const cleanArtist = cleanMeta && cleanMeta.artist ? cleanMeta.artist : (artist === 'Unknown Artist' ? '' : artist);
+            const cleanTitle = cleanMeta && cleanMeta.title ? cleanMeta.title : (title === 'Unknown Title' ? '' : title);
             const query = [
-              artist === 'Unknown Artist' ? '' : artist,
-              title === 'Unknown Title' ? '' : title
+              artist === 'Unknown Artist' ? '' : cleanArtist,
+              title === 'Unknown Title' ? '' : cleanTitle
             ].filter(Boolean).join(' ').trim();
 
             if (query) {
@@ -1216,10 +1247,56 @@ export async function processAutoGenreWave(env, opts = {}) {
                 }
               }
 
+              // Artist-only iTunes fallback when exact track lookup found no genre
+              if (!rawGenres.length && isRealArtist && cleanArtist && cleanArtist !== query && waveSubrequests + 1 <= (MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS)) {
+                waveSubrequests += 1;
+                try {
+                  const iaRes = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(cleanArtist) + '&entity=song&limit=1', { signal: AbortSignal.timeout(3000) });
+                  if (iaRes.ok) {
+                    const iad = await iaRes.json();
+                    if (iad && iad.results && iad.results[0] && iad.results[0].primaryGenreName) {
+                      rawGenres.push(iad.results[0].primaryGenreName);
+                    }
+                  }
+                } catch (e) {}
+              }
+
+              // Optional Spotify artist genre fallback if configured
+              if (!rawGenres.length && isRealArtist && cleanArtist && C.SP_ID && C.SP_SEC && !String(C.SP_ID).startsWith('MY_') && !String(C.SP_SEC).startsWith('MY_') && waveSubrequests + 2 <= (MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS)) {
+                waveSubrequests += 2;
+                try {
+                  const tokRes = await fetch('https://accounts.spotify.com/api/token', {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/x-www-form-urlencoded',
+                      Authorization: 'Basic ' + btoa(C.SP_ID + ':' + C.SP_SEC)
+                    },
+                    body: 'grant_type=client_credentials',
+                    signal: AbortSignal.timeout(3000)
+                  });
+                  if (tokRes.ok) {
+                    const tokData = await tokRes.json();
+                    if (tokData && tokData.access_token) {
+                      const spSearch = await fetch('https://api.spotify.com/v1/search?q=' + encodeURIComponent(cleanArtist) + '&type=artist&limit=1', {
+                        headers: { Authorization: 'Bearer ' + tokData.access_token },
+                        signal: AbortSignal.timeout(3000)
+                      });
+                      if (spSearch.ok) {
+                        const spData = await spSearch.json();
+                        const spArtist = spData && spData.artists && spData.artists.items && spData.artists.items[0];
+                        if (spArtist && Array.isArray(spArtist.genres)) {
+                          spArtist.genres.slice(0, 4).forEach(g => rawGenres.push(g));
+                        }
+                      }
+                    }
+                  }
+                } catch (e) {}
+              }
+
               if (!rawGenres.length && C.LASTFM && isRealArtist && waveSubrequests + 1 <= (MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS)) {
                 waveSubrequests += 1;
                 try {
-                  const lf = await fetch('https://ws.audioscrobbler.com/2.0/?method=artist.getTopTags&api_key=' + encodeURIComponent(C.LASTFM) + '&artist=' + encodeURIComponent(artist) + '&format=json', { signal: AbortSignal.timeout(3000) });
+                  const lf = await fetch('https://ws.audioscrobbler.com/2.0/?method=artist.getTopTags&api_key=' + encodeURIComponent(C.LASTFM) + '&artist=' + encodeURIComponent(cleanArtist || artist) + '&format=json', { signal: AbortSignal.timeout(3000) });
                   if (lf.ok) {
                     const ld = await lf.json();
                     if (ld && ld.toptags && ld.toptags.tag) {
@@ -1236,7 +1313,7 @@ export async function processAutoGenreWave(env, opts = {}) {
                   const ai = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
                     messages: [
                       { role: 'system', content: 'Reply ONLY with 1-3 comma-separated genres chosen from: Phonk, Funk, Hip-Hop, Pop, Rap, Electronic, Rock, R&B, Lofi. No explanations.' },
-                      { role: 'user', content: 'Artist: ' + artist + ', Title: ' + title }
+                      { role: 'user', content: 'Artist: ' + (cleanArtist || artist) + ', Title: ' + (cleanTitle || title) }
                     ],
                     temperature: 0.1,
                     max_tokens: 28
@@ -1259,6 +1336,7 @@ export async function processAutoGenreWave(env, opts = {}) {
           if (detected.length > 0) {
             genreString = detected.slice(0, 5).join(', ');
             await env.MY_DB.prepare('UPDATE songs SET genre=? WHERE rowid=?').bind(genreString, songRowId).run();
+            anyGenresUpdated = true;
             job.categorizedTotal = (Number(job.categorizedTotal) || 0) + 1;
             if (resolvedViaLocal) {
               job.localMatchedTotal = (Number(job.localMatchedTotal) || 0) + 1;
@@ -1319,6 +1397,13 @@ export async function processAutoGenreWave(env, opts = {}) {
   } finally {
     job.lockTs = 0;
     job.updatedAt = Date.now();
+    if (anyGenresUpdated) {
+      try {
+        await env.MY_DB.prepare(
+          "INSERT INTO settings(key,value) VALUES('genres_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+        ).bind(String(Date.now())).run();
+      } catch (e) {}
+    }
     try {
       job.remainingAfter = await countRemainingAutoGenreTracks(env);
     } catch (e) {}
@@ -1789,7 +1874,8 @@ async function sendMiniAppLaunchMessage(chatId, lang, origin, env, opts = {}) {
   const t = T[lang] || T.fa;
   const tab = opts.tab || null;
   const songId = opts.songId || null;
-  const appUrl = await buildMiniAppUrl(origin, lang, chatId, env, songId, tab);
+  const extraParams = opts.extraParams || null;
+  const appUrl = await buildMiniAppUrl(origin, lang, chatId, env, songId, tab, extraParams);
   const customText = opts.text || ('🎧 <b>Grove Music Player</b>\n\n' + (t.player_prompt || ''));
   return tgApi('sendMessage', {
     chat_id: chatId,
@@ -1989,7 +2075,9 @@ async function handleAudioMessage(m, origin, env) {
     const reliable = artist !== 'Unknown Artist' && !aF && title !== 'Unknown Title' && !tF && !wasDirty;
     const C = cfg(env);
     if (!reliable) {
-      const pub = origin + '/audio/' + encodeURIComponent(fileId);
+      const shazamExp = Math.floor(Date.now() / 1000) + 600;
+      const shazamToken = await signAudioStreamToken(fileId, 'worker_shazam', shazamExp, env && env.BOT_TOKEN);
+      const pub = origin + '/audio/' + encodeURIComponent(fileId) + (shazamToken ? ('?st=' + encodeURIComponent(shazamToken) + '&exp=' + shazamExp + '&suid=worker_shazam') : '');
       let ok = false, ti = 0;
       while (ti < C.APIFY.length && !ok) {
         try {
@@ -2264,20 +2352,37 @@ async function handleTextCommand(m, origin, env, ctx = null) {
   const senderId = Number(m.from && m.from.id || chatId);
   const isAdmin = isAdminUser(senderId);
 
-  // A channel deep-link cannot launch a Web App itself. Once the user opens
-  // the bot and presses Start, send a private message with a valid Web App button.
+  // Progressive Access deep links launch the Mini App directly; the Mini App
+  // enforces server-side guest preview limits (3 tracks/day) and contextual Force Join.
   if (text === '/start open_app') {
     const l = await getUserLang(chatId, env);
-    if (!isAdmin) {
-      const isMember = await checkMembership(senderId, env);
-      if (!isMember) {
-        await saveForceJoinPending(chatId, { type: 'open_app', origin }, env);
-        return sendForceJoin(chatId, env);
-      }
-      await cleanupForceJoinMsg(chatId, env);
-      await consumeForceJoinPending(chatId, env);
-    }
     return sendMiniAppLaunchMessage(chatId, l, origin, env);
+  }
+
+  if (/^\/start(?:@\w+)?\s+playlist_([a-z0-9_-]{4,64})$/i.test(text)) {
+    const token = text.match(/^\/start(?:@\w+)?\s+playlist_([a-z0-9_-]{4,64})$/i)[1];
+    const l = await getUserLang(chatId, env);
+    const pl = await env.MY_DB.prepare("SELECT name FROM playlists WHERE share_token=? AND visibility='public'").bind(token).first();
+    const label = pl && pl.name
+      ? ('🎶 <b>' + escapeHtml(pl.name) + '</b>\n\n' + (l === 'fa' ? 'برای مشاهده و پخش پلی‌لیست، دکمه زیر را بزنید:' : 'Tap below to open and listen to this public playlist:'))
+      : (l === 'fa' ? '🎶 برای مشاهده پلی‌لیست اشتراکی، دکمه زیر را بزنید:' : '🎶 Tap below to open the shared playlist:');
+    return sendMiniAppLaunchMessage(chatId, l, origin, env, {
+      extraParams: { startapp: 'playlist_' + token, playlist: token },
+      text: label,
+      btnText: l === 'fa' ? '🎶 باز کردن پلی‌لیست' : '🎶 Open Playlist'
+    });
+  }
+
+  if (/^\/start(?:@\w+)?\s+dailymix$/i.test(text)) {
+    const l = await getUserLang(chatId, env);
+    return sendMiniAppLaunchMessage(chatId, l, origin, env, {
+      tab: 'dailymix',
+      extraParams: { startapp: 'dailymix' },
+      text: l === 'fa'
+        ? '✨ <b>Grove Daily Mix</b>\n\nمیکس شخصی امروز شما آماده است! برای شنیدن دکمه زیر را بزنید:'
+        : '✨ <b>Grove Daily Mix</b>\n\nYour personalized daily mix is ready! Tap below to listen:',
+      btnText: l === 'fa' ? '✨ باز کردن Daily Mix' : '✨ Open Daily Mix'
+    });
   }
 
   if (/^\/start(?:@\w+)?\s+mysongs(?:\s|$)/i.test(text)) {
@@ -2298,15 +2403,6 @@ async function handleTextCommand(m, origin, env, ctx = null) {
     const songId = parseInt(text.split('_')[1], 10);
     const l = await getUserLang(chatId, env);
     const t = T[l] || T.fa;
-    if (!isAdmin) {
-      const isMember = await checkMembership(senderId, env);
-      if (!isMember) {
-        await saveForceJoinPending(chatId, { type: 'song', songId, origin }, env);
-        return sendForceJoin(chatId, env);
-      }
-      await cleanupForceJoinMsg(chatId, env);
-      await consumeForceJoinPending(chatId, env);
-    }
     const song = songId > 0
       ? await env.MY_DB.prepare('SELECT rowid AS id, artist, title FROM songs WHERE rowid=?').bind(songId).first()
       : null;
@@ -2315,6 +2411,7 @@ async function handleTextCommand(m, origin, env, ctx = null) {
     }
     return sendMiniAppLaunchMessage(chatId, l, origin, env, {
       songId: song.id,
+      extraParams: { startapp: 'song_' + song.id },
       text: '🎵 <b>' + escapeHtml(song.artist) + ' - ' + escapeHtml(song.title) + '</b>\n\n' + (t.player_prompt || '')
     });
   }
@@ -2718,10 +2815,17 @@ async function handleTextCommand(m, origin, env, ctx = null) {
       if (target.startsWith('#')) {
         const rowid = parseInt(target.slice(1));
         await env.MY_DB.prepare('UPDATE songs SET genre=? WHERE rowid=?').bind(g, rowid).run();
+        await env.MY_DB.prepare("INSERT INTO settings(key,value) VALUES('genres_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(String(Date.now())).run();
         return send(`✅ #${rowid} genre set to: ${g}`);
       }
       await env.MY_DB.prepare('UPDATE songs SET genre=? WHERE lower(title)=lower(?) OR lower(artist)=lower(?)').bind(g, target, target).run();
+      await env.MY_DB.prepare("INSERT INTO settings(key,value) VALUES('genres_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(String(Date.now())).run();
       return send(`✅ Genre updated to: ${g}`);
+    }
+    if (/^\/(?:setgener|setgenre|autogenre)(?:@\w+)?\s+recheck(?:\s|$)/i.test(text)) {
+      await env.MY_DB.prepare(
+        `DELETE FROM autogenre_jobs WHERE song_rowid IN (SELECT rowid FROM songs WHERE ${UNCLASSIFIED_GENRE_SQL})`
+      ).run();
     }
     return runAutoGenreClassification(chatId, env, l, { origin, ctx, actorId: senderId });
   }
@@ -3178,8 +3282,16 @@ export async function handleBotRequest(req, env, ctx = null) {
     return new Response('Grove Music Bot is active & running.', { status: 200 });
   }
   try {
+    await ensureSchema(env);
     const update = await req.json();
     const origin = new URL(req.url).origin;
+    if (origin && /^https?:\/\//i.test(origin) && !origin.includes('grove.test')) {
+      try {
+        await env.MY_DB.prepare(
+          "INSERT INTO settings(key,value) VALUES('app_origin',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+        ).bind(origin).run();
+      } catch (e) {}
+    }
     
     // ✅ ذخیره خودکار پست‌های کانال (اگر ادمین مستقیماً فایل صوتی در کانال بفرستد)
     if (update.channel_post) {
@@ -3410,7 +3522,113 @@ export const groveMusicWorker = {
     } catch (e) {
       console.error('scheduled autogenre error:', e);
     }
+
+    // Opt-in Daily Mix notifications (strictly opt-in via user_preferences.daily_mix_notify = 1)
+    try {
+      await dispatchOptInDailyMixNotifications(env);
+    } catch (e) {
+      console.error('scheduled daily mix notify error:', e);
+    }
   }
 };
+
+/**
+ * @param {any} env
+ * @param {string | null} [originOverride]
+ */
+export async function dispatchOptInDailyMixNotifications(env, originOverride = '') {
+  if (!env || !env.MY_DB || !env.BOT_TOKEN) return { sent: 0 };
+  const dayKey = getTehranDayKey();
+  let origin = originOverride || env.APP_URL || env.WORKER_URL || '';
+  if (!origin) {
+    try {
+      const sRow = await env.MY_DB.prepare("SELECT value FROM settings WHERE key='app_origin'").first();
+      if (sRow && sRow.value) origin = sRow.value;
+    } catch (e) {}
+  }
+  if (!origin) origin = 'https://' + BOT_USERNAME + '.workers.dev';
+
+  let optedUsers = [];
+  try {
+    const res = await env.MY_DB.prepare(
+      "SELECT user_id FROM user_preferences WHERE daily_mix_notify = 1 AND (last_notified_day IS NULL OR last_notified_day != '') AND (last_notified_day IS NULL OR last_notified_day != ?) LIMIT 25"
+    ).bind(dayKey).all();
+    optedUsers = (res && res.results) || [];
+  } catch (e) {
+    return { sent: 0 };
+  }
+  if (!optedUsers.length) return { sent: 0 };
+
+  let catalog = [];
+  try {
+    const cRes = await env.MY_DB.prepare(
+      'SELECT rowid AS id, file_id, title, artist, album, genre, artwork_url, source, owner_id, created_at FROM songs ORDER BY rowid DESC LIMIT 400'
+    ).all();
+    catalog = (cRes && cRes.results) || [];
+  } catch (e) {}
+
+  let sentCount = 0;
+  const nowSec = Math.floor(Date.now() / 1000);
+  for (const row of optedUsers) {
+    const userId = String(row.user_id || '').trim();
+    const numId = Number(userId);
+    if (!userId || !Number.isFinite(numId) || numId <= 0) continue;
+
+    try {
+      if (!isAdminUser(numId)) {
+        const isMember = await checkMembership(numId, env);
+        if (!isMember) continue;
+      }
+
+      if (catalog.length > 0) {
+        const existingMix = await env.MY_DB.prepare(
+          'SELECT song_ids_json FROM daily_mixes WHERE user_id=? AND day_key=?'
+        ).bind(userId, dayKey).first();
+        if (!existingMix) {
+          const evRes = await env.MY_DB.prepare(
+            'SELECT song_id, event_type, played_seconds, created_at FROM listening_events WHERE user_id=? ORDER BY created_at DESC LIMIT 300'
+          ).bind(userId).all();
+          const favRes = await env.MY_DB.prepare(
+            'SELECT song_id FROM user_favorites WHERE user_id=?'
+          ).bind(userId).all();
+          const plan = computeDailyMixPlan(
+            catalog,
+            (evRes && evRes.results) || [],
+            ((favRes && favRes.results) || []).map(r => Number(r.song_id)),
+            dayKey
+          );
+          await env.MY_DB.prepare(
+            'INSERT INTO daily_mixes(user_id, day_key, song_ids_json, breakdown_json, created_at, refreshed_count) VALUES(?,?,?,?,?,0) ON CONFLICT(user_id, day_key) DO NOTHING'
+          ).bind(userId, dayKey, JSON.stringify(plan.trackIds || []), JSON.stringify(plan.breakdown || {}), nowSec).run();
+        }
+      }
+
+      const l = await getUserLang(numId, env);
+      const notifyText = l === 'fa'
+        ? '✨ <b>Grove Daily Mix امروز شما آماده شد!</b>\n\n۲۰ آهنگ تازه بر اساس سلیقه و گوش‌دادن‌های اخیرتان انتخاب شده است.'
+        : l === 'ru'
+          ? '✨ <b>Ваш Grove Daily Mix на сегодня готов!</b>\n\n20 треков, подобранных специально под ваш вкус.'
+          : l === 'ar'
+            ? '✨ <b>مزيج Grove اليومي الخاص بك جاهز الآن!</b>\n\nتم اختيار ٢٠ أغنية تناسب ذوقك اليوم.'
+            : '✨ <b>Your Grove Daily Mix is ready!</b>\n\n20 personalized tracks curated from your recent listening.';
+      const btnLabel = l === 'fa' ? '✨ باز کردن Daily Mix' : (l === 'ru' ? '✨ Открыть Daily Mix' : (l === 'ar' ? '✨ فتح Daily Mix' : '✨ OPEN DAILY MIX'));
+
+      await sendMiniAppLaunchMessage(numId, l, origin, env, {
+        tab: 'dailymix',
+        extraParams: { startapp: 'dailymix' },
+        text: notifyText,
+        btnText: btnLabel
+      });
+
+      await env.MY_DB.prepare(
+        'UPDATE user_preferences SET last_notified_day=?, updated_at=? WHERE user_id=?'
+      ).bind(dayKey, nowSec, userId).run();
+      sentCount++;
+    } catch (e) {
+      console.error('Daily Mix notify error for user', userId, e);
+    }
+  }
+  return { sent: sentCount };
+}
 
 export default groveMusicWorker;
