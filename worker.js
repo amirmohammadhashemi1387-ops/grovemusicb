@@ -602,8 +602,10 @@ async function ensureSchema(env) {
     "CREATE TABLE IF NOT EXISTS user_upload_quota(chat_id INTEGER,day_key TEXT,used_count INTEGER DEFAULT 0,PRIMARY KEY(chat_id,day_key))",
     "CREATE TABLE IF NOT EXISTS lyrics_cache(cache_key TEXT PRIMARY KEY,song_id TEXT,artist TEXT,title TEXT,duration_bucket INTEGER,synced INTEGER DEFAULT 0,time_scale REAL DEFAULT 1,lyrics TEXT NOT NULL,source TEXT,created_at INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS lyrics_translations_cache(cache_key TEXT PRIMARY KEY,song_id TEXT,artist TEXT,title TEXT,target_lang TEXT NOT NULL,detected_lang TEXT,lines_hash TEXT NOT NULL,translations_json TEXT NOT NULL,created_at INTEGER NOT NULL,hits INTEGER DEFAULT 1)",
-    "CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY,client_ref TEXT,owner_id TEXT NOT NULL,name TEXT NOT NULL,description TEXT DEFAULT '',visibility TEXT NOT NULL DEFAULT 'private',share_token TEXT,play_count INTEGER NOT NULL DEFAULT 0,is_featured INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY,client_ref TEXT,owner_id TEXT NOT NULL,owner_name TEXT NOT NULL DEFAULT '',name TEXT NOT NULL,description TEXT DEFAULT '',artwork_url TEXT NOT NULL DEFAULT '',visibility TEXT NOT NULL DEFAULT 'private',share_token TEXT,play_count INTEGER NOT NULL DEFAULT 0,is_featured INTEGER NOT NULL DEFAULT 0,custom_position INTEGER NOT NULL DEFAULT 0,published_at INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id TEXT NOT NULL,song_id INTEGER NOT NULL,position INTEGER NOT NULL DEFAULT 0,added_at INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(playlist_id,song_id))",
+    "CREATE TABLE IF NOT EXISTS playlist_likes(id INTEGER PRIMARY KEY AUTOINCREMENT,playlist_id TEXT NOT NULL,user_id TEXT NOT NULL,created_at INTEGER NOT NULL,UNIQUE(playlist_id,user_id))",
+    "CREATE TABLE IF NOT EXISTS playlist_events(id INTEGER PRIMARY KEY AUTOINCREMENT,playlist_id TEXT NOT NULL,user_id TEXT NOT NULL,event_type TEXT NOT NULL,created_at INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS user_favorites(user_id TEXT NOT NULL,song_id INTEGER NOT NULL,added_at INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,song_id))",
     "CREATE TABLE IF NOT EXISTS listening_events(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,song_id INTEGER NOT NULL,event_type TEXT NOT NULL,played_seconds REAL DEFAULT 0,playlist_id TEXT,created_at INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS daily_mixes(user_id TEXT NOT NULL,day_key TEXT NOT NULL,song_ids_json TEXT NOT NULL,breakdown_json TEXT,created_at INTEGER NOT NULL,refreshed_count INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,day_key))",
@@ -632,11 +634,15 @@ async function ensureSchema(env) {
   ]);
   await ensureTableColumns(env.MY_DB, 'playlists', [
     ['client_ref', "TEXT DEFAULT ''"],
+    ['owner_name', "TEXT NOT NULL DEFAULT ''"],
     ['description', "TEXT DEFAULT ''"],
+    ['artwork_url', "TEXT NOT NULL DEFAULT ''"],
     ['visibility', "TEXT NOT NULL DEFAULT 'private'"],
     ['share_token', 'TEXT'],
     ['play_count', 'INTEGER NOT NULL DEFAULT 0'],
     ['is_featured', 'INTEGER NOT NULL DEFAULT 0'],
+    ['custom_position', 'INTEGER NOT NULL DEFAULT 0'],
+    ['published_at', 'INTEGER NOT NULL DEFAULT 0'],
     ['created_at', 'INTEGER NOT NULL DEFAULT 0'],
     ['updated_at', 'INTEGER NOT NULL DEFAULT 0']
   ]);
@@ -659,10 +665,17 @@ async function ensureSchema(env) {
   // 3. Create indexes safely (each in try/catch to ensure schema readiness never fails)
   const indexes = [
     "CREATE INDEX IF NOT EXISTS idx_playlists_owner ON playlists(owner_id,updated_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_playlists_owner_pos ON playlists(owner_id,custom_position ASC,updated_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_playlists_visibility_updated ON playlists(visibility,updated_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_playlists_visibility_published ON playlists(visibility,published_at DESC,updated_at DESC)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_playlists_share_token ON playlists(share_token)",
     "CREATE INDEX IF NOT EXISTS idx_playlists_popular ON playlists(visibility,play_count DESC,updated_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_playlists_featured ON playlists(visibility,is_featured DESC,updated_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_playlist_tracks_pos ON playlist_tracks(playlist_id,position ASC,added_at ASC)",
+    "CREATE INDEX IF NOT EXISTS idx_playlist_tracks_song ON playlist_tracks(song_id)",
+    "CREATE INDEX IF NOT EXISTS idx_playlist_likes_playlist ON playlist_likes(playlist_id,created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_playlist_likes_user ON playlist_likes(user_id,playlist_id)",
+    "CREATE INDEX IF NOT EXISTS idx_playlist_events_pl_type_created ON playlist_events(playlist_id,event_type,created_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_user_favorites_user_added ON user_favorites(user_id,added_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_le_user_created ON listening_events(user_id,created_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_le_song_type ON listening_events(song_id,event_type,created_at DESC)"
@@ -2833,6 +2846,21 @@ async function handleTextCommand(m, origin, env, ctx = null) {
     await clearState(chatId, env);
     if (wasAddingVersions) return send('✅ حالت افزودن ورژن پایان یافت.');
     return send(t.done);
+  }
+
+  if ((text.startsWith('/featureplaylist ') || text.startsWith('/unfeatureplaylist ')) && isAdmin) {
+    const featuredFlag = text.startsWith('/featureplaylist ') ? 1 : 0;
+    const targetKey = text.split(/\s+/).slice(1).join(' ').trim();
+    if (!targetKey) return send('Usage: /featureplaylist <playlist_id|share_token>');
+    const pl = await env.MY_DB.prepare(
+      "SELECT id, name, visibility FROM playlists WHERE id=? OR share_token=?"
+    ).bind(targetKey, targetKey).first();
+    if (!pl) return send('❌ Playlist not found.');
+    if (featuredFlag === 1 && pl.visibility !== 'public') {
+      return send('⚠️ Only public playlists can be featured.');
+    }
+    await env.MY_DB.prepare('UPDATE playlists SET is_featured=? WHERE id=?').bind(featuredFlag, pl.id).run();
+    return send((featuredFlag ? '⭐ Featured: ' : '➖ Unfeatured: ') + escapeHtml(pl.name || pl.id));
   }
 
   if (text.startsWith('/addlink ') && isAdmin) {
