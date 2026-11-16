@@ -37,11 +37,11 @@ const VALID_LANGS = new Set(['fa', 'en', 'ru', 'ar']);
 
 export const GENRE_ALIAS_MAP = {
   // The visible chips are category groups. A track can match more than one group.
-  funkphonk: ['phonk', 'funk', 'drift phonk', 'baile funk', 'brazilian funk', 'montagem', 'memphis funk', 'krushfunk', 'phonk house', 'super slowed'],
-  hippoppop: ['hip-hop', 'hip hop', 'hiphop', 'pop', 'synthpop', 'synth-pop', 'indie pop', 'dance pop', 'dream pop', 'electropop', 'electro-pop', 'psychedelic pop', 'r&b', 'rnb', 'soul', 'afrobeats', 'afrobeat', 'persian pop'],
+  funkphonk: ['phonk', 'funk', 'drift phonk', 'baile funk', 'brazilian funk', 'montagem', 'memphis funk', 'krushfunk', 'phonk house', 'super slowed', 'automotivo'],
+  hippoppop: ['hip-hop', 'hip hop', 'hiphop', 'pop', 'synthpop', 'synth-pop', 'indie pop', 'dance pop', 'dream pop', 'electropop', 'electro-pop', 'psychedelic pop', 'r&b', 'rnb', 'soul', 'afrobeats', 'afrobeat', 'persian pop', 'persian hip-hop'],
   rap: ['rap', 'trap', 'drill', 'uk drill', 'grime', 'boom bap', 'melodic rap', 'cloud rap', 'gangsta rap', 'persian rap'],
-  electronic: ['electronic', 'electro', 'edm', 'dance', 'house', 'techno', 'trance', 'dubstep', 'dnb', 'drum and bass', 'synthwave', 'future bass', 'lofi', 'lo-fi', 'ambient', 'chillwave', 'phonk house'],
-  rock: ['rock', 'metal', 'punk', 'alternative rock', 'alt rock', 'indie rock', 'psychedelic rock', 'neo-psychedelia', 'grunge', 'hard rock', 'alt metal'],
+  electronic: ['electronic', 'electro', 'edm', 'dance', 'house', 'deep house', 'tech house', 'techno', 'trance', 'dubstep', 'dnb', 'drum and bass', 'synthwave', 'future bass', 'lofi', 'lo-fi', 'ambient', 'chillwave', 'phonk house'],
+  rock: ['rock', 'metal', 'punk', 'alternative rock', 'alt rock', 'indie rock', 'psychedelic rock', 'neo-psychedelia', 'grunge', 'hard rock', 'alt metal', 'post-punk'],
 };
 
 export const GENRE_ORDER = ['funkphonk', 'hippoppop', 'rap', 'electronic', 'rock'];
@@ -62,9 +62,9 @@ const IGNORED_GENRE_TOKENS = new Set(['trend', 'remix', 'bass', 'other', 'all', 
 const MONTH_NAMES_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const TRANSLATE_LANGS = new Set(['fa', 'en', 'ru', 'ar']);
 
-let _miniSchemaReady = false;
-async function ensureMiniAppSchema(env) {
-  if (_miniSchemaReady || !env || !env.MY_DB) return;
+const _schemaReadyDbs = new WeakSet();
+export async function ensureMiniAppSchema(env) {
+  if (!env || !env.MY_DB || _schemaReadyDbs.has(env.MY_DB)) return;
 
   try {
     // Ensure the base table exists before applying additive migrations. Each
@@ -103,10 +103,48 @@ async function ensureMiniAppSchema(env) {
     await env.MY_DB.prepare(
       'CREATE TABLE IF NOT EXISTS lyrics_translations_cache(cache_key TEXT PRIMARY KEY, song_id TEXT, artist TEXT, title TEXT, target_lang TEXT NOT NULL, detected_lang TEXT, lines_hash TEXT NOT NULL, translations_json TEXT NOT NULL, created_at INTEGER NOT NULL, hits INTEGER DEFAULT 1)'
     ).run();
+    await env.MY_DB.prepare(
+      'CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)'
+    ).run();
+
+    // Feature 1: Cloud Playlists & Public Sharing + Cloud Favorites
+    await env.MY_DB.prepare(
+      "CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY, client_ref TEXT, owner_id TEXT NOT NULL, name TEXT NOT NULL, description TEXT DEFAULT '', visibility TEXT NOT NULL DEFAULT 'private', share_token TEXT, play_count INTEGER NOT NULL DEFAULT 0, is_featured INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"
+    ).run();
+    await env.MY_DB.prepare('CREATE INDEX IF NOT EXISTS idx_playlists_owner ON playlists(owner_id, updated_at DESC)').run();
+    await env.MY_DB.prepare('CREATE INDEX IF NOT EXISTS idx_playlists_visibility_updated ON playlists(visibility, updated_at DESC)').run();
+    await env.MY_DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_playlists_share_token ON playlists(share_token)').run();
+    await env.MY_DB.prepare('CREATE INDEX IF NOT EXISTS idx_playlists_popular ON playlists(visibility, play_count DESC, updated_at DESC)').run();
+    await env.MY_DB.prepare(
+      'CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id TEXT NOT NULL, song_id INTEGER NOT NULL, position INTEGER NOT NULL DEFAULT 0, added_at INTEGER NOT NULL, PRIMARY KEY(playlist_id, song_id))'
+    ).run();
+    await env.MY_DB.prepare('CREATE INDEX IF NOT EXISTS idx_playlist_tracks_pos ON playlist_tracks(playlist_id, position ASC, added_at ASC)').run();
+    await env.MY_DB.prepare(
+      'CREATE TABLE IF NOT EXISTS user_favorites(user_id TEXT NOT NULL, song_id INTEGER NOT NULL, added_at INTEGER NOT NULL, PRIMARY KEY(user_id, song_id))'
+    ).run();
+    await env.MY_DB.prepare('CREATE INDEX IF NOT EXISTS idx_user_favorites_user_added ON user_favorites(user_id, added_at DESC)').run();
+
+    // Feature 2: Listening Analytics, Daily Mixes, User Notification Opt-in
+    await env.MY_DB.prepare(
+      'CREATE TABLE IF NOT EXISTS listening_events(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, song_id INTEGER NOT NULL, event_type TEXT NOT NULL, played_seconds REAL DEFAULT 0, playlist_id TEXT, created_at INTEGER NOT NULL)'
+    ).run();
+    await env.MY_DB.prepare('CREATE INDEX IF NOT EXISTS idx_le_user_created ON listening_events(user_id, created_at DESC)').run();
+    await env.MY_DB.prepare('CREATE INDEX IF NOT EXISTS idx_le_song_type ON listening_events(song_id, event_type, created_at DESC)').run();
+    await env.MY_DB.prepare(
+      'CREATE TABLE IF NOT EXISTS daily_mixes(user_id TEXT NOT NULL, day_key TEXT NOT NULL, song_ids_json TEXT NOT NULL, breakdown_json TEXT, created_at INTEGER NOT NULL, refreshed_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, day_key))'
+    ).run();
+    await env.MY_DB.prepare(
+      'CREATE TABLE IF NOT EXISTS user_preferences(user_id TEXT PRIMARY KEY, daily_mix_notify INTEGER NOT NULL DEFAULT 0, last_notified_day TEXT, updated_at INTEGER NOT NULL)'
+    ).run();
+
+    // Feature 3: Server-Enforced Smart Force Join Guest Preview Quota (3/day)
+    await env.MY_DB.prepare(
+      "CREATE TABLE IF NOT EXISTS guest_preview_usage(user_id TEXT NOT NULL, day_key TEXT NOT NULL, used_count INTEGER NOT NULL DEFAULT 0, played_song_ids_json TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, day_key))"
+    ).run();
 
     // Legacy quota table layouts remain supported by getUserDailyQuota.
     // Avoid DROP/RENAME migration races during concurrent first-open requests.
-    _miniSchemaReady = true;
+    _schemaReadyDbs.add(env.MY_DB);
   } catch (e) {
     console.warn('Mini App schema init failed; request can be retried:', e && e.message ? e.message : e);
     throw e;
@@ -381,6 +419,141 @@ async function verifySignedUid(uid, sig, botToken) {
   }
 }
 
+function getSessionSecret(botToken) {
+  const raw = String(botToken || '').trim();
+  if (raw && raw !== 'mock-token') return raw;
+  return 'gm_preview_hmac_fallback_v1';
+}
+
+async function signHmacHex(message, secret) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(String(secret)),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(String(message)));
+  return Array.from(new Uint8Array(sigBuf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function timingSafeHexEqual(a, b) {
+  const sa = String(a || '').toLowerCase();
+  const sb = String(b || '').toLowerCase();
+  if (!sa || sa.length !== sb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < sa.length; i++) diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+  return diff === 0;
+}
+
+export async function signAudioStreamToken(fileId, uid, expSec, botToken) {
+  const cleanFileId = String(fileId || '').trim();
+  const cleanUid = String(uid || 'guest').trim();
+  const exp = Math.floor(Number(expSec) || 0);
+  if (!cleanFileId || exp <= 0) return '';
+  return signHmacHex(`gm_stream:${cleanFileId}:${cleanUid}:${exp}`, getSessionSecret(botToken));
+}
+
+export async function verifyAudioStreamToken(fileId, uid, expSec, sig, botToken) {
+  const cleanFileId = String(fileId || '').trim();
+  const cleanUid = String(uid || 'guest').trim();
+  const exp = Math.floor(Number(expSec) || 0);
+  const cleanSig = String(sig || '').trim().toLowerCase();
+  if (!cleanFileId || !cleanSig || exp <= Math.floor(Date.now() / 1000)) return false;
+  try {
+    const expected = await signAudioStreamToken(cleanFileId, cleanUid, exp, botToken);
+    return timingSafeHexEqual(expected, cleanSig);
+  } catch (e) {
+    return false;
+  }
+}
+
+export async function issueGuestSessionToken(guestId, botToken) {
+  const gid = String(guestId || '').trim() || ('g_' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '').slice(0, 16) : Math.random().toString(36).slice(2, 12)));
+  const sig = await signHmacHex('gm_guest:' + gid, getSessionSecret(botToken));
+  return `${gid}.${sig}`;
+}
+
+export async function verifyGuestSessionToken(token, botToken) {
+  const raw = String(token || '').trim();
+  const dot = raw.indexOf('.');
+  if (dot <= 0) return '';
+  const gid = raw.slice(0, dot).trim();
+  const sig = raw.slice(dot + 1).trim();
+  if (!/^[a-zA-Z0-9_-]{4,48}$/.test(gid) || !/^[a-f0-9]{64}$/i.test(sig)) return '';
+  try {
+    const expected = await signHmacHex('gm_guest:' + gid, getSessionSecret(botToken));
+    return timingSafeHexEqual(expected, sig) ? ('guest:' + gid) : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+export const GUEST_DAILY_PREVIEW_LIMIT = 3;
+
+async function getGuestPreviewStatus(userKey, env) {
+  const dayKey = getTehranDayKey();
+  const cleanKey = String(userKey || '').trim();
+  if (!cleanKey || !env || !env.MY_DB) {
+    return { used: 0, limit: GUEST_DAILY_PREVIEW_LIMIT, remaining: GUEST_DAILY_PREVIEW_LIMIT, playedSongIds: [], dayKey };
+  }
+  try {
+    const row = await env.MY_DB.prepare(
+      'SELECT used_count, played_song_ids_json FROM guest_preview_usage WHERE user_id=? AND day_key=?'
+    ).bind(cleanKey, dayKey).first();
+    let playedSongIds = [];
+    if (row && row.played_song_ids_json) {
+      try {
+        const parsed = JSON.parse(row.played_song_ids_json);
+        if (Array.isArray(parsed)) playedSongIds = parsed.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0);
+      } catch (e) {}
+    }
+    const used = Math.max(playedSongIds.length, Number(row && row.used_count) || 0);
+    return {
+      used,
+      limit: GUEST_DAILY_PREVIEW_LIMIT,
+      remaining: Math.max(0, GUEST_DAILY_PREVIEW_LIMIT - used),
+      playedSongIds,
+      dayKey,
+    };
+  } catch (e) {
+    return { used: 0, limit: GUEST_DAILY_PREVIEW_LIMIT, remaining: GUEST_DAILY_PREVIEW_LIMIT, playedSongIds: [], dayKey };
+  }
+}
+
+async function consumeGuestPreviewTrack(userKey, songId, env) {
+  const numSongId = Number(songId) || 0;
+  const status = await getGuestPreviewStatus(userKey, env);
+  if (numSongId > 0 && status.playedSongIds.includes(numSongId)) {
+    return { allowed: true, alreadyUnlocked: true, guestPreview: status };
+  }
+  if (status.used >= GUEST_DAILY_PREVIEW_LIMIT) {
+    return { allowed: false, alreadyUnlocked: false, guestPreview: status };
+  }
+  const nextPlayed = numSongId > 0 ? Array.from(new Set([...status.playedSongIds, numSongId])) : status.playedSongIds.slice();
+  const nextUsed = Math.max(nextPlayed.length, status.used + 1);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (env && env.MY_DB) {
+    await env.MY_DB.prepare(
+      'INSERT INTO guest_preview_usage(user_id, day_key, used_count, played_song_ids_json, updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id, day_key) DO UPDATE SET used_count=excluded.used_count, played_song_ids_json=excluded.played_song_ids_json, updated_at=excluded.updated_at'
+    ).bind(String(userKey), status.dayKey, nextUsed, JSON.stringify(nextPlayed), nowSec).run();
+  }
+  return {
+    allowed: true,
+    alreadyUnlocked: false,
+    guestPreview: {
+      used: nextUsed,
+      limit: GUEST_DAILY_PREVIEW_LIMIT,
+      remaining: Math.max(0, GUEST_DAILY_PREVIEW_LIMIT - nextUsed),
+      playedSongIds: nextPlayed,
+      dayKey: status.dayKey,
+    },
+  };
+}
+
 async function resolveAuthenticatedUserId(req, bodyObj, urlObj, env) {
   const initData =
     (bodyObj && bodyObj.initData) ||
@@ -412,6 +585,93 @@ async function resolveAuthenticatedUserId(req, bodyObj, urlObj, env) {
     return claimedId;
   }
   return '';
+}
+
+async function resolveSessionAccess(req, bodyObj, urlObj, env, opts = {}) {
+  const botToken = env && env.BOT_TOKEN ? String(env.BOT_TOKEN) : '';
+  const authId = await resolveAuthenticatedUserId(req, bodyObj, urlObj, env);
+  if (authId) {
+    if (isAdminUser(authId)) {
+      return {
+        authId,
+        sessionKey: authId,
+        isAuthenticated: true,
+        isAdmin: true,
+        isMember: true,
+        accessState: 'member',
+        transient: false,
+        guestToken: '',
+      };
+    }
+    const member = await checkChannelMembershipDetailed(authId, env, { bypassCache: Boolean(opts && opts.bypassCache) });
+    if (member.member) {
+      return {
+        authId,
+        sessionKey: authId,
+        isAuthenticated: true,
+        isAdmin: false,
+        isMember: true,
+        accessState: 'member',
+        transient: false,
+        guestToken: '',
+      };
+    }
+    if (member.transient) {
+      return {
+        authId,
+        sessionKey: authId,
+        isAuthenticated: true,
+        isAdmin: false,
+        isMember: false,
+        accessState: 'tg_unavailable',
+        transient: true,
+        error: member.error || 'TG_UNAVAILABLE',
+        guestToken: '',
+      };
+    }
+    return {
+      authId,
+      sessionKey: authId,
+      isAuthenticated: true,
+      isAdmin: false,
+      isMember: false,
+      accessState: 'guest_preview',
+      transient: false,
+      guestToken: '',
+    };
+  }
+
+  const rawGuestToken =
+    (bodyObj && bodyObj.guestToken) ||
+    req.headers.get('x-gm-guest') ||
+    (urlObj && urlObj.searchParams.get('guestToken')) ||
+    '';
+  const verifiedGuestKey = await verifyGuestSessionToken(rawGuestToken, botToken);
+  if (verifiedGuestKey) {
+    return {
+      authId: '',
+      sessionKey: verifiedGuestKey,
+      isAuthenticated: false,
+      isAdmin: false,
+      isMember: false,
+      accessState: 'guest_preview',
+      transient: false,
+      guestToken: rawGuestToken,
+    };
+  }
+
+  const freshToken = await issueGuestSessionToken('', botToken);
+  const freshKey = 'guest:' + freshToken.split('.')[0];
+  return {
+    authId: '',
+    sessionKey: freshKey,
+    isAuthenticated: false,
+    isAdmin: false,
+    isMember: false,
+    accessState: 'guest_preview',
+    transient: false,
+    guestToken: freshToken,
+  };
 }
 
 const _memberPositiveCache = new Map();
@@ -489,6 +749,277 @@ async function requireChannelMember(req, bodyObj, urlObj, env) {
     };
   }
   return { ok: true, authId };
+}
+
+function generateShareToken() {
+  const bytes = new Uint8Array(12);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function generatePlaylistId() {
+  return 'pl_' + Date.now().toString(36) + '_' + generateShareToken().slice(0, 8);
+}
+
+const DAILY_MIX_RELATED_GENRES = {
+  funkphonk: ['electronic', 'rap'],
+  rap: ['hippoppop', 'funkphonk'],
+  hippoppop: ['rap', 'electronic', 'rock'],
+  electronic: ['funkphonk', 'hippoppop', 'rock'],
+  rock: ['electronic', 'hippoppop'],
+};
+
+function seededUnitHash(str) {
+  const s = String(str || '');
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 10000) / 10000;
+}
+
+export function computeDailyMixPlan(tracks, events = [], favIds = [], seedKey = 'default', nowSec = Math.floor(Date.now() / 1000)) {
+  const catalog = Array.isArray(tracks) ? tracks.filter((t) => t && Number(t.id) > 0 && t.file_id) : [];
+  if (catalog.length === 0) {
+    return {
+      songs: [],
+      trackIds: [],
+      breakdown: { favoriteGenresCount: 0, favoriteArtistsCount: 0, newlyAddedCount: 0, discoveryCount: 0, topGenres: [], topArtists: [], coldStart: true },
+    };
+  }
+
+  const favSet = new Set((Array.isArray(favIds) ? favIds : []).map((x) => Number(x)).filter((n) => n > 0));
+  const songById = new Map();
+  for (const t of catalog) songById.set(Number(t.id), t);
+
+  const genreWeights = new Map();
+  const artistWeights = new Map();
+  const songPlayBoost = new Map();
+  const songSkipPenalty = new Map();
+  const recentlyPlayedIds = new Set();
+
+  for (const favId of favSet) {
+    const s = songById.get(favId);
+    if (!s) continue;
+    songPlayBoost.set(favId, (songPlayBoost.get(favId) || 0) + 4.5);
+    const aKey = String(s.artist || '').trim().toLowerCase();
+    if (aKey && aKey !== 'unknown artist') artistWeights.set(aKey, (artistWeights.get(aKey) || 0) + 4.0);
+    for (const tab of mapGenresToMiniAppTabs(s.genre || '', s.title || '', s.artist || '')) {
+      genreWeights.set(tab, (genreWeights.get(tab) || 0) + 4.0);
+    }
+  }
+
+  for (const ev of Array.isArray(events) ? events : []) {
+    const sid = Number(ev && ev.song_id);
+    if (!sid) continue;
+    const s = songById.get(sid);
+    const et = String((ev && ev.event_type) || '').toLowerCase();
+    const ageDays = Math.max(0, (nowSec - (Number(ev && ev.created_at) || nowSec)) / 86400);
+    const recency = Math.exp(-ageDays / 14);
+    const secs = Number(ev && ev.played_seconds) || 0;
+
+    let delta = 0;
+    if (et === 'complete') delta = 4.2 * recency;
+    else if (et === 'meaningful_listen') delta = 2.8 * recency;
+    else if (et === 'play_start') delta = 1.0 * recency;
+    else if (et === 'favorite') delta = 3.5 * recency;
+    else if (et === 'skip' || (secs > 0 && secs < 15 && et !== 'play_start')) {
+      songSkipPenalty.set(sid, (songSkipPenalty.get(sid) || 0) + 8.5 * Math.max(0.4, recency));
+      if (s) {
+        for (const tab of mapGenresToMiniAppTabs(s.genre || '', s.title || '', s.artist || '')) {
+          genreWeights.set(tab, (genreWeights.get(tab) || 0) - 0.6 * recency);
+        }
+      }
+      continue;
+    }
+
+    if (delta > 0) {
+      songPlayBoost.set(sid, (songPlayBoost.get(sid) || 0) + delta);
+      if (ageDays <= 7) recentlyPlayedIds.add(sid);
+      if (s) {
+        const aKey = String(s.artist || '').trim().toLowerCase();
+        if (aKey && aKey !== 'unknown artist') artistWeights.set(aKey, (artistWeights.get(aKey) || 0) + delta);
+        for (const tab of mapGenresToMiniAppTabs(s.genre || '', s.title || '', s.artist || '')) {
+          genreWeights.set(tab, (genreWeights.get(tab) || 0) + delta);
+        }
+      }
+    }
+  }
+
+  const topGenres = Array.from(genreWeights.entries())
+    .filter(([, w]) => w > 0.5)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([g]) => g);
+
+  const topArtists = Array.from(artistWeights.entries())
+    .filter(([, w]) => w > 0.5)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([a]) => a);
+
+  const relatedGenreSet = new Set();
+  for (const tg of topGenres) {
+    for (const rel of DAILY_MIX_RELATED_GENRES[tg] || []) {
+      if (!topGenres.includes(rel)) relatedGenreSet.add(rel);
+    }
+  }
+  if (relatedGenreSet.size === 0) {
+    for (const g of GENRE_ORDER) {
+      if (!topGenres.includes(g)) relatedGenreSet.add(g);
+    }
+  }
+
+  const coldStart = topGenres.length === 0 && topArtists.length === 0 && favSet.size === 0;
+  const maxCreated = catalog.reduce((mx, s) => Math.max(mx, Number(s.created_at) || 0), 1);
+  const minCreated = catalog.reduce((mn, s) => (Number(s.created_at) > 0 ? Math.min(mn, Number(s.created_at)) : mn), maxCreated);
+  const spanCreated = Math.max(1, maxCreated - minCreated);
+
+  const scored = catalog.map((s) => {
+    const sid = Number(s.id);
+    const tabs = mapGenresToMiniAppTabs(s.genre || '', s.title || '', s.artist || '');
+    const aKey = String(s.artist || '').trim().toLowerCase();
+    const gw = tabs.reduce((acc, tab) => Math.max(acc, genreWeights.get(tab) || 0), 0);
+    const aw = artistWeights.get(aKey) || 0;
+    const playScore = songPlayBoost.get(sid) || 0;
+    const skipPen = songSkipPenalty.get(sid) || 0;
+    const isFav = favSet.has(sid);
+    const isRecent = recentlyPlayedIds.has(sid);
+    const freshness = ((Number(s.created_at) || 0) - minCreated) / spanCreated;
+    const jitter = seededUnitHash(`${seedKey}:${sid}`) * 1.15;
+
+    const totalScore =
+      gw * 1.65 +
+      aw * 1.45 +
+      playScore * 0.95 +
+      (isFav ? 3.5 : 0) +
+      (isRecent ? 1.2 : 0) +
+      freshness * 2.1 +
+      jitter -
+      skipPen;
+
+    return {
+      song: s,
+      sid,
+      tabs,
+      aKey,
+      skipPen,
+      freshness,
+      totalScore,
+      matchesFavGenre: tabs.some((t) => topGenres.includes(t)),
+      matchesFavArtist: Boolean(aKey && topArtists.includes(aKey)),
+      matchesDiscoveryGenre: tabs.some((t) => relatedGenreSet.has(t)),
+    };
+  });
+
+  const targetCount = Math.min(20, catalog.length);
+  const picked = [];
+  const pickedIds = new Set();
+
+  const pickFromPool = (pool, count, sortFn) => {
+    let added = 0;
+    const sorted = pool.slice().sort(sortFn);
+    for (const item of sorted) {
+      if (picked.length >= targetCount || added >= count) break;
+      if (pickedIds.has(item.sid)) continue;
+      pickedIds.add(item.sid);
+      picked.push(item.song);
+      added++;
+    }
+    return added;
+  };
+
+  if (coldStart) {
+    // Cold-start balanced 40/25/20/15 across newest, popular genres, and discovery
+    const qNew = Math.round(targetCount * 0.2);
+    const remaining = targetCount - qNew;
+    const newestFirst = scored.slice().sort((a, b) => (Number(b.song.created_at) || 0) - (Number(a.song.created_at) || 0) || b.sid - a.sid);
+    pickFromPool(newestFirst, qNew, () => 0);
+    // Pick evenly across genre tabs for remaining
+    let round = 0;
+    while (picked.length < targetCount && round < targetCount * 2) {
+      const targetTab = GENRE_ORDER[round % GENRE_ORDER.length];
+      const match = scored
+        .filter((x) => !pickedIds.has(x.sid) && x.tabs.includes(targetTab))
+        .sort((a, b) => b.totalScore - a.totalScore)[0];
+      if (match) {
+        pickedIds.add(match.sid);
+        picked.push(match.song);
+      }
+      round++;
+    }
+    pickFromPool(scored, remaining, (a, b) => b.totalScore - a.totalScore);
+    return {
+      songs: picked,
+      trackIds: picked.map((s) => Number(s.id)),
+      breakdown: {
+        favoriteGenresCount: 0,
+        favoriteArtistsCount: 0,
+        newlyAddedCount: Math.min(qNew, picked.length),
+        discoveryCount: Math.max(0, picked.length - Math.min(qNew, picked.length)),
+        topGenres: [],
+        topArtists: [],
+        coldStart: true,
+      },
+    };
+  }
+
+  // Filter out heavily skipped songs unless catalog is too small
+  const nonSkipped = scored.filter((x) => x.skipPen < 6);
+  const primaryPool = nonSkipped.length >= targetCount ? nonSkipped : scored;
+
+  const qGenres = Math.round(targetCount * 0.40);   // 8 of 20
+  const qArtists = Math.round(targetCount * 0.25);  // 5 of 20
+  const qNew = Math.round(targetCount * 0.20);      // 4 of 20
+  const qDiscovery = Math.max(0, targetCount - qGenres - qArtists - qNew); // 3 of 20
+
+  const favoriteGenresCount = pickFromPool(
+    primaryPool.filter((x) => x.matchesFavGenre),
+    qGenres,
+    (a, b) => b.totalScore - a.totalScore
+  );
+
+  const favoriteArtistsCount = pickFromPool(
+    primaryPool.filter((x) => x.matchesFavArtist),
+    qArtists,
+    (a, b) => b.totalScore - a.totalScore
+  );
+
+  const newlyAddedCount = pickFromPool(
+    primaryPool,
+    qNew,
+    (a, b) => (Number(b.song.created_at) || 0) - (Number(a.song.created_at) || 0) || b.sid - a.sid || b.totalScore - a.totalScore
+  );
+
+  const discoveryCount = pickFromPool(
+    primaryPool.filter((x) => x.matchesDiscoveryGenre || !x.matchesFavGenre),
+    qDiscovery,
+    (a, b) => b.totalScore - a.totalScore
+  );
+
+  // Backfill any leftover slots if catalog or single bucket was sparse
+  if (picked.length < targetCount) {
+    pickFromPool(scored, targetCount - picked.length, (a, b) => b.totalScore - a.totalScore);
+  }
+
+  return {
+    songs: picked,
+    trackIds: picked.map((s) => Number(s.id)),
+    breakdown: {
+      favoriteGenresCount,
+      favoriteArtistsCount,
+      newlyAddedCount,
+      discoveryCount,
+      topGenres,
+      topArtists,
+      coldStart: false,
+    },
+  };
 }
 
 function isBlockedArtHost(hostname) {
@@ -1603,7 +2134,7 @@ export async function handleMiniApp(req, env) {
       headers: {
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, x-gm-uid, x-gm-sig, x-telegram-init-data',
+        'Access-Control-Allow-Headers': 'Content-Type, x-gm-uid, x-gm-sig, x-gm-guest, x-telegram-init-data',
       },
     });
   }
@@ -1632,11 +2163,13 @@ export async function handleMiniApp(req, env) {
     });
   }
 
-  // The first screen must not wait for D1 schema migrations. /api/app/me only
-  // needs authenticated membership verification and getUserDailyQuota already
-  // safely returns the default quota when its table is not ready. All data,
-  // lyrics, and upload routes still initialize the schema before touching D1.
-  if (p !== '/api/app/me' && p !== '/api/app/art' && !p.startsWith('/audio/')) await ensureMiniAppSchema(env);
+  if (p !== '/api/app/art' && !p.startsWith('/audio/')) {
+    try {
+      await ensureMiniAppSchema(env);
+    } catch (schemaErr) {
+      if (p !== '/api/app/me') throw schemaErr;
+    }
+  }
 
   if (p === '/api/app/art' && req.method === 'GET') {
     const rawUrl = url.searchParams.get('url') || '';
@@ -1675,6 +2208,23 @@ export async function handleMiniApp(req, env) {
     let fileId = '';
     try { fileId = decodeURIComponent(p.slice('/audio/'.length)); } catch (e) {}
     if (!fileId) return new Response('Missing file id', { status: 400 });
+    const stSig = url.searchParams.get('st') || '';
+    const stExp = Number.parseInt(url.searchParams.get('exp') || '0', 10) || 0;
+    const stUid = url.searchParams.get('suid') || '';
+    let streamAuthorized = await verifyAudioStreamToken(fileId, stUid, stExp, stSig, env && env.BOT_TOKEN);
+    if (!streamAuthorized) {
+      const authId = await resolveAuthenticatedUserId(req, null, url, env);
+      if (authId) {
+        if (isAdminUser(authId)) streamAuthorized = true;
+        else {
+          const chk = await checkChannelMembershipDetailed(authId, env);
+          if (chk.member) streamAuthorized = true;
+        }
+      }
+    }
+    if (!streamAuthorized) {
+      return json({ ok: false, error: 'STREAM_AUTH_REQUIRED' }, 403);
+    }
     const range = req.headers.get('range');
     let skipRange = false;
     let resolvedFilePath = '';
@@ -1779,6 +2329,11 @@ export async function handleMiniApp(req, env) {
       const totalRow = await env.MY_DB.prepare(
         'SELECT COUNT(*) AS c FROM songs WHERE file_id IS NOT NULL'
       ).first();
+      let genresVersion = '1';
+      try {
+        const verRow = await env.MY_DB.prepare("SELECT value FROM settings WHERE key='genres_version'").first();
+        if (verRow && verRow.value) genresVersion = String(verRow.value);
+      } catch (eVer) {}
       const genreResults = await Promise.all(GENRE_ORDER.map(async (key) => {
         const params = [];
         const where = buildGenreWhereClause(key, params);
@@ -1787,7 +2342,7 @@ export async function handleMiniApp(req, env) {
         ).bind(...params).first();
         return { key, count: Number(row && row.c) || 0 };
       }));
-      return json({ ok: true, total: Number(totalRow && totalRow.c) || 0, genres: genreResults });
+      return json({ ok: true, total: Number(totalRow && totalRow.c) || 0, genres: genreResults, genresVersion });
     } catch (e) {
       console.warn('Genre counts failed:', e && e.message ? e.message : e);
       return json({ ok: false, total: 0, genres: [], error: 'GENRES_QUERY_FAILED' }, 500);
@@ -1859,40 +2414,648 @@ export async function handleMiniApp(req, env) {
   if (p === '/api/app/song' && req.method === 'GET') {
     const id = parseInt(url.searchParams.get('id') || '0', 10);
     if (!id) return json({ ok: false, error: 'INVALID_ID' }, 400);
-    const gate = await requireChannelMember(req, null, url, env);
-    if (!gate.ok) return gate.response;
+    const access = await resolveSessionAccess(req, null, url, env);
     try {
       const song = await env.MY_DB.prepare(
         'SELECT rowid AS id, * FROM songs WHERE rowid=? AND file_id IS NOT NULL'
       ).bind(id).first();
-      return song ? json({ ok: true, song }) : json({ ok: false, error: 'NOT_FOUND' }, 404);
+      if (!song) return json({ ok: false, error: 'NOT_FOUND' }, 404);
+      return json({ ok: true, song, accessState: access.accessState, isMember: access.isMember });
     } catch (e) {
       return json({ ok: false, error: 'SONG_QUERY_FAILED' }, 500);
     }
   }
 
+  if (p === '/api/app/stream-token' && req.method === 'POST') {
+    let body = {};
+    try { body = await req.json(); } catch (e) {}
+    const songId = parseInt(String((body && body.songId) || url.searchParams.get('songId') || '0'), 10) || 0;
+    const rawFileId = String((body && body.fileId) || url.searchParams.get('fileId') || '').trim();
+    if (!songId && !rawFileId) return json({ ok: false, error: 'MISSING_SONG' }, 400);
+
+    let song = null;
+    try {
+      if (songId > 0) {
+        song = await env.MY_DB.prepare('SELECT rowid AS id, file_id FROM songs WHERE rowid=? AND file_id IS NOT NULL').bind(songId).first();
+      } else if (rawFileId) {
+        song = await env.MY_DB.prepare('SELECT rowid AS id, file_id FROM songs WHERE file_id=?').bind(rawFileId).first();
+      }
+    } catch (e) {}
+    if (!song || !song.file_id) return json({ ok: false, error: 'NOT_FOUND' }, 404);
+
+    const access = await resolveSessionAccess(req, body, url, env);
+    if (access.transient) {
+      return json({
+        ok: false,
+        transient: true,
+        error: 'TG_UNAVAILABLE',
+        accessState: 'tg_unavailable',
+        guestToken: access.guestToken || '',
+      }, 503);
+    }
+
+    let guestPreview = null;
+    if (!access.isMember) {
+      const consumed = await consumeGuestPreviewTrack(access.sessionKey, Number(song.id) || songId, env);
+      guestPreview = consumed.guestPreview;
+      if (!consumed.allowed) {
+        return json({
+          ok: false,
+          error: 'PREVIEW_LIMIT_REACHED',
+          accessState: 'guest_preview',
+          isMember: false,
+          guestPreview,
+          guestToken: access.guestToken || '',
+          channelUsername: 'Grove_street_music',
+          channelUrl: CHANNEL_URL,
+        }, 403);
+      }
+    }
+
+    const expSec = Math.floor(Date.now() / 1000) + 1800;
+    const sig = await signAudioStreamToken(song.file_id, access.sessionKey, expSec, env && env.BOT_TOKEN);
+    const streamUrl = '/audio/' + encodeURIComponent(song.file_id) +
+      '?st=' + encodeURIComponent(sig) +
+      '&exp=' + expSec +
+      '&suid=' + encodeURIComponent(access.sessionKey);
+
+    return json({
+      ok: true,
+      streamUrl,
+      expiresAt: expSec,
+      accessState: access.accessState,
+      isMember: access.isMember,
+      guestToken: access.guestToken || '',
+      guestPreview,
+    });
+  }
+
   if (p === '/api/app/me' && req.method === 'POST') {
     let body = {};
     try { body = await req.json(); } catch (e) {}
-    const authId = await resolveAuthenticatedUserId(req, body, url, env);
-    if (!authId) return json({ ok: false, error: 'AUTH_REQUIRED' }, 401);
-    const member = await checkChannelMembershipDetailed(authId, env, { bypassCache: Boolean(body && body.manual) });
-    if (!member.member && !isAdminUser(authId)) {
+    const isManual = Boolean(body && body.manual);
+    const access = await resolveSessionAccess(req, body, url, env, { bypassCache: isManual });
+    if (access.transient) {
       return json({
         ok: false,
-        error: member.transient ? 'TG_UNAVAILABLE' : 'NOT_CHANNEL_MEMBER',
+        transient: true,
+        error: 'TG_UNAVAILABLE',
+        accessState: 'tg_unavailable',
+        isMember: false,
+        isAdmin: false,
+        userId: access.authId || '',
+        guestToken: access.guestToken || '',
         channelUsername: 'Grove_street_music',
         channelUrl: CHANNEL_URL,
-      }, member.transient ? 503 : 403);
+      }, 503);
     }
-    const quota = await getUserDailyQuota(authId, env);
+    const guestPreview = !access.isMember ? await getGuestPreviewStatus(access.sessionKey, env) : null;
+    if (isManual && !access.isMember) {
+      return json({
+        ok: false,
+        error: 'NOT_CHANNEL_MEMBER',
+        accessState: 'guest_preview',
+        isMember: false,
+        isAdmin: false,
+        userId: access.authId || '',
+        guestToken: access.guestToken || '',
+        guestPreview,
+        channelUsername: 'Grove_street_music',
+        channelUrl: CHANNEL_URL,
+      }, 403);
+    }
+    const quota = access.authId && access.isMember ? await getUserDailyQuota(access.authId, env) : null;
+    let notifyEnabled = false;
+    if (access.authId && env && env.MY_DB) {
+      try {
+        const prefRow = await env.MY_DB.prepare('SELECT daily_mix_notify FROM user_preferences WHERE user_id=?').bind(String(access.authId)).first();
+        notifyEnabled = Boolean(prefRow && Number(prefRow.daily_mix_notify) === 1);
+      } catch (ePref) {}
+    }
     return json({
       ok: true,
-      userId: authId,
-      isAdmin: isAdminUser(authId),
-      isMember: Boolean(member.member),
+      userId: access.authId || '',
+      isAdmin: access.isAdmin,
+      isMember: access.isMember,
+      accessState: access.accessState,
+      guestToken: access.guestToken || '',
+      guestPreview,
       quota,
+      preferences: { dailyMixNotify: notifyEnabled },
+      channelUsername: 'Grove_street_music',
+      channelUrl: CHANNEL_URL,
     });
+  }
+
+  // ---- FEATURE 1: Cloud Playlists, Public Sharing, Discovery & Cloud Favorites ----
+  const hydratePlaylistsForRows = async (playlistRows) => {
+    const out = [];
+    for (const pl of playlistRows || []) {
+      const trRes = await env.MY_DB.prepare(
+        'SELECT pt.position, pt.added_at, s.rowid AS id, s.file_id, s.title, s.artist, s.album, s.genre, s.channel_msg_id, s.artwork_url, s.source, s.owner_id, s.created_at ' +
+        'FROM playlist_tracks pt JOIN songs s ON s.rowid = pt.song_id WHERE pt.playlist_id=? AND s.file_id IS NOT NULL ORDER BY pt.position ASC, pt.added_at ASC'
+      ).bind(pl.id).all();
+      const songs = (trRes && trRes.results) || [];
+      out.push({
+        id: pl.id,
+        clientRef: pl.client_ref || '',
+        ownerId: String(pl.owner_id || ''),
+        name: pl.name,
+        description: pl.description || '',
+        visibility: pl.visibility === 'public' ? 'public' : 'private',
+        shareToken: pl.share_token || '',
+        playCount: Number(pl.play_count) || 0,
+        isFeatured: Boolean(Number(pl.is_featured)),
+        trackCount: songs.length,
+        createdAt: Number(pl.created_at) || 0,
+        updatedAt: Number(pl.updated_at) || 0,
+        songs,
+      });
+    }
+    return out;
+  };
+
+  if (p === '/api/app/playlists' && req.method === 'GET') {
+    const gate = await requireChannelMember(req, null, url, env);
+    if (!gate.ok) return gate.response;
+    const ownerId = String(gate.authId);
+    try {
+      const plRes = await env.MY_DB.prepare(
+        'SELECT * FROM playlists WHERE owner_id=? ORDER BY updated_at DESC, created_at DESC'
+      ).bind(ownerId).all();
+      const playlists = await hydratePlaylistsForRows(plRes && plRes.results);
+      return json({ ok: true, playlists });
+    } catch (e) {
+      return json({ ok: false, error: 'PLAYLISTS_QUERY_FAILED' }, 500);
+    }
+  }
+
+  if (p === '/api/app/playlists/sync' && req.method === 'POST') {
+    let body = {};
+    try { body = await req.json(); } catch (e) {}
+    const gate = await requireChannelMember(req, body, url, env);
+    if (!gate.ok) return gate.response;
+    const ownerId = String(gate.authId);
+    const localLists = Array.isArray(body && body.playlists) ? body.playlists.slice(0, 60) : [];
+    const nowSec = Math.floor(Date.now() / 1000);
+    try {
+      for (const localPl of localLists) {
+        if (!localPl || !String(localPl.name || '').trim()) continue;
+        const cleanName = String(localPl.name).trim().slice(0, 120);
+        const cleanDesc = String(localPl.description || '').trim().slice(0, 400);
+        const rawId = String(localPl.id || '').trim();
+        let existing = null;
+        if (rawId) {
+          existing = await env.MY_DB.prepare(
+            'SELECT * FROM playlists WHERE (id=? OR client_ref=?) AND owner_id=?'
+          ).bind(rawId, rawId, ownerId).first();
+        }
+        let targetId = existing ? existing.id : (rawId && /^pl_[a-zA-Z0-9_-]{4,48}$/.test(rawId) ? rawId : generatePlaylistId());
+        if (!existing) {
+          // Ensure targetId is not owned by another user
+          const collision = await env.MY_DB.prepare('SELECT owner_id FROM playlists WHERE id=?').bind(targetId).first();
+          if (collision && String(collision.owner_id) !== ownerId) targetId = generatePlaylistId();
+          const vis = 'private';
+          const token = generateShareToken();
+          await env.MY_DB.prepare(
+            'INSERT INTO playlists(id, client_ref, owner_id, name, description, visibility, share_token, play_count, is_featured, created_at, updated_at) VALUES(?,?,?,?,?,?,?,0,0,?,?)'
+          ).bind(targetId, rawId || targetId, ownerId, cleanName, cleanDesc, vis, token, nowSec, nowSec).run();
+        }
+        const rawSongs = Array.isArray(localPl.songs) ? localPl.songs : [];
+        let pos = 0;
+        if (existing) {
+          const maxRow = await env.MY_DB.prepare('SELECT MAX(position) AS m FROM playlist_tracks WHERE playlist_id=?').bind(targetId).first();
+          pos = (Number(maxRow && maxRow.m) || 0) + 1;
+        }
+        for (const sItem of rawSongs.slice(0, 200)) {
+          const sid = parseInt(String(typeof sItem === 'object' && sItem ? sItem.id : sItem), 10);
+          if (!Number.isSafeInteger(sid) || sid <= 0) continue;
+          const validSong = await env.MY_DB.prepare('SELECT rowid AS id FROM songs WHERE rowid=? AND file_id IS NOT NULL').bind(sid).first();
+          if (!validSong) continue;
+          await env.MY_DB.prepare(
+            'INSERT OR IGNORE INTO playlist_tracks(playlist_id, song_id, position, added_at) VALUES(?,?,?,?)'
+          ).bind(targetId, sid, pos++, nowSec).run();
+        }
+      }
+      const plRes = await env.MY_DB.prepare(
+        'SELECT * FROM playlists WHERE owner_id=? ORDER BY updated_at DESC, created_at DESC'
+      ).bind(ownerId).all();
+      const playlists = await hydratePlaylistsForRows(plRes && plRes.results);
+      return json({ ok: true, playlists });
+    } catch (e) {
+      return json({ ok: false, error: 'PLAYLIST_SYNC_FAILED' }, 500);
+    }
+  }
+
+  if (p === '/api/app/playlists/create' && req.method === 'POST') {
+    let body = {};
+    try { body = await req.json(); } catch (e) {}
+    const gate = await requireChannelMember(req, body, url, env);
+    if (!gate.ok) return gate.response;
+    const ownerId = String(gate.authId);
+    const name = String((body && body.name) || '').trim().slice(0, 120);
+    if (!name) return json({ ok: false, error: 'INVALID_NAME' }, 400);
+    const description = String((body && body.description) || '').trim().slice(0, 400);
+    const visibility = 'private';
+    const plId = generatePlaylistId();
+    const shareToken = generateShareToken();
+    const nowSec = Math.floor(Date.now() / 1000);
+    const initialSongIds = Array.isArray(body && body.songIds) ? body.songIds : [];
+    try {
+      await env.MY_DB.prepare(
+        'INSERT INTO playlists(id, client_ref, owner_id, name, description, visibility, share_token, play_count, is_featured, created_at, updated_at) VALUES(?,?,?,?,?,?,?,0,0,?,?)'
+      ).bind(plId, String((body && body.clientRef) || plId), ownerId, name, description, visibility, shareToken, nowSec, nowSec).run();
+      let pos = 0;
+      for (const rawSid of initialSongIds.slice(0, 100)) {
+        const sid = parseInt(String(rawSid), 10);
+        if (!Number.isSafeInteger(sid) || sid <= 0) continue;
+        await env.MY_DB.prepare(
+          'INSERT OR IGNORE INTO playlist_tracks(playlist_id, song_id, position, added_at) VALUES(?,?,?,?)'
+        ).bind(plId, sid, pos++, nowSec).run();
+      }
+      const createdRow = await env.MY_DB.prepare('SELECT * FROM playlists WHERE id=?').bind(plId).first();
+      const [playlist] = await hydratePlaylistsForRows([createdRow]);
+      return json({ ok: true, playlist });
+    } catch (e) {
+      return json({ ok: false, error: 'PLAYLIST_CREATE_FAILED' }, 500);
+    }
+  }
+
+  if (p === '/api/app/playlists/update' && req.method === 'POST') {
+    let body = {};
+    try { body = await req.json(); } catch (e) {}
+    const gate = await requireChannelMember(req, body, url, env);
+    if (!gate.ok) return gate.response;
+    const ownerId = String(gate.authId);
+    const plId = String((body && body.id) || '').trim();
+    if (!plId) return json({ ok: false, error: 'INVALID_ID' }, 400);
+    const existing = await env.MY_DB.prepare('SELECT * FROM playlists WHERE id=?').bind(plId).first();
+    if (!existing) return json({ ok: false, error: 'NOT_FOUND' }, 404);
+    if (String(existing.owner_id) !== ownerId) return json({ ok: false, error: 'FORBIDDEN' }, 403);
+
+    const nextName = body.name != null ? String(body.name).trim().slice(0, 120) : existing.name;
+    if (!nextName) return json({ ok: false, error: 'INVALID_NAME' }, 400);
+    const nextDesc = body.description != null ? String(body.description).trim().slice(0, 400) : (existing.description || '');
+    const nextVis = body.visibility != null ? (String(body.visibility).toLowerCase() === 'public' ? 'public' : 'private') : existing.visibility;
+    const nextToken = existing.share_token || generateShareToken();
+    const nowSec = Math.floor(Date.now() / 1000);
+    await env.MY_DB.prepare(
+      'UPDATE playlists SET name=?, description=?, visibility=?, share_token=?, updated_at=? WHERE id=? AND owner_id=?'
+    ).bind(nextName, nextDesc, nextVis, nextToken, nowSec, plId, ownerId).run();
+    const updatedRow = await env.MY_DB.prepare('SELECT * FROM playlists WHERE id=?').bind(plId).first();
+    const [playlist] = await hydratePlaylistsForRows([updatedRow]);
+    return json({ ok: true, playlist });
+  }
+
+  if (p === '/api/app/playlists/regenerate-token' && req.method === 'POST') {
+    let body = {};
+    try { body = await req.json(); } catch (e) {}
+    const gate = await requireChannelMember(req, body, url, env);
+    if (!gate.ok) return gate.response;
+    const ownerId = String(gate.authId);
+    const plId = String((body && body.id) || '').trim();
+    if (!plId) return json({ ok: false, error: 'INVALID_ID' }, 400);
+    const existing = await env.MY_DB.prepare('SELECT * FROM playlists WHERE id=?').bind(plId).first();
+    if (!existing) return json({ ok: false, error: 'NOT_FOUND' }, 404);
+    if (String(existing.owner_id) !== ownerId) return json({ ok: false, error: 'FORBIDDEN' }, 403);
+    const nextToken = generateShareToken();
+    const nowSec = Math.floor(Date.now() / 1000);
+    await env.MY_DB.prepare(
+      'UPDATE playlists SET share_token=?, updated_at=? WHERE id=? AND owner_id=?'
+    ).bind(nextToken, nowSec, plId, ownerId).run();
+    return json({ ok: true, id: plId, shareToken: nextToken, shareUrl: 'https://t.me/grovemusicbot?startapp=playlist_' + nextToken });
+  }
+
+  if (p === '/api/app/playlists/delete' && req.method === 'POST') {
+    let body = {};
+    try { body = await req.json(); } catch (e) {}
+    const gate = await requireChannelMember(req, body, url, env);
+    if (!gate.ok) return gate.response;
+    const ownerId = String(gate.authId);
+    const plId = String((body && body.id) || '').trim();
+    if (!plId) return json({ ok: false, error: 'INVALID_ID' }, 400);
+    const existing = await env.MY_DB.prepare('SELECT * FROM playlists WHERE id=?').bind(plId).first();
+    if (!existing) return json({ ok: false, error: 'NOT_FOUND' }, 404);
+    if (String(existing.owner_id) !== ownerId) return json({ ok: false, error: 'FORBIDDEN' }, 403);
+    await env.MY_DB.prepare('DELETE FROM playlist_tracks WHERE playlist_id=?').bind(plId).run();
+    await env.MY_DB.prepare('DELETE FROM playlists WHERE id=? AND owner_id=?').bind(plId, ownerId).run();
+    return json({ ok: true, id: plId });
+  }
+
+  if (p === '/api/app/playlists/tracks' && req.method === 'POST') {
+    let body = {};
+    try { body = await req.json(); } catch (e) {}
+    const gate = await requireChannelMember(req, body, url, env);
+    if (!gate.ok) return gate.response;
+    const ownerId = String(gate.authId);
+    const plId = String((body && body.playlistId) || '').trim();
+    const action = String((body && body.action) || 'add').toLowerCase();
+    if (!plId) return json({ ok: false, error: 'INVALID_ID' }, 400);
+    const existing = await env.MY_DB.prepare('SELECT * FROM playlists WHERE id=?').bind(plId).first();
+    if (!existing) return json({ ok: false, error: 'NOT_FOUND' }, 404);
+    if (String(existing.owner_id) !== ownerId) return json({ ok: false, error: 'FORBIDDEN' }, 403);
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (action === 'add') {
+      const sid = parseInt(String(body.songId || '0'), 10);
+      if (!sid) return json({ ok: false, error: 'INVALID_SONG_ID' }, 400);
+      const maxRow = await env.MY_DB.prepare('SELECT MAX(position) AS m FROM playlist_tracks WHERE playlist_id=?').bind(plId).first();
+      const pos = (Number(maxRow && maxRow.m) ?? -1) + 1;
+      await env.MY_DB.prepare(
+        'INSERT OR IGNORE INTO playlist_tracks(playlist_id, song_id, position, added_at) VALUES(?,?,?,?)'
+      ).bind(plId, sid, pos, nowSec).run();
+    } else if (action === 'remove') {
+      const sid = parseInt(String(body.songId || '0'), 10);
+      if (!sid) return json({ ok: false, error: 'INVALID_SONG_ID' }, 400);
+      await env.MY_DB.prepare('DELETE FROM playlist_tracks WHERE playlist_id=? AND song_id=?').bind(plId, sid).run();
+    } else if (action === 'reorder' && Array.isArray(body.songIds)) {
+      let idx = 0;
+      for (const rawSid of body.songIds.slice(0, 500)) {
+        const sid = parseInt(String(rawSid), 10);
+        if (!sid) continue;
+        await env.MY_DB.prepare('UPDATE playlist_tracks SET position=? WHERE playlist_id=? AND song_id=?').bind(idx++, plId, sid).run();
+      }
+    }
+    await env.MY_DB.prepare('UPDATE playlists SET updated_at=? WHERE id=?').bind(nowSec, plId).run();
+    const updatedRow = await env.MY_DB.prepare('SELECT * FROM playlists WHERE id=?').bind(plId).first();
+    const [playlist] = await hydratePlaylistsForRows([updatedRow]);
+    return json({ ok: true, playlist });
+  }
+
+  if (p === '/api/app/playlist/shared' && req.method === 'GET') {
+    const token = String(url.searchParams.get('token') || '').trim();
+    if (!token) return json({ ok: false, error: 'MISSING_TOKEN' }, 400);
+    try {
+      const row = await env.MY_DB.prepare('SELECT * FROM playlists WHERE share_token=?').bind(token).first();
+      if (!row) return json({ ok: false, error: 'PLAYLIST_NOT_FOUND' }, 404);
+      if (row.visibility !== 'public') {
+        const authId = await resolveAuthenticatedUserId(req, null, url, env);
+        if (!authId || String(row.owner_id) !== String(authId)) {
+          return json({ ok: false, error: 'PLAYLIST_PRIVATE' }, 403);
+        }
+      }
+      const [playlist] = await hydratePlaylistsForRows([row]);
+      return json({ ok: true, playlist });
+    } catch (e) {
+      return json({ ok: false, error: 'SHARED_PLAYLIST_FAILED' }, 500);
+    }
+  }
+
+  if (p === '/api/app/playlists/play' && req.method === 'POST') {
+    let body = {};
+    try { body = await req.json(); } catch (e) {}
+    const plId = String((body && body.id) || '').trim();
+    if (!plId) return json({ ok: false, error: 'INVALID_ID' }, 400);
+    try {
+      const row = await env.MY_DB.prepare("SELECT id FROM playlists WHERE id=? AND visibility='public'").bind(plId).first();
+      if (row) {
+        await env.MY_DB.prepare('UPDATE playlists SET play_count = COALESCE(play_count, 0) + 1 WHERE id=?').bind(plId).run();
+      }
+      return json({ ok: true });
+    } catch (e) {
+      return json({ ok: true });
+    }
+  }
+
+  if (p === '/api/app/playlists/discover' && req.method === 'GET') {
+    try {
+      const pubRes = await env.MY_DB.prepare(
+        "SELECT * FROM playlists WHERE visibility='public' ORDER BY updated_at DESC LIMIT 60"
+      ).all();
+      const hydrated = await hydratePlaylistsForRows(pubRes && pubRes.results);
+      const byPopular = hydrated.slice().sort((a, b) => (b.playCount - a.playCount) || (b.trackCount - a.trackCount) || (b.updatedAt - a.updatedAt));
+      const byRecent = hydrated.slice().sort((a, b) => (b.updatedAt - a.updatedAt) || (b.createdAt - a.createdAt));
+      const byMostPlayed = hydrated.slice().sort((a, b) => (b.playCount - a.playCount) || (b.updatedAt - a.updatedAt));
+      const byFeatured = hydrated.filter((pl) => pl.isFeatured);
+      return json({
+        ok: true,
+        popular: byPopular.slice(0, 16),
+        recent: byRecent.slice(0, 16),
+        mostPlayed: byMostPlayed.slice(0, 16),
+        featured: (byFeatured.length > 0 ? byFeatured : byPopular.slice(0, 6)).slice(0, 16),
+      });
+    } catch (e) {
+      return json({ ok: false, error: 'DISCOVER_FAILED' }, 500);
+    }
+  }
+
+  if (p === '/api/app/playlists/copy' && req.method === 'POST') {
+    let body = {};
+    try { body = await req.json(); } catch (e) {}
+    const gate = await requireChannelMember(req, body, url, env);
+    if (!gate.ok) return gate.response;
+    const ownerId = String(gate.authId);
+    const token = String((body && body.token) || '').trim();
+    const sourceId = String((body && body.id) || '').trim();
+    if (!token && !sourceId) return json({ ok: false, error: 'MISSING_SOURCE' }, 400);
+    const src = token
+      ? await env.MY_DB.prepare('SELECT * FROM playlists WHERE share_token=?').bind(token).first()
+      : await env.MY_DB.prepare('SELECT * FROM playlists WHERE id=?').bind(sourceId).first();
+    if (!src) return json({ ok: false, error: 'NOT_FOUND' }, 404);
+    if (src.visibility !== 'public' && String(src.owner_id) !== ownerId) {
+      return json({ ok: false, error: 'FORBIDDEN' }, 403);
+    }
+    const newId = generatePlaylistId();
+    const newToken = generateShareToken();
+    const nowSec = Math.floor(Date.now() / 1000);
+    await env.MY_DB.prepare(
+      'INSERT INTO playlists(id, client_ref, owner_id, name, description, visibility, share_token, play_count, is_featured, created_at, updated_at) VALUES(?,?,?,?,?,?,?,0,0,?,?)'
+    ).bind(newId, newId, ownerId, src.name, src.description || '', 'private', newToken, nowSec, nowSec).run();
+    const tracksRes = await env.MY_DB.prepare(
+      'SELECT song_id, position FROM playlist_tracks WHERE playlist_id=? ORDER BY position ASC, added_at ASC'
+    ).bind(src.id).all();
+    for (const tr of (tracksRes && tracksRes.results) || []) {
+      await env.MY_DB.prepare(
+        'INSERT OR IGNORE INTO playlist_tracks(playlist_id, song_id, position, added_at) VALUES(?,?,?,?)'
+      ).bind(newId, tr.song_id, tr.position, nowSec).run();
+    }
+    const copiedRow = await env.MY_DB.prepare('SELECT * FROM playlists WHERE id=?').bind(newId).first();
+    const [playlist] = await hydratePlaylistsForRows([copiedRow]);
+    return json({ ok: true, playlist });
+  }
+
+  if (p === '/api/app/favorites' && req.method === 'GET') {
+    const gate = await requireChannelMember(req, null, url, env);
+    if (!gate.ok) return gate.response;
+    const favRes = await env.MY_DB.prepare(
+      'SELECT s.rowid AS id, s.file_id, s.title, s.artist, s.album, s.genre, s.channel_msg_id, s.artwork_url, s.source, s.owner_id, s.created_at ' +
+      'FROM user_favorites uf JOIN songs s ON s.rowid = uf.song_id WHERE uf.user_id=? AND s.file_id IS NOT NULL ORDER BY uf.added_at DESC'
+    ).bind(String(gate.authId)).all();
+    return json({ ok: true, favorites: (favRes && favRes.results) || [] });
+  }
+
+  if (p === '/api/app/favorites/sync' && req.method === 'POST') {
+    let body = {};
+    try { body = await req.json(); } catch (e) {}
+    const gate = await requireChannelMember(req, body, url, env);
+    if (!gate.ok) return gate.response;
+    const uid = String(gate.authId);
+    const rawIds = Array.isArray(body && body.songIds) ? body.songIds : [];
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const rawSid of rawIds.slice(0, 300)) {
+      const sid = parseInt(String(rawSid), 10);
+      if (!Number.isSafeInteger(sid) || sid <= 0) continue;
+      await env.MY_DB.prepare(
+        'INSERT OR IGNORE INTO user_favorites(user_id, song_id, added_at) VALUES(?,?,?)'
+      ).bind(uid, sid, nowSec).run();
+    }
+    const favRes = await env.MY_DB.prepare(
+      'SELECT s.rowid AS id, s.file_id, s.title, s.artist, s.album, s.genre, s.channel_msg_id, s.artwork_url, s.source, s.owner_id, s.created_at ' +
+      'FROM user_favorites uf JOIN songs s ON s.rowid = uf.song_id WHERE uf.user_id=? AND s.file_id IS NOT NULL ORDER BY uf.added_at DESC'
+    ).bind(uid).all();
+    return json({ ok: true, favorites: (favRes && favRes.results) || [] });
+  }
+
+  if (p === '/api/app/favorites/toggle' && req.method === 'POST') {
+    let body = {};
+    try { body = await req.json(); } catch (e) {}
+    const gate = await requireChannelMember(req, body, url, env);
+    if (!gate.ok) return gate.response;
+    const uid = String(gate.authId);
+    const sid = parseInt(String((body && body.songId) || '0'), 10);
+    if (!Number.isSafeInteger(sid) || sid <= 0) return json({ ok: false, error: 'INVALID_SONG_ID' }, 400);
+    const liked = Boolean(body && body.liked);
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (liked) {
+      await env.MY_DB.prepare('INSERT OR IGNORE INTO user_favorites(user_id, song_id, added_at) VALUES(?,?,?)').bind(uid, sid, nowSec).run();
+    } else {
+      await env.MY_DB.prepare('DELETE FROM user_favorites WHERE user_id=? AND song_id=?').bind(uid, sid).run();
+    }
+    return json({ ok: true, songId: sid, liked });
+  }
+
+  // ---- FEATURE 2: Listening Analytics, Daily Mix & Notification Opt-in ----
+  if (p === '/api/app/analytics/events' && req.method === 'POST') {
+    let body = {};
+    try { body = await req.json(); } catch (e) {}
+    const access = await resolveSessionAccess(req, body, url, env);
+    const songId = parseInt(String((body && body.songId) || '0'), 10);
+    const eventType = String((body && body.eventType) || '').trim().toLowerCase();
+    const validTypes = new Set(['play_start', 'meaningful_listen', 'complete', 'skip', 'favorite']);
+    if (!songId || !validTypes.has(eventType)) return json({ ok: false, error: 'INVALID_EVENT' }, 400);
+    const playedSeconds = Math.max(0, Number((body && body.playedSeconds) || 0));
+    const playlistId = body && body.playlistId ? String(body.playlistId).slice(0, 64) : null;
+    const nowSec = Math.floor(Date.now() / 1000);
+    try {
+      await env.MY_DB.prepare(
+        'INSERT INTO listening_events(user_id, song_id, event_type, played_seconds, playlist_id, created_at) VALUES(?,?,?,?,?,?)'
+      ).bind(access.sessionKey, songId, eventType, playedSeconds, playlistId, nowSec).run();
+    } catch (e) {}
+    return json({ ok: true, guestToken: access.guestToken || '' });
+  }
+
+  const buildOrLoadDailyMix = async (sessionKey, forceRefresh, envRef) => {
+    const dayKey = getTehranDayKey();
+    const existingRow = await envRef.MY_DB.prepare(
+      'SELECT * FROM daily_mixes WHERE user_id=? AND day_key=?'
+    ).bind(sessionKey, dayKey).first();
+
+    const catalogRes = await envRef.MY_DB.prepare(
+      "SELECT rowid AS id, file_id, title, artist, album, genre, channel_msg_id, artwork_url, source, owner_id, created_at FROM songs WHERE file_id IS NOT NULL AND lower(COALESCE(source, 'channel')) != 'user' ORDER BY rowid DESC LIMIT 600"
+    ).all();
+    const catalog = (catalogRes && catalogRes.results) || [];
+    const byId = new Map(catalog.map((s) => [Number(s.id), s]));
+
+    if (existingRow && !forceRefresh) {
+      let cachedIds = [];
+      let cachedBreakdown = null;
+      try { cachedIds = JSON.parse(existingRow.song_ids_json || '[]'); } catch (e) {}
+      try { cachedBreakdown = existingRow.breakdown_json ? JSON.parse(existingRow.breakdown_json) : null; } catch (e) {}
+      const cachedSongs = cachedIds.map((id) => byId.get(Number(id))).filter(Boolean);
+      if (cachedSongs.length > 0) {
+        return {
+          dayKey,
+          songs: cachedSongs,
+          breakdown: cachedBreakdown || {},
+          refreshedCount: Number(existingRow.refreshed_count) || 0,
+        };
+      }
+    }
+
+    const nextRefresh = existingRow ? (Number(existingRow.refreshed_count) || 0) + (forceRefresh ? 1 : 0) : 0;
+    const evRes = await envRef.MY_DB.prepare(
+      'SELECT song_id, event_type, played_seconds, created_at FROM listening_events WHERE user_id=? ORDER BY created_at DESC LIMIT 400'
+    ).bind(sessionKey).all();
+    const favRes = await envRef.MY_DB.prepare(
+      'SELECT song_id FROM user_favorites WHERE user_id=?'
+    ).bind(sessionKey).all();
+    const favIds = ((favRes && favRes.results) || []).map((r) => Number(r.song_id));
+    const seedKey = sessionKey + ':' + dayKey + ':r' + nextRefresh;
+    const plan = computeDailyMixPlan(catalog, (evRes && evRes.results) || [], favIds, seedKey);
+    const nowSec = Math.floor(Date.now() / 1000);
+    await envRef.MY_DB.prepare(
+      'INSERT INTO daily_mixes(user_id, day_key, song_ids_json, breakdown_json, created_at, refreshed_count) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id, day_key) DO UPDATE SET song_ids_json=excluded.song_ids_json, breakdown_json=excluded.breakdown_json, refreshed_count=excluded.refreshed_count'
+    ).bind(sessionKey, dayKey, JSON.stringify(plan.trackIds), JSON.stringify(plan.breakdown), nowSec, nextRefresh).run();
+
+    return {
+      dayKey,
+      songs: plan.songs,
+      breakdown: plan.breakdown,
+      refreshedCount: nextRefresh,
+    };
+  };
+
+  if (p === '/api/app/daily-mix' && req.method === 'GET') {
+    const access = await resolveSessionAccess(req, null, url, env);
+    try {
+      const mix = await buildOrLoadDailyMix(access.sessionKey, false, env);
+      let notifyEnabled = false;
+      if (access.authId) {
+        const prefRow = await env.MY_DB.prepare('SELECT daily_mix_notify FROM user_preferences WHERE user_id=?').bind(String(access.authId)).first();
+        notifyEnabled = Boolean(prefRow && Number(prefRow.daily_mix_notify) === 1);
+      }
+      return json({
+        ok: true,
+        dayKey: mix.dayKey,
+        songs: mix.songs,
+        breakdown: mix.breakdown,
+        refreshedCount: mix.refreshedCount,
+        notifyEnabled,
+        guestToken: access.guestToken || '',
+      });
+    } catch (e) {
+      return json({ ok: false, error: 'DAILY_MIX_FAILED' }, 500);
+    }
+  }
+
+  if (p === '/api/app/daily-mix/refresh' && req.method === 'POST') {
+    let body = {};
+    try { body = await req.json(); } catch (e) {}
+    const access = await resolveSessionAccess(req, body, url, env);
+    try {
+      const mix = await buildOrLoadDailyMix(access.sessionKey, true, env);
+      return json({
+        ok: true,
+        dayKey: mix.dayKey,
+        songs: mix.songs,
+        breakdown: mix.breakdown,
+        refreshedCount: mix.refreshedCount,
+        guestToken: access.guestToken || '',
+      });
+    } catch (e) {
+      return json({ ok: false, error: 'DAILY_MIX_REFRESH_FAILED' }, 500);
+    }
+  }
+
+  if (p === '/api/app/daily-mix/notify') {
+    let body = {};
+    if (req.method === 'POST') {
+      try { body = await req.json(); } catch (e) {}
+    }
+    const gate = await requireChannelMember(req, body, url, env);
+    if (!gate.ok) return gate.response;
+    const uid = String(gate.authId);
+    if (req.method === 'GET') {
+      const prefRow = await env.MY_DB.prepare('SELECT daily_mix_notify FROM user_preferences WHERE user_id=?').bind(uid).first();
+      return json({ ok: true, enabled: Boolean(prefRow && Number(prefRow.daily_mix_notify) === 1) });
+    }
+    if (req.method === 'POST') {
+      const enabled = Boolean(body && body.enabled);
+      const nowSec = Math.floor(Date.now() / 1000);
+      await env.MY_DB.prepare(
+        'INSERT INTO user_preferences(user_id, daily_mix_notify, last_notified_day, updated_at) VALUES(?,?,NULL,?) ON CONFLICT(user_id) DO UPDATE SET daily_mix_notify=excluded.daily_mix_notify, updated_at=excluded.updated_at'
+      ).bind(uid, enabled ? 1 : 0, nowSec).run();
+      return json({ ok: true, enabled });
+    }
   }
 
   if (p === '/api/app/songs/delete' && req.method === 'POST') {
@@ -4158,6 +5321,51 @@ export function buildMiniAppHTML() {
     .channel-gate-alert { width: 100%; max-width: 344px; display: none; align-items: center; gap: 9px; padding: 11px 14px; border-radius: 14px; background: rgba(244, 63, 94, 0.12); border: 1px solid rgba(251, 113, 133, 0.34); color: #fecdd3; font-size: 12.5px; font-weight: 600; line-height: 1.5; text-align: start; }
     .channel-gate-alert.visible { display: flex; }
     .channel-gate-alert svg { flex-shrink: 0; color: #fda4af; }
+    .channel-gate-reason-banner { width: 100%; max-width: 344px; display: none; align-items: center; gap: 9px; padding: 10px 14px; border-radius: 14px; background: color-mix(in srgb, var(--primary) 18%, rgba(20, 14, 36, 0.88)); border: 1px solid color-mix(in srgb, var(--primary) 44%, rgba(255, 255, 255, 0.16)); color: #ede9fe; font-size: 12.5px; font-weight: 700; line-height: 1.5; text-align: start; }
+    .channel-gate-reason-banner.visible { display: flex; }
+    .channel-gate-back-btn { width: 100%; height: 42px; padding: 0 16px; border-radius: 14px; background: transparent; border: 1px solid rgba(255, 255, 255, 0.14); color: rgba(255, 255, 255, 0.78); font-size: 13px; font-weight: 700; cursor: pointer; display: none; align-items: center; justify-content: center; gap: 6px; }
+    .channel-gate-back-btn.visible { display: inline-flex; }
+
+    /* Header Access State Pill (Smart Force Join) */
+    .access-pill { height: 28px; padding: 0 10px; border-radius: 999px; font-size: 11px; font-weight: 800; display: inline-flex; align-items: center; gap: 5px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.9); cursor: pointer; white-space: nowrap; flex-shrink: 0; transition: transform 0.14s, background 0.18s; }
+    .access-pill:active { transform: scale(0.95); }
+    .access-pill.is-member { background: color-mix(in srgb, #10b981 20%, rgba(16, 24, 32, 0.72)); border-color: color-mix(in srgb, #10b981 44%, transparent); color: #a7f3d0; }
+    .access-pill.is-guest { background: color-mix(in srgb, var(--primary) 24%, rgba(20, 14, 36, 0.78)); border-color: color-mix(in srgb, var(--primary) 50%, transparent); color: #ede9fe; }
+    .access-pill.is-error { background: rgba(244, 63, 94, 0.18); border-color: rgba(251, 113, 133, 0.42); color: #fecdd3; }
+    .access-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+
+    /* Feature 2: Daily Mix Hero Card & Detail View */
+    .daily-mix-hero-card { margin: 4px 0 14px; padding: 14px; border-radius: 20px; background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 28%, rgba(24, 18, 44, 0.92)), color-mix(in srgb, var(--accent) 18%, rgba(16, 12, 30, 0.94))); border: 1px solid color-mix(in srgb, var(--primary) 42%, rgba(255, 255, 255, 0.16)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 12px 28px rgba(0, 0, 0, 0.36); display: flex; align-items: center; gap: 13px; cursor: pointer; transition: transform 0.14s ease, border-color 0.18s ease; }
+    .daily-mix-hero-card:active { transform: scale(0.985); }
+    .dm-mosaic { width: 64px; height: 64px; border-radius: 15px; overflow: hidden; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 1.5px; background: rgba(255, 255, 255, 0.08); flex-shrink: 0; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4); }
+    .dm-mosaic.is-lg { width: 124px; height: 124px; border-radius: 22px; margin: 0 auto; }
+    .dm-mosaic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .dm-hero-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; text-align: start; }
+    .dm-hero-kicker { font-size: 10.5px; font-weight: 800; letter-spacing: 0.6px; text-transform: uppercase; color: var(--accent); }
+    .dm-hero-title { font-size: 16px; font-weight: 900; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dm-hero-sub { font-size: 12px; color: rgba(255, 255, 255, 0.78); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .dm-hero-play { width: 38px; height: 38px; border-radius: 50%; background: linear-gradient(135deg, var(--primary), var(--accent)); color: #fff; display: flex; align-items: center; justify-content: center; flex-shrink: 0; box-shadow: 0 6px 16px color-mix(in srgb, var(--primary) 42%, transparent); }
+    .dm-notify-pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); font-size: 12px; font-weight: 700; color: rgba(255, 255, 255, 0.9); cursor: pointer; }
+    .dm-notify-pill.active { background: color-mix(in srgb, var(--primary) 30%, rgba(20, 14, 36, 0.85)); border-color: var(--primary); color: #fff; }
+
+    /* Feature 1: Public Playlist Discovery & Visibility UI */
+    .pl-vis-pill { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 800; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.07); color: rgba(255, 255, 255, 0.78); width: fit-content; }
+    .pl-vis-pill.is-public { background: color-mix(in srgb, #10b981 20%, rgba(16, 24, 32, 0.78)); border-color: color-mix(in srgb, #10b981 45%, transparent); color: #a7f3d0; }
+    .pl-discovery-section { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--border); }
+    .pl-disc-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .pl-disc-title { font-size: 15px; font-weight: 900; color: #fff; }
+    .pl-disc-tabs { display: flex; gap: 7px; overflow-x: auto; padding-bottom: 10px; scrollbar-width: none; }
+    .pl-disc-tabs::-webkit-scrollbar { display: none; }
+    .pl-disc-tab { height: 30px; padding: 0 12px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--surface-2); border: 1px solid var(--border); color: var(--text-dim); cursor: pointer; white-space: nowrap; flex-shrink: 0; }
+    .pl-disc-tab.active { background: linear-gradient(135deg, var(--primary), var(--accent)); border-color: transparent; color: #fff; }
+    .pl-disc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+    .pl-disc-card { background: var(--surface); border: 1px solid var(--border-light); border-radius: 18px; padding: 11px; display: flex; flex-direction: column; gap: 9px; cursor: pointer; transition: transform 0.14s ease, border-color 0.18s ease; min-width: 0; }
+    .pl-disc-card:active { transform: scale(0.98); }
+    .pl-disc-art-wrap { position: relative; width: 100%; aspect-ratio: 1 / 1; border-radius: 13px; overflow: hidden; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 900; color: #fff; }
+    .pl-disc-art-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .pl-disc-play-fab { position: absolute; right: 8px; bottom: 8px; width: 34px; height: 34px; border-radius: 50%; background: linear-gradient(135deg, var(--primary), var(--accent)); color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5); border: 1px solid rgba(255, 255, 255, 0.25); }
+    .pl-disc-name { font-size: 13.5px; font-weight: 800; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pl-disc-meta { font-size: 11.5px; color: var(--text-dim); display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   </style>
 </head>
 <body class="channel-checking">
@@ -4168,6 +5376,7 @@ export function buildMiniAppHTML() {
         <div class="brand-title">Grove Music</div>
       </div>
       <div class="header-actions">
+        <button id="accessStatusPill" class="access-pill is-checking" type="button"><span class="access-pill-dot"></span><span id="accessStatusLabel">...</span></button>
         <button id="guideBtn" class="icon-btn" type="button" data-i18n-title="guideTitle" aria-label="Guide"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></button>
         <button id="refreshBtn" class="icon-btn" type="button" data-i18n-title="refresh" aria-label="Refresh">↻</button>
         <button id="settingsBtn" class="icon-btn settings-icon-btn" type="button" data-i18n-title="settings" aria-label="Settings"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
@@ -4214,6 +5423,7 @@ export function buildMiniAppHTML() {
 
   <main id="tabLibrary" class="tab-view active">
     <div class="list-scrub-wrap">
+      <div id="dailyMixHeroMount"></div>
       <button id="libLoadNewerBtn" class="lib-load-newer-btn" type="button" data-i18n="loadNewer">↑ Load newer tracks</button>
       <div id="songList"></div>
       <div id="loadingIndicator" data-i18n="loading" style="text-align: center; padding: 20px; color: var(--text-dim); font-size: 13px;">Loading...</div>
@@ -4257,6 +5467,18 @@ export function buildMiniAppHTML() {
       </div>
     </div>
     <div id="playlistsContainer" class="pl-grid"></div>
+    <div id="plDiscoverySection" class="pl-discovery-section">
+      <div class="pl-disc-head">
+        <span class="pl-disc-title" data-i18n="plDiscoverTitle">Discover Public Playlists</span>
+      </div>
+      <div id="plDiscTabs" class="pl-disc-tabs">
+        <button type="button" class="pl-disc-tab active" data-disc-cat="popular" data-i18n="discPopular">Popular</button>
+        <button type="button" class="pl-disc-tab" data-disc-cat="recent" data-i18n="discRecent">Recently Shared</button>
+        <button type="button" class="pl-disc-tab" data-disc-cat="mostPlayed" data-i18n="discMostPlayed">Most Played</button>
+        <button type="button" class="pl-disc-tab" data-disc-cat="featured" data-i18n="discFeatured">Featured</button>
+      </div>
+      <div id="plDiscoveryGrid" class="pl-disc-grid"></div>
+    </div>
   </section>
 
   <section id="tabMySongs" class="tab-view">
@@ -4309,7 +5531,11 @@ export function buildMiniAppHTML() {
         <div class="pl-detail-hero">
           <div id="plDetailCover" class="pl-detail-cover">♪</div>
           <div>
-            <div id="plDetailName" style="font-size:20px;font-weight:900;"></div>
+            <div style="display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;">
+              <div id="plDetailName" style="font-size:20px;font-weight:900;"></div>
+              <span id="plDetailVisBadge" class="pl-vis-pill">Private</span>
+            </div>
+            <div id="plDetailDesc" style="font-size:12px;color:rgba(255,255,255,0.72);margin-top:4px;display:none;"></div>
             <div id="plDetailCount" style="font-size:13px;color:var(--text-dim);margin-top:4px;"></div>
           </div>
           <div class="pl-detail-actions">
@@ -4320,6 +5546,10 @@ export function buildMiniAppHTML() {
             <button id="plDetailShuffleBtn" class="pl-action-btn" type="button">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
               <span data-i18n="shuffle">Shuffle</span>
+            </button>
+            <button id="plDetailShareBtn" class="pl-action-btn" type="button">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+              <span data-i18n="sharePlaylist">Share</span>
             </button>
             <div class="sort-wrap">
               <button id="plDetailSortMenuBtn" class="sort-btn" type="button" aria-haspopup="listbox" aria-expanded="false">
@@ -4337,6 +5567,62 @@ export function buildMiniAppHTML() {
         <div id="plDetailTracks" class="pl-detail-tracks"></div>
       </div>
       <div id="plDetailScrubHost" class="fast-scrubber contained" aria-hidden="true"><div class="fast-scrubber-track"><div class="fast-scrubber-thumb"></div></div></div>
+    </div>
+  </div>
+
+  <div id="sharedPlaylistView" class="playlist-detail-view" aria-hidden="true">
+    <div class="pl-detail-header">
+      <button id="sharedPlBackBtn" class="icon-btn" type="button" aria-label="Back"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg></button>
+      <div id="sharedPlHeaderTitle" style="font-size:15px;font-weight:800;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;"></div>
+      <button id="sharedPlShareBtn" class="icon-btn" type="button" aria-label="Share"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>
+    </div>
+    <div class="pl-detail-body-wrap">
+      <div class="pl-detail-scroll">
+        <div class="pl-detail-hero">
+          <div id="sharedPlCover" class="pl-detail-cover">♪</div>
+          <div>
+            <div style="display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;">
+              <div id="sharedPlName" style="font-size:20px;font-weight:900;"></div>
+              <span class="pl-vis-pill is-public" data-i18n="plPublic">Public</span>
+            </div>
+            <div id="sharedPlDesc" style="font-size:12px;color:rgba(255,255,255,0.72);margin-top:4px;"></div>
+            <div id="sharedPlCount" style="font-size:13px;color:var(--text-dim);margin-top:4px;"></div>
+          </div>
+          <div class="pl-detail-actions">
+            <button id="sharedPlPlayBtn" class="pl-action-btn primary" type="button"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5z"/></svg><span data-i18n="playAll">Play All</span></button>
+            <button id="sharedPlShuffleBtn" class="pl-action-btn" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg><span data-i18n="shuffle">Shuffle</span></button>
+            <button id="sharedPlCopyBtn" class="pl-action-btn" type="button"><span data-i18n="copyToLibrary">Copy to My Library</span></button>
+          </div>
+        </div>
+        <div id="sharedPlTracks" class="pl-detail-tracks"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="dailyMixView" class="playlist-detail-view" aria-hidden="true">
+    <div class="pl-detail-header">
+      <button id="dmBackBtn" class="icon-btn" type="button" aria-label="Back"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg></button>
+      <div style="font-size:15px;font-weight:900;flex:1;text-align:center;" data-i18n="dailyMixTitle">GROVE DAILY MIX</div>
+      <button id="dmRefreshBtn" class="icon-btn" type="button" data-i18n-title="dailyMixRefresh" aria-label="Refresh Daily Mix">↻</button>
+    </div>
+    <div class="pl-detail-body-wrap">
+      <div class="pl-detail-scroll">
+        <div class="pl-detail-hero">
+          <div id="dmCoverMosaic" class="dm-mosaic is-lg"></div>
+          <div>
+            <div style="font-size:21px;font-weight:900;" data-i18n="dailyMixTitle">GROVE DAILY MIX</div>
+            <div style="font-size:12.5px;color:rgba(255,255,255,0.82);margin-top:4px;" data-i18n="dailyMixSubtitle">Your personal soundtrack, refreshed every day</div>
+            <div id="dmTasteSummary" style="font-size:12px;color:var(--accent);margin-top:4px;font-weight:700;" data-i18n="dailyMixTaste">Based on your listening taste</div>
+            <div id="dmTrackCount" style="font-size:12px;color:var(--text-dim);margin-top:4px;"></div>
+          </div>
+          <div class="pl-detail-actions">
+            <button id="dmPlayBtn" class="pl-action-btn primary" type="button"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5z"/></svg><span data-i18n="playAll">Play All</span></button>
+            <button id="dmShuffleBtn" class="pl-action-btn" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg><span data-i18n="shuffle">Shuffle</span></button>
+            <button id="dmNotifyToggleBtn" class="dm-notify-pill" type="button"><span id="dmNotifyToggleText" data-i18n="dailyMixNotify">Daily Mix Notifications</span></button>
+          </div>
+        </div>
+        <div id="dmTracksList" class="pl-detail-tracks"></div>
+      </div>
     </div>
   </div>
 
@@ -4651,6 +5937,8 @@ export function buildMiniAppHTML() {
     <div class="sheet-body">
       <div class="sheet-handle-zone"><div class="sheet-handle"></div></div>
       <div class="sheet-header-row"><div class="sheet-title" data-i18n="playlistSettings">Playlist Settings</div><button id="plSettingsCloseBtn" class="sheet-close-btn" type="button">✕</button></div>
+      <div id="plMenuShare" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></span><span data-i18n="sharePlaylist">Share & Visibility</span></div>
+      <div id="plMenuToggleVis" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span><span id="plMenuToggleVisLabel" data-i18n="makePublic">Make Public</span></div>
       <div id="plMenuRename" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></span><span data-i18n="renamePlaylist">Rename</span></div>
       <div id="plMenuDelete" class="sheet-menu-item danger"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></span><span data-i18n="deletePlaylist">Delete Playlist</span></div>
     </div>
@@ -4739,6 +6027,7 @@ export function buildMiniAppHTML() {
         <div class="settings-row-card" id="optHighQuality"><span data-i18n="optHq">HQ Audio</span><span id="hqStatus"></span></div>
         <div class="settings-row-card" id="optAutoPlay"><span data-i18n="optAutoPlay">Auto Play Next</span><span id="autoPlayStatus"></span></div>
         <div class="settings-row-card" id="optOfflineCache" role="button" tabindex="0"><span data-i18n="optOfflineCache">Smart Audio Cache</span><span id="offlineCacheStatus"></span></div>
+        <div class="settings-row-card" id="optDailyMixNotify" role="button" tabindex="0"><span data-i18n="dailyMixNotify">Daily Mix Notifications</span><span id="dailyMixNotifyStatus"></span></div>
         <div class="settings-row-card" id="optCacheLimit" role="button" tabindex="0">
           <span data-i18n="optCacheLimit">Max Cache Limit</span>
           <button id="cacheLimitTriggerBtn" class="cache-limit-trigger-btn" type="button">
@@ -4919,10 +6208,31 @@ export function buildMiniAppHTML() {
     </div>
   </div>
 
+  <div id="sharePlaylistSheet" class="sheet-overlay">
+    <div class="sheet-body">
+      <div class="sheet-handle-zone"><div class="sheet-handle"></div></div>
+      <div class="sheet-header-row">
+        <div id="sharePlaylistSheetTitle" class="sheet-title" data-i18n="sharePlaylist">Share Playlist</div>
+        <button id="sharePlCloseBtn" class="sheet-close-btn" type="button">✕</button>
+      </div>
+      <div id="spToggleVisBtn" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span><span id="spToggleVisLabel">Make Public</span></div>
+      <div id="spShareLinkBox" class="share-link-box" style="display:none;">
+        <span id="spShareLinkText" class="share-link-text"></span>
+      </div>
+      <div id="spCopyLinkBtn" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span><span data-i18n="copyLink">Copy Link</span></div>
+      <div id="spShareTgBtn" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg></span><span data-i18n="forwardTelegram">Share to Telegram</span></div>
+      <div id="spRegenLinkBtn" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><polyline points="21 3 21 8 16 8"/></svg></span><span data-i18n="regenerateLink">Regenerate Share Link</span></div>
+    </div>
+  </div>
+
   <div id="channelGate" class="channel-gate" aria-hidden="true">
     <div class="channel-gate-brand">
       <div class="tg-guard-logo">G</div>
       <h2 class="channel-gate-brand-title">Grove Music</h2>
+    </div>
+    <div id="channelGateReasonBanner" class="channel-gate-reason-banner" role="status" aria-live="polite">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      <span id="channelGateReasonText"></span>
     </div>
     <a id="channelGateCard" class="channel-gate-card" href="https://t.me/Grove_street_music" target="_blank" rel="noopener">
       <div class="channel-gate-ch-row">
@@ -4963,6 +6273,7 @@ export function buildMiniAppHTML() {
         </span>
         <span class="channel-btn-label" data-i18n="checkJoinBtn">تأیید عضویت و ورود</span>
       </button>
+      <button id="channelGateBackBtn" class="channel-gate-back-btn" type="button" data-i18n="continuePreview">ادامه حالت پیش‌نمایش</button>
     </div>
   </div>
 
@@ -6206,7 +7517,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       sendingTg: 'در حال ارسال...', sentTg: 'به پی‌وی تلگرام ارسال شد', sendTgErr: 'خطا در ارسال', openFromBotErr: 'برای ارسال آهنگ، مینی‌اپ را از داخل ربات تلگرام باز کنید', connErr: 'خطای اتصال',
       themeChanged: 'پوسته تغییر یافت', playerModeChanged: 'حالت نمایش پلیر تغییر یافت', langChanged: 'زبان به فارسی تغییر یافت',
       selectedCount: '{n} انتخاب شده', songsCount: '{n} آهنگ', songSingle: '۱ آهنگ', plNamePrompt: 'نام پلی‌لیست را وارد کنید', refreshing: 'در حال بروزرسانی...',
-      channelGateName: 'کانال رسمی Grove Music', joinChannelMsg: 'برای دسترسی به کتابخانه موزیک و پخش آنلاین، ابتدا در کانال رسمی عضو شوید.', joinChannelBtn: 'عضویت در کانال تلگرام', checkJoinBtn: 'تأیید عضویت و ورود', notMemberYet: 'عضویت شما در کانال @Grove_street_music هنوز تأیید نشده است.',
+      channelGateName: 'کانال رسمی Grove Music', joinChannelMsg: 'برای دسترسی کامل به کتابخانه موزیک و امکانات ابری، در کانال رسمی عضو شوید.', joinChannelBtn: 'عضویت در کانال تلگرام', checkJoinBtn: 'تأیید عضویت و ورود', notMemberYet: 'عضویت شما در کانال @Grove_street_music هنوز تأیید نشده است.',
+      accessMember: 'عضو کامل', accessGuest: 'پیش‌نمایش {used}/{limit}', accessChecking: 'در حال بررسی...', accessError: 'خطای موقت تأیید', retry: 'تلاش مجدد', continuePreview: 'ادامه در حالت پیش‌نمایش',
+      previewLimitGateReason: 'سهمیه ۳ آهنگ کامل روزانه در حالت مهمان به پایان رسید. برای پخش نامحدود عضو کانال شوید!',
+      featureGateReason: 'این قابلیت (ذخیره ابری، پلی‌لیست، کپی یا آپلود) مخصوص اعضای کانال است. بعد از عضویت، کار شما خودکار ادامه پیدا می‌کند.',
+      dailyMixTitle: 'GROVE DAILY MIX', dailyMixSubtitle: 'پلی‌لیست اختصاصی شما، هر روز تازه می‌شود', dailyMixTaste: 'ساخته‌شده بر اساس سلیقه شنیداری شما', dailyMixRefresh: 'ساخت میکس تازه', dailyMixRefreshed: 'میکس روزانه تازه‌سازی شد', dailyMixNotify: 'اعلان روزانه میکس جدید', dailyMixNotifyOn: 'اعلان میکس روزانه فعال شد', dailyMixNotifyOff: 'اعلان میکس روزانه خاموش شد',
+      plPrivate: 'خصوصی', plPublic: 'عمومی', makePublic: 'عمومی کردن پلی‌لیست', makePrivate: 'خصوصی کردن پلی‌لیست', sharePlaylist: 'اشتراک‌گذاری', regenerateLink: 'ساخت لینک جدید', linkRegenerated: 'لینک اشتراک جدید ساخته شد', copyToLibrary: 'افزودن به کتابخانه من', playlistCopied: 'پلی‌لیست به کتابخانه شما کپی شد',
+      plDiscoverTitle: 'کشف پلی‌لیست‌های عمومی', discPopular: 'محبوب‌ترین‌ها', discRecent: 'تازه اشتراک‌گذاری‌شده', discMostPlayed: 'پربازدیدترین', discFeatured: 'برگزیده', plSynced: 'پلی‌لیست‌ها با فضای ابری همگام شدند',
       lyricsFullscreen: 'تمام‌صفحه متن آهنگ', guideTitle: 'راهنمای برنامه', guideSkip: 'رد کردن', guideNext: 'بعدی', guideDone: 'فهمیدم',
       guideSlides: [
         {
@@ -6275,7 +7592,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       sendingTg: 'Sending...', sentTg: 'Sent to Telegram', sendTgErr: 'Error sending', openFromBotErr: 'Open Mini App from the Telegram bot chat first', connErr: 'Connection error',
       themeChanged: 'Theme changed', playerModeChanged: 'Player mode changed', langChanged: 'Language changed to English',
       selectedCount: '{n} Selected', songsCount: '{n} songs', songSingle: '1 song', plNamePrompt: 'Enter playlist name', refreshing: 'Refreshing...',
-      channelGateName: 'Grove Music Official', joinChannelMsg: 'Join our official Telegram channel to unlock the full music library and player.', joinChannelBtn: 'Join Telegram Channel', checkJoinBtn: 'Verify Membership', notMemberYet: 'Your membership in @Grove_street_music has not been confirmed yet.',
+      channelGateName: 'Grove Music Official', joinChannelMsg: 'Join our official Telegram channel to unlock full playback, cloud playlists & uploads.', joinChannelBtn: 'Join Telegram Channel', checkJoinBtn: 'Verify Membership', notMemberYet: 'Your membership in @Grove_street_music has not been confirmed yet.',
+      accessMember: 'Full Member', accessGuest: 'Guest {used}/{limit}', accessChecking: 'Checking...', accessError: 'Verify Error', retry: 'Retry', continuePreview: 'Continue Preview',
+      previewLimitGateReason: 'You have played 3/3 free preview tracks today. Join @Grove_street_music for unlimited listening!',
+      featureGateReason: 'Cloud playlists, copying, favorites sync & uploads require channel membership. Your action will resume automatically after joining.',
+      dailyMixTitle: 'GROVE DAILY MIX', dailyMixSubtitle: 'Your personal soundtrack, refreshed every day', dailyMixTaste: 'Based on your listening taste', dailyMixRefresh: 'Refresh Mix', dailyMixRefreshed: 'Daily Mix refreshed', dailyMixNotify: 'Daily Mix Notification', dailyMixNotifyOn: 'Daily Mix notifications enabled', dailyMixNotifyOff: 'Daily Mix notifications turned off',
+      plPrivate: 'Private', plPublic: 'Public', makePublic: 'Make Public', makePrivate: 'Make Private', sharePlaylist: 'Share', regenerateLink: 'Regenerate Share Link', linkRegenerated: 'New share link generated', copyToLibrary: 'Copy Playlist to My Library', playlistCopied: 'Playlist copied to your library',
+      plDiscoverTitle: 'Discover Public Playlists', discPopular: 'Popular Playlists', discRecent: 'Recently Shared', discMostPlayed: 'Most Played', discFeatured: 'Featured Playlists', plSynced: 'Playlists synced to cloud',
       lyricsFullscreen: 'Fullscreen Lyrics', guideTitle: 'App Guide', guideSkip: 'Skip', guideNext: 'Next', guideDone: 'Got it',
       guideSlides: [
         {
@@ -6344,7 +7667,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       sendingTg: 'Отправка...', sentTg: 'Отправлено в Telegram', sendTgErr: 'Ошибка отправки', openFromBotErr: 'Откройте Mini App через чат бота Telegram', connErr: 'Ошибка сети',
       themeChanged: 'Тема изменена', playerModeChanged: 'Режим плеера изменён', langChanged: 'Язык: Русский',
       selectedCount: 'Выбрано: {n}', songsCount: '{n} треков', songSingle: '1 трек', plNamePrompt: 'Введите название плейлиста', refreshing: 'Обновление...',
-      channelGateName: 'Официальный канал Grove Music', joinChannelMsg: 'Подпишитесь на официальный канал в Telegram, чтобы открыть библиотеку и плеер.', joinChannelBtn: 'Подписаться на канал', checkJoinBtn: 'Проверить подписку', notMemberYet: 'Вы ещё не подписались на канал @Grove_street_music.',
+      channelGateName: 'Официальный канал Grove Music', joinChannelMsg: 'Подпишитесь на официальный канал Telegram для безлимитного прослушивания и облачных плейлистов.', joinChannelBtn: 'Подписаться на канал', checkJoinBtn: 'Проверить подписку', notMemberYet: 'Вы ещё не подписались на канал @Grove_street_music.',
+      accessMember: 'Участник', accessGuest: 'Гость {used}/{limit}', accessChecking: 'Проверка...', accessError: 'Ошибка проверки', retry: 'Повторить', continuePreview: 'Продолжить предпросмотр',
+      previewLimitGateReason: 'Дневной лимит 3/3 бесплатных трека исчерпан. Подпишитесь для безлимита!',
+      featureGateReason: 'Облачные плейлисты, копирование и загрузки доступны участникам канала. Действие продолжится после подписки.',
+      dailyMixTitle: 'GROVE DAILY MIX', dailyMixSubtitle: 'Ваш персональный саундтрек каждый день', dailyMixTaste: 'На основе ваших вкусов', dailyMixRefresh: 'Обновить микс', dailyMixRefreshed: 'Daily Mix обновлён', dailyMixNotify: 'Уведомления Daily Mix', dailyMixNotifyOn: 'Уведомления Daily Mix включены', dailyMixNotifyOff: 'Уведомления Daily Mix выключены',
+      plPrivate: 'Приватный', plPublic: 'Публичный', makePublic: 'Сделать публичным', makePrivate: 'Сделать приватным', sharePlaylist: 'Поделиться', regenerateLink: 'Обновить ссылку', linkRegenerated: 'Создана новая ссылка', copyToLibrary: 'Сохранить к себе', playlistCopied: 'Плейлист скопирован в вашу библиотеку',
+      plDiscoverTitle: 'Публичные плейлисты', discPopular: 'Популярные', discRecent: 'Недавние', discMostPlayed: 'Часто слушаемые', discFeatured: 'Рекомендуемые', plSynced: 'Плейлисты синхронизированы',
       lyricsFullscreen: 'Текст на весь экран', guideTitle: 'Гид по приложению', guideSkip: 'Пропустить', guideNext: 'Далее', guideDone: 'Понятно',
       guideSlides: [
         {
@@ -6413,7 +7742,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       sendingTg: 'جارٍ الإرسال...', sentTg: 'تم الإرسال إلى تيليغرام', sendTgErr: 'خطأ في الإرسال', openFromBotErr: 'افتح التطبيق المصغر من محادثة البوت أولاً', connErr: 'خطأ في الاتصال',
       themeChanged: 'تم تغيير السمة', playerModeChanged: 'تم تغيير وضع المشغل', langChanged: 'تم تغيير اللغة للعربية',
       selectedCount: '{n} محدد', songsCount: '{n} أغنية', songSingle: 'أغنية واحدة', plNamePrompt: 'أدخل اسم القائمة', refreshing: 'جارٍ التحديث...',
-      channelGateName: 'قناة Grove Music الرسمية', joinChannelMsg: 'انضم إلى قناة تيليغرام الرسمية لفتح مكتبة الموسيقى والمشغل الكامل.', joinChannelBtn: 'الانضمام إلى القناة', checkJoinBtn: 'تأكيد العضوية والمتابعة', notMemberYet: 'لم يتم تأكيد انضمامك إلى قناة @Grove_street_music بعد.',
+      channelGateName: 'قناة Grove Music الرسمية', joinChannelMsg: 'انضم إلى قناة تيليغرام الرسمية لفتح الاستماع غير المحدود وقوائم التشغيل السحابية.', joinChannelBtn: 'الانضمام إلى القناة', checkJoinBtn: 'تأكيد العضوية والمتابعة', notMemberYet: 'لم يتم تأكيد انضمامك إلى قناة @Grove_street_music بعد.',
+      accessMember: 'عضو كامل', accessGuest: 'معاينة {used}/{limit}', accessChecking: 'جارٍ التحقق...', accessError: 'خطأ مؤقت', retry: 'إعادة المحاولة', continuePreview: 'متابعة المعاينة',
+      previewLimitGateReason: 'انتهت الحصة اليومية (3/3 أغاني) لوضع الضيف. انضم للقناة للاستماع بلا حدود!',
+      featureGateReason: 'القوائم السحابية والنسخ والرفع تتطلب الاشتراك في القناة. سيتم إكمال طلبك تلقائياً بعد الانضمام.',
+      dailyMixTitle: 'GROVE DAILY MIX', dailyMixSubtitle: 'موسيقاك المخصصة، تتجدد كل يوم', dailyMixTaste: 'مبني على ذوقك في الاستماع', dailyMixRefresh: 'تحديث المكس', dailyMixRefreshed: 'تم تحديث Daily Mix', dailyMixNotify: 'إشعارات Daily Mix اليومية', dailyMixNotifyOn: 'تم تفعيل إشعارات Daily Mix', dailyMixNotifyOff: 'تم إيقاف إشعارات Daily Mix',
+      plPrivate: 'خاص', plPublic: 'عام', makePublic: 'جعله عاماً', makePrivate: 'جعله خاصاً', sharePlaylist: 'مشاركة', regenerateLink: 'إنشاء رابط جديد', linkRegenerated: 'تم إنشاء رابط جديد', copyToLibrary: 'نسخ إلى مكتبتي', playlistCopied: 'تم نسخ القائمة إلى مكتبتك',
+      plDiscoverTitle: 'اكتشف القوائم العامة', discPopular: 'الأكثر شعبية', discRecent: 'المشاركة حديثاً', discMostPlayed: 'الأكثر تشغيلاً', discFeatured: 'المميزة', plSynced: 'تمت مزامنة القوائم سحابياً',
       lyricsFullscreen: 'ملء شاشة الكلمات', guideTitle: 'دليل التطبيق', guideSkip: 'تخطي', guideNext: 'التالي', guideDone: 'فهمت',
       guideSlides: [
         {
@@ -6491,6 +7826,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return uid || 'guest';
   }
   var currentUserId = resolveClientUserId();
+  var currentGuestToken = String(safeStore.get('gm_guest_token', '') || '').trim();
+  function saveGuestToken(tok) {
+    var clean = String(tok || '').trim();
+    if (!clean) return;
+    currentGuestToken = clean;
+    safeStore.set('gm_guest_token', clean);
+  }
   function buildAuthHeaders(extra) {
     currentUserId = resolveClientUserId();
     var h = Object.assign({}, extra || {});
@@ -6498,6 +7840,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (initStr) h['x-telegram-init-data'] = initStr;
     if (currentUserId && currentUserId !== 'guest') h['x-gm-uid'] = currentUserId;
     if (currentUserSig) h['x-gm-sig'] = currentUserSig;
+    if (currentGuestToken) h['x-gm-guest'] = currentGuestToken;
     return h;
   }
 
@@ -6547,7 +7890,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     selectedSongs: new Set(), selectMode: false, selectedPlaylists: new Set(), plSelectMode: false,
     sheetTargetSong: null, sheetSourcePlaylistId: null, shareTargetSong: null, queueSearch: '',
     dialogCallback: null, promptCallback: null, playerOpen: false, lastLyricsState: 'empty',
-    isAdmin: false, channelChecked: false, isMember: false
+    isAdmin: false, channelChecked: false, isMember: false,
+    accessState: 'checking',
+    guestPreview: { used: 0, limit: 3, remaining: 3 },
+    pendingGateAction: null,
+    gateReasonKey: '',
+    dailyMix: null,
+    dailyMixLoading: false,
+    dailyMixNotify: false,
+    sharedPlaylist: null,
+    discoverPlaylists: null,
+    discoverCat: 'popular',
+    playlistsSyncedUid: '',
+    favoritesSyncedUid: '',
+    shareTargetPlaylistId: null,
+    lastPlayedMeta: null
   };
   if (Array.isArray(state.queue) && state.queue.length > 0) {
     state.sectionQueue = state.queue.slice();
@@ -6653,6 +8010,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     renderQueueTab();
     if (typeof renderMySongsTab === 'function') renderMySongsTab();
     if (state.openPlaylistId) renderPlaylistDetail();
+    if (typeof updateAccessStatusPill === 'function') updateAccessStatusPill();
+    if (typeof renderDailyMixHeroCard === 'function') renderDailyMixHeroCard();
+    if (typeof renderDiscoverySection === 'function') renderDiscoverySection();
+    if (state.sharedPlaylist && typeof renderSharedPlaylistView === 'function') renderSharedPlaylistView();
+    if (state.dailyMix && document.getElementById('dailyMixView') && document.getElementById('dailyMixView').classList.contains('open') && typeof renderDailyMixView === 'function') renderDailyMixView();
     if (state.selectMode) updateSelectModeUI();
     if (state.plSelectMode) updatePlaylistSelectUI();
     if (typeof updateGameHeader === 'function') updateGameHeader();
@@ -6676,6 +8038,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var hqEl = document.getElementById('hqStatus');
     var apEl = document.getElementById('autoPlayStatus');
     var ocEl = document.getElementById('offlineCacheStatus');
+    var dmnEl = document.getElementById('dailyMixNotifyStatus');
+    var dmToggleBtn = document.getElementById('dmNotifyToggleBtn');
     var clEl = document.getElementById('cacheLimitStatus');
     var ltStatusEl = document.getElementById('lyricsTranslateStatus');
     var ltPanelEl = document.getElementById('lyricsTranslatePanel');
@@ -6686,6 +8050,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (hqEl) hqEl.textContent = state.hqAudio ? t('enabled') : t('disabled');
     if (apEl) apEl.textContent = state.autoPlay ? t('enabled') : t('disabled');
     if (ocEl) ocEl.textContent = state.offlineCache ? t('enabled') : t('disabled');
+    if (dmnEl) dmnEl.textContent = state.dailyMixNotify ? t('enabled') : t('disabled');
+    if (dmToggleBtn) dmToggleBtn.classList.toggle('active', Boolean(state.dailyMixNotify));
     if (ltStatusEl) ltStatusEl.textContent = state.lyricsTranslateEnabled ? t('enabled') : t('disabled');
     if (ltPanelEl) ltPanelEl.classList.toggle('open', Boolean(state.lyricsTranslateEnabled));
     var ltTopBtn = document.getElementById('lyricsTranslateToggleBtn');
@@ -7927,9 +9293,57 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return hay.indexOf(needle) !== -1;
   }
 
-  function handleApiMembershipDenied(res, data) {
-    if (res && res.status === 403 && data && data.error === 'NOT_CHANNEL_MEMBER') {
-      if (typeof showChannelGate === 'function') showChannelGate();
+  function updateAccessStatusPill() {
+    var pill = document.getElementById('accessStatusPill');
+    var lbl = document.getElementById('accessStatusLabel');
+    if (!pill || !lbl) return;
+    pill.classList.remove('is-member', 'is-guest', 'is-checking', 'is-error');
+    if (state.accessState === 'member' || state.isMember) {
+      pill.classList.add('is-member');
+      lbl.textContent = t('accessMember');
+    } else if (state.accessState === 'tg_unavailable') {
+      pill.classList.add('is-error');
+      lbl.textContent = t('accessError');
+    } else if (state.accessState === 'guest_preview') {
+      pill.classList.add('is-guest');
+      var gp = state.guestPreview || { used: 0, limit: 3 };
+      lbl.textContent = t('accessGuest', { used: Math.max(0, Number(gp.used) || 0), limit: Math.max(1, Number(gp.limit) || 3) });
+    } else {
+      pill.classList.add('is-checking');
+      lbl.textContent = t('accessChecking');
+    }
+  }
+
+  function requireMemberOrGate(reasonKey, fn) {
+    if (state.isMember || state.isAdmin) {
+      if (typeof fn === 'function') return fn();
+      return true;
+    }
+    openContextualGate(reasonKey || 'featureGateReason', fn || null);
+    return false;
+  }
+
+  function openContextualGate(reasonKey, pendingAction) {
+    state.gateReasonKey = reasonKey || '';
+    state.pendingGateAction = typeof pendingAction === 'function' ? pendingAction : null;
+    if (typeof showChannelGate === 'function') showChannelGate();
+  }
+
+  function handleApiMembershipDenied(res, data, pendingAction, reasonKey) {
+    if (data && data.guestToken) saveGuestToken(data.guestToken);
+    if (data && data.guestPreview) {
+      state.guestPreview = data.guestPreview;
+      updateAccessStatusPill();
+    }
+    if (res && res.status === 503 && data && data.transient) {
+      state.accessState = 'tg_unavailable';
+      updateAccessStatusPill();
+      showToast(t('accessError'), '⚠️');
+      return true;
+    }
+    if (res && res.status === 403 && data && (data.error === 'NOT_CHANNEL_MEMBER' || data.error === 'PREVIEW_LIMIT_REACHED' || data.error === 'STREAM_AUTH_REQUIRED')) {
+      var rk = reasonKey || (data.error === 'PREVIEW_LIMIT_REACHED' ? 'previewLimitGateReason' : 'featureGateReason');
+      openContextualGate(rk, pendingAction || null);
       return true;
     }
     return false;
@@ -7950,6 +9364,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (data && data.ok) smartCacheWriteJson('genres_v3', data);
       }
       if (!data || !data.ok) return;
+      if (data.genresVersion) {
+        var prevVer = String(safeStore.get('gm_genres_version', '') || '');
+        var nextVer = String(data.genresVersion);
+        if (prevVer && prevVer !== nextVer) {
+          safeStore.set('gm_genres_version', nextVer);
+          await smartCacheDeletePrefix('songs_v3:');
+          await smartCacheDeletePrefix('songs_index_v3:');
+          if (appContentBooted && state.activeTab === 'tabLibrary' && typeof fetchSongs === 'function') {
+            fetchSongs(true, 0, { forceNetwork: true });
+          }
+        } else if (!prevVer) {
+          safeStore.set('gm_genres_version', nextVer);
+        }
+      }
       // The five category chips are navigation destinations, not conditional
       // decorations. Keep them visible even before the first matching song arrives.
       document.querySelectorAll('#chipsBar .chip').forEach(function (ch) {
@@ -10047,8 +11475,43 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     state.shufflePos = curIdx >= 0 ? 0 : -1;
   }
 
+  function emitListeningEvent(song, eventType, extra) {
+    if (!song || !song.id) return;
+    try {
+      var payload = Object.assign({
+        songId: song.id,
+        eventType: eventType,
+        playedSeconds: 0
+      }, extra || {});
+      fetch('/api/app/analytics/events', {
+        method: 'POST',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload)
+      }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+        if (d && d.guestToken) saveGuestToken(d.guestToken);
+      }).catch(function () {});
+    } catch (e) {}
+  }
+
   async function playSong(song, opts) {
     if (!song) return;
+    if (state.lastPlayedMeta && state.currentSong && !isSameSong(state.currentSong, song)) {
+      var elapsedPrev = Math.max(0, Math.round((Date.now() - (state.lastPlayedMeta.startedAt || Date.now())) / 1000));
+      if (elapsedPrev > 0 && elapsedPrev < 15 && !state.lastPlayedMeta.completed && !state.lastPlayedMeta.skipSent) {
+        state.lastPlayedMeta.skipSent = true;
+        emitListeningEvent(state.currentSong, 'skip', { playedSeconds: elapsedPrev });
+      }
+    }
+    var playOptsPre = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
+    var prevSongRef = state.currentSong;
+    state.lastPlayedMeta = {
+      songId: song.id,
+      startedAt: Date.now(),
+      meaningfulSent: false,
+      completed: false,
+      skipSent: false,
+      playlistId: playOptsPre.playlistId || null
+    };
     // Ignore the pause event emitted while replacing the previous media source;
     // it belongs to the old track, not the newly selected song.
     suppressEndDetectionUntil = Date.now() + 1400;
@@ -10329,6 +11792,45 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         usingCachedAudioBlob = false;
       }
     }
+
+    if (!usingCachedAudioBlob && !song.stream_url && song.file_id) {
+      try {
+        var stRes = await fetch('/api/app/stream-token', {
+          method: 'POST',
+          cache: 'no-store',
+          headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ songId: song.id, fileId: song.file_id })
+        });
+        if (reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(intentToken, song)) return;
+        var stData = await stRes.json().catch(function () { return null; });
+        if (stData && stData.guestToken) saveGuestToken(stData.guestToken);
+        if (stData && stData.guestPreview) {
+          state.guestPreview = stData.guestPreview;
+          updateAccessStatusPill();
+        }
+        if (!stRes.ok || !stData || !stData.ok || !stData.streamUrl) {
+          playbackStartPending = false;
+          playbackWanted = false;
+          setPlayingVisuals(false);
+          if (prevSongRef && !isSameSong(prevSongRef, song)) {
+            state.currentSong = prevSongRef;
+            updatePlayerUI(prevSongRef);
+          }
+          if (handleApiMembershipDenied(stRes, stData, function () { playSong(song, opts); }, stData && stData.error === 'PREVIEW_LIMIT_REACHED' ? 'previewLimitGateReason' : 'featureGateReason')) return;
+          if (typeof showToast === 'function') showToast(t('audioLoadFailed'), '⚠️');
+          return;
+        }
+        streamUrl = stData.streamUrl;
+        selectedPlaybackUrl = streamUrl;
+      } catch (stErr) {
+        if (reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(intentToken, song)) return;
+        playbackStartPending = false;
+        setPlayingVisuals(false);
+        if (typeof showToast === 'function') showToast(t('audioLoadFailed'), '⚠️');
+        return;
+      }
+    }
+    emitListeningEvent(song, 'play_start', { playedSeconds: 0, playlistId: playOptsPre.playlistId || null });
 
     var streamRetryCount = 0;
     var streamRetryTimer = 0;
@@ -10770,6 +12272,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!endedSong) return;
     var endedKey = getPlaybackSongKey(endedSong);
     if (!endedKey || endedTransitionSongKey === endedKey) return;
+    if (state.lastPlayedMeta && String(state.lastPlayedMeta.songId) === String(endedSong.id) && !state.lastPlayedMeta.completed) {
+      state.lastPlayedMeta.completed = true;
+      emitListeningEvent(endedSong, 'complete', { playedSeconds: Math.round(audio.duration || audio.currentTime || 0) });
+    }
 
     if (state.repeat === 'one') {
       endedTransitionSongKey = endedKey;
@@ -10886,6 +12392,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     syncTimeLabels();
     syncLyricsTime((audio.currentTime || 0) + 0.12);
     rememberEndProgress();
+    var curPlaySec = Number(audio.currentTime) || 0;
+    if (state.currentSong && state.lastPlayedMeta && String(state.lastPlayedMeta.songId) === String(state.currentSong.id) && !state.lastPlayedMeta.meaningfulSent) {
+      var durSec = Number(audio.duration) || 0;
+      if (curPlaySec >= 30 || (durSec > 5 && (curPlaySec / durSec) >= 0.4)) {
+        state.lastPlayedMeta.meaningfulSent = true;
+        emitListeningEvent(state.currentSong, 'meaningful_listen', { playedSeconds: Math.round(curPlaySec) });
+      }
+    }
     // Some Telegram Android WebViews stop dispatching timeupdate just before
     // the last frame. Advance only at the real tail, not during ordinary playback.
     if (audio.duration > 0 && Number.isFinite(audio.duration) &&
@@ -14146,19 +15660,61 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     verifyMembership: function (opts) { return verifyMembershipAndBoot(opts); }
   };
 
-  /* Favorites + Undo (Req #4) */
+  /* Favorites + Cloud Sync + Undo */
+  function saveFavoritesLocal() {
+    safeStore.set('gm_favorites', JSON.stringify(state.favorites));
+  }
+  async function syncFavoritesToCloud(force) {
+    if (!state.isMember && !state.isAdmin) return;
+    var uidStr = String(currentUserId || '');
+    if (!force && uidStr && state.favoritesSyncedUid === uidStr) return;
+    try {
+      var songIds = (Array.isArray(state.favorites) ? state.favorites : []).map(function (s) { return s && s.id; }).filter(Boolean);
+      var res = await fetch('/api/app/favorites/sync', {
+        method: 'POST',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ songIds: songIds })
+      });
+      if (!res.ok) return;
+      var d = await res.json().catch(function () { return null; });
+      if (d && d.ok && Array.isArray(d.favorites)) {
+        state.favorites = d.favorites;
+        state.favoritesSyncedUid = uidStr || 'member';
+        saveFavoritesLocal();
+        updateFavoriteButtonsForSong(state.currentSong);
+        renderFavoritesTab();
+        if (state.openPlaylistId) renderPlaylistDetail();
+      }
+    } catch (e) {}
+  }
+  async function syncFavoriteToggleServer(song, liked) {
+    if (!song || !song.id || (!state.isMember && !state.isAdmin)) return;
+    try {
+      await fetch('/api/app/favorites/toggle', {
+        method: 'POST',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ songId: song.id, liked: Boolean(liked) })
+      });
+    } catch (e) {}
+  }
   function toggleFavorite(song) {
     if (!song) return;
+    if (!state.isMember && !state.isAdmin) {
+      openContextualGate('featureGateReason', function () { toggleFavorite(song); });
+      return;
+    }
     var existingIdx = state.favorites.findIndex(function (f) { return isSameSong(f, song); });
     haptic('light');
     if (existingIdx !== -1) {
       var removed = state.favorites[existingIdx];
       state.favorites.splice(existingIdx, 1);
-      safeStore.set('gm_favorites', JSON.stringify(state.favorites));
+      saveFavoritesLocal();
+      syncFavoriteToggleServer(song, false);
       showToast(t('removedFav'), '🤍', function () {
         if (!isSongFav(removed)) {
           state.favorites.splice(Math.min(existingIdx, state.favorites.length), 0, removed);
-          safeStore.set('gm_favorites', JSON.stringify(state.favorites));
+          saveFavoritesLocal();
+          syncFavoriteToggleServer(removed, true);
           updateFavoriteButtonsForSong(state.currentSong);
           renderFavoritesTab();
           if (state.openPlaylistId) renderPlaylistDetail();
@@ -14166,7 +15722,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       });
     } else {
       state.favorites.unshift(song);
-      safeStore.set('gm_favorites', JSON.stringify(state.favorites));
+      saveFavoritesLocal();
+      syncFavoriteToggleServer(song, true);
+      emitListeningEvent(song, 'favorite', {});
       showToast(t('addedFav'), '❤️');
     }
     updateFavoriteButtonsForSong(state.currentSong);
@@ -14449,6 +16007,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function triggerMySongsUpload() {
+    if (!state.isMember && !state.isAdmin) {
+      openContextualGate('featureGateReason', function () { triggerMySongsUpload(); });
+      return;
+    }
     currentUserId = resolveClientUserId();
     var initStr = (TG && typeof TG.initData === 'string') ? TG.initData : '';
     if ((!currentUserId || currentUserId === 'guest') && !initStr && !hasPreviewFlag) {
@@ -14527,21 +16089,100 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
   }
 
-  /* Playlists Grid + Long-Press Multi-Select + Full-Page Detail View + Picker Sheet */
+  /* Cloud Playlists Grid + Discovery + Public Sharing + Daily Mix */
+  function savePlaylistsLocal() {
+    safeStore.set('gm_playlists', JSON.stringify(state.playlists));
+  }
+  function buildPlaylistDeepLink(shareToken) {
+    return 'https://t.me/grovemusicbot?startapp=playlist_' + encodeURIComponent(String(shareToken || ''));
+  }
+  async function syncPlaylistsToCloud(force) {
+    if (!state.isMember && !state.isAdmin) return;
+    var uidStr = String(currentUserId || '');
+    if (!force && uidStr && state.playlistsSyncedUid === uidStr) return;
+    try {
+      var res = await fetch('/api/app/playlists/sync', {
+        method: 'POST',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ playlists: Array.isArray(state.playlists) ? state.playlists : [] })
+      });
+      if (res.status === 403) {
+        var err = await res.json().catch(function () { return null; });
+        handleApiMembershipDenied(res, err);
+        return;
+      }
+      if (!res.ok) return;
+      var d = await res.json().catch(function () { return null; });
+      if (d && d.ok && Array.isArray(d.playlists)) {
+        var prevOpenId = state.openPlaylistId;
+        state.playlists = d.playlists;
+        state.playlistsSyncedUid = uidStr || 'member';
+        savePlaylistsLocal();
+        renderPlaylistsTab();
+        if (prevOpenId) {
+          var matched = state.playlists.find(function (p) { return String(p.id) === String(prevOpenId) || String(p.clientRef) === String(prevOpenId); });
+          if (matched) state.openPlaylistId = matched.id;
+          renderPlaylistDetail();
+        }
+      }
+    } catch (e) {}
+  }
+
   var plNewInput = document.getElementById('plNewInput');
   var plCreateBtn = document.getElementById('plCreateBtn');
   plNewInput.addEventListener('input', function () {
     plCreateBtn.classList.toggle('active', plNewInput.value.trim().length > 0);
   });
-  plCreateBtn.addEventListener('click', function () {
+  async function createCloudPlaylist(name, initialSongs) {
+    var cleanName = String(name || '').trim();
+    if (!cleanName) return null;
+    if (!state.isMember && !state.isAdmin) {
+      openContextualGate('featureGateReason', function () { createCloudPlaylist(cleanName, initialSongs); });
+      return null;
+    }
+    try {
+      var res = await fetch('/api/app/playlists/create', {
+        method: 'POST',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          name: cleanName,
+          songIds: Array.isArray(initialSongs) ? initialSongs.map(function (s) { return s.id; }).filter(Boolean) : []
+        })
+      });
+      var d = await res.json().catch(function () { return null; });
+      if (res.status === 403 && handleApiMembershipDenied(res, d, function () { createCloudPlaylist(cleanName, initialSongs); })) return null;
+      if (res.ok && d && d.ok && d.playlist) {
+        state.playlists.unshift(d.playlist);
+        savePlaylistsLocal();
+        renderPlaylistsTab();
+        return d.playlist;
+      }
+    } catch (e) {}
+    var localPl = { id: 'pl_' + Date.now(), name: cleanName, visibility: 'private', shareToken: '', songs: Array.isArray(initialSongs) ? initialSongs.slice() : [] };
+    state.playlists.unshift(localPl);
+    savePlaylistsLocal();
+    renderPlaylistsTab();
+    return localPl;
+  }
+  plCreateBtn.addEventListener('click', async function () {
     var name = plNewInput.value.trim();
     if (!name) return;
-    state.playlists.push({ id: 'pl_' + Date.now(), name: name, songs: [] });
-    safeStore.set('gm_playlists', JSON.stringify(state.playlists));
+    if (!state.isMember && !state.isAdmin) {
+      openContextualGate('featureGateReason', function () {
+        createCloudPlaylist(name, []).then(function (pl) {
+          if (pl) {
+            plNewInput.value = '';
+            plCreateBtn.classList.remove('active');
+            showToast(t('plCreated'), '📑');
+          }
+        });
+      });
+      return;
+    }
     plNewInput.value = '';
     plCreateBtn.classList.remove('active');
-    showToast(t('plCreated'), '📑');
-    renderPlaylistsTab();
+    var created = await createCloudPlaylist(name, []);
+    if (created) showToast(t('plCreated'), '📑');
   });
 
   function enterPlaylistSelectMode(plId) {
@@ -14611,9 +16252,44 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
       }
     }
-    safeStore.set('gm_playlists', JSON.stringify(state.playlists));
+    savePlaylistsLocal();
     renderPlaylistsTab();
     updatePlaylistSelectUI();
+  }
+
+  async function updateCloudPlaylist(plId, patch) {
+    try {
+      var res = await fetch('/api/app/playlists/update', {
+        method: 'POST',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(Object.assign({ id: plId }, patch || {}))
+      });
+      var d = await res.json().catch(function () { return null; });
+      if (res.status === 403 && handleApiMembershipDenied(res, d)) return null;
+      if (res.ok && d && d.ok && d.playlist) {
+        var idx = state.playlists.findIndex(function (p) { return String(p.id) === String(plId); });
+        if (idx !== -1) state.playlists[idx] = d.playlist;
+        savePlaylistsLocal();
+        renderPlaylistsTab();
+        if (state.openPlaylistId === plId) renderPlaylistDetail();
+        return d.playlist;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  async function deleteCloudPlaylist(plId) {
+    try {
+      var res = await fetch('/api/app/playlists/delete', {
+        method: 'POST',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ id: plId })
+      });
+      var d = await res.json().catch(function () { return null; });
+      if (res.status === 403 && handleApiMembershipDenied(res, d)) return false;
+      return Boolean(res.ok && d && d.ok);
+    } catch (e) {}
+    return false;
   }
 
   document.getElementById('plMsCancel').addEventListener('click', exitPlaylistSelectMode);
@@ -14624,33 +16300,33 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var targetId = Array.from(state.selectedPlaylists)[0];
     var pl = state.playlists.find(function (p) { return String(p.id) === String(targetId); });
     if (!pl) return;
-    showPromptSheet(t('renamePlaylist'), pl.name, function (newName) {
-      pl.name = newName;
-      safeStore.set('gm_playlists', JSON.stringify(state.playlists));
-      showToast(t('plRenamed'), '✏️');
-      exitPlaylistSelectMode();
-      renderPlaylistsTab();
-      if (state.openPlaylistId === pl.id) renderPlaylistDetail();
+    requireMemberOrGate('featureGateReason', function () {
+      showPromptSheet(t('renamePlaylist'), pl.name, async function (newName) {
+        pl.name = newName;
+        savePlaylistsLocal();
+        await updateCloudPlaylist(pl.id, { name: newName });
+        showToast(t('plRenamed'), '✏️');
+        exitPlaylistSelectMode();
+        renderPlaylistsTab();
+        if (state.openPlaylistId === pl.id) renderPlaylistDetail();
+      });
     });
   });
   document.getElementById('plMsDelete').addEventListener('click', function () {
     if (state.selectedPlaylists.size === 0) return;
     var selIds = new Set(Array.from(state.selectedPlaylists));
-    var removedPairs = [];
-    state.playlists.forEach(function (pl, idx) {
-      if (selIds.has(String(pl.id))) removedPairs.push({ idx: idx, pl: pl });
-    });
-    showConfirmDialog(t('confirmDeleteTitle'), t('confirmDeleteDesc'), function () {
-      state.playlists = state.playlists.filter(function (pl) { return !selIds.has(String(pl.id)); });
-      safeStore.set('gm_playlists', JSON.stringify(state.playlists));
-      exitPlaylistSelectMode();
-      renderPlaylistsTab();
-      showToast(t('plDeleted'), '🗑', function () {
-        removedPairs.forEach(function (entry) {
-          state.playlists.splice(Math.min(entry.idx, state.playlists.length), 0, entry.pl);
-        });
-        safeStore.set('gm_playlists', JSON.stringify(state.playlists));
+    requireMemberOrGate('featureGateReason', function () {
+      showConfirmDialog(t('confirmDeleteTitle'), t('confirmDeleteDesc'), async function () {
+        var toDelete = Array.from(selIds);
+        state.playlists = state.playlists.filter(function (pl) { return !selIds.has(String(pl.id)); });
+        savePlaylistsLocal();
+        exitPlaylistSelectMode();
         renderPlaylistsTab();
+        for (var i = 0; i < toDelete.length; i++) {
+          await deleteCloudPlaylist(toDelete[i]);
+        }
+        showToast(t('plDeleted'), '🗑');
+        fetchDiscoverPlaylists();
       });
     });
   });
@@ -14679,14 +16355,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     filtered.forEach(function (pl) {
       var card = document.createElement('div');
       var isSel = state.selectedPlaylists.has(String(pl.id));
+      var isPub = pl.visibility === 'public';
       card.className = 'pl-grid-card' + (isSel ? ' pl-selected' : '');
       card.dataset.plId = String(pl.id);
       var glyph = String(pl.name || '♪').trim().slice(0, 1).toUpperCase() || '♪';
+      var visLabel = t(isPub ? 'plPublic' : 'plPrivate');
       card.innerHTML =
         '<div class="pl-card-check' + (isSel ? ' checked' : '') + '">✓</div>' +
         '<div class="pl-card-art" style="background:' + getPlaylistGradient(pl.name) + ';">' + escapeHtmlLocal(glyph) + '</div>' +
         '<div><div class="pl-card-name">' + escapeHtmlLocal(pl.name) + '</div>' +
-        '<div class="pl-card-count">' + formatSongsCount(pl.songs.length) + '</div></div>';
+        '<div class="pl-card-count" style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:4px;"><span>' + formatSongsCount(Array.isArray(pl.songs) ? pl.songs.length : 0) + '</span><span class="pl-vis-pill' + (isPub ? ' is-public' : '') + '">' + escapeHtmlLocal(visLabel) + '</span></div></div>';
 
       var pressTimer = null, isLongPress = false;
       function startPlPress() {
@@ -14779,10 +16457,28 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function renderPlaylistDetail() {
     var pl = state.playlists.find(function (p) { return p.id === state.openPlaylistId; });
     if (!pl) { closePlaylistDetail(); return; }
+    var isPub = pl.visibility === 'public';
     var glyph = String(pl.name || '♪').trim().slice(0, 1).toUpperCase() || '♪';
     document.getElementById('plDetailHeaderTitle').textContent = pl.name;
     document.getElementById('plDetailName').textContent = pl.name;
     document.getElementById('plDetailCount').textContent = formatSongsCount(pl.songs.length);
+    var visBadge = document.getElementById('plDetailVisBadge');
+    if (visBadge) {
+      visBadge.className = 'pl-vis-pill' + (isPub ? ' is-public' : '');
+      visBadge.textContent = t(isPub ? 'plPublic' : 'plPrivate');
+    }
+    var descEl = document.getElementById('plDetailDesc');
+    if (descEl) {
+      if (pl.description) {
+        descEl.style.display = 'block';
+        descEl.textContent = pl.description;
+      } else {
+        descEl.style.display = 'none';
+        descEl.textContent = '';
+      }
+    }
+    var menuToggleLbl = document.getElementById('plMenuToggleVisLabel');
+    if (menuToggleLbl) menuToggleLbl.textContent = t(isPub ? 'makePrivate' : 'makePublic');
     var coverEl = document.getElementById('plDetailCover');
     coverEl.textContent = glyph;
     coverEl.style.background = getPlaylistGradient(pl.name);
@@ -14807,7 +16503,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       tracksEl.innerHTML = '<div style="text-align:center;color:var(--text-dim);padding:32px 16px;font-size:14px;">' + t('noSongs') + '</div>';
       return;
     }
-    var allowReorder = !hasQ && state.plDetailSort === 'newest';
     visibleSongs.forEach(function (song, idx) {
       tracksEl.appendChild(createSongElement(song, {
         compact: true,
@@ -14815,11 +16510,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         trackIndex: idx,
         reorderable: false,
         playlistId: pl.id,
-        onPlay: function (track) { playSong(track, { queueList: visibleSongs, sectionSource: 'playlist:' + pl.id }); },
+        onPlay: function (track) { playSong(track, { queueList: visibleSongs, sectionSource: 'playlist:' + pl.id, playlistId: pl.id }); },
         onReorder: function (fromIdx, toIdx) {
           var moved = pl.songs.splice(fromIdx, 1)[0];
           pl.songs.splice(toIdx, 0, moved);
-          safeStore.set('gm_playlists', JSON.stringify(state.playlists));
+          savePlaylistsLocal();
           renderPlaylistDetail();
         }
       }));
@@ -14834,7 +16529,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var playList = list.length > 0 ? list : getSortedPlaylistSongs(pl, true);
     state.shuffle = false;
     syncShuffleUI();
-    playSong(playList[0], { queueList: playList, sectionSource: 'playlist:' + pl.id });
+    playSong(playList[0], { queueList: playList, sectionSource: 'playlist:' + pl.id, playlistId: pl.id });
   });
   document.getElementById('plDetailShuffleBtn').addEventListener('click', function () {
     var pl = state.playlists.find(function (p) { return p.id === state.openPlaylistId; });
@@ -14842,18 +16537,173 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var list = getSortedPlaylistSongs(pl, false);
     shuffleSectionPool(list.length > 0 ? list : getSortedPlaylistSongs(pl, true), 'plEmptyWarn', 'playlist:' + pl.id);
   });
+
+  function syncSharePlaylistSheetUI(pl) {
+    if (!pl) return;
+    var isPub = pl.visibility === 'public';
+    var titleEl = document.getElementById('sharePlaylistSheetTitle');
+    if (titleEl) titleEl.textContent = pl.name || t('sharePlaylist');
+    var visLbl = document.getElementById('spToggleVisLabel');
+    if (visLbl) visLbl.textContent = t(isPub ? 'makePrivate' : 'makePublic');
+    var linkBox = document.getElementById('spShareLinkBox');
+    var linkText = document.getElementById('spShareLinkText');
+    if (linkBox && linkText) {
+      if (isPub && pl.shareToken) {
+        linkBox.style.display = 'flex';
+        linkText.textContent = buildPlaylistDeepLink(pl.shareToken);
+      } else {
+        linkBox.style.display = 'none';
+        linkText.textContent = '';
+      }
+    }
+  }
+  function openSharePlaylistSheet(plId) {
+    var pl = state.playlists.find(function (p) { return String(p.id) === String(plId); });
+    if (!pl) return;
+    requireMemberOrGate('featureGateReason', function () {
+      state.shareTargetPlaylistId = pl.id;
+      syncSharePlaylistSheetUI(pl);
+      openSheet('sharePlaylistSheet');
+    });
+  }
+  async function ensurePlaylistPublicAndToken(pl) {
+    if (!pl) return null;
+    if (pl.visibility === 'public' && pl.shareToken) return pl;
+    var updated = await updateCloudPlaylist(pl.id, { visibility: 'public' });
+    if (updated) {
+      fetchDiscoverPlaylists();
+      return updated;
+    }
+    return pl;
+  }
+
+  var plDetailShareBtnEl = document.getElementById('plDetailShareBtn');
+  if (plDetailShareBtnEl) {
+    plDetailShareBtnEl.addEventListener('click', function () {
+      if (state.openPlaylistId) openSharePlaylistSheet(state.openPlaylistId);
+    });
+  }
   document.getElementById('plDetailSettingsBtn').addEventListener('click', function () { openSheet('plSettingsSheet'); });
   document.getElementById('plSettingsCloseBtn').addEventListener('click', function () { closeSheet('plSettingsSheet'); });
+  var plMenuShareEl = document.getElementById('plMenuShare');
+  if (plMenuShareEl) {
+    plMenuShareEl.addEventListener('click', function () {
+      closeSheet('plSettingsSheet');
+      if (state.openPlaylistId) openSharePlaylistSheet(state.openPlaylistId);
+    });
+  }
+  var plMenuToggleVisEl = document.getElementById('plMenuToggleVis');
+  if (plMenuToggleVisEl) {
+    plMenuToggleVisEl.addEventListener('click', async function () {
+      closeSheet('plSettingsSheet');
+      var pl = state.playlists.find(function (p) { return p.id === state.openPlaylistId; });
+      if (!pl) return;
+      requireMemberOrGate('featureGateReason', async function () {
+        var nextVis = pl.visibility === 'public' ? 'private' : 'public';
+        var upd = await updateCloudPlaylist(pl.id, { visibility: nextVis });
+        if (upd) {
+          showToast(t(nextVis === 'public' ? 'plPublic' : 'plPrivate'), '🌐');
+          fetchDiscoverPlaylists();
+        }
+      });
+    });
+  }
+
+  var sharePlCloseBtnEl = document.getElementById('sharePlCloseBtn');
+  if (sharePlCloseBtnEl) sharePlCloseBtnEl.addEventListener('click', function () { closeSheet('sharePlaylistSheet'); });
+  var spToggleVisBtnEl = document.getElementById('spToggleVisBtn');
+  if (spToggleVisBtnEl) {
+    spToggleVisBtnEl.addEventListener('click', async function () {
+      var pl = state.playlists.find(function (p) { return p.id === state.shareTargetPlaylistId; });
+      if (!pl) return;
+      var nextVis = pl.visibility === 'public' ? 'private' : 'public';
+      var upd = await updateCloudPlaylist(pl.id, { visibility: nextVis });
+      if (upd) {
+        syncSharePlaylistSheetUI(upd);
+        showToast(t(nextVis === 'public' ? 'plPublic' : 'plPrivate'), '🌐');
+        fetchDiscoverPlaylists();
+      }
+    });
+  }
+  var spCopyLinkBtnEl = document.getElementById('spCopyLinkBtn');
+  if (spCopyLinkBtnEl) {
+    spCopyLinkBtnEl.addEventListener('click', async function () {
+      var pl = state.playlists.find(function (p) { return p.id === state.shareTargetPlaylistId; });
+      if (!pl) return;
+      pl = await ensurePlaylistPublicAndToken(pl);
+      syncSharePlaylistSheetUI(pl);
+      var link = buildPlaylistDeepLink(pl.shareToken);
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(link);
+        } else {
+          var ta = document.createElement('textarea');
+          ta.value = link;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        haptic('light');
+        showToast(t('linkCopied'), '🔗');
+      } catch (e) {
+        showToast(t('copyLinkErr'), '⚠️');
+      }
+    });
+  }
+  var spShareTgBtnEl = document.getElementById('spShareTgBtn');
+  if (spShareTgBtnEl) {
+    spShareTgBtnEl.addEventListener('click', async function () {
+      var pl = state.playlists.find(function (p) { return p.id === state.shareTargetPlaylistId; });
+      if (!pl) return;
+      pl = await ensurePlaylistPublicAndToken(pl);
+      syncSharePlaylistSheetUI(pl);
+      var link = buildPlaylistDeepLink(pl.shareToken);
+      var shareText = '🎶 ' + pl.name + ' (' + formatSongsCount(Array.isArray(pl.songs) ? pl.songs.length : 0) + ')\n' + t('shareCaption');
+      var tgShareUrl = 'https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent(shareText);
+      closeSheet('sharePlaylistSheet');
+      if (TG && typeof TG.openTelegramLink === 'function') TG.openTelegramLink(tgShareUrl);
+      else window.open(tgShareUrl, '_blank');
+    });
+  }
+  var spRegenLinkBtnEl = document.getElementById('spRegenLinkBtn');
+  if (spRegenLinkBtnEl) {
+    spRegenLinkBtnEl.addEventListener('click', async function () {
+      var pl = state.playlists.find(function (p) { return p.id === state.shareTargetPlaylistId; });
+      if (!pl) return;
+      try {
+        var res = await fetch('/api/app/playlists/regenerate-token', {
+          method: 'POST',
+          headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ id: pl.id })
+        });
+        var d = await res.json().catch(function () { return null; });
+        if (res.status === 403 && handleApiMembershipDenied(res, d)) return;
+        if (res.ok && d && d.ok && d.shareToken) {
+          pl.shareToken = d.shareToken;
+          savePlaylistsLocal();
+          syncSharePlaylistSheetUI(pl);
+          showToast(t('linkRegenerated'), '🔄');
+        }
+      } catch (e) {}
+    });
+  }
+
   document.getElementById('plMenuRename').addEventListener('click', function () {
     closeSheet('plSettingsSheet');
     var pl = state.playlists.find(function (p) { return p.id === state.openPlaylistId; });
     if (!pl) return;
-    showPromptSheet(t('renamePlaylist'), pl.name, function (newName) {
-      pl.name = newName;
-      safeStore.set('gm_playlists', JSON.stringify(state.playlists));
-      showToast(t('plRenamed'), '✏️');
-      renderPlaylistsTab();
-      renderPlaylistDetail();
+    requireMemberOrGate('featureGateReason', function () {
+      showPromptSheet(t('renamePlaylist'), pl.name, async function (newName) {
+        pl.name = newName;
+        savePlaylistsLocal();
+        await updateCloudPlaylist(pl.id, { name: newName });
+        showToast(t('plRenamed'), '✏️');
+        renderPlaylistsTab();
+        renderPlaylistDetail();
+      });
     });
   });
   document.getElementById('plMenuDelete').addEventListener('click', function () {
@@ -14861,20 +16711,431 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var idx = state.playlists.findIndex(function (p) { return p.id === state.openPlaylistId; });
     if (idx === -1) return;
     var removedPl = state.playlists[idx];
-    showConfirmDialog(t('confirmDeleteTitle'), t('confirmDeleteDesc'), function () {
-      state.playlists.splice(idx, 1);
-      safeStore.set('gm_playlists', JSON.stringify(state.playlists));
-      closePlaylistDetail();
-      renderPlaylistsTab();
-      showToast(t('plDeleted'), '🗑', function () {
-        state.playlists.splice(Math.min(idx, state.playlists.length), 0, removedPl);
-        safeStore.set('gm_playlists', JSON.stringify(state.playlists));
+    requireMemberOrGate('featureGateReason', function () {
+      showConfirmDialog(t('confirmDeleteTitle'), t('confirmDeleteDesc'), async function () {
+        state.playlists.splice(idx, 1);
+        savePlaylistsLocal();
+        closePlaylistDetail();
         renderPlaylistsTab();
+        await deleteCloudPlaylist(removedPl.id);
+        showToast(t('plDeleted'), '🗑');
+        fetchDiscoverPlaylists();
       });
     });
   });
 
+  /* Public Playlist Discovery & Shared Playlist View */
+  async function fetchDiscoverPlaylists() {
+    try {
+      var res = await fetch('/api/app/playlists/discover', { cache: 'no-store', headers: buildAuthHeaders() });
+      if (!res.ok) return;
+      var d = await res.json().catch(function () { return null; });
+      if (d && d.ok) {
+        state.discoverPlaylists = d;
+        renderDiscoverySection();
+      }
+    } catch (e) {}
+  }
+  function recordPublicPlaylistPlay(plId) {
+    if (!plId) return;
+    try {
+      fetch('/api/app/playlists/play', {
+        method: 'POST',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ id: plId })
+      }).catch(function () {});
+    } catch (e) {}
+  }
+  function renderDiscoverySection() {
+    var grid = document.getElementById('plDiscoveryGrid');
+    var tabsEl = document.getElementById('plDiscTabs');
+    if (!grid) return;
+    if (tabsEl) {
+      tabsEl.querySelectorAll('.pl-disc-tab').forEach(function (tabBtn) {
+        tabBtn.classList.toggle('active', tabBtn.getAttribute('data-cat') === state.discoverCat);
+      });
+    }
+    var disc = state.discoverPlaylists;
+    var list = (disc && Array.isArray(disc[state.discoverCat])) ? disc[state.discoverCat] : [];
+    grid.innerHTML = '';
+    if (list.length === 0) {
+      grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;color:var(--text-dim);padding:18px 8px;font-size:12.5px;">' + t('noPlaylists') + '</div>';
+      return;
+    }
+    list.forEach(function (pl) {
+      var card = document.createElement('div');
+      card.className = 'pl-disc-card';
+      var songs = Array.isArray(pl.songs) ? pl.songs : [];
+      var firstCover = songs[0] ? resolveSongCoverRawSrc(songs[0], 'list') : '';
+      var glyph = String(pl.name || '♪').trim().slice(0, 1).toUpperCase() || '♪';
+      var artHtml = firstCover && !isDefaultCoverSrc(firstCover)
+        ? '<img src="' + escapeHtmlLocal(firstCover) + '" alt="" style="width:100%;height:100%;object-fit:cover;">'
+        : '<span>' + escapeHtmlLocal(glyph) + '</span>';
+      card.innerHTML =
+        '<div class="pl-disc-art" style="background:' + getPlaylistGradient(pl.name) + ';">' +
+          artHtml +
+          '<button type="button" class="pl-disc-play-btn" aria-label="Play"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5z"/></svg></button>' +
+        '</div>' +
+        '<div class="pl-card-name">' + escapeHtmlLocal(pl.name) + '</div>' +
+        '<div class="pl-card-count">' + formatSongsCount(pl.trackCount || songs.length) + '</div>';
+      var playBtn = card.querySelector('.pl-disc-play-btn');
+      if (playBtn) {
+        playBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          if (songs.length === 0) { showToast(t('plEmptyWarn'), '⚠️'); return; }
+          recordPublicPlaylistPlay(pl.id);
+          playSong(songs[0], { queueList: songs, sectionSource: 'shared:' + pl.id, playlistId: pl.id });
+        });
+      }
+      card.addEventListener('click', function () {
+        openSharedPlaylistView(pl);
+      });
+      grid.appendChild(card);
+    });
+  }
+  var plDiscTabsEl = document.getElementById('plDiscTabs');
+  if (plDiscTabsEl) {
+    plDiscTabsEl.querySelectorAll('.pl-disc-tab').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.discoverCat = btn.getAttribute('data-cat') || 'popular';
+        renderDiscoverySection();
+      });
+    });
+  }
+
+  function renderSharedPlaylistView() {
+    var pl = state.sharedPlaylist;
+    if (!pl) return;
+    var songs = Array.isArray(pl.songs) ? pl.songs : [];
+    var glyph = String(pl.name || '♪').trim().slice(0, 1).toUpperCase() || '♪';
+    var hTitle = document.getElementById('sharedPlHeaderTitle');
+    var nameEl = document.getElementById('sharedPlName');
+    var descEl = document.getElementById('sharedPlDesc');
+    var countEl = document.getElementById('sharedPlCount');
+    var coverEl = document.getElementById('sharedPlCover');
+    var tracksEl = document.getElementById('sharedPlTracks');
+    if (hTitle) hTitle.textContent = pl.name || '';
+    if (nameEl) nameEl.textContent = pl.name || '';
+    if (descEl) descEl.textContent = pl.description || '';
+    if (countEl) countEl.textContent = formatSongsCount(songs.length);
+    if (coverEl) {
+      coverEl.textContent = glyph;
+      coverEl.style.background = getPlaylistGradient(pl.name);
+    }
+    if (!tracksEl) return;
+    tracksEl.innerHTML = '';
+    if (songs.length === 0) {
+      tracksEl.innerHTML = '<div style="text-align:center;color:var(--text-dim);padding:32px 16px;">' + t('emptyPlaylist') + '</div>';
+      return;
+    }
+    songs.forEach(function (song, idx) {
+      tracksEl.appendChild(createSongElement(song, {
+        compact: true,
+        itemIndex: idx,
+        onPlay: function (track) {
+          recordPublicPlaylistPlay(pl.id);
+          playSong(track, { queueList: songs, sectionSource: 'shared:' + pl.id, playlistId: pl.id });
+        }
+      }));
+    });
+  }
+  function openSharedPlaylistView(pl) {
+    if (!pl) return;
+    state.sharedPlaylist = pl;
+    renderSharedPlaylistView();
+    var view = document.getElementById('sharedPlaylistView');
+    if (!view) return;
+    view.style.display = 'flex';
+    view.style.visibility = 'visible';
+    view.inert = false;
+    view.style.pointerEvents = 'auto';
+    view.classList.remove('open');
+    void view.offsetWidth;
+    requestAnimationFrame(function () { view.classList.add('open'); });
+    view.setAttribute('aria-hidden', 'false');
+    pushOverlay('sharedPlaylistView', closeSharedPlaylistView);
+  }
+  function closeSharedPlaylistView() {
+    state.sharedPlaylist = null;
+    var view = document.getElementById('sharedPlaylistView');
+    if (!view) return;
+    view.classList.remove('open');
+    view.setAttribute('aria-hidden', 'true');
+    view.inert = true;
+    view.style.pointerEvents = 'none';
+    popOverlay('sharedPlaylistView');
+    setTimeout(function () {
+      if (!state.sharedPlaylist) {
+        view.style.display = 'none';
+        view.style.visibility = 'hidden';
+      }
+    }, 320);
+  }
+  async function openSharedPlaylistByToken(token) {
+    if (!token) return;
+    try {
+      var res = await fetch('/api/app/playlist/shared?token=' + encodeURIComponent(token), { cache: 'no-store', headers: buildAuthHeaders() });
+      var d = await res.json().catch(function () { return null; });
+      if (res.ok && d && d.ok && d.playlist) {
+        openSharedPlaylistView(d.playlist);
+      } else {
+        showToast(t('noPlaylists'), '⚠️');
+      }
+    } catch (e) {}
+  }
+  var sharedPlBackEl = document.getElementById('sharedPlBackBtn');
+  if (sharedPlBackEl) sharedPlBackEl.addEventListener('click', closeSharedPlaylistView);
+  var sharedPlPlayEl = document.getElementById('sharedPlPlayBtn');
+  if (sharedPlPlayEl) {
+    sharedPlPlayEl.addEventListener('click', function () {
+      var pl = state.sharedPlaylist;
+      var songs = (pl && Array.isArray(pl.songs)) ? pl.songs : [];
+      if (songs.length === 0) { showToast(t('plEmptyWarn'), '⚠️'); return; }
+      recordPublicPlaylistPlay(pl.id);
+      state.shuffle = false;
+      syncShuffleUI();
+      playSong(songs[0], { queueList: songs, sectionSource: 'shared:' + pl.id, playlistId: pl.id });
+    });
+  }
+  var sharedPlShuffleEl = document.getElementById('sharedPlShuffleBtn');
+  if (sharedPlShuffleEl) {
+    sharedPlShuffleEl.addEventListener('click', function () {
+      var pl = state.sharedPlaylist;
+      var songs = (pl && Array.isArray(pl.songs)) ? pl.songs : [];
+      if (songs.length === 0) { showToast(t('plEmptyWarn'), '⚠️'); return; }
+      recordPublicPlaylistPlay(pl.id);
+      shuffleSectionPool(songs, 'plEmptyWarn', 'shared:' + pl.id);
+    });
+  }
+  var sharedPlShareEl = document.getElementById('sharedPlShareBtn');
+  if (sharedPlShareEl) {
+    sharedPlShareEl.addEventListener('click', async function () {
+      var pl = state.sharedPlaylist;
+      if (!pl || !pl.shareToken) return;
+      var link = buildPlaylistDeepLink(pl.shareToken);
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(link);
+        }
+        showToast(t('linkCopied'), '🔗');
+      } catch (e) {}
+    });
+  }
+  var sharedPlCopyEl = document.getElementById('sharedPlCopyBtn');
+  if (sharedPlCopyEl) {
+    sharedPlCopyEl.addEventListener('click', function () {
+      var pl = state.sharedPlaylist;
+      if (!pl) return;
+      requireMemberOrGate('featureGateReason', async function () {
+        try {
+          var res = await fetch('/api/app/playlists/copy', {
+            method: 'POST',
+            headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ id: pl.id, token: pl.shareToken || '' })
+          });
+          var d = await res.json().catch(function () { return null; });
+          if (res.status === 403 && handleApiMembershipDenied(res, d)) return;
+          if (res.ok && d && d.ok && d.playlist) {
+            state.playlists.unshift(d.playlist);
+            savePlaylistsLocal();
+            renderPlaylistsTab();
+            showToast(t('playlistCopied'), '✅');
+          }
+        } catch (e) {
+          showToast(t('connErr'), '⚠️');
+        }
+      });
+    });
+  }
+
+  /* GROVE DAILY MIX */
+  function buildDailyMixMosaicHtml(songs) {
+    var list = Array.isArray(songs) ? songs : [];
+    var cells = '';
+    for (var i = 0; i < 4; i++) {
+      var s = list[i] || list[0];
+      var src = s ? resolveSongCoverRawSrc(s, 'list') : DEFAULT_COVER;
+      cells += '<img src="' + escapeHtmlLocal(src || DEFAULT_COVER) + '" alt="" loading="lazy">';
+    }
+    return cells;
+  }
+  function renderDailyMixHeroCard() {
+    var mount = document.getElementById('dailyMixHeroMount');
+    if (!mount) return;
+    var mix = state.dailyMix;
+    var songs = (mix && Array.isArray(mix.songs)) ? mix.songs : [];
+    if (songs.length === 0) {
+      mount.innerHTML = '';
+      return;
+    }
+    var genres = (mix.breakdown && Array.isArray(mix.breakdown.topGenres)) ? mix.breakdown.topGenres : [];
+    var tasteLabel = genres.length > 0 ? genres.slice(0, 3).join(' · ') : t('dailyMixTaste');
+    mount.innerHTML =
+      '<div class="daily-mix-hero" id="dailyMixHeroCard">' +
+        '<div class="dm-mosaic">' + buildDailyMixMosaicHtml(songs) + '</div>' +
+        '<div class="dm-hero-meta">' +
+          '<div class="dm-hero-kicker"><span>✨ ' + escapeHtmlLocal(t('dailyMixTitle')) + '</span><span>·</span><span>' + formatSongsCount(songs.length) + '</span></div>' +
+          '<div class="dm-hero-title">' + escapeHtmlLocal(t('dailyMixSubtitle')) + '</div>' +
+          '<div class="dm-hero-sub">' + escapeHtmlLocal(tasteLabel) + '</div>' +
+        '</div>' +
+        '<button type="button" class="dm-hero-play" id="dmHeroPlayBtn" aria-label="Play Daily Mix"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5z"/></svg></button>' +
+      '</div>';
+    var cardEl = document.getElementById('dailyMixHeroCard');
+    var playBtn = document.getElementById('dmHeroPlayBtn');
+    if (playBtn) {
+      playBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        state.shuffle = false;
+        syncShuffleUI();
+        playSong(songs[0], { queueList: songs, sectionSource: 'dailymix' });
+      });
+    }
+    if (cardEl) {
+      cardEl.addEventListener('click', function () {
+        openDailyMixView();
+      });
+    }
+  }
+  function renderDailyMixView() {
+    var mix = state.dailyMix;
+    if (!mix) return;
+    var songs = Array.isArray(mix.songs) ? mix.songs : [];
+    var mosaic = document.getElementById('dmCoverMosaic');
+    if (mosaic) mosaic.innerHTML = buildDailyMixMosaicHtml(songs);
+    var tasteEl = document.getElementById('dmTasteSummary');
+    if (tasteEl) {
+      var genres = (mix.breakdown && Array.isArray(mix.breakdown.topGenres)) ? mix.breakdown.topGenres : [];
+      tasteEl.textContent = genres.length > 0 ? (t('dailyMixTaste') + ': ' + genres.slice(0, 3).join(' · ')) : t('dailyMixTaste');
+    }
+    var cntEl = document.getElementById('dmTrackCount');
+    if (cntEl) cntEl.textContent = formatSongsCount(songs.length);
+    updateOptionsLabels();
+    var listEl = document.getElementById('dmTracksList');
+    if (!listEl) return;
+    listEl.innerHTML = '';
+    songs.forEach(function (song, idx) {
+      listEl.appendChild(createSongElement(song, {
+        compact: true,
+        itemIndex: idx,
+        onPlay: function (track) { playSong(track, { queueList: songs, sectionSource: 'dailymix' }); }
+      }));
+    });
+  }
+  async function fetchDailyMix(forceRefresh) {
+    if (state.dailyMixLoading) return state.dailyMix;
+    state.dailyMixLoading = true;
+    try {
+      var res = await fetch(forceRefresh ? '/api/app/daily-mix/refresh' : '/api/app/daily-mix', {
+        method: forceRefresh ? 'POST' : 'GET',
+        cache: 'no-store',
+        headers: buildAuthHeaders(forceRefresh ? { 'Content-Type': 'application/json' } : {}),
+        body: forceRefresh ? JSON.stringify({}) : undefined
+      });
+      var d = await res.json().catch(function () { return null; });
+      if (d && d.guestToken) saveGuestToken(d.guestToken);
+      if (res.ok && d && d.ok) {
+        state.dailyMix = d;
+        if (typeof d.notifyEnabled === 'boolean') {
+          state.dailyMixNotify = d.notifyEnabled;
+          updateOptionsLabels();
+        }
+        renderDailyMixHeroCard();
+        var dmView = document.getElementById('dailyMixView');
+        if (dmView && dmView.classList.contains('open')) renderDailyMixView();
+      }
+      return state.dailyMix;
+    } catch (e) {
+      return state.dailyMix;
+    } finally {
+      state.dailyMixLoading = false;
+    }
+  }
+  async function openDailyMixView() {
+    if (!state.dailyMix) await fetchDailyMix(false);
+    renderDailyMixView();
+    var view = document.getElementById('dailyMixView');
+    if (!view) return;
+    view.style.display = 'flex';
+    view.style.visibility = 'visible';
+    view.inert = false;
+    view.style.pointerEvents = 'auto';
+    view.classList.remove('open');
+    void view.offsetWidth;
+    requestAnimationFrame(function () { view.classList.add('open'); });
+    view.setAttribute('aria-hidden', 'false');
+    pushOverlay('dailyMixView', closeDailyMixView);
+  }
+  function closeDailyMixView() {
+    var view = document.getElementById('dailyMixView');
+    if (!view) return;
+    view.classList.remove('open');
+    view.setAttribute('aria-hidden', 'true');
+    view.inert = true;
+    view.style.pointerEvents = 'none';
+    popOverlay('dailyMixView');
+    setTimeout(function () {
+      if (!view.classList.contains('open')) {
+        view.style.display = 'none';
+        view.style.visibility = 'hidden';
+      }
+    }, 320);
+  }
+  async function toggleDailyMixNotify() {
+    requireMemberOrGate('featureGateReason', async function () {
+      var nextVal = !state.dailyMixNotify;
+      try {
+        var res = await fetch('/api/app/daily-mix/notify', {
+          method: 'POST',
+          headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ enabled: nextVal })
+        });
+        var d = await res.json().catch(function () { return null; });
+        if (res.status === 403 && handleApiMembershipDenied(res, d)) return;
+        if (res.ok && d && d.ok) {
+          state.dailyMixNotify = Boolean(d.enabled);
+          updateOptionsLabels();
+          showToast(t(state.dailyMixNotify ? 'dailyMixNotifyOn' : 'dailyMixNotifyOff'), state.dailyMixNotify ? '🔔' : '🔕');
+        }
+      } catch (e) {}
+    });
+  }
+  var dmBackBtnEl = document.getElementById('dmBackBtn');
+  if (dmBackBtnEl) dmBackBtnEl.addEventListener('click', closeDailyMixView);
+  var dmPlayBtnEl = document.getElementById('dmPlayBtn');
+  if (dmPlayBtnEl) {
+    dmPlayBtnEl.addEventListener('click', function () {
+      var songs = (state.dailyMix && Array.isArray(state.dailyMix.songs)) ? state.dailyMix.songs : [];
+      if (songs.length === 0) return;
+      state.shuffle = false;
+      syncShuffleUI();
+      playSong(songs[0], { queueList: songs, sectionSource: 'dailymix' });
+    });
+  }
+  var dmShuffleBtnEl = document.getElementById('dmShuffleBtn');
+  if (dmShuffleBtnEl) {
+    dmShuffleBtnEl.addEventListener('click', function () {
+      var songs = (state.dailyMix && Array.isArray(state.dailyMix.songs)) ? state.dailyMix.songs : [];
+      if (songs.length === 0) return;
+      shuffleSectionPool(songs, 'noSongs', 'dailymix');
+    });
+  }
+  var dmRefreshBtnEl = document.getElementById('dmRefreshBtn');
+  if (dmRefreshBtnEl) {
+    dmRefreshBtnEl.addEventListener('click', async function () {
+      await fetchDailyMix(true);
+      showToast(t('dailyMixRefreshed'), '✨');
+    });
+  }
+  var dmNotifyBtnEl = document.getElementById('dmNotifyToggleBtn');
+  if (dmNotifyBtnEl) dmNotifyBtnEl.addEventListener('click', toggleDailyMixNotify);
+  var optDailyMixNotifyEl = document.getElementById('optDailyMixNotify');
+  if (optDailyMixNotifyEl) optDailyMixNotifyEl.addEventListener('click', toggleDailyMixNotify);
+
   function openPlaylistPicker(song) {
+    if (!state.isMember && !state.isAdmin) {
+      openContextualGate('featureGateReason', function () { openPlaylistPicker(song); });
+      return;
+    }
     state.sheetTargetSong = song;
     var listEl = document.getElementById('pickerList');
     listEl.innerHTML = '';
@@ -14895,18 +17156,31 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             '</div>' +
           '</div>' +
           '<button type="button" class="picker-go-btn" aria-label="Open playlist"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12h14M13 5l7 7-7 7"/></svg></button>';
-        row.querySelector('.picker-row-main').addEventListener('click', function () {
+        row.querySelector('.picker-row-main').addEventListener('click', async function () {
           if (!song) return;
           if (already) {
             showToast(t('alreadyInPl', { name: pl.name }), 'ℹ️');
             return;
           }
           pl.songs.push(song);
-          safeStore.set('gm_playlists', JSON.stringify(state.playlists));
+          savePlaylistsLocal();
           showToast(t('addedToPl', { name: pl.name }), '📑');
           renderPlaylistsTab();
           if (state.openPlaylistId === pl.id) renderPlaylistDetail();
           closeSheet('playlistPickerSheet');
+          try {
+            var res = await fetch('/api/app/playlists/tracks', {
+              method: 'POST',
+              headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+              body: JSON.stringify({ playlistId: pl.id, action: 'add', songId: song.id })
+            });
+            var d = await res.json().catch(function () { return null; });
+            if (res.ok && d && d.ok && d.playlist) {
+              var idx = state.playlists.findIndex(function (x) { return String(x.id) === String(pl.id); });
+              if (idx !== -1) state.playlists[idx] = d.playlist;
+              savePlaylistsLocal();
+            }
+          } catch (e) {}
         });
         row.querySelector('.picker-go-btn').addEventListener('click', function (e) {
           e.stopPropagation();
@@ -14927,12 +17201,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   document.getElementById('pickerNewPlBtn').addEventListener('click', function () {
     var target = state.sheetTargetSong;
     closeSheet('playlistPickerSheet');
-    showPromptSheet(t('newPlaylist'), '', function (name) {
-      var newPl = { id: 'pl_' + Date.now(), name: name, songs: target ? [target] : [] };
-      state.playlists.push(newPl);
-      safeStore.set('gm_playlists', JSON.stringify(state.playlists));
-      showToast(target ? t('addedToPl', { name: name }) : t('plCreated'), '📑');
-      renderPlaylistsTab();
+    requireMemberOrGate('featureGateReason', function () {
+      showPromptSheet(t('newPlaylist'), '', async function (name) {
+        await createCloudPlaylist(name, target ? [target] : []);
+        showToast(target ? t('addedToPl', { name: name }) : t('plCreated'), '📑');
+        renderPlaylistsTab();
+      });
     });
   });
 
@@ -15260,9 +17534,27 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   async function saveSongToDevice(song) {
     if (!song || !song.file_id) return;
+    if (!state.isMember && !state.isAdmin) {
+      openContextualGate('featureGateReason', function () { saveSongToDevice(song); });
+      return;
+    }
     var fileName = buildSongDownloadFileName(song);
     var baseNoExt = fileName.replace(/\.(mp3|m4a|aac|ogg|opus|flac|wav|webm)$/i, '');
-    var dlUrl = window.location.origin + '/audio/' + encodeURIComponent(song.file_id) + '?download=1&name=' + encodeURIComponent(baseNoExt);
+    var dlPath = '/audio/' + encodeURIComponent(song.file_id);
+    try {
+      var stRes = await fetch('/api/app/stream-token', {
+        method: 'POST',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ songId: song.id, fileId: song.file_id })
+      });
+      var stD = await stRes.json().catch(function () { return null; });
+      if (!stRes.ok || !stD || !stD.ok || !stD.streamUrl) {
+        if (handleApiMembershipDenied(stRes, stD, function () { saveSongToDevice(song); })) return;
+      } else {
+        dlPath = stD.streamUrl;
+      }
+    } catch (eSt) {}
+    var dlUrl = window.location.origin + appendStreamUrlParam(appendStreamUrlParam(dlPath, 'download', '1'), 'name', baseNoExt);
     if (TG && typeof TG.downloadFile === 'function' && (!TG.isVersionAtLeast || TG.isVersionAtLeast('8.0'))) {
       try {
         showToast(t('savingMusic'), '⬇️');
@@ -15320,18 +17612,29 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
     });
   }
-  document.getElementById('actionRemoveFromPlaylist').addEventListener('click', function () {
+  document.getElementById('actionRemoveFromPlaylist').addEventListener('click', async function () {
     var target = state.sheetTargetSong;
     var plId = state.sheetSourcePlaylistId;
     closeSheet('dwSheet');
     if (!target || !plId) return;
+    if (!state.isMember && !state.isAdmin) {
+      openContextualGate('featureGateReason', null);
+      return;
+    }
     var pl = state.playlists.find(function (p) { return p.id === plId; });
     if (!pl) return;
     pl.songs = pl.songs.filter(function (s) { return String(s.id) !== String(target.id); });
-    safeStore.set('gm_playlists', JSON.stringify(state.playlists));
+    savePlaylistsLocal();
     showToast(t('removedFromPl'), '🗑');
     renderPlaylistsTab();
     if (state.openPlaylistId === plId) renderPlaylistDetail();
+    try {
+      await fetch('/api/app/playlists/tracks', {
+        method: 'POST',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ playlistId: plId, action: 'remove', songId: target.id })
+      });
+    } catch (e) {}
   });
   document.getElementById('actionRemoveFromQueue').addEventListener('click', function () {
     var target = state.sheetTargetSong;
@@ -15377,6 +17680,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   async function sendSongToTelegram(song) {
     if (!song) return;
+    if (!state.isMember && !state.isAdmin) {
+      openContextualGate('featureGateReason', function () { sendSongToTelegram(song); });
+      return;
+    }
     currentUserId = resolveClientUserId();
     var initStr = (TG && typeof TG.initData === 'string') ? TG.initData : '';
     if ((!currentUserId || currentUserId === 'guest') && !initStr && !hasPreviewFlag) {
@@ -15391,7 +17698,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         body: JSON.stringify({ userId: currentUserId, uid: currentUserId, sig: currentUserSig, initData: initStr, fileId: song.file_id })
       });
       var d = await res.json();
-      if (handleApiMembershipDenied(res, d)) return;
+      if (handleApiMembershipDenied(res, d, function () { sendSongToTelegram(song); })) return;
       if (d && d.ok) showToast(t('sentTg'), '✅');
       else if (d && d.error === 'NO_USER_ID') showToast(t('openFromBotErr'), '⚠️');
       else showToast(t('sendTgErr'), '⚠️');
@@ -15657,7 +17964,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     smartLibLastScrollY = targetTabScrollY;
     // Pre-render cached state synchronously BEFORE activating the tab so there is zero flash.
     if (tabId === 'tabFavorites') renderFavoritesTab();
-    if (tabId === 'tabPlaylists') renderPlaylistsTab();
+    if (tabId === 'tabPlaylists') {
+      renderPlaylistsTab();
+      renderDiscoverySection();
+      if (!state.discoverPlaylists) fetchDiscoverPlaylists();
+    }
     if (tabId === 'tabMySongs') renderMySongsTab();
     document.querySelectorAll('.tab-view').forEach(function (v) {
       v.classList.toggle('active', v.id === tabId);
@@ -15862,6 +18173,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (!lastRes.ok) {
           var errData = null;
           try { errData = await lastRes.json(); } catch (eJson) {}
+          if (errData && errData.guestToken) saveGuestToken(errData.guestToken);
+          if (errData && errData.guestPreview) state.guestPreview = errData.guestPreview;
+          if (lastRes.status === 503 || (errData && errData.transient)) {
+            state.accessState = 'tg_unavailable';
+            state.channelChecked = true;
+            return {
+              ok: false,
+              transient: true,
+              status: 503,
+              error: (errData && errData.error) || 'TG_UNAVAILABLE',
+              accessState: 'tg_unavailable',
+              isAdmin: false,
+              isMember: false
+            };
+          }
           if (lastRes.status === 403 || (errData && errData.error === 'NOT_CHANNEL_MEMBER')) {
             state.isAdmin = false;
             state.isMember = false;
@@ -15870,6 +18196,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
               ok: false,
               status: lastRes.status,
               error: (errData && errData.error) || 'NOT_CHANNEL_MEMBER',
+              accessState: (errData && errData.accessState) || 'guest_preview',
+              guestPreview: errData && errData.guestPreview ? errData.guestPreview : state.guestPreview,
               isAdmin: false,
               isMember: false
             };
@@ -15882,6 +18210,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
               ok: false,
               status: 401,
               error: (errData && errData.error) || 'AUTH_REQUIRED',
+              accessState: 'guest_preview',
               isAdmin: false,
               isMember: false
             };
@@ -15890,18 +18219,26 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
         var d = await lastRes.json();
         if (!d) return null;
+        if (d.guestToken) saveGuestToken(d.guestToken);
+        if (d.guestPreview) state.guestPreview = d.guestPreview;
+        if (d.preferences && typeof d.preferences.dailyMixNotify === 'boolean') {
+          state.dailyMixNotify = d.preferences.dailyMixNotify;
+        }
         if (!d.ok) {
           if (d.error === 'NOT_CHANNEL_MEMBER' || d.isMember === false) {
             state.isAdmin = false;
             state.isMember = false;
             state.channelChecked = true;
-            return { ok: false, error: d.error || 'NOT_CHANNEL_MEMBER', isAdmin: false, isMember: false };
+            return { ok: false, error: d.error || 'NOT_CHANNEL_MEMBER', accessState: d.accessState || 'guest_preview', isAdmin: false, isMember: false };
           }
           return null;
         }
         state.isAdmin = Boolean(d.isAdmin);
         state.isMember = Boolean(d.isMember);
+        state.accessState = d.accessState || (state.isMember ? 'member' : 'guest_preview');
         state.channelChecked = true;
+        updateAccessStatusPill();
+        updateOptionsLabels();
         if (d.quota) {
           state.mySongsQuota = d.quota;
           updateMySongsQuotaBadges();
@@ -15944,6 +18281,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             startParam = String(idp.get('start_param') || '').trim();
           } catch (eI) {}
         }
+      }
+      var directPlaylistParam = String(qp.get('playlist') || '').trim();
+      var plMatch = startParam.match(/^playlist_([a-zA-Z0-9_-]{6,64})$/i);
+      var sharedPlToken = directPlaylistParam || (plMatch ? plMatch[1] : '');
+      if (sharedPlToken) {
+        window.__groveDeepLinkActive = true;
+        switchTab('tabPlaylists');
+        await openSharedPlaylistByToken(sharedPlToken);
+        return;
+      }
+      if (startParam.toLowerCase() === 'dailymix' || qp.get('tab') === 'dailymix') {
+        window.__groveDeepLinkActive = true;
+        await openDailyMixView();
+        return;
       }
       var directSongParam = qp.get('song') || qp.get('track');
       var targetSongId = 0;
@@ -16001,6 +18352,28 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var channelJoinBtnEl = document.getElementById('channelJoinBtn');
   var channelCheckBtnEl = document.getElementById('channelCheckBtn');
   var channelGateAlertEl = document.getElementById('channelGateAlert');
+  var channelGateReasonBannerEl = document.getElementById('channelGateReasonBanner');
+  var channelGateReasonTextEl = document.getElementById('channelGateReasonText');
+  var channelGateBackBtnEl = document.getElementById('channelGateBackBtn');
+  var accessStatusPillEl = document.getElementById('accessStatusPill');
+
+  if (accessStatusPillEl) {
+    accessStatusPillEl.addEventListener('click', function () {
+      if (state.accessState === 'tg_unavailable') {
+        verifyMembershipAndBoot({ manual: true });
+      } else if (!state.isMember && !state.isAdmin) {
+        openContextualGate('featureGateReason', null);
+      }
+    });
+  }
+  if (channelGateBackBtnEl) {
+    channelGateBackBtnEl.addEventListener('click', function () {
+      state.pendingGateAction = null;
+      state.gateReasonKey = '';
+      hideChannelGate();
+      bootAppContent();
+    });
+  }
 
   function setChannelGateAlert(visible) {
     if (!channelGateAlertEl) return;
@@ -16034,11 +18407,23 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     state.channelChecked = true;
     document.body.classList.remove('channel-checking');
     document.body.classList.add('channel-locked');
+    if (channelGateReasonBannerEl && channelGateReasonTextEl) {
+      if (state.gateReasonKey) {
+        channelGateReasonTextEl.textContent = t(state.gateReasonKey);
+        channelGateReasonBannerEl.classList.add('visible');
+      } else {
+        channelGateReasonTextEl.textContent = '';
+        channelGateReasonBannerEl.classList.remove('visible');
+      }
+    }
+    if (channelGateBackBtnEl) {
+      channelGateBackBtnEl.style.display = 'block';
+    }
     if (channelGateEl) channelGateEl.setAttribute('aria-hidden', 'false');
     if (state.playerOpen) closeFullPlayer();
     if (!channelPollTimer) {
       channelPollTimer = setInterval(function () {
-        if (document.visibilityState === 'visible' && !state.isMember) {
+        if (document.visibilityState === 'visible' && !state.isMember && document.body.classList.contains('channel-locked')) {
           verifyMembershipAndBoot({ silent: true });
         }
       }, 2500);
@@ -16108,7 +18493,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function openGuideModal(startIdx) {
-    if (!guideModalEl || !state.isMember) return;
+    if (!guideModalEl) return;
     renderGuideSlide(typeof startIdx === 'number' ? startIdx : 0);
     guideModalEl.classList.add('open');
     guideModalEl.setAttribute('aria-hidden', 'false');
@@ -16164,8 +18549,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     requestPersistentStorageOnce();
     refreshGenreChips();
     var initialLoadPromise = fetchSongs(true);
-    // Silently preload My Songs at boot so switching to the My Songs tab is instant and flicker-free.
-    fetchMySongs({ forceNetwork: true, silent: true });
+    fetchDailyMix(false);
+    fetchDiscoverPlaylists();
+    if (state.isMember || state.isAdmin) {
+      fetchMySongs({ forceNetwork: true, silent: true });
+      syncPlaylistsToCloud();
+      syncFavoritesToCloud();
+    }
     var deepLinkJob = handleStartupDeepLink();
     Promise.resolve(initialLoadPromise).then(function () {
       if (state.currentSong && (!state.sectionQueue || state.sectionQueue.length <= 1) && state.songs && state.songs.length > 0) {
@@ -16190,7 +18580,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     syncLangFromServer();
     if (safeStore.get('gm_guide_seen', '') !== '1') {
       setTimeout(function () {
-        if (state.isMember && !state.playerOpen && !state.currentSong && overlayStack.length === 0 && !window.__groveDeepLinkActive) {
+        if (!state.playerOpen && !state.currentSong && overlayStack.length === 0 && !window.__groveDeepLinkActive && !document.body.classList.contains('channel-locked')) {
           openGuideModal(0);
         }
       }, 320);
@@ -16217,37 +18607,53 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (me && me.ok && me.isMember) {
         channelTransientFailures = 0;
         state.isMember = true;
+        state.accessState = 'member';
+        state.gateReasonKey = '';
+        updateAccessStatusPill();
         hideChannelGate();
         bootAppContent();
+        syncPlaylistsToCloud();
+        syncFavoritesToCloud();
+        fetchMySongs({ forceNetwork: true, silent: true });
+        if (typeof state.pendingGateAction === 'function') {
+          var resumeFn = state.pendingGateAction;
+          state.pendingGateAction = null;
+          setTimeout(function () { try { resumeFn(); } catch (eResume) {} }, 60);
+        }
         return true;
       }
-      // Show the Join Channel gate immediately when the server reports non-membership (403 NOT_CHANNEL_MEMBER / 401).
+      if (me && me.transient) {
+        state.accessState = 'tg_unavailable';
+        updateAccessStatusPill();
+        if (!appContentBooted) {
+          hideChannelGate();
+          bootAppContent();
+        }
+        if (isManual) showToast(t('accessError'), '⚠️');
+        return false;
+      }
       if (me && me.isMember === false) {
         channelTransientFailures = 0;
-        showChannelGate();
-        if (isManual) {
-          setChannelGateAlert(true);
+        state.isMember = false;
+        state.accessState = 'guest_preview';
+        updateAccessStatusPill();
+        if (isManual || document.body.classList.contains('channel-locked')) {
+          showChannelGate();
+          if (isManual) setChannelGateAlert(true);
+          return false;
         }
+        hideChannelGate();
+        bootAppContent();
         return false;
       }
       if (isSilent && state.isMember) {
         return true;
       }
-      if (!state.isMember && me !== null) {
-        showChannelGate();
-      } else if (!state.isMember && !appContentBooted) {
-        channelTransientFailures += 1;
-        if (channelTransientFailures >= 2 || isManual) {
-          // Never leave the user on a black checking screen if membership check keeps failing transiently.
-          showChannelGate();
-          if (isManual) setChannelGateAlert(true);
-        } else {
-          setTimeout(function () {
-            if (!state.isMember && document.body.classList.contains('channel-checking')) {
-              verifyMembershipAndBoot({ silent: false });
-            }
-          }, 700);
-        }
+      if (!appContentBooted) {
+        state.accessState = 'guest_preview';
+        updateAccessStatusPill();
+        hideChannelGate();
+        bootAppContent();
       }
       return state.isMember;
     } finally {
@@ -16306,12 +18712,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (playbackQueueRules) playbackQueueRules.syncDisplayQueue(state);
       }
       updatePlayerUI(parsed.song);
-      if (audio) {
-        var streamUrl = parsed.song.stream_url || ('/audio/' + encodeURIComponent(parsed.song.file_id));
-        audio.preload = 'auto';
-        audio.src = streamUrl;
-        try { audio.load(); } catch (eLoad) {}
-      }
       document.querySelectorAll('.song-item').forEach(function (el) {
         el.classList.toggle('playing', el.dataset.id === String(parsed.song.id));
       });
@@ -16325,36 +18725,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (parsed.playerOpen) {
         openFullPlayer();
       }
-      var resumeTime = Number(parsed.currentTime) || 0;
-      if (resumeTime > 0 && audio) {
-        var appliedResumeSeek = false;
-        var applyResumeSeek = function () {
-          if (appliedResumeSeek) return;
-          try {
-            if (Number.isFinite(audio.duration) && resumeTime < audio.duration - 0.5) {
-              audio.currentTime = resumeTime;
-              appliedResumeSeek = true;
-              syncTimeLabels();
-            }
-          } catch (e3) {}
-        };
-        audio.addEventListener('loadedmetadata', applyResumeSeek, { once: true });
-        audio.addEventListener('canplay', applyResumeSeek, { once: true });
-      }
       setPlayingVisuals(false);
       if (parsed.wasPlaying && audio) {
-        try {
-          var rp = audio.play();
-          if (rp && typeof rp.then === 'function') {
-            rp.then(function () {
-              setPlayingVisuals(true);
-            }).catch(function () {
-              setPlayingVisuals(false);
-            });
-          }
-        } catch (e4) {
-          setPlayingVisuals(false);
-        }
+        playSong(parsed.song, { preservePool: true });
       }
     } catch (e) {}
   }
