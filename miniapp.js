@@ -6871,7 +6871,7 @@ export function buildMiniAppHTML() {
     .song-duration-tag { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; margin-inline-start: 6px; flex-shrink: 0; }
   </style>
 </head>
-<body class="channel-checking">
+<body>
   <header class="top-header">
     <div class="header-row">
       <div class="header-brand">
@@ -7962,7 +7962,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261116v29';
+      var base = '/app/app.js?v=20261116v31';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -8946,14 +8946,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           try { TG.onEvent('deactivated', markGroveWebViewInactive); } catch (e) {}
           try { TG.onEvent('activated', onAppForegrounded); } catch (e) {}
         }
-        // Re-run the authenticated bootstrap after the SDK finally provides
-        // initData; the initial request may have happened before Telegram was ready.
-        if (typeof verifyMembershipAndBoot === 'function') {
-          try {
-            verifyMembershipAndBoot({ silent: true }).then(function (ok) {
-              if (ok && typeof fetchMySongs === 'function') fetchMySongs({ forceNetwork: true, silent: true });
-            });
-          } catch (e) {}
+        // Do not check channel membership during Mini App launch.
+        // Authenticated/member-only actions can request verification on demand.
+        if (typeof syncLangFromServer === 'function') {
+          try { syncLangFromServer(); } catch (e) {}
         }
         clearInterval(lateTgAdoptTimer);
       } else if (lateTgAdoptCount >= 80) {
@@ -22069,6 +22065,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var channelGateBackBtnEl = document.getElementById('channelGateBackBtn');
   var accessStatusPillEl = document.getElementById('accessStatusPill');
 
+  // Open the Mini App directly. Do not request membership status during launch.
+  // The channel gate is only shown when a member-only feature is requested.
+  document.body.classList.remove('channel-checking', 'channel-locked');
+  if (channelGateEl) channelGateEl.setAttribute('aria-hidden', 'true');
+
   if (accessStatusPillEl) {
     accessStatusPillEl.addEventListener('click', function () {
       if (state.accessState === 'tg_unavailable') {
@@ -22133,13 +22134,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     if (channelGateEl) channelGateEl.setAttribute('aria-hidden', 'false');
     if (state.playerOpen) closeFullPlayer();
-    if (!channelPollTimer) {
-      channelPollTimer = setInterval(function () {
-        if (document.visibilityState === 'visible' && !state.isMember && document.body.classList.contains('channel-locked')) {
-          verifyMembershipAndBoot({ silent: true });
-        }
-      }, 2500);
-    }
+    // Membership is checked only after the user presses Verify Membership.
   }
 
   function hideChannelGate() {
@@ -22454,14 +22449,23 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     audio.addEventListener('play', function () { saveActivePlaybackSnapshot(true); });
   }
 
+  // Launch directly without requesting channel membership status.
+  // Membership checks are deferred until the user explicitly requests a
+  // member-only action and taps the verification button.
+  state.isMember = false;
+  state.isAdmin = false;
+  state.channelChecked = true;
+  state.accessState = 'guest_preview';
+  document.body.classList.remove('channel-checking', 'channel-locked');
+  if (channelGateEl) channelGateEl.setAttribute('aria-hidden', 'true');
   if (!hasMemberFeatureAccess()) enforceMembershipLossRestrictions();
+  updateAccessStatusPill();
   applyTheme(state.theme);
   syncTopHeaderHeight();
   applyPlayerMode(state.playerMode);
   applyI18n();
-  verifyMembershipAndBoot().then(function (ok) {
-    if (ok) restoreActivePlaybackSnapshotIfNeeded();
-  }).catch(function () {});
+  bootAppContent();
+  restoreActivePlaybackSnapshotIfNeeded();
 
   var GROVE_REENTRY_HIDDEN_KEY = 'gm_webview_hidden_at_v1';
   var GROVE_REENTRY_RELOAD_KEY = 'gm_webview_reload_at_v1';
@@ -22490,9 +22494,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     try { reanchorFixedChrome(); } catch (e) {}
     try { ensureSwipeLock(true); } catch (e) {}
     try { wakeVisualLoop(); } catch (e) {}
-    verifyMembershipAndBoot({ silent: true }).then(function (ok) {
-      if (!ok) return;
-      syncLangFromServer();
+    // Refresh ordinary app data on resume without requesting membership status.
+    syncLangFromServer();
+    if (state.isMember || state.isAdmin) {
       if (state.openPlaylistId) {
         refreshOpenPlaylistLive(state.openPlaylistId, true);
       }
@@ -22502,18 +22506,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (state.activeTab === 'tabMySongs' && !state.playerOpen && now - lastForegroundLibraryRefreshAt > 60000) {
         lastForegroundLibraryRefreshAt = now;
         fetchMySongs({ forceNetwork: true, silent: true });
-      } else if (state.activeTab === 'tabLibrary' && !state.playerOpen && (state.songs.length === 0 || now - lastForegroundLibraryRefreshAt > 300000)) {
-        lastForegroundLibraryRefreshAt = now;
-        smartCacheDeletePrefix('songs_v2:');
-        smartCacheDeletePrefix('songs_index_v2:');
-        smartCacheDeletePrefix('songs_v3:');
-        smartCacheDeletePrefix('songs_index_v3:');
-        smartCacheDeletePrefix('genres_v2');
-        smartCacheDeletePrefix('genres_v3');
-        fetchSongs(true, 0, { forceNetwork: true });
-        refreshGenreChips({ forceNetwork: true });
       }
-    }).catch(function () {});
+    }
+    if (state.activeTab === 'tabLibrary' && !state.playerOpen && (state.songs.length === 0 || now - lastForegroundLibraryRefreshAt > 300000)) {
+      lastForegroundLibraryRefreshAt = now;
+      smartCacheDeletePrefix('songs_v2:');
+      smartCacheDeletePrefix('songs_index_v2:');
+      smartCacheDeletePrefix('songs_v3:');
+      smartCacheDeletePrefix('songs_index_v3:');
+      smartCacheDeletePrefix('genres_v2');
+      smartCacheDeletePrefix('genres_v3');
+      fetchSongs(true, 0, { forceNetwork: true });
+      refreshGenreChips({ forceNetwork: true });
+    }
   }
   window.addEventListener('focus', onAppForegrounded);
   window.addEventListener('pageshow', onAppForegrounded);
