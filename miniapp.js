@@ -16418,9 +16418,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     requireMemberOrGate('featureGateReason', function () {
       showConfirmDialog(t('confirmDeleteTitle'), t('confirmDeleteDesc'), async function () {
         var toDelete = Array.from(selIds);
+        exitPlaylistSelectMode();
         state.playlists = state.playlists.filter(function (pl) { return !selIds.has(String(pl.id)); });
         savePlaylistsLocal();
-        exitPlaylistSelectMode();
         renderPlaylistsTab();
         for (var i = 0; i < toDelete.length; i++) {
           await deleteCloudPlaylist(toDelete[i]);
@@ -16558,6 +16558,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var pl = state.playlists.find(function (p) { return p.id === state.openPlaylistId; });
     if (!pl) { closePlaylistDetail(); return; }
     var isPub = pl.visibility === 'public';
+    var currentUid = String(resolveClientUserId() || '').trim();
+    var ownerIdStr = String(pl.owner_id || '').trim();
+    var isOwner = !ownerIdStr || !currentUid || currentUid === 'guest' || ownerIdStr === currentUid || ownerIdStr === 'undefined';
+    var settingsBtnEl = document.getElementById('plDetailSettingsBtn');
+    if (settingsBtnEl) {
+      settingsBtnEl.style.display = isOwner ? 'inline-flex' : 'none';
+    }
     var glyph = String(pl.name || '♪').trim().slice(0, 1).toUpperCase() || '♪';
     document.getElementById('plDetailHeaderTitle').textContent = pl.name;
     document.getElementById('plDetailName').textContent = pl.name;
