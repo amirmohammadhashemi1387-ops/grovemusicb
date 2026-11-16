@@ -5869,7 +5869,9 @@ export function buildMiniAppHTML() {
               }
               return response;
             }).catch(function (error) {
-              if (attempt >= 3 || !navigator.onLine) throw error;
+              // navigator.onLine is not reliable in Telegram Android WebViews immediately after resume.
+              // Keep bounded retries even when the WebView temporarily reports offline.
+              if (attempt >= 3) throw error;
               var wait = 300 * Math.pow(2, attempt++);
               return new Promise(function (resolve) { setTimeout(resolve, wait); }).then(run);
             });
@@ -7960,7 +7962,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261116v28';
+      var base = '/app/app.js?v=20261116v29';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -8831,7 +8833,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           }
           return response;
         }).catch(function (error) {
-          if (attempt >= maxRetries || (init && init.signal && init.signal.aborted) || !navigator.onLine) throw error;
+          // Do not trust navigator.onLine here: Telegram's WebView can report false
+          // briefly after app resume even while fetch is recoverable.
+          if (attempt >= maxRetries || (init && init.signal && init.signal.aborted)) throw error;
           var delays = [350, 700, 1300, 2200];
           var delay = delays[attempt++] || 2200;
           return new Promise(function (resolve) { setTimeout(resolve, delay); }).then(run);
@@ -21956,7 +21960,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
         return d;
       } catch (e) {
-        if (authAttempt >= 3 || !navigator.onLine) return null;
+        // Telegram WebView may transiently report offline while connectivity is returning.
+        // Use the bounded auth retry loop rather than exiting on navigator.onLine.
+        if (authAttempt >= 3) return null;
         await new Promise(function (resolve) { setTimeout(resolve, 300 * (authAttempt + 1)); });
       }
     }
@@ -22511,6 +22517,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   window.addEventListener('focus', onAppForegrounded);
   window.addEventListener('pageshow', onAppForegrounded);
+  // A resumed Telegram WebView can regain connectivity after the initial bootstrap.
+  // Treat the online event like a foreground event so membership and library data recover.
+  window.addEventListener('online', onAppForegrounded);
   window.addEventListener('pagehide', markGroveWebViewInactive);
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'hidden') markGroveWebViewInactive();
