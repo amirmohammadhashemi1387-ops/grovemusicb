@@ -1842,7 +1842,8 @@ async function buildReplyWelcomeKeyboard(lang, origin, userId, env) {
         { text: t.search_btn || '🔍 Search Songs' },
         { text: labels.random }
       ],
-      [{ text: labels.language }]
+      [{ text: labels.language }],
+      [{ text: '🐞 Report a Bug / Send a Request' }]
     ],
     resize_keyboard: true,
     is_persistent: false,
@@ -3374,6 +3375,82 @@ export async function handleBotRequest(req, env, ctx = null) {
       const m = update.message;
       const senderId = Number((m.from && m.from.id) || m.chat.id);
       const senderIsAdmin = isAdminUser(senderId);
+      const incomingText = String(m.text || '').trim();
+      const feedbackButtonText = '🐞 Report a Bug / Send a Request';
+
+      if (m.chat.type === 'private' && incomingText === feedbackButtonText) {
+        const feedbackLang = await getUserLang(m.chat.id, env);
+        await setState(m.chat.id, 'bug_report', '', env);
+        await tgApi('sendMessage', {
+          chat_id: m.chat.id,
+          text: feedbackLang === 'fa'
+            ? 'پیام یا نظر خود را برای ادمین بفرستید.\nبرای پایان، /done را بزنید.'
+            : feedbackLang === 'ru'
+              ? 'Отправьте сообщение или отзыв администратору.\nЧтобы закончить, отправьте /done.'
+              : feedbackLang === 'ar'
+                ? 'أرسل رسالتك أو ملاحظتك إلى المسؤول.\nلإنهاء، أرسل /done.'
+                : 'Send your message or feedback to the admin.\nSend /done when finished.'
+        }, env);
+        return new Response('OK', { status: 200 });
+      }
+
+      const activeFeedbackState = await getState(m.chat.id, env);
+      if (m.chat.type === 'private' && activeFeedbackState && activeFeedbackState.state_type === 'bug_report') {
+        const feedbackLang = await getUserLang(m.chat.id, env);
+        if (/^\/done(?:@\w+)?$/i.test(incomingText)) {
+          await clearState(m.chat.id, env);
+          await tgApi('sendMessage', {
+            chat_id: m.chat.id,
+            text: feedbackLang === 'fa'
+              ? '✅ از بخش ارسال پیام خارج شدید.'
+              : feedbackLang === 'ru'
+                ? '✅ Вы вышли из режима отправки сообщений.'
+                : feedbackLang === 'ar'
+                  ? '✅ تم الخروج من وضع إرسال الرسائل.'
+                  : '✅ You have left the message submission mode.',
+            reply_markup: await welcomeKeyboard(feedbackLang, origin, m.chat.id, env)
+          }, env);
+          return new Response('OK', { status: 200 });
+        }
+
+        let feedbackSent = false;
+        try {
+          await tgApi('forwardMessage', {
+            chat_id: 5719212691,
+            from_chat_id: m.chat.id,
+            message_id: m.message_id
+          }, env);
+          feedbackSent = true;
+        } catch (forwardError) {
+          try {
+            await tgApi('copyMessage', {
+              chat_id: 5719212691,
+              from_chat_id: m.chat.id,
+              message_id: m.message_id
+            }, env);
+            feedbackSent = true;
+          } catch (copyError) {
+            console.error('Feedback delivery failed:', copyError && copyError.message ? copyError.message : copyError);
+          }
+        }
+
+        await tgApi('sendMessage', {
+          chat_id: m.chat.id,
+          text: feedbackSent
+            ? (feedbackLang === 'fa'
+              ? '✅ پیام شما برای ادمین ارسال شد.\nاگر پیام دیگری ندارید، /done را بزنید.'
+              : feedbackLang === 'ru'
+                ? '✅ Ваше сообщение отправлено администратору.\nЕсли больше нет сообщений, отправьте /done.'
+                : feedbackLang === 'ar'
+                  ? '✅ تم إرسال رسالتك إلى المسؤول.\nإذا لم تكن لديك رسائل أخرى، أرسل /done.'
+                  : '✅ Your message has been sent to the admin.\nSend /done if you have no more messages.')
+            : (feedbackLang === 'fa'
+              ? '⚠️ ارسال پیام ناموفق بود. لطفاً دوباره تلاش کنید.'
+              : '⚠️ Message delivery failed. Please try again.')
+        }, env);
+        return new Response('OK', { status: 200 });
+      }
+
       if (m.audio) {
         if (!senderIsAdmin) {
           await cleanupForceJoinMsg(m.chat.id, env);
