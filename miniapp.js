@@ -6784,9 +6784,13 @@ export function buildMiniAppHTML() {
     .access-pill.is-error { background: rgba(244, 63, 94, 0.18); border-color: rgba(251, 113, 133, 0.42); color: #fecdd3; }
     .access-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
 
-    /* Feature 2: Daily Mix Hero Card & Detail View */
-    .daily-mix-hero-card { margin: 4px 0 14px; padding: 14px; border-radius: 20px; background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 28%, rgba(24, 18, 44, 0.92)), color-mix(in srgb, var(--accent) 18%, rgba(16, 12, 30, 0.94))); border: 1px solid color-mix(in srgb, var(--primary) 42%, rgba(255, 255, 255, 0.16)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 12px 28px rgba(0, 0, 0, 0.36); display: flex; align-items: center; gap: 13px; cursor: pointer; transition: transform 0.14s ease, border-color 0.18s ease; }
-    .daily-mix-hero-card:active { transform: scale(0.985); }
+    /* Feature 2: Daily Mix Hero Card & Detail View — Liquid Glass */
+    .daily-mix-hero { position: relative; isolation: isolate; overflow: hidden; margin: 8px 0 16px; padding: 14px; border-radius: 24px; display: flex; align-items: center; gap: 13px; background: radial-gradient(140% 150% at 0% 0%, color-mix(in srgb, var(--primary) 20%, transparent), transparent 58%), linear-gradient(145deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.065) 48%, color-mix(in srgb, var(--primary) 9%, rgba(255,255,255,0.035)) 100%); border: 1px solid rgba(255,255,255,0.23); box-shadow: inset 0 1.5px 0 rgba(255,255,255,0.30), inset 0 -1px 0 rgba(255,255,255,0.055), 0 13px 30px rgba(0,0,0,0.38), 0 0 22px color-mix(in srgb, var(--primary) 13%, transparent); -webkit-backdrop-filter: blur(24px) saturate(165%); backdrop-filter: blur(24px) saturate(165%); cursor: pointer; transition: transform 0.16s ease, border-color 0.18s ease, box-shadow 0.18s ease; }
+    .daily-mix-hero::before { content: ''; position: absolute; z-index: 0; top: -58px; right: -42px; width: 190px; height: 150px; border-radius: 50%; background: radial-gradient(ellipse, rgba(255,255,255,0.14) 0%, color-mix(in srgb, var(--accent) 15%, transparent) 36%, transparent 72%); filter: blur(8px); pointer-events: none; }
+    .daily-mix-hero::after { content: ''; position: absolute; z-index: 0; inset: 0; border-radius: inherit; background: linear-gradient(112deg, rgba(255,255,255,0.075), transparent 35%, transparent 70%, rgba(255,255,255,0.025)); pointer-events: none; }
+    .daily-mix-hero > * { position: relative; z-index: 1; }
+    .daily-mix-hero:active { transform: scale(0.985); border-color: rgba(255,255,255,0.32); }
+    .dm-hero-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
     .dm-mosaic { width: 64px; height: 64px; border-radius: 15px; overflow: hidden; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 1.5px; background: rgba(255, 255, 255, 0.08); flex-shrink: 0; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4); }
     .dm-mosaic.is-lg { width: 124px; height: 124px; border-radius: 22px; margin: 0 auto; }
     .dm-mosaic img { width: 100%; height: 100%; object-fit: cover; display: block; background: #141b26; }
@@ -7962,7 +7966,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261116v31';
+      var base = '/app/app.js?v=20261116v32';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -22456,14 +22460,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   state.isAdmin = false;
   state.channelChecked = true;
   state.accessState = 'guest_preview';
-  document.body.classList.remove('channel-checking', 'channel-locked');
   if (channelGateEl) channelGateEl.setAttribute('aria-hidden', 'true');
+  // Apply the free-tier theme and all dependent UI state while the initial
+  // channel-checking cover is still active. This prevents a visible flash of
+  // the previously selected members-only theme on app launch.
   if (!hasMemberFeatureAccess()) enforceMembershipLossRestrictions();
   updateAccessStatusPill();
   applyTheme(state.theme);
   syncTopHeaderHeight();
   applyPlayerMode(state.playerMode);
   applyI18n();
+  document.body.classList.remove('channel-checking', 'channel-locked');
   bootAppContent();
   restoreActivePlaybackSnapshotIfNeeded();
 
