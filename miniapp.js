@@ -63,87 +63,113 @@ const MONTH_NAMES_EN = ['January', 'February', 'March', 'April', 'May', 'June', 
 const TRANSLATE_LANGS = new Set(['fa', 'en', 'ru', 'ar']);
 
 const _schemaReadyDbs = new WeakSet();
+
+async function ensureTableColumns(db, tableName, columnDefs) {
+  try {
+    const tableInfo = await db.prepare("PRAGMA table_info(" + tableName + ")").all();
+    const existing = new Set(((tableInfo && tableInfo.results) || []).map((c) => String(c.name || '').toLowerCase()));
+    if (existing.size === 0) return;
+    for (const [colName, ddlDef] of columnDefs) {
+      if (!existing.has(colName.toLowerCase())) {
+        try {
+          await db.prepare("ALTER TABLE " + tableName + " ADD COLUMN " + colName + " " + ddlDef).run();
+        } catch (e) {
+          const message = String((e && e.message) || e);
+          if (!new RegExp("duplicate column name:\\s*" + colName, "i").test(message)) {
+            console.warn("Auto-migration add column warning:", tableName, colName, message);
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("Auto-migration inspect warning for " + tableName + ":", err);
+  }
+}
+
 export async function ensureMiniAppSchema(env) {
   if (!env || !env.MY_DB || _schemaReadyDbs.has(env.MY_DB)) return;
 
   try {
-    // Ensure the base table exists before applying additive migrations. Each
-    // request runs its own async work; no Promise is shared across requests.
-    await env.MY_DB.prepare(
-      "CREATE TABLE IF NOT EXISTS songs(file_id TEXT PRIMARY KEY,title TEXT,artist TEXT,channel_msg_id INTEGER,album TEXT,genre TEXT,artwork_url TEXT,source TEXT DEFAULT 'channel',owner_id INTEGER,created_at INTEGER)"
-    ).run();
-
-    const tableInfo = await env.MY_DB.prepare('PRAGMA table_info(songs)').all();
-    const existing = new Set(((tableInfo && tableInfo.results) || []).map((c) => String(c.name || '').toLowerCase()));
-    const songMigrations = [
-      ['artwork_url', 'ALTER TABLE songs ADD COLUMN artwork_url TEXT'],
-      ['source', "ALTER TABLE songs ADD COLUMN source TEXT DEFAULT 'channel'"],
-      ['owner_id', 'ALTER TABLE songs ADD COLUMN owner_id INTEGER'],
-      ['created_at', 'ALTER TABLE songs ADD COLUMN created_at INTEGER']
+    const tables = [
+      "CREATE TABLE IF NOT EXISTS songs(file_id TEXT PRIMARY KEY,title TEXT,artist TEXT,channel_msg_id INTEGER,album TEXT,genre TEXT,artwork_url TEXT,source TEXT DEFAULT 'channel',owner_id INTEGER,created_at INTEGER)",
+      "CREATE TABLE IF NOT EXISTS user_states(chat_id INTEGER PRIMARY KEY, state_type TEXT, payload TEXT, lang TEXT DEFAULT 'fa')",
+      "CREATE TABLE IF NOT EXISTS user_upload_quota(chat_id INTEGER, day_key TEXT, used_count INTEGER DEFAULT 0, PRIMARY KEY(chat_id, day_key))",
+      "CREATE TABLE IF NOT EXISTS lyrics_cache(cache_key TEXT PRIMARY KEY, song_id TEXT, artist TEXT, title TEXT, duration_bucket INTEGER, synced INTEGER DEFAULT 0, time_scale REAL DEFAULT 1, lyrics TEXT NOT NULL, source TEXT, created_at INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS lyrics_translations_cache(cache_key TEXT PRIMARY KEY, song_id TEXT, artist TEXT, title TEXT, target_lang TEXT NOT NULL, detected_lang TEXT, lines_hash TEXT NOT NULL, translations_json TEXT NOT NULL, created_at INTEGER NOT NULL, hits INTEGER DEFAULT 1)",
+      "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)",
+      "CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY, client_ref TEXT, owner_id TEXT NOT NULL, name TEXT NOT NULL, description TEXT DEFAULT '', visibility TEXT NOT NULL DEFAULT 'private', share_token TEXT, play_count INTEGER NOT NULL DEFAULT 0, is_featured INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id TEXT NOT NULL, song_id INTEGER NOT NULL, position INTEGER NOT NULL DEFAULT 0, added_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(playlist_id, song_id))",
+      "CREATE TABLE IF NOT EXISTS user_favorites(user_id TEXT NOT NULL, song_id INTEGER NOT NULL, added_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, song_id))",
+      "CREATE TABLE IF NOT EXISTS listening_events(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, song_id INTEGER NOT NULL, event_type TEXT NOT NULL, played_seconds REAL DEFAULT 0, playlist_id TEXT, created_at INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS daily_mixes(user_id TEXT NOT NULL, day_key TEXT NOT NULL, song_ids_json TEXT NOT NULL, breakdown_json TEXT, created_at INTEGER NOT NULL, refreshed_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, day_key))",
+      "CREATE TABLE IF NOT EXISTS user_preferences(user_id TEXT PRIMARY KEY, daily_mix_notify INTEGER NOT NULL DEFAULT 0, last_notified_day TEXT, updated_at INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS guest_preview_usage(user_id TEXT NOT NULL, day_key TEXT NOT NULL, used_count INTEGER NOT NULL DEFAULT 0, played_song_ids_json TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, day_key))"
     ];
-    for (const [column, ddl] of songMigrations) {
-      if (existing.has(column)) continue;
+
+    // 1. Ensure base tables exist
+    for (const statement of tables) {
+      await env.MY_DB.prepare(statement).run();
+    }
+
+    // 2. Safe additive column migrations before index creation
+    await ensureTableColumns(env.MY_DB, 'songs', [
+      ['artwork_url', 'TEXT'],
+      ['source', "TEXT DEFAULT 'channel'"],
+      ['owner_id', 'INTEGER'],
+      ['created_at', 'INTEGER']
+    ]);
+    await ensureTableColumns(env.MY_DB, 'playlist_tracks', [
+      ['position', 'INTEGER NOT NULL DEFAULT 0'],
+      ['added_at', 'INTEGER NOT NULL DEFAULT 0']
+    ]);
+    await ensureTableColumns(env.MY_DB, 'user_favorites', [
+      ['added_at', 'INTEGER NOT NULL DEFAULT 0']
+    ]);
+    await ensureTableColumns(env.MY_DB, 'playlists', [
+      ['client_ref', "TEXT DEFAULT ''"],
+      ['description', "TEXT DEFAULT ''"],
+      ['visibility', "TEXT NOT NULL DEFAULT 'private'"],
+      ['share_token', 'TEXT'],
+      ['play_count', 'INTEGER NOT NULL DEFAULT 0'],
+      ['is_featured', 'INTEGER NOT NULL DEFAULT 0'],
+      ['created_at', 'INTEGER NOT NULL DEFAULT 0'],
+      ['updated_at', 'INTEGER NOT NULL DEFAULT 0']
+    ]);
+    await ensureTableColumns(env.MY_DB, 'user_preferences', [
+      ['daily_mix_notify', 'INTEGER NOT NULL DEFAULT 0'],
+      ['last_notified_day', 'TEXT'],
+      ['updated_at', 'INTEGER NOT NULL DEFAULT 0']
+    ]);
+    await ensureTableColumns(env.MY_DB, 'daily_mixes', [
+      ['breakdown_json', 'TEXT'],
+      ['refreshed_count', 'INTEGER NOT NULL DEFAULT 0'],
+      ['created_at', 'INTEGER NOT NULL DEFAULT 0']
+    ]);
+    await ensureTableColumns(env.MY_DB, 'guest_preview_usage', [
+      ['used_count', 'INTEGER NOT NULL DEFAULT 0'],
+      ['played_song_ids_json', "TEXT NOT NULL DEFAULT '[]'"],
+      ['updated_at', 'INTEGER NOT NULL DEFAULT 0']
+    ]);
+
+    // 3. Create indexes inside try/catch so existing or duplicate indexes never abort startup
+    const indexes = [
+      'CREATE INDEX IF NOT EXISTS idx_playlists_owner ON playlists(owner_id, updated_at DESC)',
+      'CREATE INDEX IF NOT EXISTS idx_playlists_visibility_updated ON playlists(visibility, updated_at DESC)',
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_playlists_share_token ON playlists(share_token)',
+      'CREATE INDEX IF NOT EXISTS idx_playlists_popular ON playlists(visibility, play_count DESC, updated_at DESC)',
+      'CREATE INDEX IF NOT EXISTS idx_playlist_tracks_pos ON playlist_tracks(playlist_id, position ASC, added_at ASC)',
+      'CREATE INDEX IF NOT EXISTS idx_user_favorites_user_added ON user_favorites(user_id, added_at DESC)',
+      'CREATE INDEX IF NOT EXISTS idx_le_user_created ON listening_events(user_id, created_at DESC)',
+      'CREATE INDEX IF NOT EXISTS idx_le_song_type ON listening_events(song_id, event_type, created_at DESC)'
+    ];
+    for (const idxStmt of indexes) {
       try {
-        await env.MY_DB.prepare(ddl).run();
+        await env.MY_DB.prepare(idxStmt).run();
       } catch (e) {
-        const message = String(e && e.message || e);
-        if (!new RegExp('duplicate column name:\\s*' + column, 'i').test(message)) throw e;
+        console.warn("Index creation notice:", e && e.message ? e.message : e);
       }
     }
 
-    await env.MY_DB.prepare(
-      "CREATE TABLE IF NOT EXISTS user_states(chat_id INTEGER PRIMARY KEY, state_type TEXT, payload TEXT, lang TEXT DEFAULT 'fa')"
-    ).run();
-    await env.MY_DB.prepare(
-      'CREATE TABLE IF NOT EXISTS user_upload_quota(chat_id INTEGER, day_key TEXT, used_count INTEGER DEFAULT 0, PRIMARY KEY(chat_id, day_key))'
-    ).run();
-    await env.MY_DB.prepare(
-      'CREATE TABLE IF NOT EXISTS lyrics_cache(cache_key TEXT PRIMARY KEY, song_id TEXT, artist TEXT, title TEXT, duration_bucket INTEGER, synced INTEGER DEFAULT 0, time_scale REAL DEFAULT 1, lyrics TEXT NOT NULL, source TEXT, created_at INTEGER NOT NULL)'
-    ).run();
-    await env.MY_DB.prepare(
-      'CREATE TABLE IF NOT EXISTS lyrics_translations_cache(cache_key TEXT PRIMARY KEY, song_id TEXT, artist TEXT, title TEXT, target_lang TEXT NOT NULL, detected_lang TEXT, lines_hash TEXT NOT NULL, translations_json TEXT NOT NULL, created_at INTEGER NOT NULL, hits INTEGER DEFAULT 1)'
-    ).run();
-    await env.MY_DB.prepare(
-      'CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)'
-    ).run();
-
-    // Feature 1: Cloud Playlists & Public Sharing + Cloud Favorites
-    await env.MY_DB.prepare(
-      "CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY, client_ref TEXT, owner_id TEXT NOT NULL, name TEXT NOT NULL, description TEXT DEFAULT '', visibility TEXT NOT NULL DEFAULT 'private', share_token TEXT, play_count INTEGER NOT NULL DEFAULT 0, is_featured INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"
-    ).run();
-    await env.MY_DB.prepare('CREATE INDEX IF NOT EXISTS idx_playlists_owner ON playlists(owner_id, updated_at DESC)').run();
-    await env.MY_DB.prepare('CREATE INDEX IF NOT EXISTS idx_playlists_visibility_updated ON playlists(visibility, updated_at DESC)').run();
-    await env.MY_DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_playlists_share_token ON playlists(share_token)').run();
-    await env.MY_DB.prepare('CREATE INDEX IF NOT EXISTS idx_playlists_popular ON playlists(visibility, play_count DESC, updated_at DESC)').run();
-    await env.MY_DB.prepare(
-      'CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id TEXT NOT NULL, song_id INTEGER NOT NULL, position INTEGER NOT NULL DEFAULT 0, added_at INTEGER NOT NULL, PRIMARY KEY(playlist_id, song_id))'
-    ).run();
-    await env.MY_DB.prepare('CREATE INDEX IF NOT EXISTS idx_playlist_tracks_pos ON playlist_tracks(playlist_id, position ASC, added_at ASC)').run();
-    await env.MY_DB.prepare(
-      'CREATE TABLE IF NOT EXISTS user_favorites(user_id TEXT NOT NULL, song_id INTEGER NOT NULL, added_at INTEGER NOT NULL, PRIMARY KEY(user_id, song_id))'
-    ).run();
-    await env.MY_DB.prepare('CREATE INDEX IF NOT EXISTS idx_user_favorites_user_added ON user_favorites(user_id, added_at DESC)').run();
-
-    // Feature 2: Listening Analytics, Daily Mixes, User Notification Opt-in
-    await env.MY_DB.prepare(
-      'CREATE TABLE IF NOT EXISTS listening_events(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, song_id INTEGER NOT NULL, event_type TEXT NOT NULL, played_seconds REAL DEFAULT 0, playlist_id TEXT, created_at INTEGER NOT NULL)'
-    ).run();
-    await env.MY_DB.prepare('CREATE INDEX IF NOT EXISTS idx_le_user_created ON listening_events(user_id, created_at DESC)').run();
-    await env.MY_DB.prepare('CREATE INDEX IF NOT EXISTS idx_le_song_type ON listening_events(song_id, event_type, created_at DESC)').run();
-    await env.MY_DB.prepare(
-      'CREATE TABLE IF NOT EXISTS daily_mixes(user_id TEXT NOT NULL, day_key TEXT NOT NULL, song_ids_json TEXT NOT NULL, breakdown_json TEXT, created_at INTEGER NOT NULL, refreshed_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, day_key))'
-    ).run();
-    await env.MY_DB.prepare(
-      'CREATE TABLE IF NOT EXISTS user_preferences(user_id TEXT PRIMARY KEY, daily_mix_notify INTEGER NOT NULL DEFAULT 0, last_notified_day TEXT, updated_at INTEGER NOT NULL)'
-    ).run();
-
-    // Feature 3: Server-Enforced Smart Force Join Guest Preview Quota (3/day)
-    await env.MY_DB.prepare(
-      "CREATE TABLE IF NOT EXISTS guest_preview_usage(user_id TEXT NOT NULL, day_key TEXT NOT NULL, used_count INTEGER NOT NULL DEFAULT 0, played_song_ids_json TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, day_key))"
-    ).run();
-
-    // Legacy quota table layouts remain supported by getUserDailyQuota.
-    // Avoid DROP/RENAME migration races during concurrent first-open requests.
     _schemaReadyDbs.add(env.MY_DB);
   } catch (e) {
     console.warn('Mini App schema init failed; request can be retried:', e && e.message ? e.message : e);
