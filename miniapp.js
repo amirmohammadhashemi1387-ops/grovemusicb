@@ -1758,6 +1758,7 @@ export function normalizeConversationalPersian(text) {
     ['با آنها', 'باهاشون'],
     ['همه چیز', 'همه‌چی'],
     ['همه‌چیز', 'همه‌چی'],
+    ['همه چی', 'همه‌چی'],
     ['هیچ چیز', 'هیچ‌چی'],
     ['هیچ‌چیز', 'هیچ‌چی'],
     ['یک چیز', 'یه چیز'],
@@ -1907,12 +1908,20 @@ export function normalizeConversationalPersian(text) {
   // Formal object marker " را " -> " رو " when preceded by noun/pronoun
   out = out.replace(/([\u0600-\u06FF]{2,})\s+را(?=$|[،.؟!…\s])/g, '$1 رو');
   out = out.replace(/(^|\s)چه(?=\s+(?:می‌|نمی‌|ب|ن)?(?:خوا|گو|گ|دون|تون|شه|کن|ر|کار))/g, '$1چی');
+
+  // Cleanse common leaked foreign tokens or broken machine-translation words
+  out = out.replace(/\banlam\s*پیدا\s*(?:می‌?کنه|کرد|می‌?کند)/gi, 'معنی پیدا می‌کنه');
+  out = out.replace(/\banlam\b/gi, 'معنی');
+  out = out.replace(/\bmeaning\b/gi, 'معنی');
+  out = out.replace(/\bsense\b/gi, 'معنی');
+  out = out.replace(/(?:همه‌?چی|همه چیز)\s+داره\s+معنی\s+پیدا\s+می‌?کنه/g, 'همه‌چی داره جور درمیاد');
+
   return out.replace(/\s{2,}/g, ' ').trim();
 }
 
 export function normalizeKnownLyricTranslation(orig, translated, targetLang) {
   const source = String(orig || '').trim().replace(/[’‘]/g, "'");
-  const output = String(translated || '').trim();
+  let output = String(translated || '').trim();
   const knownVocal = translateKnownVocalization(source, targetLang);
   if (knownVocal) return knownVocal;
   if (targetLang === 'fa') {
@@ -1926,9 +1935,17 @@ export function normalizeKnownLyricTranslation(orig, translated, targetLang) {
     if (/^guess\s+what[?!.,…]*$/i.test(source)) return 'حدس بزن چی؟';
     if (/^who'?s\s+back[?!.,…]*$/i.test(source)) return 'کی برگشته؟';
     if (/^back\s+again[?!.,…]*$/i.test(source)) return 'دوباره برگشته';
+    if (/^things\s+(?:are\s+)?making\s+sense$/.test(compactSource)) return 'همه‌چی داره معنی پیدا می‌کنه';
+    if (/^everything\s+(?:is\s+)?making\s+sense$/.test(compactSource)) return 'همه‌چی داره جور درمیاد';
+    if (/^(?:it\s+)?makes\s+sense$/.test(compactSource)) return 'معنی می‌ده';
+    if (/^(?:it\s+)?does\s*n[' ]?t\s+make\s+sense$/.test(compactSource)) return 'معنی نمیده';
+    if (/^making\s+sense$/.test(compactSource)) return 'داره معنی پیدا می‌کنه';
     if (/\bguess\b/i.test(source) && /^گویی\b/.test(output)) {
-      return normalizeConversationalPersian(output.replace(/^گویی/, 'حدس بزن'));
+      output = output.replace(/^گویی/, 'حدس بزن');
     }
+    // Cleanse untranslated foreign words
+    output = output.replace(/\banlam\s*پیدا\s*(?:می‌?کنه|کرد|می‌?کند)/gi, 'معنی پیدا می‌کنه');
+    output = output.replace(/\banlam\b/gi, 'معنی');
     return normalizeConversationalPersian(output);
   }
   return output;
@@ -1999,7 +2016,8 @@ export function isValidTranslationText(orig, translated, targetLang, songTitle, 
     const targetChars = (trStr.match(new RegExp(scriptRe.source, 'gu')) || []).length;
     const allLetters = (trStr.match(/\p{L}/gu) || []).length;
     const latinWords = trStr.match(/[A-Za-z][A-Za-z'’\-]*/g) || [];
-    // Reject leftover untranslated English slang, clipped words, or common function words inside target translation
+    // Reject leftover untranslated English slang, clipped words, or foreign tokens like anlam inside target translation
+    if (targetLang === 'fa' && /\banlam\b/i.test(trStr)) return false;
     if (targetLang !== 'en' && (LEFTOVER_ENGLISH_SLANG_RE.test(trStr) || latinWords.some((w) => STUTTER_WORD_RE.test(w)))) {
       return false;
     }
@@ -5031,11 +5049,16 @@ export function buildMiniAppHTML() {
     .pause-action-btn.primary { background: rgba(34, 211, 238, 0.24); border-color: rgba(103, 232, 249, 0.78); box-shadow: 0 0 18px rgba(34, 211, 238, 0.3); }
 
     .pl-create-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px; margin-bottom: 16px; }
-    .pl-card-title { font-size: 15px; font-weight: 800; margin-bottom: 10px; }
-    .pl-input-row { display: flex; align-items: center; gap: 10px; }
+    .pl-card-title { font-size: 15px; font-weight: 800; margin-bottom: 0; }
+    .pl-card-head-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .pl-new-btn { display: inline-flex; align-items: center; gap: 6px; background: rgba(139, 92, 246, 0.2); border: 1px solid rgba(139, 92, 246, 0.45); color: #c4b5fd; padding: 7px 14px; border-radius: 9999px; font-size: 12.5px; font-weight: 700; cursor: pointer; transition: all 0.18s ease; }
+    .pl-new-btn:active { transform: scale(0.96); background: rgba(139, 92, 246, 0.35); }
+    .pl-cancel-btn { background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); color: var(--text-dim); width: 42px; height: 42px; border-radius: var(--radius-md); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; font-size: 14px; flex-shrink: 0; transition: background 0.15s; }
+    .pl-cancel-btn:active { background: rgba(255, 255, 255, 0.16); }
+    .pl-input-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
     .pl-input { flex: 1; height: 42px; background: var(--surface-2); border: 1.5px solid rgba(255, 255, 255, 0.14); border-radius: var(--radius-md); padding: 0 14px; font-size: 13px; color: #fff; transition: border-color 0.2s; }
     .pl-input:focus { border-color: var(--primary); }
-    .pl-create-btn { height: 42px; padding: 0 18px; border-radius: var(--radius-md); background: linear-gradient(135deg, var(--accent), var(--primary)); color: #fff; font-size: 13px; font-weight: 800; cursor: pointer; opacity: 0.4; pointer-events: none; transition: opacity 0.2s, transform 0.12s; }
+    .pl-create-btn { height: 42px; padding: 0 18px; border-radius: var(--radius-md); background: linear-gradient(135deg, var(--accent), var(--primary)); color: #fff; font-size: 13px; font-weight: 800; cursor: pointer; opacity: 0.4; pointer-events: none; transition: opacity 0.2s, transform 0.12s; flex-shrink: 0; }
     .pl-create-btn.active { opacity: 1; pointer-events: auto; }
     .pl-create-btn:active { transform: scale(0.96); }
     .pl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
@@ -5365,7 +5388,7 @@ export function buildMiniAppHTML() {
     .daily-mix-hero-card:active { transform: scale(0.985); }
     .dm-mosaic { width: 64px; height: 64px; border-radius: 15px; overflow: hidden; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 1.5px; background: rgba(255, 255, 255, 0.08); flex-shrink: 0; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4); }
     .dm-mosaic.is-lg { width: 124px; height: 124px; border-radius: 22px; margin: 0 auto; }
-    .dm-mosaic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .dm-mosaic img { width: 100%; height: 100%; object-fit: cover; display: block; background: #141b26; }
     .dm-hero-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; text-align: start; }
     .dm-hero-kicker { font-size: 10.5px; font-weight: 800; letter-spacing: 0.6px; text-transform: uppercase; color: var(--accent); }
     .dm-hero-title { font-size: 16px; font-weight: 900; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -5486,10 +5509,17 @@ export function buildMiniAppHTML() {
 
   <section id="tabPlaylists" class="tab-view">
     <div class="pl-create-card section-scroll-chrome">
-      <div class="pl-card-title" data-i18n="plTitle">Playlists</div>
-      <div class="pl-input-row">
+      <div class="pl-card-head-row">
+        <div class="pl-card-title" data-i18n="plTitle">Playlists</div>
+        <button id="plToggleCreateBtn" class="pl-new-btn" type="button" aria-expanded="false">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+          <span data-i18n="plNewPlaylistBtn">New Playlist</span>
+        </button>
+      </div>
+      <div id="plInputRow" class="pl-input-row" style="display:none;">
         <input type="text" id="plNewInput" class="pl-input" data-i18n-ph="plPlaceholder" placeholder="New playlist name...">
         <button id="plCreateBtn" class="pl-create-btn" type="button" data-i18n="plCreate">Create</button>
+        <button id="plCancelCreateBtn" class="pl-cancel-btn" type="button" aria-label="Cancel">✕</button>
       </div>
     </div>
     <div id="playlistsContainer" class="pl-grid"></div>
@@ -5498,10 +5528,10 @@ export function buildMiniAppHTML() {
         <span class="pl-disc-title" data-i18n="plDiscoverTitle">Discover Public Playlists</span>
       </div>
       <div id="plDiscTabs" class="pl-disc-tabs">
-        <button type="button" class="pl-disc-tab active" data-disc-cat="popular" data-i18n="discPopular">Popular</button>
-        <button type="button" class="pl-disc-tab" data-disc-cat="recent" data-i18n="discRecent">Recently Shared</button>
-        <button type="button" class="pl-disc-tab" data-disc-cat="mostPlayed" data-i18n="discMostPlayed">Most Played</button>
-        <button type="button" class="pl-disc-tab" data-disc-cat="featured" data-i18n="discFeatured">Featured</button>
+        <button type="button" class="pl-disc-tab active" data-disc-cat="popular" data-cat="popular" data-i18n="discPopular">Popular</button>
+        <button type="button" class="pl-disc-tab" data-disc-cat="recent" data-cat="recent" data-i18n="discRecent">Recently Shared</button>
+        <button type="button" class="pl-disc-tab" data-disc-cat="mostPlayed" data-cat="mostPlayed" data-i18n="discMostPlayed">Most Played</button>
+        <button type="button" class="pl-disc-tab" data-disc-cat="featured" data-cat="featured" data-i18n="discFeatured">Featured</button>
       </div>
       <div id="plDiscoveryGrid" class="pl-disc-grid"></div>
     </div>
@@ -5617,7 +5647,7 @@ export function buildMiniAppHTML() {
           <div class="pl-detail-actions">
             <button id="sharedPlPlayBtn" class="pl-action-btn primary" type="button"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5z"/></svg><span data-i18n="playAll">Play All</span></button>
             <button id="sharedPlShuffleBtn" class="pl-action-btn" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg><span data-i18n="shuffle">Shuffle</span></button>
-            <button id="sharedPlCopyBtn" class="pl-action-btn" type="button"><span data-i18n="copyToLibrary">Copy to My Library</span></button>
+            <button id="sharedPlCopyBtn" class="pl-action-btn" type="button"><span data-i18n="copyToLibrary">Add to My Library</span></button>
           </div>
         </div>
         <div id="sharedPlTracks" class="pl-detail-tracks"></div>
@@ -7548,7 +7578,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       previewLimitGateReason: 'سهمیه ۳ آهنگ کامل روزانه در حالت مهمان به پایان رسید. برای پخش نامحدود عضو کانال شوید!',
       featureGateReason: 'این قابلیت (ذخیره ابری، پلی‌لیست، کپی یا آپلود) مخصوص اعضای کانال است. بعد از عضویت، کار شما خودکار ادامه پیدا می‌کند.',
       dailyMixTitle: 'GROVE DAILY MIX', dailyMixSubtitle: 'پلی‌لیست اختصاصی شما، هر روز تازه می‌شود', dailyMixTaste: 'ساخته‌شده بر اساس سلیقه شنیداری شما', dailyMixRefresh: 'ساخت میکس تازه', dailyMixRefreshed: 'میکس روزانه تازه‌سازی شد', dailyMixNotify: 'اعلان روزانه میکس جدید', dailyMixNotifyOn: 'اعلان میکس روزانه فعال شد', dailyMixNotifyOff: 'اعلان میکس روزانه خاموش شد',
-      plPrivate: 'خصوصی', plPublic: 'عمومی', makePublic: 'عمومی کردن پلی‌لیست', makePrivate: 'خصوصی کردن پلی‌لیست', sharePlaylist: 'اشتراک‌گذاری', regenerateLink: 'ساخت لینک جدید', linkRegenerated: 'لینک اشتراک جدید ساخته شد', copyToLibrary: 'افزودن به کتابخانه من', playlistCopied: 'پلی‌لیست به کتابخانه شما کپی شد',
+      plPrivate: 'خصوصی', plPublic: 'عمومی', makePublic: 'عمومی کردن پلی‌لیست', makePrivate: 'خصوصی کردن پلی‌لیست', sharePlaylist: 'اشتراک‌گذاری', regenerateLink: 'ساخت لینک جدید', linkRegenerated: 'لینک اشتراک جدید ساخته شد', copyToLibrary: 'افزودن به کتابخانه من', playlistCopied: 'پلی‌لیست به کتابخانه شما اضافه شد', plNewPlaylistBtn: 'پلی‌لیست جدید',
       plDiscoverTitle: 'کشف پلی‌لیست‌های عمومی', discPopular: 'محبوب‌ترین‌ها', discRecent: 'تازه اشتراک‌گذاری‌شده', discMostPlayed: 'پربازدیدترین', discFeatured: 'برگزیده', plSynced: 'پلی‌لیست‌ها با فضای ابری همگام شدند',
       lyricsFullscreen: 'تمام‌صفحه متن آهنگ', guideTitle: 'راهنمای برنامه', guideSkip: 'رد کردن', guideNext: 'بعدی', guideDone: 'فهمیدم',
       guideSlides: [
@@ -7623,7 +7653,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       previewLimitGateReason: 'You have played 3/3 free preview tracks today. Join @Grove_street_music for unlimited listening!',
       featureGateReason: 'Cloud playlists, copying, favorites sync & uploads require channel membership. Your action will resume automatically after joining.',
       dailyMixTitle: 'GROVE DAILY MIX', dailyMixSubtitle: 'Your personal soundtrack, refreshed every day', dailyMixTaste: 'Based on your listening taste', dailyMixRefresh: 'Refresh Mix', dailyMixRefreshed: 'Daily Mix refreshed', dailyMixNotify: 'Daily Mix Notification', dailyMixNotifyOn: 'Daily Mix notifications enabled', dailyMixNotifyOff: 'Daily Mix notifications turned off',
-      plPrivate: 'Private', plPublic: 'Public', makePublic: 'Make Public', makePrivate: 'Make Private', sharePlaylist: 'Share', regenerateLink: 'Regenerate Share Link', linkRegenerated: 'New share link generated', copyToLibrary: 'Copy Playlist to My Library', playlistCopied: 'Playlist copied to your library',
+      plPrivate: 'Private', plPublic: 'Public', makePublic: 'Make Public', makePrivate: 'Make Private', sharePlaylist: 'Share', regenerateLink: 'Regenerate Share Link', linkRegenerated: 'New share link generated', copyToLibrary: 'Add to My Library', playlistCopied: 'Playlist added to your library', plNewPlaylistBtn: 'New Playlist',
       plDiscoverTitle: 'Discover Public Playlists', discPopular: 'Popular Playlists', discRecent: 'Recently Shared', discMostPlayed: 'Most Played', discFeatured: 'Featured Playlists', plSynced: 'Playlists synced to cloud',
       lyricsFullscreen: 'Fullscreen Lyrics', guideTitle: 'App Guide', guideSkip: 'Skip', guideNext: 'Next', guideDone: 'Got it',
       guideSlides: [
@@ -7698,7 +7728,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       previewLimitGateReason: 'Дневной лимит 3/3 бесплатных трека исчерпан. Подпишитесь для безлимита!',
       featureGateReason: 'Облачные плейлисты, копирование и загрузки доступны участникам канала. Действие продолжится после подписки.',
       dailyMixTitle: 'GROVE DAILY MIX', dailyMixSubtitle: 'Ваш персональный саундтрек каждый день', dailyMixTaste: 'На основе ваших вкусов', dailyMixRefresh: 'Обновить микс', dailyMixRefreshed: 'Daily Mix обновлён', dailyMixNotify: 'Уведомления Daily Mix', dailyMixNotifyOn: 'Уведомления Daily Mix включены', dailyMixNotifyOff: 'Уведомления Daily Mix выключены',
-      plPrivate: 'Приватный', plPublic: 'Публичный', makePublic: 'Сделать публичным', makePrivate: 'Сделать приватным', sharePlaylist: 'Поделиться', regenerateLink: 'Обновить ссылку', linkRegenerated: 'Создана новая ссылка', copyToLibrary: 'Сохранить к себе', playlistCopied: 'Плейлист скопирован в вашу библиотеку',
+      plPrivate: 'Приватный', plPublic: 'Публичный', makePublic: 'Сделать публичным', makePrivate: 'Сделать приватным', sharePlaylist: 'Поделиться', regenerateLink: 'Обновить ссылку', linkRegenerated: 'Создана новая ссылка', copyToLibrary: 'Добавить в медиатеку', playlistCopied: 'Плейлист добавлен в вашу библиотеку', plNewPlaylistBtn: 'Новый плейлист',
       plDiscoverTitle: 'Публичные плейлисты', discPopular: 'Популярные', discRecent: 'Недавние', discMostPlayed: 'Часто слушаемые', discFeatured: 'Рекомендуемые', plSynced: 'Плейлисты синхронизированы',
       lyricsFullscreen: 'Текст на весь экран', guideTitle: 'Гид по приложению', guideSkip: 'Пропустить', guideNext: 'Далее', guideDone: 'Понятно',
       guideSlides: [
@@ -7773,7 +7803,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       previewLimitGateReason: 'انتهت الحصة اليومية (3/3 أغاني) لوضع الضيف. انضم للقناة للاستماع بلا حدود!',
       featureGateReason: 'القوائم السحابية والنسخ والرفع تتطلب الاشتراك في القناة. سيتم إكمال طلبك تلقائياً بعد الانضمام.',
       dailyMixTitle: 'GROVE DAILY MIX', dailyMixSubtitle: 'موسيقاك المخصصة، تتجدد كل يوم', dailyMixTaste: 'مبني على ذوقك في الاستماع', dailyMixRefresh: 'تحديث المكس', dailyMixRefreshed: 'تم تحديث Daily Mix', dailyMixNotify: 'إشعارات Daily Mix اليومية', dailyMixNotifyOn: 'تم تفعيل إشعارات Daily Mix', dailyMixNotifyOff: 'تم إيقاف إشعارات Daily Mix',
-      plPrivate: 'خاص', plPublic: 'عام', makePublic: 'جعله عاماً', makePrivate: 'جعله خاصاً', sharePlaylist: 'مشاركة', regenerateLink: 'إنشاء رابط جديد', linkRegenerated: 'تم إنشاء رابط جديد', copyToLibrary: 'نسخ إلى مكتبتي', playlistCopied: 'تم نسخ القائمة إلى مكتبتك',
+      plPrivate: 'خاص', plPublic: 'عام', makePublic: 'جعله عاماً', makePrivate: 'جعله خاصاً', sharePlaylist: 'مشاركة', regenerateLink: 'إنشاء رابط جديد', linkRegenerated: 'تم إنشاء رابط جديد', copyToLibrary: 'إضافة إلى مكتبتي', playlistCopied: 'تمت إضافة القائمة إلى مكتبتك', plNewPlaylistBtn: 'قائمة جديدة',
       plDiscoverTitle: 'اكتشف القوائم العامة', discPopular: 'الأكثر شعبية', discRecent: 'المشاركة حديثاً', discMostPlayed: 'الأكثر تشغيلاً', discFeatured: 'المميزة', plSynced: 'تمت مزامنة القوائم سحابياً',
       lyricsFullscreen: 'ملء شاشة الكلمات', guideTitle: 'دليل التطبيق', guideSkip: 'تخطي', guideNext: 'التالي', guideDone: 'فهمت',
       guideSlides: [
@@ -16154,11 +16184,58 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     } catch (e) {}
   }
 
+  var plToggleCreateBtn = document.getElementById('plToggleCreateBtn');
+  var plInputRow = document.getElementById('plInputRow');
+  var plCancelCreateBtn = document.getElementById('plCancelCreateBtn');
   var plNewInput = document.getElementById('plNewInput');
   var plCreateBtn = document.getElementById('plCreateBtn');
-  plNewInput.addEventListener('input', function () {
-    plCreateBtn.classList.toggle('active', plNewInput.value.trim().length > 0);
-  });
+
+  function openPlaylistCreateBar() {
+    if (!plInputRow) return;
+    plInputRow.style.display = 'flex';
+    if (plToggleCreateBtn) {
+      plToggleCreateBtn.style.display = 'none';
+      plToggleCreateBtn.setAttribute('aria-expanded', 'true');
+    }
+    if (plNewInput) {
+      plNewInput.value = '';
+      setTimeout(function () { try { plNewInput.focus(); } catch (e) {} }, 60);
+    }
+    if (plCreateBtn) plCreateBtn.classList.remove('active');
+  }
+
+  function closePlaylistCreateBar() {
+    if (!plInputRow) return;
+    plInputRow.style.display = 'none';
+    if (plToggleCreateBtn) {
+      plToggleCreateBtn.style.display = 'inline-flex';
+      plToggleCreateBtn.setAttribute('aria-expanded', 'false');
+    }
+    if (plNewInput) {
+      plNewInput.value = '';
+      try { plNewInput.blur(); } catch (e) {}
+    }
+    if (plCreateBtn) plCreateBtn.classList.remove('active');
+  }
+
+  if (plToggleCreateBtn) plToggleCreateBtn.addEventListener('click', openPlaylistCreateBar);
+  if (plCancelCreateBtn) plCancelCreateBtn.addEventListener('click', closePlaylistCreateBar);
+
+  if (plNewInput) {
+    plNewInput.addEventListener('input', function () {
+      if (plCreateBtn) plCreateBtn.classList.toggle('active', plNewInput.value.trim().length > 0);
+    });
+    plNewInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (plCreateBtn && plCreateBtn.classList.contains('active')) plCreateBtn.click();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closePlaylistCreateBar();
+      }
+    });
+  }
+
   async function createCloudPlaylist(name, initialSongs) {
     var cleanName = String(name || '').trim();
     if (!cleanName) return null;
@@ -16190,26 +16267,23 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     renderPlaylistsTab();
     return localPl;
   }
-  plCreateBtn.addEventListener('click', async function () {
-    var name = plNewInput.value.trim();
-    if (!name) return;
-    if (!state.isMember && !state.isAdmin) {
-      openContextualGate('featureGateReason', function () {
-        createCloudPlaylist(name, []).then(function (pl) {
-          if (pl) {
-            plNewInput.value = '';
-            plCreateBtn.classList.remove('active');
-            showToast(t('plCreated'), '📑');
-          }
+  if (plCreateBtn) {
+    plCreateBtn.addEventListener('click', async function () {
+      var name = plNewInput ? plNewInput.value.trim() : '';
+      if (!name) return;
+      closePlaylistCreateBar();
+      if (!state.isMember && !state.isAdmin) {
+        openContextualGate('featureGateReason', function () {
+          createCloudPlaylist(name, []).then(function (pl) {
+            if (pl) showToast(t('plCreated'), '📑');
+          });
         });
-      });
-      return;
-    }
-    plNewInput.value = '';
-    plCreateBtn.classList.remove('active');
-    var created = await createCloudPlaylist(name, []);
-    if (created) showToast(t('plCreated'), '📑');
-  });
+        return;
+      }
+      var created = await createCloudPlaylist(name, []);
+      if (created) showToast(t('plCreated'), '📑');
+    });
+  }
 
   function enterPlaylistSelectMode(plId) {
     state.plSelectMode = true;
@@ -16778,7 +16852,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!grid) return;
     if (tabsEl) {
       tabsEl.querySelectorAll('.pl-disc-tab').forEach(function (tabBtn) {
-        tabBtn.classList.toggle('active', tabBtn.getAttribute('data-cat') === state.discoverCat);
+        var cat = tabBtn.getAttribute('data-cat') || tabBtn.getAttribute('data-disc-cat') || '';
+        tabBtn.classList.toggle('active', cat === state.discoverCat);
       });
     }
     var disc = state.discoverPlaylists;
@@ -16823,7 +16898,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   if (plDiscTabsEl) {
     plDiscTabsEl.querySelectorAll('.pl-disc-tab').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        state.discoverCat = btn.getAttribute('data-cat') || 'popular';
+        var cat = btn.getAttribute('data-cat') || btn.getAttribute('data-disc-cat') || 'popular';
+        state.discoverCat = cat;
         renderDiscoverySection();
       });
     });
@@ -16977,11 +17053,30 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   /* GROVE DAILY MIX */
   function buildDailyMixMosaicHtml(songs) {
     var list = Array.isArray(songs) ? songs : [];
+    // Prioritize tracks that actually have an artwork_url
+    var withCover = list.filter(function (s) {
+      return s && s.artwork_url && typeof s.artwork_url === 'string' && s.artwork_url.trim().length > 0;
+    });
+    var chosen = [];
+    for (var c = 0; c < withCover.length && chosen.length < 4; c++) {
+      var candSrc = resolveSongCoverRawSrc(withCover[c], 'list');
+      if (candSrc && !isDefaultCoverSrc(candSrc) && chosen.indexOf(candSrc) === -1) {
+        chosen.push(candSrc);
+      }
+    }
+    for (var i = 0; chosen.length < 4 && i < list.length; i++) {
+      var sSrc = resolveSongCoverRawSrc(list[i], 'list');
+      if (sSrc && chosen.indexOf(sSrc) === -1) chosen.push(sSrc);
+    }
+    while (chosen.length < 4) {
+      chosen.push(DEFAULT_COVER);
+    }
     var cells = '';
-    for (var i = 0; i < 4; i++) {
-      var s = list[i] || list[0];
-      var src = s ? resolveSongCoverRawSrc(s, 'list') : DEFAULT_COVER;
-      cells += '<img src="' + escapeHtmlLocal(src || DEFAULT_COVER) + '" alt="" loading="lazy">';
+    for (var j = 0; j < 4; j++) {
+      var src = chosen[j] || DEFAULT_COVER;
+      var escSrc = escapeHtmlLocal(src);
+      var escDef = escapeHtmlLocal(DEFAULT_COVER);
+      cells += '<img src="' + escSrc + '" alt="" loading="lazy" onerror="if(this.dataset.err){return;}this.dataset.err=\'1\';this.src=\'' + escDef + '\';">';
     }
     return cells;
   }
