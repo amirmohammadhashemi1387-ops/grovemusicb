@@ -98,10 +98,23 @@ const T = {
     no_rows: '❌ ردیفی یافت نشد: ',
     dedupe_start: '🔄 اصلاح تکراری‌ها...',
     dedupe_done: '✅ اصلاح تکراری تمام شد.',
-    stats_title: '📊 آمار دیتابیس',
+    stats_title: '📊 آمار دیتابیس و ممبرها',
+    stats_songs_section: '🎵 <b>وضعیت آهنگ‌ها</b>',
     stats_total: 'کل آهنگ‌ها:',
+    stats_channel_label: 'کانال',
+    stats_mysongs_label: 'آهنگ‌های من',
     stats_linked: 'دارای لینک کانال:',
     stats_missing: 'فاقد لینک کانال:',
+    stats_members_section: '👥 <b>وضعیت ممبرها و کاربران</b>',
+    stats_channel_members: 'ممبرهای کانال (@Grove_street_music):',
+    stats_total_users: 'کل کاربران شناخته‌شده:',
+    stats_bot_users: 'کاربران ربات (ثبت زبان):',
+    stats_active_users: 'کاربران فعال (۲۴ ساعت / ۷ روز):',
+    stats_guest_users: 'مهمان‌های فعال (امروز/۲۴ ساعت):',
+    stats_dailymix_optin: 'اعلان Daily Mix فعال:',
+    stats_creators_uploaders: 'سازندگان پلی‌لیست / آپلود «آهنگ‌های من»:',
+    stats_unavailable: 'نامشخص',
+    stats_admin_only: '⛔️ دستور <code>/stats</code> فقط مخصوص ادمین‌های ربات است.',
     stats_top: 'برترین خواننده‌ها:',
     random_empty: '❌ آهنگی در دیتابیس نیست.',
     purge_start: '🧹 در حال پاکسازی تگ‌های اضافی...',
@@ -209,10 +222,23 @@ const T = {
     no_rows: '❌ No rows matching: ',
     dedupe_start: '🔄 Fixing duplicates...',
     dedupe_done: '✅ Dedupe completed.',
-    stats_title: '📊 Statistics',
+    stats_title: '📊 Database & Member Stats',
+    stats_songs_section: '🎵 <b>Songs Status</b>',
     stats_total: 'Total songs:',
+    stats_channel_label: 'Channel',
+    stats_mysongs_label: 'My Songs',
     stats_linked: 'With channel link:',
     stats_missing: 'Missing link:',
+    stats_members_section: '👥 <b>Members & Users Status</b>',
+    stats_channel_members: 'Channel members (@Grove_street_music):',
+    stats_total_users: 'Total known users:',
+    stats_bot_users: 'Bot users (language set):',
+    stats_active_users: 'Active listeners (24h / 7d):',
+    stats_guest_users: 'Active guests (today/24h):',
+    stats_dailymix_optin: 'Daily Mix notify opt-in:',
+    stats_creators_uploaders: 'Playlist creators / My Songs uploaders:',
+    stats_unavailable: 'Unavailable',
+    stats_admin_only: '⛔️ The <code>/stats</code> command is restricted to bot admins only.',
     stats_top: 'Top artists:',
     random_empty: '❌ No songs in DB.',
     purge_start: '🧹 Cleaning tags...',
@@ -320,10 +346,23 @@ const T = {
     no_rows: '❌ Нет строк: ',
     dedupe_start: '🔄 Исправление...',
     dedupe_done: '✅ Готово.',
-    stats_title: '📊 Статистика',
-    stats_total: 'Всего:',
+    stats_title: '📊 Статистика базы и участников',
+    stats_songs_section: '🎵 <b>Треки</b>',
+    stats_total: 'Всего треков:',
+    stats_channel_label: 'Канал',
+    stats_mysongs_label: 'Мои треки',
     stats_linked: 'С ссылкой:',
     stats_missing: 'Без ссылки:',
+    stats_members_section: '👥 <b>Участники и пользователи</b>',
+    stats_channel_members: 'Подписчики канала (@Grove_street_music):',
+    stats_total_users: 'Всего известных пользователей:',
+    stats_bot_users: 'Пользователи бота (язык):',
+    stats_active_users: 'Активные слушатели (24ч / 7д):',
+    stats_guest_users: 'Гости (сегодня/24ч):',
+    stats_dailymix_optin: 'Уведомления Daily Mix:',
+    stats_creators_uploaders: 'Авторы плейлистов / загрузки Мои треки:',
+    stats_unavailable: 'Недоступно',
+    stats_admin_only: '⛔️ Команда <code>/stats</code> доступна только администраторам бота.',
     stats_top: 'Топ:',
     random_empty: '❌ Нет треков.',
     purge_start: '🧹 Очистка...',
@@ -423,10 +462,23 @@ const T = {
     no_rows: '❌ لا توجد صفوف: ',
     dedupe_start: '🔄 إصلاح التكرار...',
     dedupe_done: '✅ تم إصلاح التكرار.',
-    stats_title: '📊 إحصائيات',
+    stats_title: '📊 إحصائيات القاعدة والأعضاء',
+    stats_songs_section: '🎵 <b>حالة الأغاني</b>',
     stats_total: 'الإجمالي:',
+    stats_channel_label: 'القناة',
+    stats_mysongs_label: 'أغانيّ',
     stats_linked: 'مع روابط:',
     stats_missing: 'بدون روابط:',
+    stats_members_section: '👥 <b>حالة الأعضاء والمستخدمين</b>',
+    stats_channel_members: 'أعضاء القناة (@Grove_street_music):',
+    stats_total_users: 'إجمالي المستخدمين المعروفين:',
+    stats_bot_users: 'مستخدمو البوت (اللغة):',
+    stats_active_users: 'المستمعون النشطون (24س / 7أ):',
+    stats_guest_users: 'الضيوف النشطون (اليوم/24س):',
+    stats_dailymix_optin: 'إشعارات Daily Mix المفعّلة:',
+    stats_creators_uploaders: 'منشئو قوائم التشغيل / رافعو أغانيّ:',
+    stats_unavailable: 'غير متاح',
+    stats_admin_only: '⛔️ الأمر <code>/stats</code> مخصص لمسؤولي البوت فقط.',
     stats_top: 'الأكثر استماعاً:',
     random_empty: '❌ لا توجد أغاني.',
     purge_start: '🧹 جاري التنظيف...',
@@ -2505,6 +2557,211 @@ async function publishPending(postData, env) {
   }
 }
 
+const NUMERIC_TEXT_ID_SQL = (col) =>
+  `${col} IS NOT NULL AND length(${col}) > 0 AND ${col} NOT GLOB '*[^0-9]*' AND CAST(${col} AS INTEGER) > 0`;
+
+async function safeDbFirst(db, sql, binds = []) {
+  try {
+    const stmt = db.prepare(sql);
+    return binds.length ? await stmt.bind(...binds).first() : await stmt.first();
+  } catch (e) {
+    return null;
+  }
+}
+
+async function safeDbAll(db, sql, binds = []) {
+  try {
+    const stmt = db.prepare(sql);
+    const res = binds.length ? await stmt.bind(...binds).all() : await stmt.all();
+    return (res && res.results) || [];
+  } catch (e) {
+    return [];
+  }
+}
+
+export async function collectBotStats(env, nowMs = Date.now()) {
+  const db = env && env.MY_DB;
+  const nowSec = Math.floor(Number(nowMs) / 1000);
+  const cutoff24h = nowSec - 86400;
+  const cutoff7d = nowSec - 7 * 86400;
+  const todayKey = getTehranDayKey(nowMs);
+
+  const channelMembersPromise = (async () => {
+    const token = cfg(env).BOT_TOKEN;
+    if (!token || token === 'mock-token') return null;
+    try {
+      const r = await tgApi('getChatMemberCount', { chat_id: CHANNEL_ID }, env);
+      const count = r && r.result != null ? Number(r.result) : NaN;
+      return Number.isFinite(count) && count >= 0 ? count : null;
+    } catch (e) {
+      return null;
+    }
+  })();
+
+  if (!db) {
+    return {
+      songs: { total: 0, linked: 0, missing: 0, channel: 0, userUploaded: 0, topArtists: [] },
+      members: {
+        channelMembers: await channelMembersPromise,
+        totalUsers: 0,
+        botUsers: 0,
+        langs: { fa: 0, en: 0, ru: 0, ar: 0 },
+        active24h: 0,
+        active7d: 0,
+        guestsToday: 0,
+        dailyMixNotify: 0,
+        playlistCreators: 0,
+        mySongsUsers: 0
+      }
+    };
+  }
+
+  const tsExpr = '(CASE WHEN created_at > 1000000000000 THEN created_at / 1000 ELSE created_at END)';
+
+  const [
+    songsRow,
+    topArtists,
+    knownUsersRow,
+    botLangRow,
+    activeListenersRow,
+    guestsRow,
+    dailyMixRow,
+    creatorsRow,
+    mySongsUsersRow,
+    channelMembers
+  ] = await Promise.all([
+    safeDbFirst(
+      db,
+      "SELECT COUNT(*) AS total, SUM(CASE WHEN channel_msg_id IS NOT NULL AND channel_msg_id > 0 THEN 1 ELSE 0 END) AS linked, SUM(CASE WHEN lower(COALESCE(source, 'channel')) = 'user' THEN 1 ELSE 0 END) AS user_songs FROM songs"
+    ),
+    safeDbAll(
+      db,
+      "SELECT COALESCE(NULLIF(TRIM(artist), ''), 'Unknown') AS artist, COUNT(*) AS c FROM songs GROUP BY artist ORDER BY c DESC, artist ASC LIMIT 5"
+    ),
+    safeDbFirst(
+      db,
+      `SELECT COUNT(*) AS c FROM (
+        SELECT CAST(chat_id AS TEXT) AS uid FROM user_states WHERE chat_id > 0
+        UNION
+        SELECT user_id AS uid FROM user_preferences WHERE ${NUMERIC_TEXT_ID_SQL('user_id')}
+        UNION
+        SELECT CAST(chat_id AS TEXT) AS uid FROM user_upload_quota_v2 WHERE chat_id > 0
+        UNION
+        SELECT owner_id AS uid FROM playlists WHERE ${NUMERIC_TEXT_ID_SQL('owner_id')}
+        UNION
+        SELECT user_id AS uid FROM user_favorites WHERE ${NUMERIC_TEXT_ID_SQL('user_id')}
+        UNION
+        SELECT user_id AS uid FROM playlist_follows WHERE ${NUMERIC_TEXT_ID_SQL('user_id')}
+        UNION
+        SELECT user_id AS uid FROM listening_events WHERE ${NUMERIC_TEXT_ID_SQL('user_id')}
+        UNION
+        SELECT CAST(owner_id AS TEXT) AS uid FROM songs WHERE owner_id IS NOT NULL AND owner_id > 0
+      )`
+    ),
+    safeDbFirst(
+      db,
+      "SELECT COUNT(*) AS total, SUM(CASE WHEN COALESCE(lang, 'fa') = 'fa' THEN 1 ELSE 0 END) AS fa, SUM(CASE WHEN lang = 'en' THEN 1 ELSE 0 END) AS en, SUM(CASE WHEN lang = 'ru' THEN 1 ELSE 0 END) AS ru, SUM(CASE WHEN lang = 'ar' THEN 1 ELSE 0 END) AS ar FROM user_states WHERE chat_id > 0"
+    ),
+    safeDbFirst(
+      db,
+      `SELECT
+        COUNT(DISTINCT CASE WHEN ${tsExpr} >= ? AND ${NUMERIC_TEXT_ID_SQL('user_id')} THEN user_id END) AS active_24h,
+        COUNT(DISTINCT CASE WHEN ${tsExpr} >= ? AND ${NUMERIC_TEXT_ID_SQL('user_id')} THEN user_id END) AS active_7d
+      FROM listening_events`,
+      [cutoff24h, cutoff7d]
+    ),
+    safeDbFirst(
+      db,
+      `SELECT COUNT(*) AS c FROM (
+        SELECT user_id FROM guest_preview_usage WHERE day_key = ?
+        UNION
+        SELECT user_id FROM listening_events WHERE user_id LIKE 'guest:%' AND ${tsExpr} >= ?
+      )`,
+      [todayKey, cutoff24h]
+    ),
+    safeDbFirst(db, 'SELECT COUNT(*) AS c FROM user_preferences WHERE daily_mix_notify = 1'),
+    safeDbFirst(db, `SELECT COUNT(DISTINCT owner_id) AS c FROM playlists WHERE ${NUMERIC_TEXT_ID_SQL('owner_id')}`),
+    safeDbFirst(db, "SELECT COUNT(DISTINCT owner_id) AS c FROM songs WHERE lower(COALESCE(source, 'channel')) = 'user' AND owner_id IS NOT NULL AND owner_id > 0"),
+    channelMembersPromise
+  ]);
+
+  const totalSongs = Number(songsRow && songsRow.total) || 0;
+  const linkedSongs = Number(songsRow && songsRow.linked) || 0;
+  const userUploadedSongs = Number(songsRow && songsRow.user_songs) || 0;
+
+  return {
+    songs: {
+      total: totalSongs,
+      linked: linkedSongs,
+      missing: Math.max(0, totalSongs - linkedSongs),
+      channel: Math.max(0, totalSongs - userUploadedSongs),
+      userUploaded: userUploadedSongs,
+      topArtists: (topArtists || []).map(r => ({
+        artist: String((r && r.artist) || 'Unknown'),
+        count: Number(r && r.c) || 0
+      }))
+    },
+    members: {
+      channelMembers,
+      totalUsers: Number(knownUsersRow && knownUsersRow.c) || 0,
+      botUsers: Number(botLangRow && botLangRow.total) || 0,
+      langs: {
+        fa: Number(botLangRow && botLangRow.fa) || 0,
+        en: Number(botLangRow && botLangRow.en) || 0,
+        ru: Number(botLangRow && botLangRow.ru) || 0,
+        ar: Number(botLangRow && botLangRow.ar) || 0
+      },
+      active24h: Number(activeListenersRow && activeListenersRow.active_24h) || 0,
+      active7d: Number(activeListenersRow && activeListenersRow.active_7d) || 0,
+      guestsToday: Number(guestsRow && guestsRow.c) || 0,
+      dailyMixNotify: Number(dailyMixRow && dailyMixRow.c) || 0,
+      playlistCreators: Number(creatorsRow && creatorsRow.c) || 0,
+      mySongsUsers: Number(mySongsUsersRow && mySongsUsersRow.c) || 0
+    }
+  };
+}
+
+function fmtStatNum(n) {
+  return Number(n || 0).toLocaleString('en-US');
+}
+
+export function formatStatsMessage(stats, t, lang = 'fa') {
+  const s = (stats && stats.songs) || {};
+  const m = (stats && stats.members) || {};
+  const langs = m.langs || {};
+  const topList = Array.isArray(s.topArtists) ? s.topArtists : [];
+  const topText = topList.length
+    ? topList.map((x, i) => `${i + 1}. ${escapeHtml(x.artist)} (${fmtStatNum(x.count)})`).join('\n')
+    : '—';
+
+  const channelMembersText = m.channelMembers != null && Number.isFinite(Number(m.channelMembers))
+    ? `<b>${fmtStatNum(m.channelMembers)}</b>`
+    : escapeHtml(t.stats_unavailable || 'N/A');
+
+  const lines = [
+    `<b>${t.stats_title}</b>`,
+    '',
+    t.stats_songs_section || '🎵 <b>Songs</b>',
+    `• ${t.stats_total} <b>${fmtStatNum(s.total)}</b> (${escapeHtml(t.stats_channel_label || 'Channel')}: ${fmtStatNum(s.channel)} | ${escapeHtml(t.stats_mysongs_label || 'My Songs')}: ${fmtStatNum(s.userUploaded)})`,
+    `• ${t.stats_linked} <b>${fmtStatNum(s.linked)}</b>`,
+    `• ${t.stats_missing} <b>${fmtStatNum(s.missing)}</b>`,
+    '',
+    t.stats_members_section || '👥 <b>Members</b>',
+    `• ${t.stats_channel_members} ${channelMembersText}`,
+    `• ${t.stats_total_users} <b>${fmtStatNum(m.totalUsers)}</b>`,
+    `• ${t.stats_bot_users} <b>${fmtStatNum(m.botUsers)}</b>`,
+    `  └ 🇮🇷 FA: ${fmtStatNum(langs.fa)} | 🇬🇧 EN: ${fmtStatNum(langs.en)} | 🇷🇺 RU: ${fmtStatNum(langs.ru)} | 🇸🇦 AR: ${fmtStatNum(langs.ar)}`,
+    `• ${t.stats_active_users} <b>${fmtStatNum(m.active24h)}</b> / <b>${fmtStatNum(m.active7d)}</b>`,
+    `• ${t.stats_guest_users} <b>${fmtStatNum(m.guestsToday)}</b>`,
+    `• ${t.stats_dailymix_optin} <b>${fmtStatNum(m.dailyMixNotify)}</b>`,
+    `• ${t.stats_creators_uploaders} <b>${fmtStatNum(m.playlistCreators)}</b> / <b>${fmtStatNum(m.mySongsUsers)}</b>`,
+    '',
+    `🏆 <b>${t.stats_top}</b>`,
+    topText
+  ];
+  return lines.join('\n');
+}
+
 /**
  * @param {any} m
  * @param {string} origin
@@ -2663,6 +2920,12 @@ async function handleTextCommand(m, origin, env, ctx = null) {
         text: l === 'fa'
           ? '⛔️ دستور <code>/setgener</code> فقط مخصوص ادمین‌های ربات است.'
           : '⛔️ The <code>/setgener</code> command is restricted to bot admins only.',
+        parse_mode: 'HTML'
+      }, env);
+    } else if (/^\/(?:stats|state)(?:@\w+)?(?:\s|$)/i.test(text)) {
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: t.stats_admin_only,
         parse_mode: 'HTML'
       }, env);
     } else if (text.startsWith('/')) return;
@@ -2874,15 +3137,16 @@ async function handleTextCommand(m, origin, env, ctx = null) {
     }, env);
   }
 
-  if (text === '/stats' || text === '/state') {
-    const total = (await env.MY_DB.prepare('SELECT COUNT(*) as c FROM songs').first()).c;
-    const linked = (await env.MY_DB.prepare('SELECT COUNT(*) as c FROM songs WHERE channel_msg_id IS NOT NULL AND channel_msg_id > 0').first()).c;
-    const top = await env.MY_DB.prepare('SELECT artist, COUNT(*) as c FROM songs GROUP BY artist ORDER BY c DESC LIMIT 5').all();
-    const topText = (top.results || []).map((x, i) => `${i + 1}. ${x.artist} (${x.c})`).join('\n');
+  if (/^\/(?:stats|state)(?:@\w+)?(?:\s|$)/i.test(text)) {
+    if (!isAdmin) {
+      return send(t.stats_admin_only);
+    }
+    const stats = await collectBotStats(env);
+    const statsMsg = formatStatsMessage(stats, t, l);
     const statsKb = sanitizeKeyboard({
       inline_keyboard: [[btn(t.failed_songs_btn, { callback_data: 'failed_songs-0' }, 'danger')]]
     }, false);
-    return send(`📊 <b>${t.stats_title}</b>\n\n${t.stats_total} ${total}\n${t.stats_linked} ${linked}\n${t.stats_missing} ${total - linked}\n\n<b>${t.stats_top}</b>\n${topText}`, statsKb);
+    return send(statsMsg, statsKb);
   }
 
   if (text === '/random') {
