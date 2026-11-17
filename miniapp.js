@@ -13950,8 +13950,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     };
     // Ignore the pause event emitted while replacing the previous media source;
     // it belongs to the old track, not the newly selected song.
-    suppressEndDetectionUntil = Date.now() + 1400;
-    endedTransitionSongKey = '';
+    suppressEndDetectionUntil = Date.now() + 2000;
+    endedTransitionSongKey = getPlaybackSongKey(song);
     resetPlaybackEndEvidence(song);
     var playOpts = (opts && typeof opts === 'object' && !Array.isArray(opts)) ? opts : {};
     var explicitQueueList = Array.isArray(playOpts.queueList) ? playOpts.queueList : (Array.isArray(opts) ? opts : null);
@@ -14703,30 +14703,30 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   function advancePlaybackAfterEnd() {
     if (!playbackWanted) return;
+    if (Date.now() < suppressEndDetectionUntil) return;
     var endedSong = state.currentSong;
     if (!endedSong) return;
     var endedKey = getPlaybackSongKey(endedSong);
     if (!endedKey || endedTransitionSongKey === endedKey) return;
+    suppressEndDetectionUntil = Date.now() + 2000;
+    endedTransitionSongKey = endedKey;
     if (state.lastPlayedMeta && String(state.lastPlayedMeta.songId) === String(endedSong.id) && !state.lastPlayedMeta.completed) {
       state.lastPlayedMeta.completed = true;
       emitListeningEvent(endedSong, 'complete', { playedSeconds: Math.round(audio.duration || audio.currentTime || 0) });
     }
 
     if (state.repeat === 'one') {
-      endedTransitionSongKey = endedKey;
       try { audio.currentTime = 0; } catch (e) {}
       var repeatPromise = audio.play();
       if (repeatPromise && typeof repeatPromise.catch === 'function') repeatPromise.catch(function () { setPlayingVisuals(false); });
       return;
     }
     if (state.autoPlay === false) {
-      endedTransitionSongKey = endedKey;
       playbackStartPending = false;
       setPlayingVisuals(false);
       return;
     }
 
-    endedTransitionSongKey = endedKey;
     var requestBefore = playRequestSeq;
     // Run on the media event itself. Some Android Telegram WebViews reject a
     // delayed ended->setTimeout->play chain even though playback was already active.
@@ -14751,7 +14751,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     audio.volume = 1;
     audio.muted = false;
-    endedTransitionSongKey = '';
     initAudioContext(false);
     setPlayingVisuals(true);
   });
@@ -14762,6 +14761,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       return;
     }
     playbackStartPending = false;
+    endedTransitionSongKey = '';
     initAudioContext(false);
     setPlayingVisuals(true);
     syncTimeLabels();
