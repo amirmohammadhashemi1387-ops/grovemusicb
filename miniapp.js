@@ -9203,14 +9203,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     } catch (e) { return false; }
   }
   function readSavedLyricsStyle() {
-    // The cookie is written alongside every new explicit choice, so it can
-    // supersede a stale localStorage value left behind by a failed WebView write.
-    var cookieStyle = readLyricsStyleCookie();
-    if (cookieStyle) return cookieStyle;
+    // The explicit localStorage choice is authoritative. A cookie can be stale
+    // (for example, if Telegram blocks a later cookie update), so it must never
+    // override a newer value saved by the settings click handler.
     var explicit = safeStore.get('gm_lyrics_style_user_v2', '');
     if (explicit === 'classic' || explicit === 'glass') return explicit;
     var active = safeStore.get('gm_lyrics_style', '');
     if (active === 'classic' || active === 'glass') return active;
+    var cookieStyle = readLyricsStyleCookie();
+    if (cookieStyle) return cookieStyle;
     var legacy = safeStore.get('gm_pref_lyrics_style', '');
     return legacy === 'glass' ? 'glass' : 'classic';
   }
