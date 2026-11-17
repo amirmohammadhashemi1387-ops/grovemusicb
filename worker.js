@@ -3335,7 +3335,7 @@ async function handleTextCommand(m, origin, env, ctx = null) {
 👇 همین حالا وارد دنیای موسیقی شو!
 
 <a href="https://t.me/Grovemusicbot">@Grovemusicbot</a>
-(<a href="https://t.me/Grove_street_music">Channel</a>)`;
+<a href="https://t.me/Grove_street_music">Channel</a>`;
 
     const promoKeyboard = sanitizeKeyboard({
       inline_keyboard: [
