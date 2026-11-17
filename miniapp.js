@@ -6786,9 +6786,9 @@ export function buildMiniAppHTML() {
       from { transform: scaleX(1); }
       to { transform: scaleX(0); }
     }
-    .toast-card { background: var(--toast-bg); border: 1px solid var(--border-light); border-radius: var(--radius-md); padding: 11px 14px; color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: space-between; gap: 10px; pointer-events: auto; touch-action: none; animation: toastEnter 0.34s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s ease-out; }
+    .toast-card { background: var(--toast-bg); border: 1px solid var(--border-light); border-radius: var(--radius-md); padding: 11px 14px; color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: space-between; gap: 10px; pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab; animation: toastEnter 0.34s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s ease-out; }
     .toast-card.toast-shuffle { position: relative; overflow: hidden; padding: 10px 14px 12px; background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 22%, var(--toast-bg)), var(--toast-bg) 58%, color-mix(in srgb, var(--accent) 18%, var(--toast-bg))); border: 1px solid color-mix(in srgb, var(--primary) 50%, rgba(255, 255, 255, 0.16)); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.64), 0 0 24px color-mix(in srgb, var(--primary) 26%, transparent); }
-    .toast-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+    .toast-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; touch-action: none; }
     .toast-shuffle-badge { width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; color: #fff; background: linear-gradient(135deg, var(--primary), var(--accent)); box-shadow: 0 4px 14px color-mix(in srgb, var(--primary) 42%, transparent); }
     .toast-shuffle-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
     .toast-shuffle-title-row { display: flex; align-items: center; gap: 7px; }
@@ -6797,7 +6797,7 @@ export function buildMiniAppHTML() {
     .toast-shuffle-sub { font-size: 11px; font-weight: 500; color: rgba(255, 255, 255, 0.74); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .toast-shuffle-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px; background: linear-gradient(90deg, var(--primary), var(--accent)); transform-origin: left center; animation: toastShuffleTimer 3.2s linear forwards; opacity: 0.92; pointer-events: none; }
     [dir="rtl"] .toast-shuffle-progress { transform-origin: right center; }
-    .toast-undo-btn { padding: 5px 10px; border-radius: 10px; background: color-mix(in srgb, var(--primary) 26%, transparent); border: 1px solid var(--primary); color: #fff; font-size: 12px; font-weight: 800; cursor: pointer; flex-shrink: 0; }
+    .toast-undo-btn { padding: 5px 10px; border-radius: 10px; background: color-mix(in srgb, var(--primary) 26%, transparent); border: 1px solid var(--primary); color: #fff; font-size: 12px; font-weight: 800; cursor: pointer; flex-shrink: 0; touch-action: manipulation; }
 
     .tg-guard-screen { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 28px; background: radial-gradient(circle at top, color-mix(in srgb, var(--primary) 24%, var(--bg)) 0%, var(--bg) 72%); gap: 18px; }
     .tg-guard-logo { width: 72px; height: 72px; border-radius: 22px; background: linear-gradient(135deg, var(--primary), var(--accent)); display: flex; align-items: center; justify-content: center; font-size: 34px; font-weight: 900; color: #fff; box-shadow: 0 12px 34px color-mix(in srgb, var(--primary) 45%, transparent); }
@@ -8086,7 +8086,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261117v39';
+      var base = '/app/app.js?v=20261117v40';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -8936,6 +8936,37 @@ export function createPlaybackQueueRules() {
   };
 }
 
+export function createToastSwipeRules() {
+  var START_SLOP_PX = 5;
+  var CANCEL_VERTICAL_PX = 18;
+  function classifyAxis(dx, dy) {
+    var ax = Math.abs(Number(dx) || 0);
+    var ay = Math.abs(Number(dy) || 0);
+    if (ax >= START_SLOP_PX && ax >= ay * 0.75) return 'horizontal';
+    if (ay >= CANCEL_VERTICAL_PX && ay > ax * 1.8) return 'vertical';
+    return 'pending';
+  }
+  function resolveDismissDirection(dx, elapsedMs, cardWidth) {
+    var val = Number(dx) || 0;
+    var ax = Math.abs(val);
+    if (ax < 18) return 0;
+    var w = Number(cardWidth) > 0 ? Number(cardWidth) : 260;
+    var distThreshold = Math.min(54, Math.max(32, w * 0.22));
+    var dt = Math.max(1, Number(elapsedMs) || 1);
+    var vel = ax / dt;
+    if (ax >= distThreshold || vel >= 0.28) {
+      return val < 0 ? -1 : 1;
+    }
+    return 0;
+  }
+  return {
+    START_SLOP_PX: START_SLOP_PX,
+    CANCEL_VERTICAL_PX: CANCEL_VERTICAL_PX,
+    classifyAxis: classifyAxis,
+    resolveDismissDirection: resolveDismissDirection
+  };
+}
+
 export function buildMiniAppJS() {
   return (
     'var __name = function (target, value) { return target; };\n' +
@@ -8945,6 +8976,7 @@ export function buildMiniAppJS() {
     'var __createOrbBeatRules = ' + createOrbBeatRules.toString() + ';\n' +
     'var __createSectionSortRules = ' + createSectionSortRules.toString() + ';\n' +
     'var __createPlaybackQueueRules = ' + createPlaybackQueueRules.toString() + ';\n' +
+    'var __createToastSwipeRules = ' + createToastSwipeRules.toString() + ';\n' +
     'var __createPlaylistRules = ' + createPlaylistRules.toString() + ';\n' +
     MINIAPP_CLIENT_JS
   );
@@ -10857,6 +10889,25 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   ['dwSheet', 'settingsModal', 'cacheLimitSheet', 'playlistPickerSheet', 'playlistFormSheet', 'plTrackCoverSheet', 'addTracksSheet', 'sharePlaylistSheet', 'promptSheet', 'plSettingsSheet', 'queueSheet', 'shareSongSheet', 'lyricsLangPickerSheet'].forEach(bindSheetDragToClose);
 
   /* Toast with horizontal-only swipe dismiss + optional Undo button & custom Shuffle banner (Req #4 & #23) */
+  var toastSwipeRules = typeof __createToastSwipeRules === 'function'
+    ? __createToastSwipeRules()
+    : {
+        classifyAxis: function (dx, dy) {
+          var ax = Math.abs(dx || 0), ay = Math.abs(dy || 0);
+          if (ax >= 5 && ax >= ay * 0.75) return 'horizontal';
+          if (ay >= 18 && ay > ax * 1.8) return 'vertical';
+          return 'pending';
+        },
+        resolveDismissDirection: function (dx, elapsedMs, cardWidth) {
+          var ax = Math.abs(dx || 0);
+          if (ax < 18) return 0;
+          var distThreshold = Math.min(54, Math.max(32, (cardWidth || 260) * 0.22));
+          var vel = ax / Math.max(1, elapsedMs || 1);
+          if (ax >= distThreshold || vel >= 0.28) return dx < 0 ? -1 : 1;
+          return 0;
+        }
+      };
+
   function showToast(text, icon, undoCallback, opts) {
     opts = opts || {};
     var container = document.getElementById('toastContainer');
@@ -10888,13 +10939,27 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     var dismissed = false;
+    var autoDismissMs = undoCallback ? 4400 : 3200;
+    var autoDismissTimer = 0;
+    var toastShownAt = Date.now();
+    function scheduleAutoDismiss(delayMs) {
+      clearTimeout(autoDismissTimer);
+      if (dismissed) return;
+      autoDismissTimer = setTimeout(function () {
+        if (!dismissed) removeCard(0);
+      }, Math.max(800, Number(delayMs) || autoDismissMs));
+    }
     function removeCard(dir) {
       if (dismissed) return;
       dismissed = true;
-      card.style.transition = 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease-out';
-      card.style.transform = dir ? ('translateX(' + (dir < 0 ? '-150%' : '150%') + ')') : 'translateY(-14px) scale(0.94)';
+      clearTimeout(autoDismissTimer);
+      detachToastListeners();
+      card.style.animation = 'none';
+      card.style.pointerEvents = 'none';
+      card.style.transition = 'transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease-out';
+      card.style.transform = dir ? ('translate3d(' + (dir < 0 ? '-135%' : '135%') + ', 0, 0)') : 'translate3d(0, -14px, 0) scale(0.94)';
       card.style.opacity = '0';
-      setTimeout(function () { if (card.parentNode) card.remove(); }, 290);
+      setTimeout(function () { if (card.parentNode) card.remove(); }, 280);
     }
 
     if (typeof undoCallback === 'function') {
@@ -10910,80 +10975,176 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       card.appendChild(uBtn);
     }
 
-    var sX = 0, sY = 0, dX = 0, active = false, lockedHorizontal = false, canceled = false, toastPointerId = null;
-    function onToastTouchMove(e) {
-      if (active && lockedHorizontal && e.cancelable) e.preventDefault();
+    var sX = 0, sY = 0, dX = 0, startAt = 0;
+    var active = false, lockedHorizontal = false, canceled = false;
+    var inputMode = ''; // 'touch' | 'pointer'
+    var toastPointerId = null;
+    var toastTouchId = null;
+
+    function findTrackedTouch(touchList) {
+      if (!touchList || touchList.length === 0) return null;
+      if (toastTouchId == null) return touchList[0];
+      for (var i = 0; i < touchList.length; i++) {
+        if (touchList[i].identifier === toastTouchId) return touchList[i];
+      }
+      return null;
     }
-    function onToastMove(e) {
-      if (!active || canceled) return;
-      if (toastPointerId != null && e.pointerId != null && e.pointerId !== toastPointerId) return;
-      var dx = e.clientX - sX;
-      var dy = e.clientY - sY;
+
+    function applyDragVisuals(offsetX) {
+      dX = offsetX;
+      card.style.transform = 'translate3d(' + dX + 'px, 0, 0)';
+      card.style.opacity = String(Math.max(0.18, 1 - Math.abs(dX) / 150));
+    }
+
+    function snapBackToast() {
+      card.style.transition = 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease-out';
+      card.style.transform = 'translate3d(0, 0, 0)';
+      card.style.opacity = '1';
+      var remaining = autoDismissMs - (Date.now() - toastShownAt);
+      scheduleAutoDismiss(Math.max(1200, remaining));
+    }
+
+    function handleMoveCoords(cx, cy, ev) {
+      if (!active || canceled || dismissed) return;
+      var dx = cx - sX;
+      var dy = cy - sY;
       if (!lockedHorizontal) {
-        if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 6) {
+        var axis = toastSwipeRules.classifyAxis(dx, dy);
+        if (axis === 'vertical') {
           canceled = true;
+          active = false;
           detachToastListeners();
-          card.style.transition = 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease-out';
-          card.style.transform = 'translateX(0)';
-          card.style.opacity = '1';
+          snapBackToast();
           return;
         }
-        if (Math.abs(dx) > 6) {
+        if (axis === 'horizontal') {
           lockedHorizontal = true;
-          safeSetPointerCapture(card, toastPointerId);
+          card.style.animation = 'none';
+          card.style.transition = 'none';
+          card.style.opacity = '1';
         }
       }
       if (lockedHorizontal) {
-        if (e.cancelable) e.preventDefault();
-        dX = dx;
-        card.style.transform = 'translateX(' + dX + 'px)';
-        card.style.opacity = String(Math.max(0.2, 1 - Math.abs(dX) / 160));
+        if (ev && ev.cancelable) ev.preventDefault();
+        applyDragVisuals(dx);
       }
     }
+
+    function onTouchMove(e) {
+      if (inputMode !== 'touch') return;
+      var tItem = findTrackedTouch(e.touches) || findTrackedTouch(e.changedTouches);
+      if (!tItem) return;
+      handleMoveCoords(tItem.clientX, tItem.clientY, e);
+    }
+
+    function onTouchEnd(e) {
+      if (inputMode !== 'touch') return;
+      var tItem = findTrackedTouch(e.changedTouches);
+      if (!tItem && e.touches && e.touches.length > 0) return;
+      if (tItem && lockedHorizontal) dX = tItem.clientX - sX;
+      finishToastDrag();
+    }
+
+    function onPointerMove(e) {
+      if (inputMode !== 'pointer') return;
+      if (toastPointerId != null && e.pointerId != null && e.pointerId !== toastPointerId) return;
+      handleMoveCoords(e.clientX, e.clientY, e);
+    }
+
+    function onPointerEnd(e) {
+      if (inputMode !== 'pointer') return;
+      if (toastPointerId != null && e.pointerId != null && e.pointerId !== toastPointerId) return;
+      if (lockedHorizontal && typeof e.clientX === 'number') dX = e.clientX - sX;
+      finishToastDrag();
+    }
+
     function finishToastDrag() {
-      var prevId = toastPointerId;
       detachToastListeners();
-      safeReleasePointerCapture(card, prevId);
       if (!active) return;
       active = false;
-      if (canceled) return;
-      if (dX < -50) removeCard(-1);
-      else if (dX > 50) removeCard(1);
-      else {
-        card.style.transition = 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease-out';
-        card.style.transform = 'translateX(0)';
-        card.style.opacity = '1';
-      }
+      if (canceled || dismissed) return;
+      var elapsed = Math.max(1, Date.now() - startAt);
+      var dismissDir = toastSwipeRules.resolveDismissDirection(dX, elapsed, card.offsetWidth);
+      if (dismissDir !== 0) removeCard(dismissDir);
+      else snapBackToast();
     }
+
     function detachToastListeners() {
-      window.removeEventListener('pointermove', onToastMove, true);
-      window.removeEventListener('pointerup', finishToastDrag, true);
-      window.removeEventListener('pointercancel', finishToastDrag, true);
-      window.removeEventListener('touchmove', onToastTouchMove, true);
+      window.removeEventListener('pointermove', onPointerMove, true);
+      window.removeEventListener('pointerup', onPointerEnd, true);
+      window.removeEventListener('pointercancel', onPointerEnd, true);
+      window.removeEventListener('touchmove', onTouchMove, true);
+      window.removeEventListener('touchend', onTouchEnd, true);
+      window.removeEventListener('touchcancel', onTouchEnd, true);
       window.removeEventListener('blur', finishToastDrag, true);
-      card.removeEventListener('lostpointercapture', finishToastDrag);
       toastPointerId = null;
+      toastTouchId = null;
     }
-    card.addEventListener('pointerdown', function (e) {
-      if (e.target.closest('.toast-undo-btn')) return;
-      sX = e.clientX;
-      sY = e.clientY;
+
+    card.addEventListener('dragstart', function (ev) { ev.preventDefault(); });
+
+    card.addEventListener('touchstart', function (e) {
+      if (dismissed) return;
+      if (e.target && e.target.closest && e.target.closest('.toast-undo-btn')) return;
+      if (!e.touches || e.touches.length === 0) return;
+      var t0 = e.touches[0];
+      if (active && inputMode === 'pointer' && Date.now() - startAt < 80) {
+        detachToastListeners();
+        inputMode = 'touch';
+        toastTouchId = t0.identifier;
+        window.addEventListener('touchmove', onTouchMove, { capture: true, passive: false });
+        window.addEventListener('touchend', onTouchEnd, { capture: true });
+        window.addEventListener('touchcancel', onTouchEnd, { capture: true });
+        window.addEventListener('blur', finishToastDrag, { capture: true });
+        return;
+      }
+      detachToastListeners();
+      sX = t0.clientX;
+      sY = t0.clientY;
       dX = 0;
+      startAt = Date.now();
       active = true;
       lockedHorizontal = false;
       canceled = false;
-      toastPointerId = e.pointerId != null ? e.pointerId : null;
+      inputMode = 'touch';
+      toastTouchId = t0.identifier;
+      clearTimeout(autoDismissTimer);
+      card.style.animation = 'none';
       card.style.transition = 'none';
-      window.addEventListener('pointermove', onToastMove, { capture: true, passive: false });
-      window.addEventListener('pointerup', finishToastDrag, { capture: true });
-      window.addEventListener('pointercancel', finishToastDrag, { capture: true });
-      window.addEventListener('touchmove', onToastTouchMove, { capture: true, passive: false });
+      card.style.opacity = '1';
+      window.addEventListener('touchmove', onTouchMove, { capture: true, passive: false });
+      window.addEventListener('touchend', onTouchEnd, { capture: true });
+      window.addEventListener('touchcancel', onTouchEnd, { capture: true });
       window.addEventListener('blur', finishToastDrag, { capture: true });
-      card.addEventListener('lostpointercapture', finishToastDrag);
+    }, { passive: true });
+
+    card.addEventListener('pointerdown', function (e) {
+      if (dismissed) return;
+      if (e.target && e.target.closest && e.target.closest('.toast-undo-btn')) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (e.pointerType === 'touch' && active && inputMode === 'touch') return;
+      detachToastListeners();
+      sX = e.clientX;
+      sY = e.clientY;
+      dX = 0;
+      startAt = Date.now();
+      active = true;
+      lockedHorizontal = false;
+      canceled = false;
+      inputMode = 'pointer';
+      toastPointerId = e.pointerId != null ? e.pointerId : null;
+      clearTimeout(autoDismissTimer);
+      card.style.animation = 'none';
+      card.style.transition = 'none';
+      card.style.opacity = '1';
+      window.addEventListener('pointermove', onPointerMove, { capture: true, passive: false });
+      window.addEventListener('pointerup', onPointerEnd, { capture: true });
+      window.addEventListener('pointercancel', onPointerEnd, { capture: true });
+      window.addEventListener('blur', finishToastDrag, { capture: true });
     });
 
     container.appendChild(card);
-    setTimeout(function () { if (!dismissed) removeCard(0); }, undoCallback ? 4400 : 3200);
+    scheduleAutoDismiss(autoDismissMs);
   }
 
   function escapeHtmlLocal(s) {
