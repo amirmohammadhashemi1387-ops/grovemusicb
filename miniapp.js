@@ -2674,8 +2674,10 @@ export async function handleLyricsStylePref(req, env, urlObj, bodyObj) {
     const row = await env.MY_DB.prepare(
       'SELECT lyrics_view_style, lyrics_view_style_set FROM user_preferences WHERE user_id=?'
     ).bind(uid).first();
-    const stored = String((row && row.lyrics_view_style) || '').trim();
-    return json({ ok: true, hasPreference: Boolean(row && Number(row.lyrics_view_style_set) === 1 && stored && VALID.has(stored)), lyricsViewStyle: VALID.has(stored) ? stored : 'glass' });
+    const rawStored = String((row && row.lyrics_view_style) || '').trim();
+    const stored = rawStored === 'old' ? 'classic' : rawStored;
+    const hasPref = Boolean(row && Number(row.lyrics_view_style_set) === 1 && stored && VALID.has(stored));
+    return json({ ok: true, hasPreference: hasPref, lyricsViewStyle: VALID.has(stored) ? stored : 'glass' });
   }
 
   let body = bodyObj;
@@ -2694,7 +2696,7 @@ export async function handleLyricsStylePref(req, env, urlObj, bodyObj) {
        lyrics_view_style_set=1,
        updated_at=excluded.updated_at`
   ).bind(uid, style, now).run();
-  return json({ ok: true, lyricsViewStyle: style === 'classic' ? 'old' : 'glass' });
+  return json({ ok: true, lyricsViewStyle: style === 'classic' ? 'old' : 'glass', canonicalStyle: style });
 }
 
 export async function handleMiniApp(req, env) {
@@ -2719,7 +2721,7 @@ export async function handleMiniApp(req, env) {
     return new Response(buildMiniAppHTML(), {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'public, max-age=60, stale-while-revalidate=300',
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
         'X-Content-Type-Options': 'nosniff',
       },
     });
@@ -2744,7 +2746,7 @@ export async function handleMiniApp(req, env) {
     }
   }
 
-  if (p === '/api/prefs/lyrics-style') {
+  if (p === '/api/prefs/lyrics-style' || p === '/api/app/prefs/lyrics-style') {
     let bodyObj = null;
     if (req.method !== 'GET' && req.method !== 'HEAD') { try { bodyObj = await req.json(); } catch (e) { bodyObj = {}; } }
     return await handleLyricsStylePref(req, env, url, bodyObj);
@@ -3093,10 +3095,18 @@ export async function handleMiniApp(req, env) {
     }
     const quota = access.authId && access.isMember ? await getUserDailyQuota(access.authId, env) : null;
     let notifyEnabled = false;
+    let lyricsViewStyle = 'glass';
+    let hasLyricsStylePreference = false;
     if (access.authId && env && env.MY_DB) {
       try {
-        const prefRow = await env.MY_DB.prepare('SELECT daily_mix_notify FROM user_preferences WHERE user_id=?').bind(String(access.authId)).first();
+        const prefRow = await env.MY_DB.prepare('SELECT daily_mix_notify, lyrics_view_style, lyrics_view_style_set FROM user_preferences WHERE user_id=?').bind(String(access.authId)).first();
         notifyEnabled = Boolean(prefRow && Number(prefRow.daily_mix_notify) === 1);
+        const rawStyle = String((prefRow && prefRow.lyrics_view_style) || '').trim();
+        const normStyle = rawStyle === 'old' ? 'classic' : rawStyle;
+        if (prefRow && Number(prefRow.lyrics_view_style_set) === 1 && (normStyle === 'classic' || normStyle === 'glass')) {
+          hasLyricsStylePreference = true;
+          lyricsViewStyle = normStyle;
+        }
       } catch (ePref) {}
     }
     return json({
@@ -3109,7 +3119,11 @@ export async function handleMiniApp(req, env) {
       guestToken: access.guestToken || '',
       guestPreview,
       quota,
-      preferences: { dailyMixNotify: notifyEnabled },
+      preferences: {
+        dailyMixNotify: notifyEnabled,
+        lyricsViewStyle,
+        hasLyricsStylePreference,
+      },
       channelUsername: 'Grove_street_music',
       channelUrl: CHANNEL_URL,
     });
@@ -7829,7 +7843,7 @@ export function buildMiniAppHTML() {
             <span id="lyricsStyleStatus" class="settings-status-val"></span>
           </div>
           <div class="lyrics-style-grid">
-            <button type="button" class="lyrics-style-option" data-lyrics-style="glass" aria-pressed="true">
+            <button type="button" class="lyrics-style-option" data-lyrics-style="glass" aria-pressed="false">
               <div class="lyrics-style-preview is-glass" aria-hidden="true">
                 <span class="lsp-dim">De nos corps dans le sombre</span>
                 <div class="lsp-active-glass">
@@ -8070,7 +8084,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261116v34';
+      var base = '/app/app.js?v=20261116v35';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -8914,7 +8928,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   (function installTransientFetchRetry() {
     if (window.__groveFetchRetryInstalled || typeof window.fetch !== 'function') return;
     var nativeFetch = window.fetch.bind(window);
-    var safePostPaths = new Set(['/api/app/me', '/api/app/lyrics/translate', '/api/app/lang']);
+    var safePostPaths = new Set(['/api/app/me', '/api/app/lyrics/translate', '/api/app/lang', '/api/app/prefs/lyrics-style']);
     var wrappedFetch = function (input, init) {
       var rawUrl = typeof input === 'string' ? input : (input && input.url) || '';
       var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
@@ -9055,6 +9069,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // Authenticated/member-only actions can request verification on demand.
         if (typeof syncLangFromServer === 'function') {
           try { syncLangFromServer(); } catch (e) {}
+        }
+        if (typeof syncLyricsStylePreferenceFromServer === 'function') {
+          try { syncLyricsStylePreferenceFromServer(); } catch (e) {}
         }
         clearInterval(lateTgAdoptTimer);
       } else if (lateTgAdoptCount >= 80) {
@@ -9232,6 +9249,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   // Android WebViews occasionally expose localStorage for the current view
   // but fail to retain writes between Mini App launches.
   var LYRICS_STYLE_COOKIE = 'gm_lyrics_style_pref';
+  var safeSession = {
+    get: function (k, def) { try { return sessionStorage.getItem(k) || def; } catch (e) { return def; } },
+    set: function (k, v) { try { sessionStorage.setItem(k, v); return sessionStorage.getItem(k) === String(v); } catch (e) { return false; } },
+    remove: function (k) { try { sessionStorage.removeItem(k); } catch (e) {} }
+  };
   function readLyricsStyleCookie() {
     try {
       var match = document.cookie.match(/(?:^|;\s*)gm_lyrics_style_pref=(classic|glass)(?:;|$)/);
@@ -9240,18 +9262,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   function writeLyricsStyleCookie(style) {
     try {
-      document.cookie = LYRICS_STYLE_COOKIE + '=' + style + '; Max-Age=31536000; Path=/; SameSite=Lax';
+      var secureAttr = (typeof location !== 'undefined' && location.protocol === 'https:') ? '; Secure' : '';
+      document.cookie = LYRICS_STYLE_COOKIE + '=' + style + '; Max-Age=31536000; Path=/; SameSite=Lax' + secureAttr;
       return readLyricsStyleCookie() === style;
     } catch (e) { return false; }
   }
   function readSavedLyricsStyle() {
-    // The explicit localStorage choice is authoritative. A cookie can be stale
+    // The explicit localStorage/sessionStorage choice is authoritative. A cookie can be stale
     // (for example, if Telegram blocks a later cookie update), so it must never
     // override a newer value saved by the settings click handler.
-    var explicit = safeStore.get('lyrics_view_style_v1', '') || safeStore.get('gm_lyrics_style_user_v2', '');
+    var explicit = safeStore.get('lyrics_view_style_v1', '') || safeStore.get('gm_lyrics_style_user_v2', '') ||
+      safeSession.get('lyrics_view_style_v1', '') || safeSession.get('gm_lyrics_style_user_v2', '');
     if (explicit === 'old') explicit = 'classic';
     if (explicit === 'classic' || explicit === 'glass') return explicit;
-    var active = safeStore.get('gm_lyrics_style', '');
+    var active = safeStore.get('gm_lyrics_style', '') || safeSession.get('gm_lyrics_style', '');
     if (active === 'classic' || active === 'glass') return active;
     var cookieStyle = readLyricsStyleCookie();
     if (cookieStyle) return cookieStyle;
@@ -9260,13 +9284,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   function saveLyricsStylePreference(style) {
     var value = style === 'classic' ? 'classic' : 'glass';
-    var localSaved = safeStore.set('lyrics_view_style_v1', value === 'classic' ? 'old' : 'glass');
+    var wire = value === 'classic' ? 'old' : 'glass';
+    var localSaved = safeStore.set('lyrics_view_style_v1', wire);
     safeStore.set('gm_lyrics_style_user_v2', value);
     safeStore.set('gm_lyrics_style', value);
     safeStore.set('gm_pref_lyrics_style', value);
+    var sessionSaved = safeSession.set('lyrics_view_style_v1', wire);
+    safeSession.set('gm_lyrics_style_user_v2', value);
+    safeSession.set('gm_lyrics_style', value);
     var cookieSaved = writeLyricsStyleCookie(value);
     // Verify at least one persistent browser store accepted the selection.
-    return localSaved || readSavedLyricsStyle() === value || cookieSaved;
+    return localSaved || sessionSaved || readSavedLyricsStyle() === value || cookieSaved;
   }
 
   function memberVerificationCacheKey(uid) {
@@ -10216,9 +10244,28 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   var lyricsStyleServerSyncInFlight = null;
+  var lyricsStyleSaveSeq = 0;
   var LYRICS_STYLE_CLOUD_KEY = 'lyrics_view_style_v1';
-  function lyricsStyleApiUrl() {
-    var base = '/api/prefs/lyrics-style';
+  var LYRICS_STYLE_PENDING_KEY = 'gm_lyrics_style_pending_v1';
+  var pendingLyricsStyleMem = '';
+  function getPendingLyricsStyleSync() {
+    if (pendingLyricsStyleMem === 'classic' || pendingLyricsStyleMem === 'glass') return pendingLyricsStyleMem;
+    var raw = safeStore.get(LYRICS_STYLE_PENDING_KEY, '') || safeSession.get(LYRICS_STYLE_PENDING_KEY, '');
+    return normalizeLyricsStyle(String(raw || '').trim());
+  }
+  function setPendingLyricsStyleSync(style) {
+    var norm = normalizeLyricsStyle(style);
+    pendingLyricsStyleMem = norm;
+    if (norm) {
+      safeStore.set(LYRICS_STYLE_PENDING_KEY, norm);
+      safeSession.set(LYRICS_STYLE_PENDING_KEY, norm);
+    } else {
+      try { localStorage.removeItem(LYRICS_STYLE_PENDING_KEY); } catch (e) {}
+      safeSession.remove(LYRICS_STYLE_PENDING_KEY);
+    }
+  }
+  function lyricsStyleApiUrl(includeInitDataQuery) {
+    var base = '/api/app/prefs/lyrics-style';
     try {
       var params = new URLSearchParams();
       currentUserId = resolveClientUserId();
@@ -10226,6 +10273,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var sig = String(currentUserSig || safeStore.get('gm_sig', '') || '').trim();
       if (uid && uid !== 'guest') params.set('uid', uid);
       if (sig) params.set('sig', sig);
+      if (includeInitDataQuery && !sig) {
+        var initStr = getTgInitDataString();
+        if (initStr) params.set('initData', initStr);
+      }
       var query = params.toString();
       return query ? base + '?' + query : base;
     } catch (e) { return base; }
@@ -10241,6 +10292,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     currentUserId = resolveClientUserId();
     return {
       lyricsViewStyle: style,
+      initData: getTgInitDataString(),
       uid: currentUserId && currentUserId !== 'guest' ? currentUserId : '',
       sig: String(currentUserSig || safeStore.get('gm_sig', '') || '')
     };
@@ -10286,6 +10338,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var candidates = [
       safeStore.get('lyrics_view_style_v1', ''),
       safeStore.get('gm_lyrics_style_user_v2', ''),
+      safeSession.get('lyrics_view_style_v1', ''),
+      safeSession.get('gm_lyrics_style_user_v2', ''),
       safeStore.get('gm_pref_lyrics_style', '')
     ];
     for (var i = 0; i < candidates.length; i++) {
@@ -10299,36 +10353,48 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (lyricsStyleServerSyncInFlight) return lyricsStyleServerSyncInFlight;
     lyricsStyleServerSyncInFlight = (async function () {
       try {
+        var pendingStyle = getPendingLyricsStyleSync();
+        if (pendingStyle && (pendingStyle !== 'glass' || hasMemberFeatureAccess())) {
+          var pushed = await saveLyricsStylePreferenceToServer(pendingStyle);
+          if (pushed) {
+            applyLyricsStyle(pendingStyle, { silent: true, remember: true });
+            saveLyricsStyleToCloud(pendingStyle);
+            return true;
+          }
+        }
         // D1 is authoritative. CloudStorage in some alternate clients can
         // return stale/default values; it must never overwrite a saved server
         // preference when the server already has an explicit selection.
-        var response = await fetch(lyricsStyleApiUrl(), {
-          method: 'GET', headers: lyricsStyleAuthHeaders(false), cache: 'no-store'
-        });
-        if (response.ok) {
-          var data = await response.json();
-          if (data && data.ok) {
-            var serverStyle = normalizeLyricsStyle(data.lyricsViewStyle);
-            var hasServerChoice = data.hasPreference !== false && Boolean(serverStyle);
-            if (hasServerChoice) {
-              if (serverStyle === 'glass' && !hasMemberFeatureAccess()) return false;
-              applyLyricsStyle(serverStyle, { silent: true, remember: true });
-              saveLyricsStyleToCloud(serverStyle);
-              return true;
-            }
-            // Migration path only: consult local/cloud stores when D1 has no
-            // explicit user choice. Never mirror a cloud default over D1.
-            var localStyle = getExplicitLocalLyricsStyle();
-            var cloudStyle = localStyle ? '' : await getLyricsStyleFromCloud();
-            var migratedStyle = localStyle || cloudStyle;
-            if (migratedStyle) {
-              if (migratedStyle === 'glass' && !hasMemberFeatureAccess()) return false;
-              applyLyricsStyle(migratedStyle, { silent: true, remember: true });
-              await saveLyricsStylePreferenceToServer(migratedStyle);
-              saveLyricsStyleToCloud(migratedStyle);
-            }
+        var data = null;
+        try {
+          var response = await fetch(lyricsStyleApiUrl(true), {
+            method: 'GET', headers: lyricsStyleAuthHeaders(false), cache: 'no-store'
+          });
+          if (response.ok) {
+            data = await response.json();
+          }
+        } catch (eFetch) { data = null; }
+        if (data && data.ok) {
+          var serverStyle = normalizeLyricsStyle(data.lyricsViewStyle);
+          var hasServerChoice = data.hasPreference !== false && Boolean(serverStyle);
+          if (hasServerChoice) {
+            if (serverStyle === 'glass' && !hasMemberFeatureAccess()) return false;
+            applyLyricsStyle(serverStyle, { silent: true, remember: true });
+            saveLyricsStyleToCloud(serverStyle);
             return true;
           }
+          // Migration path only: consult local/cloud stores when D1 has no
+          // explicit user choice. Never mirror a cloud default over D1.
+          var localStyle = getExplicitLocalLyricsStyle();
+          var cloudStyle = localStyle ? '' : await getLyricsStyleFromCloud();
+          var migratedStyle = localStyle || cloudStyle;
+          if (migratedStyle) {
+            if (migratedStyle === 'glass' && !hasMemberFeatureAccess()) return false;
+            applyLyricsStyle(migratedStyle, { silent: true, remember: true });
+            await saveLyricsStylePreferenceToServer(migratedStyle);
+            saveLyricsStyleToCloud(migratedStyle);
+          }
+          return true;
         }
 
         // Server unavailable / unauthenticated: use device-local fallback only.
@@ -10346,14 +10412,35 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     })();
     return lyricsStyleServerSyncInFlight;
   }
-  function saveLyricsStylePreferenceToServer(style) {
-    var wireStyle = style === 'classic' ? 'old' : 'glass';
-    try {
-      return fetch(lyricsStyleApiUrl(), {
-        method: 'POST', headers: lyricsStyleAuthHeaders(true),
-        body: JSON.stringify(lyricsStyleAuthBody(wireStyle)), keepalive: true
-      }).then(function (response) { return response.ok; }).catch(function () { return false; });
-    } catch (e) { return Promise.resolve(false); }
+  async function saveLyricsStylePreferenceToServer(style) {
+    var normStyle = normalizeLyricsStyle(style) || 'glass';
+    var wireStyle = normStyle === 'classic' ? 'old' : 'glass';
+    var seq = ++lyricsStyleSaveSeq;
+    setPendingLyricsStyleSync(normStyle);
+    var delays = [0, 350, 900];
+    for (var attempt = 0; attempt < delays.length; attempt++) {
+      if (seq !== lyricsStyleSaveSeq) return false;
+      if (delays[attempt] > 0) {
+        await new Promise(function (resolve) { setTimeout(resolve, delays[attempt]); });
+        if (seq !== lyricsStyleSaveSeq) return false;
+      }
+      try {
+        var response = await fetch(lyricsStyleApiUrl(false), {
+          method: 'POST', headers: lyricsStyleAuthHeaders(true),
+          body: JSON.stringify(lyricsStyleAuthBody(wireStyle)), keepalive: true
+        });
+        if (response.ok) {
+          var payload = null;
+          try { payload = await response.json(); } catch (eJson) {}
+          if (payload && payload.ok) {
+            if (seq === lyricsStyleSaveSeq) setPendingLyricsStyleSync('');
+            return true;
+          }
+        }
+        if (response.status !== 401 && response.status < 500) break;
+      } catch (e) {}
+    }
+    return false;
   }
 
   function hasMemberFeatureAccess() {
@@ -22350,6 +22437,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         state.isMember = Boolean(d.isMember);
         state.accessState = d.accessState || (state.isMember ? 'member' : 'guest_preview');
         state.channelChecked = true;
+        if (d.preferences && d.preferences.hasLyricsStylePreference && !getPendingLyricsStyleSync()) {
+          var meStyle = normalizeLyricsStyle(d.preferences.lyricsViewStyle);
+          if (meStyle && (meStyle !== 'glass' || hasMemberFeatureAccess())) {
+            applyLyricsStyle(meStyle, { silent: true, remember: true });
+            saveLyricsStyleToCloud(meStyle);
+          }
+        }
         updateAccessStatusPill();
         updateOptionsLabels();
         if (d.quota) {
@@ -22969,6 +23063,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     try { wakeVisualLoop(); } catch (e) {}
     // Refresh ordinary app data on resume without requesting membership status.
     syncLangFromServer();
+    syncLyricsStylePreferenceFromServer();
     if (state.isMember || state.isAdmin) {
       if (state.openPlaylistId) {
         refreshOpenPlaylistLive(state.openPlaylistId, true);
