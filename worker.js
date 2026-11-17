@@ -611,7 +611,7 @@ async function ensureSchema(env) {
     "CREATE TABLE IF NOT EXISTS user_favorites(user_id TEXT NOT NULL,song_id INTEGER NOT NULL,added_at INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,song_id))",
     "CREATE TABLE IF NOT EXISTS listening_events(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,song_id INTEGER NOT NULL,event_type TEXT NOT NULL,played_seconds REAL DEFAULT 0,playlist_id TEXT,created_at INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS daily_mixes(user_id TEXT NOT NULL,day_key TEXT NOT NULL,song_ids_json TEXT NOT NULL,breakdown_json TEXT,created_at INTEGER NOT NULL,refreshed_count INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,day_key))",
-    "CREATE TABLE IF NOT EXISTS user_preferences(user_id TEXT PRIMARY KEY,daily_mix_notify INTEGER NOT NULL DEFAULT 0,last_notified_day TEXT,updated_at INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS user_preferences(user_id TEXT PRIMARY KEY,daily_mix_notify INTEGER NOT NULL DEFAULT 0,last_notified_day TEXT,updated_at INTEGER NOT NULL,lyrics_view_style TEXT NOT NULL DEFAULT 'glass',lyrics_view_style_set INTEGER NOT NULL DEFAULT 0)",
     "CREATE TABLE IF NOT EXISTS guest_preview_usage(user_id TEXT NOT NULL,day_key TEXT NOT NULL,used_count INTEGER NOT NULL DEFAULT 0,played_song_ids_json TEXT NOT NULL DEFAULT '[]',updated_at INTEGER NOT NULL,PRIMARY KEY(user_id,day_key))"
   ];
 
@@ -655,7 +655,9 @@ async function ensureSchema(env) {
   await ensureTableColumns(env.MY_DB, 'user_preferences', [
     ['daily_mix_notify', 'INTEGER NOT NULL DEFAULT 0'],
     ['last_notified_day', 'TEXT'],
-    ['updated_at', 'INTEGER NOT NULL DEFAULT 0']
+    ['updated_at', 'INTEGER NOT NULL DEFAULT 0'],
+    ['lyrics_view_style', "TEXT NOT NULL DEFAULT 'glass'"],
+    ['lyrics_view_style_set', 'INTEGER NOT NULL DEFAULT 0']
   ]);
   await ensureTableColumns(env.MY_DB, 'daily_mixes', [
     ['breakdown_json', 'TEXT'],
