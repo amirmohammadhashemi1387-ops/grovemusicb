@@ -9728,7 +9728,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     offlineCache: safeStore.get('gm_offline_cache', 'true') !== 'false',
     cacheLimitMb: (typeof __createAudioCacheRules === 'function' ? __createAudioCacheRules().parseCacheLimitStorage(safeStore.get('gm_cache_limit_mb', '250')) : 250),
     lyricsTranslateEnabled: safeStore.get('gm_lyr_tr_on', 'false') === 'true',
-    lyricsStyle: safeStore.get('gm_lyrics_style', 'glass') === 'classic' ? 'classic' : 'glass',
+    // Prefer the active style, then the user's saved member preference.
+    // Classic is the safe fallback when neither value has been stored.
+    lyricsStyle: (safeStore.get('gm_lyrics_style', '') || safeStore.get('gm_pref_lyrics_style', 'classic')) === 'classic' ? 'classic' : 'glass',
     lyricsSkipLang: safeStore.get('gm_lyr_tr_skip', 'fa') || 'fa',
     lyricsTargetLang: safeStore.get('gm_lyr_tr_target', 'fa') || 'fa',
     lyricsTranslations: [], lyricsTranslatedKey: '', lyricsTranslating: false,
@@ -10072,22 +10074,32 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     updateOptionsLabels();
   }
 
-  function applyLyricsStyle(styleName) {
+  function applyLyricsStyle(styleName, options) {
     var nextStyle = styleName === 'classic' ? 'classic' : 'glass';
+    var opts = options || {};
     // Classic is the free lyrics style. Glass is members-only; enforce this
     // here as well as in the click handler so no other caller can bypass it.
     if (!hasMemberFeatureAccess() && nextStyle !== 'classic') {
+      // Keep the requested member style for a future successful verification,
+      // but apply Classic locally without opening a gate during page startup.
       safeStore.set('gm_pref_lyrics_style', nextStyle);
       state.lyricsStyle = 'classic';
       safeStore.set('gm_lyrics_style', 'classic');
       var freeLyrViewEl = document.getElementById('lyricsView');
       if (freeLyrViewEl) freeLyrViewEl.classList.add('lyrics-style-classic');
       updateOptionsLabels();
-      openContextualGate('featureGateReason', function () { applyLyricsStyle(nextStyle); });
+      if (!opts.silent) {
+        openContextualGate('featureGateReason', function () { applyLyricsStyle(nextStyle); });
+      }
       return false;
     }
     state.lyricsStyle = nextStyle;
     safeStore.set('gm_lyrics_style', nextStyle);
+    // Explicit user selection must update both keys. Otherwise an older
+    // gm_pref_lyrics_style='glass' can override a later Classic choice on reload.
+    if (opts.userInitiated) {
+      safeStore.set('gm_pref_lyrics_style', nextStyle);
+    }
     var lyrViewEl = document.getElementById('lyricsView');
     if (lyrViewEl) {
       lyrViewEl.classList.toggle('lyrics-style-classic', nextStyle === 'classic');
@@ -21638,11 +21650,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   if (lyrPickerCloseBtn) {
     lyrPickerCloseBtn.addEventListener('click', function () { closeSheet('lyricsLangPickerSheet'); });
   }
-  applyLyricsStyle(state.lyricsStyle);
+  // Initialize the saved style silently. Membership is restored later in
+  // startup; initialization must never open a membership gate or overwrite
+  // the user's preferred style while that cached status is being restored.
+  applyLyricsStyle(state.lyricsStyle, { silent: true });
   document.querySelectorAll('#optLyricsStyleCard .lyrics-style-option').forEach(function (optBtn) {
     optBtn.addEventListener('click', function () {
       haptic('light');
-      var applied = applyLyricsStyle(optBtn.getAttribute('data-lyrics-style'));
+      var applied = applyLyricsStyle(optBtn.getAttribute('data-lyrics-style'), { userInitiated: true });
       if (applied !== false) showToast(t('lyricsStyleChanged'), '✨');
     });
   });
