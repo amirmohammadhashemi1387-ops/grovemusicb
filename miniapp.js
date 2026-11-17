@@ -13948,8 +13948,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       skipSent: false,
       playlistId: playOptsPre.playlistId || null
     };
-    // Ignore the pause event emitted while replacing the previous media source;
-    // it belongs to the old track, not the newly selected song.
+    // Ignore pause/end events emitted while tearing down the previous media source
+    // and fetching the next track's stream token.
+    isMediaSourceTransitioning = true;
     suppressEndDetectionUntil = Date.now() + 2000;
     endedTransitionSongKey = getPlaybackSongKey(song);
     resetPlaybackEndEvidence(song);
@@ -14188,6 +14189,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (typeof activeStreamCleanup === 'function') { activeStreamCleanup(); activeStreamCleanup = null; }
     var hasSource = Boolean(song.stream_url || song.file_id);
     if (!hasSource) {
+      isMediaSourceTransitioning = false;
       setPlayingVisuals(false);
       playbackStartPending = false;
       if (typeof showToast === 'function') showToast(t('audioLoadFailed'), '⚠️');
@@ -14196,7 +14198,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var streamUrl = song.stream_url || ('/audio/' + encodeURIComponent(song.file_id));
     var cacheKey = audioCacheRules ? audioCacheRules.getAudioCacheKey(song) : '';
     audio.preload = 'auto';
-    try { audio.pause(); } catch (e) {}
+    try {
+      audio.pause();
+      audio.removeAttribute('src');
+      if (typeof audio.load === 'function') audio.load();
+    } catch (e) {}
     syncTimeLabels();
 
     // Prefer a complete Smart Cache copy when it is already available. The
@@ -14245,6 +14251,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           updateAccessStatusPill();
         }
         if (!stRes.ok || !stData || !stData.ok || !stData.streamUrl) {
+          isMediaSourceTransitioning = false;
           playbackStartPending = false;
           playbackWanted = false;
           setPlayingVisuals(false);
@@ -14259,6 +14266,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         selectedPlaybackUrl = streamUrl;
       } catch (stErr) {
         if (reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(intentToken, song)) return;
+        isMediaSourceTransitioning = false;
         playbackStartPending = false;
         setPlayingVisuals(false);
         if (typeof showToast === 'function') showToast(t('audioLoadFailed'), '⚠️');
@@ -14503,6 +14511,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     };
     var prevBlobUrl = activeAudioBlobUrl;
     activeAudioBlobUrl = usingCachedAudioBlob ? selectedPlaybackUrl : '';
+    isMediaSourceTransitioning = false;
+    suppressEndDetectionUntil = Date.now() + 2000;
+    endedTransitionSongKey = getPlaybackSongKey(song);
+    resetPlaybackEndEvidence(song);
     audioDurationReadyForSong = false;
     audio.src = selectedPlaybackUrl;
     revokeActiveBlobUrl(prevBlobUrl);
@@ -14656,6 +14668,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     playSong(state.queue[state.queueIndex], { fromQueueEngine: true });
   }
 
+  var isMediaSourceTransitioning = false;
   var endedTransitionSongKey = '';
   var suppressEndDetectionUntil = 0;
   var playbackEndEvidence = { key: '', nearEndAt: 0, duration: 0, currentTime: 0, sampledAt: 0, resetAt: 0 };
@@ -14701,9 +14714,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return candidates.find(function (item) { return item && getPlaybackSongKey(item) !== endedKey; }) || null;
   }
 
+  function hasActiveAudioMediaSource() {
+    if (!audio) return false;
+    if (audio.currentSrc) return true;
+    return typeof audio.getAttribute === 'function' ? Boolean(audio.getAttribute('src')) : Boolean(audio.src);
+  }
+
   function advancePlaybackAfterEnd() {
-    if (!playbackWanted) return;
+    if (!playbackWanted || isMediaSourceTransitioning) return;
     if (Date.now() < suppressEndDetectionUntil) return;
+    if (!hasActiveAudioMediaSource()) return;
     var endedSong = state.currentSong;
     if (!endedSong) return;
     var endedKey = getPlaybackSongKey(endedSong);
@@ -14761,13 +14781,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       return;
     }
     playbackStartPending = false;
-    endedTransitionSongKey = '';
+    if (!isMediaSourceTransitioning) endedTransitionSongKey = '';
     initAudioContext(false);
     setPlayingVisuals(true);
     syncTimeLabels();
   });
   function rememberEndProgress() {
-    if (!state.currentSong || audio.seeking || Date.now() < suppressEndDetectionUntil) return;
+    if (!state.currentSong || isMediaSourceTransitioning || audio.seeking || Date.now() < suppressEndDetectionUntil) return;
+    if (!hasActiveAudioMediaSource()) return;
     var key = getPlaybackSongKey(state.currentSong);
     if (playbackEndEvidence.key !== key) resetPlaybackEndEvidence(state.currentSong);
     var d = Number(audio.duration);
@@ -14789,7 +14810,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (c >= d - tailWindow) playbackEndEvidence.nearEndAt = now;
   }
   function maybeAdvanceAfterTerminalPause() {
-    if (!playbackWanted || !state.currentSong || state.autoPlay === false || audio.seeking || Date.now() < suppressEndDetectionUntil) return;
+    if (!playbackWanted || !state.currentSong || isMediaSourceTransitioning || state.autoPlay === false || audio.seeking || Date.now() < suppressEndDetectionUntil) return;
+    if (!hasActiveAudioMediaSource()) return;
     var key = getPlaybackSongKey(state.currentSong);
     if (endedTransitionSongKey === key) return;
     var d = Number(audio.duration);
@@ -14837,7 +14859,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     // Some Telegram Android WebViews stop dispatching timeupdate just before
     // the last frame. Advance only at the real tail, not during ordinary playback.
-    if (audio.duration > 0 && Number.isFinite(audio.duration) &&
+    if (!isMediaSourceTransitioning && Date.now() >= suppressEndDetectionUntil &&
+        hasActiveAudioMediaSource() &&
+        audio.duration > 0 && Number.isFinite(audio.duration) &&
         audio.currentTime >= audio.duration - 0.12 && !audio.seeking) {
       advancePlaybackAfterEnd();
     }
@@ -14845,7 +14869,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   // Independent end watcher for mobile WebViews where ended/timeupdate are lost.
   var playbackEndWatchdog = setInterval(function () {
-    if (!state.currentSong || state.autoPlay === false || audio.seeking || Date.now() < suppressEndDetectionUntil) return;
+    if (!playbackWanted || !state.currentSong || isMediaSourceTransitioning || state.autoPlay === false || audio.seeking || Date.now() < suppressEndDetectionUntil) return;
+    if (!hasActiveAudioMediaSource()) return;
     rememberEndProgress();
     var key = getPlaybackSongKey(state.currentSong);
     var d = Number(audio.duration);
@@ -14930,7 +14955,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   ['seekSlider', 'lyrSeekSlider'].forEach(function (id) {
     var sl = document.getElementById(id);
     if (!sl) return;
+    var pointerSeeking = false;
+    var suppressChangeUntil = 0;
     sl.addEventListener('pointerdown', function () {
+      pointerSeeking = true;
       isUserSeeking = true;
       document.body.classList.add('seeking');
       renderPlayerWave(currentProgressPercent, wavePhase, 0);
@@ -14940,12 +14968,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       handleSeekInput(Number(e.target.value) || 0);
     });
     sl.addEventListener('change', function (e) {
+      if (Date.now() < suppressChangeUntil) return;
+      pointerSeeking = false;
       commitSeek(Number(e.target.value) || 0);
     });
     sl.addEventListener('pointerup', function (e) {
+      if (!pointerSeeking) return;
+      pointerSeeking = false;
+      suppressChangeUntil = Date.now() + 350;
       commitSeek(Number(e.target.value) || 0);
     });
     sl.addEventListener('pointercancel', function (e) {
+      if (!pointerSeeking) return;
+      pointerSeeking = false;
+      suppressChangeUntil = Date.now() + 350;
       commitSeek(Number(e.target.value) || 0);
     });
   });
@@ -19534,9 +19570,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           playFab.addEventListener('click', function (e) {
             e.stopPropagation();
             if (songs.length === 0) { showToast(t('plEmptyWarn'), '⚠️'); return; }
+            var orderedSongs = getSortedPlaylistSongs(pl, true);
+            if (orderedSongs.length === 0) orderedSongs = songs;
             state.shuffle = false;
             syncShuffleUI();
-            playSong(songs[0], { queueList: songs, sectionSource: 'playlist:' + pl.id, playlistId: pl.id });
+            playSong(orderedSongs[0], { queueList: orderedSongs, sectionSource: 'playlist:' + pl.id, playlistId: pl.id });
           });
         }
         card.addEventListener('click', function () {
@@ -19589,9 +19627,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         playFab.addEventListener('click', function (e) {
           e.stopPropagation();
           if (songs.length === 0) { showToast(t('plEmptyWarn'), '⚠️'); return; }
+          var orderedSongs = getSortedPlaylistSongs(pl, true);
+          if (orderedSongs.length === 0) orderedSongs = songs;
           state.shuffle = false;
           syncShuffleUI();
-          playSong(songs[0], { queueList: songs, sectionSource: 'followed:' + pl.id, playlistId: null });
+          playSong(orderedSongs[0], { queueList: orderedSongs, sectionSource: 'followed:' + pl.id, playlistId: null });
         });
       }
       card.addEventListener('click', function () {
@@ -20742,6 +20782,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         playBtn.addEventListener('click', function (e) {
           e.stopPropagation();
           if (songs.length === 0) { showToast(t('plEmptyWarn'), '⚠️'); return; }
+          state.shuffle = false;
+          syncShuffleUI();
           recordPublicPlaylistPlay(pl.id);
           playSong(songs[0], { queueList: songs, sectionSource: 'shared:' + pl.id, playlistId: pl.id });
         });
