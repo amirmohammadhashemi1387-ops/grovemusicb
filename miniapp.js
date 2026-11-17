@@ -11,6 +11,24 @@ export function isChannelMemberStatus(status) {
   return ['creator', 'administrator', 'member'].includes(String(status || '').toLowerCase());
 }
 
+export function classifyChannelMemberUpdate(cm, channelUsername = 'Grove_street_music') {
+  if (!cm || typeof cm !== 'object' || !cm.new_chat_member) return { relevant: false };
+  const expected = String(channelUsername || 'Grove_street_music').trim().replace(/^@+/, '').toLowerCase();
+  const chatUser = String((cm.chat && cm.chat.username) || '').trim().replace(/^@+/, '').toLowerCase();
+  const chatType = String((cm.chat && cm.chat.type) || '').trim().toLowerCase();
+  if (chatUser && chatUser !== expected) return { relevant: false };
+  if (!chatUser && chatType && chatType !== 'channel') return { relevant: false };
+  const user = cm.new_chat_member.user;
+  const userId = user && user.id != null ? String(user.id).trim() : '';
+  if (!userId || (user && user.is_bot)) return { relevant: false };
+  const status = String(cm.new_chat_member.status || '').toLowerCase();
+  const isMember = isChannelMemberStatus(status) || (status === 'restricted' && cm.new_chat_member.is_member !== false);
+  const oldMember = cm.old_chat_member || null;
+  const oldStatus = String((oldMember && oldMember.status) || '').toLowerCase();
+  const wasMember = isChannelMemberStatus(oldStatus) || (oldStatus === 'restricted' && oldMember && oldMember.is_member !== false);
+  return { relevant: true, userId, status, isMember, wasMember };
+}
+
 function escapeHtml(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;')
@@ -107,7 +125,8 @@ export async function ensureMiniAppSchema(env) {
       "CREATE TABLE IF NOT EXISTS daily_mixes(user_id TEXT NOT NULL, day_key TEXT NOT NULL, song_ids_json TEXT NOT NULL, breakdown_json TEXT, created_at INTEGER NOT NULL, refreshed_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, day_key))",
       "CREATE TABLE IF NOT EXISTS user_preferences(user_id TEXT PRIMARY KEY, daily_mix_notify INTEGER NOT NULL DEFAULT 0, last_notified_day TEXT, updated_at INTEGER NOT NULL, lyrics_view_style TEXT NOT NULL DEFAULT 'glass', lyrics_view_style_set INTEGER NOT NULL DEFAULT 0)",
       "CREATE TABLE IF NOT EXISTS guest_preview_usage(user_id TEXT NOT NULL, day_key TEXT NOT NULL, used_count INTEGER NOT NULL DEFAULT 0, played_song_ids_json TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, day_key))",
-      "CREATE TABLE IF NOT EXISTS playlist_follows(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, playlist_id TEXT NOT NULL, followed_at INTEGER NOT NULL, last_seen_updated_at INTEGER NOT NULL DEFAULT 0, UNIQUE(user_id, playlist_id))"
+      "CREATE TABLE IF NOT EXISTS playlist_follows(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, playlist_id TEXT NOT NULL, followed_at INTEGER NOT NULL, last_seen_updated_at INTEGER NOT NULL DEFAULT 0, UNIQUE(user_id, playlist_id))",
+      "CREATE TABLE IF NOT EXISTS channel_membership_state(user_id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'unknown', is_member INTEGER NOT NULL DEFAULT 0, left_at INTEGER NOT NULL DEFAULT 0, joined_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)"
     ];
 
     // 1. Ensure base tables exist
@@ -162,6 +181,20 @@ export async function ensureMiniAppSchema(env) {
     await ensureTableColumns(env.MY_DB, 'guest_preview_usage', [
       ['used_count', 'INTEGER NOT NULL DEFAULT 0'],
       ['played_song_ids_json', "TEXT NOT NULL DEFAULT '[]'"],
+      ['updated_at', 'INTEGER NOT NULL DEFAULT 0']
+    ]);
+    await ensureTableColumns(env.MY_DB, 'channel_membership_state', [
+      ['status', "TEXT NOT NULL DEFAULT ''"],
+      ['is_member', 'INTEGER NOT NULL DEFAULT 0'],
+      ['source', "TEXT NOT NULL DEFAULT ''"],
+      ['left_at', 'INTEGER NOT NULL DEFAULT 0'],
+      ['updated_at', 'INTEGER NOT NULL DEFAULT 0']
+    ]);
+    await ensureTableColumns(env.MY_DB, 'channel_membership_state', [
+      ['status', "TEXT NOT NULL DEFAULT 'unknown'"],
+      ['is_member', 'INTEGER NOT NULL DEFAULT 0'],
+      ['left_at', 'INTEGER NOT NULL DEFAULT 0'],
+      ['joined_at', 'INTEGER NOT NULL DEFAULT 0'],
       ['updated_at', 'INTEGER NOT NULL DEFAULT 0']
     ]);
 
@@ -759,15 +792,84 @@ async function resolveSessionAccess(req, bodyObj, urlObj, env, opts = {}) {
 }
 
 const _memberPositiveCache = new Map();
-const MEMBER_CACHE_TTL_MS = 60 * 1000;
+const MEMBER_CACHE_TTL_MS = 20 * 1000;
 
-async function checkChannelMembershipDetailed(userId, env, opts) {
+export function invalidateChannelMembershipCache(userId) {
+  if (userId === '*') {
+    _memberPositiveCache.clear();
+    return;
+  }
+  const cleanUid = String(userId || '').trim();
+  if (cleanUid) _memberPositiveCache.delete(cleanUid);
+}
+
+export async function readChannelMembershipState(userId, env) {
+  const cleanUid = String(userId || '').trim();
+  if (!cleanUid || cleanUid === 'guest' || !env || !env.MY_DB) return null;
+  try {
+    const row = await env.MY_DB.prepare(
+      'SELECT user_id, status, is_member, left_at, joined_at, updated_at FROM channel_membership_state WHERE user_id=?'
+    ).bind(cleanUid).first();
+    return row || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+export async function recordChannelMembershipState(userId, env, opts = {}) {
+  const cleanUid = String(userId || '').trim();
+  if (!cleanUid || cleanUid === 'guest') return;
+  const nowMs = Number(opts.nowMs) || Date.now();
+  const isMember = Boolean(opts.isMember);
+  const status = String(opts.status || (isMember ? 'member' : 'left')).slice(0, 32);
+  if (isMember) {
+    if (opts.cachePositive !== false) {
+      _memberPositiveCache.set(cleanUid, {
+        exp: nowMs + MEMBER_CACHE_TTL_MS,
+        displayName: String(opts.displayName || '').slice(0, 60),
+      });
+    }
+  } else {
+    _memberPositiveCache.delete(cleanUid);
+  }
+  if (!env || !env.MY_DB) return;
+  try {
+    if (isMember) {
+      await env.MY_DB.prepare(
+        `INSERT INTO channel_membership_state(user_id, status, is_member, left_at, joined_at, updated_at)
+         VALUES(?, ?, 1, 0, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           status=excluded.status,
+           is_member=1,
+           joined_at=excluded.joined_at,
+           updated_at=excluded.updated_at`
+      ).bind(cleanUid, status, nowMs, nowMs).run();
+    } else {
+      await env.MY_DB.prepare(
+        `INSERT INTO channel_membership_state(user_id, status, is_member, left_at, joined_at, updated_at)
+         VALUES(?, ?, 0, ?, 0, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           status=excluded.status,
+           is_member=0,
+           left_at=excluded.left_at,
+           updated_at=excluded.updated_at`
+      ).bind(cleanUid, status, nowMs, nowMs).run();
+    }
+  } catch (e) {}
+}
+
+export async function checkChannelMembershipDetailed(userId, env, opts) {
   const cleanUid = String(userId || '').trim();
   if (!cleanUid || cleanUid === 'guest') return { member: false, transient: false };
   if (isAdminUser(cleanUid)) return { member: true, transient: false };
   if (!env || !env.BOT_TOKEN) return { member: false, transient: true };
   const bypassCache = Boolean(opts && opts.bypassCache);
-  if (!bypassCache) {
+  const dbState = await readChannelMembershipState(cleanUid, env);
+  const dbRevoked = Boolean(dbState && Number(dbState.is_member) === 0);
+  if (dbRevoked) {
+    _memberPositiveCache.delete(cleanUid);
+  }
+  if (!bypassCache && !dbRevoked) {
     const cached = _memberPositiveCache.get(cleanUid);
     const cachedExp = typeof cached === 'number' ? cached : Number(cached && cached.exp) || 0;
     if (cachedExp && cachedExp > Date.now()) {
@@ -784,7 +886,8 @@ async function checkChannelMembershipDetailed(userId, env, opts) {
         env,
         { timeoutMs: 4200 }
       );
-      const isMem = Boolean(r && r.result && isChannelMemberStatus(r.result.status));
+      const rawStatus = r && r.result && r.result.status;
+      const isMem = Boolean(r && r.result && isChannelMemberStatus(rawStatus));
       const u = r && r.result && r.result.user;
       let resolvedName = '';
       if (u) {
@@ -792,21 +895,29 @@ async function checkChannelMembershipDetailed(userId, env, opts) {
         if (!resolvedName && u.username) resolvedName = '@' + String(u.username).trim().replace(/^@+/, '');
         resolvedName = resolvedName.slice(0, 60);
       }
-      if (isMem) {
-        _memberPositiveCache.set(cleanUid, { exp: Date.now() + MEMBER_CACHE_TTL_MS, displayName: resolvedName });
-      } else {
-        _memberPositiveCache.delete(cleanUid);
-      }
+      await recordChannelMembershipState(cleanUid, env, {
+        isMember: isMem,
+        status: rawStatus || (isMem ? 'member' : 'left'),
+        displayName: resolvedName,
+        cachePositive: isMem,
+      });
       return { member: isMem, transient: false, displayName: resolvedName };
     } catch (e) {
       lastErr = e;
       const msg = String((e && e.message) || '').toLowerCase();
       // Telegram explicitly tells us user is not in chat / not found -> definite non-member
       if (/user_not_participant|participant_id_invalid|user_id_invalid|user not found|chat not found|member not found/.test(msg)) {
-        _memberPositiveCache.delete(cleanUid);
+        await recordChannelMembershipState(cleanUid, env, {
+          isMember: false,
+          status: 'left',
+          cachePositive: false,
+        });
         return { member: false, transient: false, displayName: '' };
       }
     }
+  }
+  if (dbRevoked && (Number(dbState.left_at) || 0) >= (Number(dbState.joined_at) || 0)) {
+    return { member: false, transient: false, displayName: '' };
   }
   return { member: false, transient: true, error: lastErr ? lastErr.message : 'TG_UNAVAILABLE', displayName: '' };
 }
@@ -3065,7 +3176,8 @@ export async function handleMiniApp(req, env) {
     let body = {};
     try { body = await req.json(); } catch (e) {}
     const isManual = Boolean(body && body.manual);
-    const access = await resolveSessionAccess(req, body, url, env, { bypassCache: isManual });
+    const forceVerify = Boolean(body && (body.manual || body.forceVerify));
+    const access = await resolveSessionAccess(req, body, url, env, { bypassCache: forceVerify });
     if (access.transient) {
       return json({
         ok: false,
@@ -8086,7 +8198,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261117v41';
+      var base = '/app/app.js?v=20261117v42';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -9129,8 +9241,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           try { TG.onEvent('deactivated', markGroveWebViewInactive); } catch (e) {}
           try { TG.onEvent('activated', onAppForegrounded); } catch (e) {}
         }
-        // Do not check channel membership during Mini App launch.
-        // Authenticated/member-only actions can request verification on demand.
+        if (typeof verifyMembershipAndBoot === 'function') {
+          try { verifyMembershipAndBoot({ silent: true, forceVerify: true, notifyOnLoss: true }); } catch (e) {}
+        }
         if (typeof syncLangFromServer === 'function') {
           try { syncLangFromServer(); } catch (e) {}
         }
@@ -9447,6 +9560,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       previewLimitGateReason: 'سهمیه ۳ آهنگ کامل روزانه در حالت مهمان به پایان رسید. برای پخش نامحدود عضو کانال شوید!',
       featureGateReason: 'این قابلیت (ذخیره ابری، پلی‌لیست، کپی یا آپلود) مخصوص اعضای کانال است. بعد از عضویت، کار شما خودکار ادامه پیدا می‌کند.',
       memberGateReason: '🔒 قابلیت ویژه اعضای Grove\n\nبرای استفاده از این قابلیت، ابتدا در کانال رسمی Grove Music عضو شو.\nبا عضویت می‌تونی از امکانات ویژه این بخش استفاده کنی.',
+      membershipLostToast: 'عضویت شما به دلیل خروج از کانال غیرفعال شد',
+      membershipLostReason: 'شما از کانال @Grove_street_music خارج شده‌اید؛ برای استفاده مجدد از امکانات اعضا، دوباره عضو کانال شوید و دکمه تأیید عضویت را بزنید.',
       memberOnlyBadge: '🔒 ویژه اعضا',
       dailyMixTitle: 'GROVE DAILY MIX', dailyMixSubtitle: 'پلی‌لیست اختصاصی شما، هر روز تازه می‌شود', dailyMixTaste: 'ساخته‌شده بر اساس سلیقه شنیداری شما', dailyMixRefresh: 'ساخت میکس تازه', dailyMixRefreshed: 'میکس روزانه تازه‌سازی شد', dailyMixNotify: 'اعلان روزانه میکس جدید', dailyMixNotifyOn: 'اعلان میکس روزانه فعال شد', dailyMixNotifyOff: 'اعلان میکس روزانه خاموش شد',
       plPrivate: 'خصوصی', plPublic: 'عمومی', plPrivateBadge: '🔒 خصوصی', plPublicBadge: '🌍 عمومی', makePublic: 'عمومی کردن پلی‌لیست', makePrivate: 'خصوصی کردن پلی‌لیست', sharePlaylist: 'اشتراک‌گذاری', regenerateLink: 'ساخت لینک جدید', linkRegenerated: 'لینک اشتراک جدید ساخته شد', copyToLibrary: '➕ افزودن به پلی‌لیست‌های من', addedToLibraryBtn: '✓ به پلی‌لیست‌های من اضافه شد', playlistCopied: 'پلی‌لیست به کتابخانه شما اضافه شد.', plNewPlaylistBtn: 'پلی‌لیست جدید',
@@ -9538,6 +9653,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       previewLimitGateReason: 'You have played 3/3 free preview tracks today. Join @Grove_street_music for unlimited listening!',
       featureGateReason: 'Cloud playlists, copying, favorites sync & uploads require channel membership. Your action will resume automatically after joining.',
       memberGateReason: '🔒 Exclusive Grove Member Feature\n\nTo use this feature, please join the official Grove Music channel first.\nBy joining, you unlock all premium features and tools.',
+      membershipLostToast: 'Membership deactivated after leaving the channel',
+      membershipLostReason: 'You left @Grove_street_music. Rejoin the channel and tap Verify Membership to restore member access.',
       memberOnlyBadge: '🔒 Members Only',
       dailyMixTitle: 'GROVE DAILY MIX', dailyMixSubtitle: 'Your personal soundtrack, refreshed every day', dailyMixTaste: 'Based on your listening taste', dailyMixRefresh: 'Refresh Mix', dailyMixRefreshed: 'Daily Mix refreshed', dailyMixNotify: 'Daily Mix Notification', dailyMixNotifyOn: 'Daily Mix notifications enabled', dailyMixNotifyOff: 'Daily Mix notifications turned off',
       plPrivate: 'Private', plPublic: 'Public', plPrivateBadge: '🔒 PRIVATE', plPublicBadge: '🌍 Public Playlist', makePublic: 'Make Public', makePrivate: 'Make Private', sharePlaylist: 'Share', regenerateLink: 'Regenerate Share Link', linkRegenerated: 'New share link generated', copyToLibrary: '➕ Add to My Playlists', addedToLibraryBtn: '✓ Added to My Playlists', playlistCopied: 'Playlist added to your library.', plNewPlaylistBtn: 'New Playlist',
@@ -9629,6 +9746,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       previewLimitGateReason: 'Дневной лимит 3/3 бесплатных трека исчерпан. Подпишитесь для безлимита!',
       featureGateReason: 'Облачные плейлисты, копирование и загрузки доступны участникам канала. Действие продолжится после подписки.',
       memberGateReason: '🔒 Эксклюзивная функция для участников Grove\n\nЧтобы использовать эту функцию, сначала подпишитесь на официальный канал Grove Music.\nПодписка откроет доступ ко всем эксклюзивным возможностям.',
+      membershipLostToast: 'Подписка отключена после выхода из канала',
+      membershipLostReason: 'Вы вышли из канала @Grove_street_music. Подпишитесь снова и нажмите «Проверить подписку», чтобы вернуть доступ.',
       memberOnlyBadge: '🔒 Для участников',
       dailyMixTitle: 'GROVE DAILY MIX', dailyMixSubtitle: 'Ваш персональный саундтрек каждый день', dailyMixTaste: 'На основе ваших вкусов', dailyMixRefresh: 'Обновить микс', dailyMixRefreshed: 'Daily Mix обновлён', dailyMixNotify: 'Уведомления Daily Mix', dailyMixNotifyOn: 'Уведомления Daily Mix включены', dailyMixNotifyOff: 'Уведомления Daily Mix выключены',
       plPrivate: 'Приватный', plPublic: 'Публичный', plPrivateBadge: '🔒 ПРИВАТНЫЙ', plPublicBadge: '🌍 ПУБЛИЧНЫЙ', makePublic: 'Сделать публичным', makePrivate: 'Сделать приватным', sharePlaylist: 'Поделиться', regenerateLink: 'Обновить ссылку', linkRegenerated: 'Создана новая ссылка', copyToLibrary: '➕ Добавить в мои плейлисты', addedToLibraryBtn: '✓ Добавлено в мои плейлисты', playlistCopied: 'Плейлист добавлен в вашу библиотеку.', plNewPlaylistBtn: 'Новый плейлист',
@@ -9720,6 +9839,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       previewLimitGateReason: 'انتهت الحصة اليومية (3/3 أغاني) لوضع الضيف. انضم للقناة للاستماع بلا حدود!',
       featureGateReason: 'القوائم السحابية والنسخ والرفع تتطلب الاشتراك في القناة. سيتم إكمال طلبك تلقائياً بعد الانضمام.',
       memberGateReason: '🔒 ميزة حصرية لأعضاء Grove\n\nلاستخدام هذه الميزة، يرجى الانضمام إلى قناة Grove Music الرسمية أولاً.\nبالانضمام يمكنك الاستفادة من جميع الميزات الحصرية لهذا القسم.',
+      membershipLostToast: 'تم إلغاء العضوية بعد مغادرة القناة',
+      membershipLostReason: 'لقد غادرت قناة @Grove_street_music. أعد الانضمام إلى القناة واضغط على تأكيد العضوية لاستعادة المزايا.',
       memberOnlyBadge: '🔒 للأعضاء فقط',
       dailyMixTitle: 'GROVE DAILY MIX', dailyMixSubtitle: 'موسيقاك المخصصة، تتجدد كل يوم', dailyMixTaste: 'مبني على ذوقك في الاستماع', dailyMixRefresh: 'تحديث المكس', dailyMixRefreshed: 'تم تحديث Daily Mix', dailyMixNotify: 'إشعارات Daily Mix اليومية', dailyMixNotifyOn: 'تم تفعيل إشعارات Daily Mix', dailyMixNotifyOff: 'إيقاف إشعارات Daily Mix',
       plPrivate: 'خاص', plPublic: 'عام', plPrivateBadge: '🔒 خاص', plPublicBadge: '🌍 عام', makePublic: 'جعله عاماً', makePrivate: 'جعله خاصاً', sharePlaylist: 'مشاركة', regenerateLink: 'إنشاء رابط جديد', linkRegenerated: 'تم إنشاء رابط جديد', copyToLibrary: '➕ إضافة إلى قوائمي', addedToLibraryBtn: '✓ تمت الإضافة إلى قوائمي', playlistCopied: 'تمت إضافة القائمة إلى مكتبتك.', plNewPlaylistBtn: 'قائمة جديدة',
@@ -10219,6 +10340,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function enforceMembershipLossRestrictions() {
     if (typeof closeLyricsView === 'function') closeLyricsView();
     state.lyricsTranslateEnabled = false;
+    state.playlistsSyncedUid = '';
+    state.favoritesSyncedUid = '';
     var curTheme = state.theme;
     if (curTheme && curTheme !== 'midnight') {
       safeStore.set('gm_pref_theme', curTheme);
@@ -11894,6 +12017,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (typeof showChannelGate === 'function') showChannelGate();
   }
 
+  var _lastMembershipLostToastAt = 0;
+  function showMembershipLostNoticeOnce() {
+    var now = Date.now();
+    if (now - _lastMembershipLostToastAt < 4000) return;
+    _lastMembershipLostToastAt = now;
+    showToast(t('membershipLostToast'), '🔒');
+  }
+
   function handleApiMembershipDenied(res, data, pendingAction, reasonKey, opts) {
     if (data && data.guestToken) saveGuestToken(data.guestToken);
     if (data && data.guestPreview) {
@@ -11907,6 +12038,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       return true;
     }
     if (res && res.status === 403 && data && (data.error === 'NOT_CHANNEL_MEMBER' || data.error === 'PREVIEW_LIMIT_REACHED' || data.error === 'STREAM_AUTH_REQUIRED')) {
+      var wasMember = Boolean(state.isMember);
       if (data.error === 'NOT_CHANNEL_MEMBER') {
         clearMemberVerification(currentUserId || resolveClientUserId());
         state.isMember = false;
@@ -11916,8 +12048,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         updateAccessStatusPill();
       }
       if (!(opts && opts.silent)) {
-        var rk = reasonKey || (data.error === 'PREVIEW_LIMIT_REACHED' ? 'previewLimitGateReason' : 'featureGateReason');
+        var rk = reasonKey || (data.error === 'PREVIEW_LIMIT_REACHED' ? 'previewLimitGateReason' : (wasMember && data.error === 'NOT_CHANNEL_MEMBER' ? 'membershipLostGateReason' : 'featureGateReason'));
         openContextualGate(rk, pendingAction || null);
+      } else if (wasMember && data.error === 'NOT_CHANNEL_MEMBER') {
+        showMembershipLostNoticeOnce();
       }
       return true;
     }
@@ -18409,6 +18543,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ songIds: songIds })
       });
+      if (res.status === 403) {
+        var fErr = await res.json().catch(function () { return null; });
+        handleApiMembershipDenied(res, fErr, null, 'featureGateReason', { silent: true });
+        return;
+      }
       if (!res.ok) return;
       var d = await res.json().catch(function () { return null; });
       if (d && d.ok && Array.isArray(d.favorites)) {
@@ -18424,11 +18563,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   async function syncFavoriteToggleServer(song, liked) {
     if (!song || !song.id || (!state.isMember && !state.isAdmin)) return;
     try {
-      await fetch('/api/app/favorites/toggle', {
+      var res = await fetch('/api/app/favorites/toggle', {
         method: 'POST',
         headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ songId: song.id, liked: Boolean(liked) })
       });
+      if (res.status === 403) {
+        var errD = await res.json().catch(function () { return null; });
+        handleApiMembershipDenied(res, errD, function () { toggleFavorite(song); }, 'featureGateReason');
+      }
     } catch (e) {}
   }
   function toggleFavorite(song) {
@@ -22099,6 +22242,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         body: JSON.stringify({ songId: target.id })
       });
       var d = await res.json().catch(function () { return null; });
+      if (res.status === 403) {
+        handleApiMembershipDenied(res, d, null, 'featureGateReason');
+        return;
+      }
       if (res.ok && d && d.ok && d.playlist) {
         mergePlaylistsInState(d.playlist);
         savePlaylistsLocal();
@@ -22670,6 +22817,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   async function fetchAdminStatus(opts) {
     var isManual = Boolean(opts && opts.manual);
+    var forceVerify = Boolean((opts && opts.forceVerify) || isManual);
     // On the first Telegram launch initDataUnsafe.user can appear before the
     // signed initData. Wait briefly so we never send an unauthenticated bootstrap
     // POST that would otherwise be treated as a definitive 401.
@@ -22692,7 +22840,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             userId: currentUserId,
             sig: currentUserSig,
             initData: initStr,
-            manual: isManual
+            manual: isManual,
+            forceVerify: forceVerify
           })
         });
         // Retry 401 only while signed Telegram data may still be arriving.
@@ -22706,7 +22855,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           if (errData && errData.guestToken) saveGuestToken(errData.guestToken);
           if (errData && errData.guestPreview) state.guestPreview = errData.guestPreview;
           if (lastRes.status === 503 || (errData && errData.transient)) {
-            state.accessState = 'tg_unavailable';
+            if (!state.isMember) {
+              state.accessState = 'tg_unavailable';
+            }
             state.channelChecked = true;
             return {
               ok: false,
@@ -22714,6 +22865,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
               status: 503,
               error: (errData && errData.error) || 'TG_UNAVAILABLE',
               accessState: 'tg_unavailable',
+              isAuthenticated: Boolean(errData && errData.isAuthenticated),
               isAdmin: false,
               isMember: false
             };
@@ -22728,6 +22880,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
               error: (errData && errData.error) || 'NOT_CHANNEL_MEMBER',
               accessState: (errData && errData.accessState) || 'guest_preview',
               guestPreview: errData && errData.guestPreview ? errData.guestPreview : state.guestPreview,
+              isAuthenticated: errData ? errData.isAuthenticated !== false : true,
               isAdmin: false,
               isMember: false
             };
@@ -22741,6 +22894,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
               status: 401,
               error: (errData && errData.error) || 'AUTH_REQUIRED',
               accessState: 'guest_preview',
+              isAuthenticated: false,
               isAdmin: false,
               isMember: false
             };
@@ -22749,19 +22903,31 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
         var d = await lastRes.json();
         if (!d) return null;
+        lastMemberVerifyAt = Date.now();
         if (d.guestToken) saveGuestToken(d.guestToken);
         if (d.guestPreview) state.guestPreview = d.guestPreview;
         if (d.preferences && typeof d.preferences.dailyMixNotify === 'boolean') {
           state.dailyMixNotify = d.preferences.dailyMixNotify;
         }
+        var serverAuthenticated = d.isAuthenticated !== false && Boolean(d.userId);
         if (!d.ok) {
-          if (d.error === 'NOT_CHANNEL_MEMBER' || d.isMember === false) {
+          if (d.error === 'NOT_CHANNEL_MEMBER' || (d.isMember === false && (serverAuthenticated || isManual))) {
             state.isAdmin = false;
             state.isMember = false;
             state.channelChecked = true;
-            return { ok: false, error: d.error || 'NOT_CHANNEL_MEMBER', accessState: d.accessState || 'guest_preview', isAdmin: false, isMember: false };
+            return { ok: false, error: d.error || 'NOT_CHANNEL_MEMBER', accessState: d.accessState || 'guest_preview', isAuthenticated: serverAuthenticated, isAdmin: false, isMember: false };
           }
           return null;
+        }
+        if (!serverAuthenticated && !isManual && !d.isMember && state.isMember) {
+          return {
+            ok: true,
+            userId: d.userId || '',
+            isAuthenticated: false,
+            isAdmin: state.isAdmin,
+            isMember: state.isMember,
+            accessState: state.accessState
+          };
         }
         state.isAdmin = Boolean(d.isAdmin);
         state.isMember = Boolean(d.isMember);
@@ -23175,84 +23341,117 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   var channelTransientFailures = 0;
+  var _channelCheckPromise = null;
+  var _lastMembershipVerifyAt = 0;
   async function verifyMembershipAndBoot(opts) {
-    if (channelCheckInFlight) return state.isMember;
-    channelCheckInFlight = true;
     var isManual = Boolean(opts && opts.manual);
+    var forceVerify = Boolean((opts && opts.forceVerify) || isManual);
     var isSilent = Boolean(opts && opts.silent);
+    var notifyOnLoss = !opts || opts.notifyOnLoss !== false;
+    if (channelCheckInFlight && _channelCheckPromise) {
+      if (!isManual) return _channelCheckPromise;
+      try { await _channelCheckPromise; } catch (eWait) {}
+    }
+    var wasMember = Boolean(state.isMember);
+    channelCheckInFlight = true;
     if (isManual) {
       setChannelGateAlert(false);
       setChannelCheckBusy(true);
     }
-    try {
-      var me = await fetchAdminStatus({ forceNetwork: true, manual: isManual });
-      if (me === null && !isManual) {
-        await new Promise(function (r) { setTimeout(r, 220); });
-        me = await fetchAdminStatus({ forceNetwork: true });
-      }
-      if (me && me.ok && me.isMember) {
-        channelTransientFailures = 0;
-        saveMemberVerification(currentUserId || resolveClientUserId(), Boolean(me.isAdmin));
-        state.isMember = true;
-        state.accessState = 'member';
-        state.gateReasonKey = '';
-        restoreMemberPreferencesOnJoin();
-        syncLyricsStylePreferenceFromServer();
-        updateAccessStatusPill();
-        hideChannelGate();
-        bootAppContent();
-        syncPlaylistsToCloud(false, { silent: true });
-        syncFavoritesToCloud();
-        fetchMySongs({ forceNetwork: true, silent: true });
-        if (typeof state.pendingGateAction === 'function') {
-          var resumeFn = state.pendingGateAction;
-          state.pendingGateAction = null;
-          setTimeout(function () { try { resumeFn(); } catch (eResume) {} }, 60);
+    _channelCheckPromise = (async function () {
+      try {
+        var me = await fetchAdminStatus({ forceNetwork: true, manual: isManual, forceVerify: forceVerify });
+        if (me === null && !isManual) {
+          await new Promise(function (r) { setTimeout(r, 220); });
+          me = await fetchAdminStatus({ forceNetwork: true, forceVerify: forceVerify });
         }
-        return true;
-      }
-      if (me && me.transient) {
-        state.accessState = 'tg_unavailable';
-        updateAccessStatusPill();
+        if (me && me.ok && me.isMember) {
+          _lastMembershipVerifyAt = Date.now();
+          channelTransientFailures = 0;
+          saveMemberVerification(currentUserId || resolveClientUserId(), Boolean(me.isAdmin));
+          state.isMember = true;
+          state.accessState = 'member';
+          state.gateReasonKey = '';
+          if (!wasMember || isManual) {
+            restoreMemberPreferencesOnJoin();
+          }
+          syncLyricsStylePreferenceFromServer();
+          updateAccessStatusPill();
+          hideChannelGate();
+          bootAppContent();
+          syncPlaylistsToCloud(false, { silent: true });
+          syncFavoritesToCloud();
+          if (!wasMember || isManual) {
+            fetchMySongs({ forceNetwork: true, silent: true });
+          }
+          if (typeof state.pendingGateAction === 'function') {
+            var resumeFn = state.pendingGateAction;
+            state.pendingGateAction = null;
+            setTimeout(function () { try { resumeFn(); } catch (eResume) {} }, 60);
+          }
+          return true;
+        }
+        if (me && me.transient) {
+          if (wasMember && !isManual) {
+            // Preserve active member UI during temporary Telegram API outages.
+            state.isMember = true;
+            state.accessState = 'member';
+          } else {
+            state.accessState = 'tg_unavailable';
+            updateAccessStatusPill();
+          }
+          if (!appContentBooted) {
+            hideChannelGate();
+            bootAppContent();
+          }
+          if (isManual) showToast(t('accessError'), '⚠️');
+          return wasMember && !isManual;
+        }
+        var hasDefinitiveMembershipLoss = Boolean(me && me.isMember === false && (me.userId || me.error === 'NOT_CHANNEL_MEMBER'));
+        if (hasDefinitiveMembershipLoss) {
+          _lastMembershipVerifyAt = Date.now();
+          channelTransientFailures = 0;
+          clearMemberVerification(currentUserId || resolveClientUserId());
+          state.isMember = false;
+          state.isAdmin = false;
+          state.accessState = 'guest_preview';
+          enforceMembershipLossRestrictions();
+          updateAccessStatusPill();
+          if (isManual || document.body.classList.contains('channel-locked')) {
+            showChannelGate();
+            if (isManual) setChannelGateAlert(true);
+            return false;
+          }
+          if (wasMember && notifyOnLoss) {
+            if (typeof showToast === 'function') showToast(t('membershipLostToast'), '🔒');
+            openContextualGate('membershipLostReason', null);
+            bootAppContent();
+            return false;
+          }
+          hideChannelGate();
+          bootAppContent();
+          return false;
+        }
+        if (isSilent && wasMember) {
+          state.isMember = true;
+          state.accessState = 'member';
+          return true;
+        }
         if (!appContentBooted) {
+          state.accessState = 'guest_preview';
+          if (!hasMemberFeatureAccess()) enforceMembershipLossRestrictions();
+          updateAccessStatusPill();
           hideChannelGate();
           bootAppContent();
         }
-        if (isManual) showToast(t('accessError'), '⚠️');
-        return false;
+        return state.isMember;
+      } finally {
+        channelCheckInFlight = false;
+        _channelCheckPromise = null;
+        if (isManual) setChannelCheckBusy(false);
       }
-      if (me && me.isMember === false) {
-        channelTransientFailures = 0;
-        clearMemberVerification(currentUserId || resolveClientUserId());
-        state.isMember = false;
-        state.isAdmin = false;
-        state.accessState = 'guest_preview';
-        enforceMembershipLossRestrictions();
-        updateAccessStatusPill();
-        if (isManual || document.body.classList.contains('channel-locked')) {
-          showChannelGate();
-          if (isManual) setChannelGateAlert(true);
-          return false;
-        }
-        hideChannelGate();
-        bootAppContent();
-        return false;
-      }
-      if (isSilent && state.isMember) {
-        return true;
-      }
-      if (!appContentBooted) {
-        state.accessState = 'guest_preview';
-        if (!hasMemberFeatureAccess()) enforceMembershipLossRestrictions();
-        updateAccessStatusPill();
-        hideChannelGate();
-        bootAppContent();
-      }
-      return state.isMember;
-    } finally {
-      channelCheckInFlight = false;
-      if (isManual) setChannelCheckBusy(false);
-    }
+    })();
+    return _channelCheckPromise;
   }
 
   var GROVE_ACTIVE_SESSION_KEY = 'gm_active_session_v1';
@@ -23363,6 +23562,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   document.body.classList.remove('channel-checking', 'channel-locked');
   bootAppContent();
   restoreActivePlaybackSnapshotIfNeeded();
+  // Silently verify live channel membership after initial render so users who
+  // left the channel lose member access right away without blocking launch.
+  verifyMembershipAndBoot({ silent: true, forceVerify: true, notifyOnLoss: true });
 
   var GROVE_REENTRY_HIDDEN_KEY = 'gm_webview_hidden_at_v1';
   var GROVE_REENTRY_RELOAD_KEY = 'gm_webview_reload_at_v1';
@@ -23391,9 +23593,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     try { reanchorFixedChrome(); } catch (e) {}
     try { ensureSwipeLock(true); } catch (e) {}
     try { wakeVisualLoop(); } catch (e) {}
-    // Refresh ordinary app data on resume without requesting membership status.
     syncLangFromServer();
     syncLyricsStylePreferenceFromServer();
+    if (now - _lastMembershipVerifyAt >= 4000) {
+      verifyMembershipAndBoot({ silent: true, forceVerify: true, notifyOnLoss: true });
+    }
     if (state.isMember || state.isAdmin) {
       if (state.openPlaylistId) {
         refreshOpenPlaylistLive(state.openPlaylistId, true);
@@ -23436,10 +23640,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     } catch (e) {}
   }
   setInterval(function () {
-    if (document.visibilityState === 'visible' && state.isMember) {
-      syncLangFromServer();
-      if (state.openPlaylistId) refreshOpenPlaylistLive(state.openPlaylistId, true);
-      else if (state.activeTab === 'tabPlaylists') refreshFollowedPlaylists(false);
+    if (document.visibilityState === 'visible' && (state.isMember || state.accessState === 'tg_unavailable')) {
+      if (Date.now() - _lastMembershipVerifyAt >= 30000) {
+        verifyMembershipAndBoot({ silent: true, forceVerify: true, notifyOnLoss: true });
+      }
+      if (state.isMember) {
+        syncLangFromServer();
+        if (state.openPlaylistId) refreshOpenPlaylistLive(state.openPlaylistId, true);
+        else if (state.activeTab === 'tabPlaylists') refreshFollowedPlaylists(false);
+      }
     }
   }, 12000);
 
