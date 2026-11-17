@@ -3674,6 +3674,7 @@ export const groveMusicWorker = {
       url.pathname === '/' && req.method === 'GET' ||
       url.pathname.startsWith('/app') ||
       url.pathname.startsWith('/api/app') ||
+      url.pathname.startsWith('/api/prefs/') ||
       url.pathname.startsWith('/audio/')
     ) {
       try {
