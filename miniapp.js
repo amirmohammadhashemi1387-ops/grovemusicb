@@ -105,7 +105,7 @@ export async function ensureMiniAppSchema(env) {
       "CREATE TABLE IF NOT EXISTS user_favorites(user_id TEXT NOT NULL, song_id INTEGER NOT NULL, added_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, song_id))",
       "CREATE TABLE IF NOT EXISTS listening_events(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, song_id INTEGER NOT NULL, event_type TEXT NOT NULL, played_seconds REAL DEFAULT 0, playlist_id TEXT, created_at INTEGER NOT NULL)",
       "CREATE TABLE IF NOT EXISTS daily_mixes(user_id TEXT NOT NULL, day_key TEXT NOT NULL, song_ids_json TEXT NOT NULL, breakdown_json TEXT, created_at INTEGER NOT NULL, refreshed_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, day_key))",
-      "CREATE TABLE IF NOT EXISTS user_preferences(user_id TEXT PRIMARY KEY, daily_mix_notify INTEGER NOT NULL DEFAULT 0, last_notified_day TEXT, updated_at INTEGER NOT NULL, lyrics_view_style TEXT NOT NULL DEFAULT 'glass')",
+      "CREATE TABLE IF NOT EXISTS user_preferences(user_id TEXT PRIMARY KEY, daily_mix_notify INTEGER NOT NULL DEFAULT 0, last_notified_day TEXT, updated_at INTEGER NOT NULL, lyrics_view_style TEXT NOT NULL DEFAULT 'glass', lyrics_view_style_set INTEGER NOT NULL DEFAULT 0)",
       "CREATE TABLE IF NOT EXISTS guest_preview_usage(user_id TEXT NOT NULL, day_key TEXT NOT NULL, used_count INTEGER NOT NULL DEFAULT 0, played_song_ids_json TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, day_key))",
       "CREATE TABLE IF NOT EXISTS playlist_follows(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, playlist_id TEXT NOT NULL, followed_at INTEGER NOT NULL, last_seen_updated_at INTEGER NOT NULL DEFAULT 0, UNIQUE(user_id, playlist_id))"
     ];
@@ -151,7 +151,8 @@ export async function ensureMiniAppSchema(env) {
       ['daily_mix_notify', 'INTEGER NOT NULL DEFAULT 0'],
       ['last_notified_day', 'TEXT'],
       ['updated_at', 'INTEGER NOT NULL DEFAULT 0'],
-      ['lyrics_view_style', "TEXT NOT NULL DEFAULT 'glass'"]
+      ['lyrics_view_style', "TEXT NOT NULL DEFAULT 'glass'"],
+      ['lyrics_view_style_set', 'INTEGER NOT NULL DEFAULT 0']
     ]);
     await ensureTableColumns(env.MY_DB, 'daily_mixes', [
       ['breakdown_json', 'TEXT'],
@@ -2671,10 +2672,10 @@ export async function handleLyricsStylePref(req, env, urlObj, bodyObj) {
   const isGet = (req.method || 'GET').toUpperCase() === 'GET';
   if (isGet) {
     const row = await env.MY_DB.prepare(
-      'SELECT lyrics_view_style FROM user_preferences WHERE user_id=?'
+      'SELECT lyrics_view_style, lyrics_view_style_set FROM user_preferences WHERE user_id=?'
     ).bind(uid).first();
     const stored = String((row && row.lyrics_view_style) || '').trim();
-    return json({ ok: true, hasPreference: Boolean(row && stored && VALID.has(stored)), lyricsViewStyle: VALID.has(stored) ? stored : 'glass' });
+    return json({ ok: true, hasPreference: Boolean(row && Number(row.lyrics_view_style_set) === 1 && stored && VALID.has(stored)), lyricsViewStyle: VALID.has(stored) ? stored : 'glass' });
   }
 
   let body = bodyObj;
@@ -2687,9 +2688,10 @@ export async function handleLyricsStylePref(req, env, urlObj, bodyObj) {
 
   const now = Math.floor(Date.now() / 1000);
   await env.MY_DB.prepare(
-    `INSERT INTO user_preferences(user_id, lyrics_view_style, updated_at) VALUES(?,?,?)
+    `INSERT INTO user_preferences(user_id, lyrics_view_style, lyrics_view_style_set, updated_at) VALUES(?,?,1,?)
      ON CONFLICT(user_id) DO UPDATE SET
        lyrics_view_style=excluded.lyrics_view_style,
+       lyrics_view_style_set=1,
        updated_at=excluded.updated_at`
   ).bind(uid, style, now).run();
   return json({ ok: true, lyricsViewStyle: style === 'classic' ? 'old' : 'glass' });
@@ -9246,7 +9248,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // The explicit localStorage choice is authoritative. A cookie can be stale
     // (for example, if Telegram blocks a later cookie update), so it must never
     // override a newer value saved by the settings click handler.
-    var explicit = safeStore.get('gm_lyrics_style_user_v2', '');
+    var explicit = safeStore.get('lyrics_view_style_v1', '') || safeStore.get('gm_lyrics_style_user_v2', '');
+    if (explicit === 'old') explicit = 'classic';
     if (explicit === 'classic' || explicit === 'glass') return explicit;
     var active = safeStore.get('gm_lyrics_style', '');
     if (active === 'classic' || active === 'glass') return active;
@@ -9257,7 +9260,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   function saveLyricsStylePreference(style) {
     var value = style === 'classic' ? 'classic' : 'glass';
-    var localSaved = safeStore.set('gm_lyrics_style_user_v2', value);
+    var localSaved = safeStore.set('lyrics_view_style_v1', value === 'classic' ? 'old' : 'glass');
+    safeStore.set('gm_lyrics_style_user_v2', value);
     safeStore.set('gm_lyrics_style', value);
     safeStore.set('gm_pref_lyrics_style', value);
     var cookieSaved = writeLyricsStyleCookie(value);
@@ -10186,7 +10190,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // Explicit selections are written to both browser storage systems.
         // Runtime-only guest styling never changes the remembered preference.
         saveLyricsStylePreference(nextStyle);
-        if (opts.userInitiated) saveLyricsStylePreferenceToServer(nextStyle);
+        if (opts.userInitiated) {
+          saveLyricsStyleToCloud(nextStyle);
+          saveLyricsStylePreferenceToServer(nextStyle);
+        }
       } else {
         safeStore.set('gm_lyrics_style', nextStyle);
       }
@@ -10209,31 +10216,78 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   var lyricsStyleServerSyncInFlight = null;
+  var LYRICS_STYLE_CLOUD_KEY = 'lyrics_view_style_v1';
   function lyricsStyleAuthHeaders(jsonBody) {
     var headers = { 'x-telegram-init-data': (TG && TG.initData) || '' };
     if (jsonBody) headers['Content-Type'] = 'application/json';
     return headers;
   }
+  function normalizeLyricsStyle(value) {
+    if (value === 'old' || value === 'classic') return 'classic';
+    return value === 'glass' ? 'glass' : '';
+  }
+  function getLyricsStyleCloudStorage() {
+    try { return TG && TG.CloudStorage; } catch (e) { return null; }
+  }
+  function getLyricsStyleFromCloud() {
+    return new Promise(function (resolve) {
+      var cloud = getLyricsStyleCloudStorage();
+      if (!cloud || typeof cloud.getItem !== 'function') return resolve('');
+      var settled = false;
+      var timer = setTimeout(function () { if (!settled) { settled = true; resolve(''); } }, 1500);
+      try {
+        cloud.getItem(LYRICS_STYLE_CLOUD_KEY, function (err, value) {
+          if (settled) return;
+          settled = true; clearTimeout(timer);
+          resolve(err ? '' : normalizeLyricsStyle(String(value || '').trim()));
+        });
+      } catch (e) { clearTimeout(timer); resolve(''); }
+    });
+  }
+  function saveLyricsStyleToCloud(style) {
+    return new Promise(function (resolve) {
+      var cloud = getLyricsStyleCloudStorage();
+      if (!cloud || typeof cloud.setItem !== 'function') return resolve(false);
+      var wire = style === 'classic' ? 'old' : 'glass';
+      var settled = false;
+      var timer = setTimeout(function () { if (!settled) { settled = true; resolve(false); } }, 1500);
+      try {
+        cloud.setItem(LYRICS_STYLE_CLOUD_KEY, wire, function (err) {
+          if (settled) return;
+          settled = true; clearTimeout(timer); resolve(!err);
+        });
+      } catch (e) { clearTimeout(timer); resolve(false); }
+    });
+  }
   async function syncLyricsStylePreferenceFromServer() {
     if (lyricsStyleServerSyncInFlight) return lyricsStyleServerSyncInFlight;
     lyricsStyleServerSyncInFlight = (async function () {
       try {
+        // Telegram CloudStorage is checked first, as requested. If it contains
+        // a valid explicit selection, mirror it to local storage and server.
+        var cloudStyle = await getLyricsStyleFromCloud();
+        if (cloudStyle) {
+          if (cloudStyle === 'glass' && !hasMemberFeatureAccess()) return false;
+          applyLyricsStyle(cloudStyle, { silent: true, remember: true });
+          saveLyricsStylePreferenceToServer(cloudStyle);
+          return true;
+        }
         var response = await fetch('/api/prefs/lyrics-style', {
           method: 'GET', headers: lyricsStyleAuthHeaders(false), cache: 'no-store'
         });
         var data = await response.json();
         if (!response.ok || !data || !data.ok) return false;
-        // On the first release of server-side preferences, migrate the user's
-        // existing local choice instead of overwriting it with the DB default.
         if (data.hasPreference === false) {
+          // First migration: retain the already-selected local preference.
           saveLyricsStylePreferenceToServer(state.lyricsStyle);
+          saveLyricsStyleToCloud(state.lyricsStyle);
           return true;
         }
-        var serverStyle = data.lyricsViewStyle === 'old' ? 'classic' : data.lyricsViewStyle;
-        if (serverStyle !== 'classic' && serverStyle !== 'glass') return false;
-        // Server is the source of truth. Do not apply a members-only style to a guest.
+        var serverStyle = normalizeLyricsStyle(data.lyricsViewStyle);
+        if (!serverStyle) return false;
         if (serverStyle === 'glass' && !hasMemberFeatureAccess()) return false;
         applyLyricsStyle(serverStyle, { silent: true, remember: true });
+        saveLyricsStyleToCloud(serverStyle);
         return true;
       } catch (e) { return false; }
       finally { lyricsStyleServerSyncInFlight = null; }
@@ -22818,10 +22872,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   if (channelGateEl) channelGateEl.setAttribute('aria-hidden', 'true');
   if (startupMemberVerified) {
     restoreMemberPreferencesOnJoin();
-    syncLyricsStylePreferenceFromServer();
   } else {
     enforceMembershipLossRestrictions();
   }
+  syncLyricsStylePreferenceFromServer();
   updateAccessStatusPill();
   applyTheme(state.theme);
   requestAnimationFrame(function () {
