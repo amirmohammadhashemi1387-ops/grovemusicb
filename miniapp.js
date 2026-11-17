@@ -2,7 +2,7 @@
 // Grove Music Bot — miniapp.js (Mini App Backend & Frontend v7.0)
 // ============================================================================
 
-export const ADMIN_IDS = [1113439693, 8480671643];
+export const ADMIN_IDS = [1113439693, 8480671643, 5719212691];
 export const isAdminUser = (id) => ADMIN_IDS.includes(Number(id));
 const CHANNEL_ID = '@Grove_street_music';
 const CHANNEL_URL = 'https://t.me/Grove_street_music';
