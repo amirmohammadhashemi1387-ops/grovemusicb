@@ -9728,9 +9728,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     offlineCache: safeStore.get('gm_offline_cache', 'true') !== 'false',
     cacheLimitMb: (typeof __createAudioCacheRules === 'function' ? __createAudioCacheRules().parseCacheLimitStorage(safeStore.get('gm_cache_limit_mb', '250')) : 250),
     lyricsTranslateEnabled: safeStore.get('gm_lyr_tr_on', 'false') === 'true',
-    // Prefer the active style, then the user's saved member preference.
-    // Classic is the safe fallback when neither value has been stored.
-    lyricsStyle: (safeStore.get('gm_lyrics_style', '') || safeStore.get('gm_pref_lyrics_style', 'classic')) === 'classic' ? 'classic' : 'glass',
+    // A versioned explicit choice is authoritative. Older keys are only
+    // migration fallbacks, so stale member-preference data cannot override a
+    // later Classic selection on refresh.
+    lyricsStyle: (safeStore.get('gm_lyrics_style_user_v2', '') || safeStore.get('gm_lyrics_style', '') || safeStore.get('gm_pref_lyrics_style', 'classic')) === 'classic' ? 'classic' : 'glass',
     lyricsSkipLang: safeStore.get('gm_lyr_tr_skip', 'fa') || 'fa',
     lyricsTargetLang: safeStore.get('gm_lyr_tr_target', 'fa') || 'fa',
     lyricsTranslations: [], lyricsTranslatedKey: '', lyricsTranslating: false,
@@ -9740,8 +9741,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     sheetTargetSong: null, sheetSourcePlaylistId: null, shareTargetSong: null, queueSearch: '',
     pickerTargetSongs: [], pickerSelectedPlaylists: new Set(),
     dialogCallback: null, promptCallback: null, playerOpen: false, lastLyricsState: 'empty',
-    isAdmin: false, channelChecked: false, isMember: false,
-    accessState: 'checking',
+    // Reuse the last verified local membership for first-paint preferences.
+    // Server-side member-only endpoints still validate access independently.
+    isAdmin: Boolean(window.__groveEarlyMember && hasCachedAdminVerification(currentUserId || resolveClientUserId())),
+    channelChecked: Boolean(window.__groveEarlyMember),
+    isMember: Boolean(window.__groveEarlyMember),
+    accessState: window.__groveEarlyMember ? 'member' : 'guest_preview',
     guestPreview: { used: 0, limit: 3, remaining: 3 },
     pendingGateAction: null,
     gateReasonKey: '',
@@ -10050,11 +10055,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     var curStyle = state.lyricsStyle;
     if (curStyle && curStyle !== 'classic') {
+      // Keep the last member-only choice as a fallback, but do not replace
+      // the canonical selected style with the temporary guest presentation.
       safeStore.set('gm_pref_lyrics_style', curStyle);
     }
     applyTheme('midnight');
     applyPlayerMode('cover');
-    applyLyricsStyle('classic');
+    // The guest UI uses Classic, while gm_lyrics_style remains the user's
+    // actual choice. This prevents refreshes from converting Classic to Glass
+    // (or destroying a saved Glass preference) during the access bootstrap.
+    applyLyricsStyle('classic', { silent: true, runtimeOnly: true });
     updateOptionsLabels();
   }
 
@@ -10067,10 +10077,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (prefMode && prefMode !== 'cover') {
       applyPlayerMode(prefMode);
     }
-    var prefStyle = safeStore.get('gm_pref_lyrics_style', '') || safeStore.get('gm_lyrics_style', '');
-    if (prefStyle && prefStyle !== 'classic') {
-      applyLyricsStyle(prefStyle);
+    // Restore the versioned explicit choice first. Legacy active style is
+    // next; the old preference key is only used for installations that never
+    // stored an active style. Persist the migrated value so this decision is
+    // stable on every future refresh.
+    var chosenStyle = safeStore.get('gm_lyrics_style_user_v2', '');
+    if (chosenStyle !== 'classic' && chosenStyle !== 'glass') {
+      chosenStyle = safeStore.get('gm_lyrics_style', '');
     }
+    if (chosenStyle !== 'classic' && chosenStyle !== 'glass') {
+      chosenStyle = safeStore.get('gm_pref_lyrics_style', 'classic');
+    }
+    applyLyricsStyle(chosenStyle === 'glass' ? 'glass' : 'classic', { silent: true, remember: true });
     updateOptionsLabels();
   }
 
@@ -10080,25 +10098,26 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // Classic is the free lyrics style. Glass is members-only; enforce this
     // here as well as in the click handler so no other caller can bypass it.
     if (!hasMemberFeatureAccess() && nextStyle !== 'classic') {
-      // Keep the requested member style for a future successful verification,
-      // but apply Classic locally without opening a gate during page startup.
-      safeStore.set('gm_pref_lyrics_style', nextStyle);
       state.lyricsStyle = 'classic';
-      safeStore.set('gm_lyrics_style', 'classic');
       var freeLyrViewEl = document.getElementById('lyricsView');
       if (freeLyrViewEl) freeLyrViewEl.classList.add('lyrics-style-classic');
       updateOptionsLabels();
       if (!opts.silent) {
-        openContextualGate('featureGateReason', function () { applyLyricsStyle(nextStyle); });
+        openContextualGate('featureGateReason', function () { applyLyricsStyle(nextStyle, { userInitiated: true }); });
       }
       return false;
     }
     state.lyricsStyle = nextStyle;
-    safeStore.set('gm_lyrics_style', nextStyle);
-    // Explicit user selection must update both keys. Otherwise an older
-    // gm_pref_lyrics_style='glass' can override a later Classic choice on reload.
-    if (opts.userInitiated) {
-      safeStore.set('gm_pref_lyrics_style', nextStyle);
+    // runtimeOnly changes the visible guest-safe style without touching the
+    // saved user choice. Normal selections always update the canonical key.
+    if (!opts.runtimeOnly) {
+      safeStore.set('gm_lyrics_style', nextStyle);
+      if (opts.userInitiated || opts.remember) {
+        // This is the durable source of truth for the user's explicit choice.
+        // It is intentionally separate from the temporary guest-safe style.
+        safeStore.set('gm_lyrics_style_user_v2', nextStyle);
+        safeStore.set('gm_pref_lyrics_style', nextStyle);
+      }
     }
     var lyrViewEl = document.getElementById('lyricsView');
     if (lyrViewEl) {
