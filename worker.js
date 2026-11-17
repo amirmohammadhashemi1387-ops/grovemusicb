@@ -11,11 +11,12 @@ import {
   scoreLyricsCandidate,
   signAudioStreamToken
 } from './miniapp.js';
+import { getPromoImageUint8Array } from './promo_asset.js';
 
 const CHANNEL_ID = '@Grove_street_music';
 const CHANNEL_USERNAME = 'Grove_street_music';
 const BOT_USERNAME = 'grovemusicbot';
-export const ADMIN_IDS = [1113439693, 8480671643];
+export const ADMIN_IDS = [1113439693, 8480671643, 5719212691];
 export const isAdminUser = id => ADMIN_IDS.includes(Number(id));
 const APIFY_ACTOR = 'dev00~shazam-song-recognition-api';
 // Channel posts cannot launch a Telegram Web App directly. Deep-link to the bot;
@@ -3304,6 +3305,99 @@ async function handleTextCommand(m, origin, env, ctx = null) {
     return send(statsMsg, statsKb);
   }
 
+  if (/^\/post(?:@\w+)?(?:\s|$)/i.test(text)) {
+    if (!isAdmin) {
+      return send('⛔️ دستور <code>/post</code> فقط مخصوص ادمین‌های ربات است.');
+    }
+    const isPreview = /\bpreview\b/i.test(text);
+    const targetChat = isPreview ? chatId : CHANNEL_ID;
+
+    const promoCaption = `🎧 موسیقی، فقط چند لمس باهات فاصله داره!
+
+با مینی‌اپ GroveMusic،
+آهنگ‌های موردعلاقه‌ات رو پیدا کن، گوش بده و پلی‌لیست خودت رو بساز.
+
+<blockquote>✨ Lyrics & Subtitles | Daily Mix | Equalizer</blockquote>
+
+ یک تجربه موسیقی متفاوت،  داخل تلگرام
+
+👇 همین حالا وارد دنیای موسیقی شو!
+
+<a href="https://t.me/Grovemusicbot">@Grovemusicbot</a>`;
+
+    const promoKeyboard = sanitizeKeyboard({
+      inline_keyboard: [
+        [btn('🟣 مینی پلیر', { url: MINI_LINK })]
+      ]
+    }, !isPreview);
+
+    try {
+      const cachedFileIdRow = await env.MY_DB.prepare("SELECT value FROM settings WHERE key='promo_photo_file_id'").first();
+      let sent = null;
+      if (cachedFileIdRow && cachedFileIdRow.value) {
+        try {
+          sent = await tgApi('sendPhoto', {
+            chat_id: targetChat,
+            photo: cachedFileIdRow.value,
+            caption: promoCaption,
+            parse_mode: 'HTML',
+            reply_markup: promoKeyboard
+          }, env);
+        } catch (cacheErr) {
+          console.warn('Cached promo photo send failed, falling back to upload:', cacheErr && cacheErr.message ? cacheErr.message : cacheErr);
+        }
+      }
+
+      if (!sent) {
+        const imgBytes = getPromoImageUint8Array();
+        const blob = new Blob([imgBytes], { type: 'image/jpeg' });
+        const fields = {
+          chat_id: targetChat,
+          caption: promoCaption,
+          parse_mode: 'HTML',
+          reply_markup: JSON.stringify(promoKeyboard)
+        };
+        sent = await tgApiForm('sendPhoto', fields, 'photo', blob, 'grove_promo.jpg', env);
+        if (sent && sent.result && Array.isArray(sent.result.photo) && sent.result.photo.length > 0) {
+          const largestPhoto = sent.result.photo[sent.result.photo.length - 1];
+          if (largestPhoto && largestPhoto.file_id) {
+            await env.MY_DB.prepare("INSERT INTO settings(key,value) VALUES('promo_photo_file_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(largestPhoto.file_id).run();
+          }
+        }
+      }
+
+      if (isPreview) {
+        return send('✅ <b>پیش‌نمایش پست برای شما ارسال شد.</b>\nبرای انتشار رسمی در کانال، دستور <code>/post</code> را بدون کلمه preview ارسال کنید.');
+      } else {
+        return send(`✅ <b>پست معرفی با موفقیت به کانال رسمی (${CHANNEL_ID}) ارسال شد!</b>`);
+      }
+    } catch (err) {
+      return send(`⚠️ <b>خطا در ارسال پست:</b>\n<code>${escapeHtml(err && err.message ? err.message : 'Unknown error')}</code>`);
+    }
+  }
+
+  if (/^\/reply(?:@\w+)?(?:\s|_|$)/i.test(text)) {
+    if (!isAdmin) {
+      return send('⛔️ دستور <code>/reply</code> فقط مخصوص ادمین‌های ربات است.');
+    }
+    const match = text.match(/^\/reply(?:@\w+)?(?:\s+|_)([0-9]+)\s+([\s\S]+)$/i);
+    if (!match) {
+      return send('⚠️ <b>نحوه استفاده از دستور پاسخ:</b>\n<code>/reply [User_ID] [متن پیام]</code>\n\nمثال:\n<code>/reply 12345678 سلام، مشکل شما بررسی و رفع شد.</code>\n\n<i>نکته: همچنین می‌توانید مستقیماً روی پیام ارسالی کاربر ریپلای (Reply) کنید.</i>');
+    }
+    const targetUserId = Number(match[1]);
+    const replyBody = match[2].trim();
+    try {
+      await tgApi('sendMessage', {
+        chat_id: targetUserId,
+        text: `💬 <b>پاسخ پشتیبانی Grove Music:</b>\n\n${escapeHtml(replyBody)}`,
+        parse_mode: 'HTML'
+      }, env);
+      return send(`✅ <b>پاسخ شما با موفقیت برای کاربر (<code>${targetUserId}</code>) ارسال شد.</b>`);
+    } catch (err) {
+      return send(`⚠️ <b>خطا در ارسال پیام به کاربر (<code>${targetUserId}</code>):</b>\n<code>${escapeHtml(err && err.message ? err.message : 'Unknown error')}</code>`);
+    }
+  }
+
   if (text === '/random') {
     const s = await env.MY_DB.prepare('SELECT rowid AS id, * FROM songs WHERE channel_msg_id IS NOT NULL ORDER BY RANDOM() LIMIT 1').first();
     if (!s) return send(t.random_empty);
@@ -3906,12 +4000,94 @@ export async function handleBotRequest(req, env, ctx = null) {
       return new Response('OK', { status: 200 });
     }
 
+    async function handleAdminFeedbackReply(adminMsg, env) {
+      if (!adminMsg || !adminMsg.reply_to_message) return false;
+      const repliedMsgId = adminMsg.reply_to_message.message_id;
+      let targetUserId = null;
+
+      try {
+        const row = await env.MY_DB.prepare("SELECT value FROM settings WHERE key=?")
+          .bind('fb_reply_' + adminMsg.chat.id + '_' + repliedMsgId)
+          .first();
+        if (row && row.value) {
+          try {
+            const parsed = JSON.parse(row.value);
+            targetUserId = (parsed && parsed.userId) || row.value;
+          } catch (_) {
+            targetUserId = row.value;
+          }
+        }
+      } catch (dbErr) {
+        console.error('Failed to query fb_reply mapping:', dbErr);
+      }
+
+      if (!targetUserId) {
+        const textToCheck = String(adminMsg.reply_to_message.text || adminMsg.reply_to_message.caption || '');
+        const codeMatch = textToCheck.match(/<code>(\d{4,16})<\/code>/);
+        if (codeMatch) {
+          targetUserId = codeMatch[1];
+        }
+      }
+
+      if (!targetUserId && adminMsg.reply_to_message.forward_from && adminMsg.reply_to_message.forward_from.id) {
+        targetUserId = adminMsg.reply_to_message.forward_from.id;
+      }
+
+      if (!targetUserId) return false;
+
+      const numTarget = Number(targetUserId);
+      if (!Number.isFinite(numTarget) || numTarget <= 0) return false;
+
+      try {
+        if (adminMsg.text) {
+          await tgApi('sendMessage', {
+            chat_id: numTarget,
+            text: `💬 <b>پاسخ پشتیبانی Grove Music:</b>\n\n${escapeHtml(adminMsg.text.trim())}`,
+            parse_mode: 'HTML'
+          }, env);
+        } else {
+          const userCaption = adminMsg.caption
+            ? `💬 <b>پاسخ پشتیبانی Grove Music:</b>\n\n${escapeHtml(adminMsg.caption.trim())}`
+            : '💬 <b>پاسخ پشتیبانی Grove Music</b>';
+          await tgApi('copyMessage', {
+            chat_id: numTarget,
+            from_chat_id: adminMsg.chat.id,
+            message_id: adminMsg.message_id,
+            caption: userCaption,
+            parse_mode: 'HTML'
+          }, env);
+        }
+
+        await tgApi('sendMessage', {
+          chat_id: adminMsg.chat.id,
+          text: `✅ <b>پاسخ شما با موفقیت برای کاربر (<code>${numTarget}</code>) ارسال شد.</b>`,
+          parse_mode: 'HTML',
+          reply_to_message_id: adminMsg.message_id
+        }, env);
+      } catch (sendErr) {
+        await tgApi('sendMessage', {
+          chat_id: adminMsg.chat.id,
+          text: `⚠️ <b>خطا در ارسال پاسخ به کاربر (<code>${numTarget}</code>):</b>\n<code>${escapeHtml(sendErr && sendErr.message ? sendErr.message : 'Unknown error')}</code>`,
+          parse_mode: 'HTML',
+          reply_to_message_id: adminMsg.message_id
+        }, env);
+      }
+      return true;
+    }
+
     if (update.message) {
       const m = update.message;
       const senderId = Number((m.from && m.from.id) || m.chat.id);
       const senderIsAdmin = isAdminUser(senderId);
       const incomingText = String(m.text || '').trim();
       const feedbackButtonText = '🐞 Report a Bug / Send a Request';
+
+      if (m.chat.type === 'private' && senderIsAdmin && m.reply_to_message) {
+        const handledReply = await handleAdminFeedbackReply(m, env);
+        if (handledReply) {
+          return new Response('OK', { status: 200 });
+        }
+      }
 
       if (m.chat.type === 'private' && incomingText === feedbackButtonText) {
         const feedbackLang = await getUserLang(m.chat.id, env);
@@ -3949,23 +4125,61 @@ export async function handleBotRequest(req, env, ctx = null) {
         }
 
         let feedbackSent = false;
-        try {
-          await tgApi('forwardMessage', {
-            chat_id: 5719212691,
-            from_chat_id: m.chat.id,
-            message_id: m.message_id
-          }, env);
-          feedbackSent = true;
-        } catch (forwardError) {
+        const feedbackRecipients = Array.from(new Set([5719212691, ...ADMIN_IDS].map(Number))).filter(Boolean);
+
+        for (const adminChatId of feedbackRecipients) {
+          let sentMsgId = null;
           try {
-            await tgApi('copyMessage', {
-              chat_id: 5719212691,
+            const fRes = await tgApi('forwardMessage', {
+              chat_id: adminChatId,
               from_chat_id: m.chat.id,
               message_id: m.message_id
             }, env);
+            if (fRes && fRes.result && fRes.result.message_id) {
+              sentMsgId = fRes.result.message_id;
+            }
+          } catch (forwardError) {
+            try {
+              const cRes = await tgApi('copyMessage', {
+                chat_id: adminChatId,
+                from_chat_id: m.chat.id,
+                message_id: m.message_id
+              }, env);
+              if (cRes && cRes.result && cRes.result.message_id) {
+                sentMsgId = cRes.result.message_id;
+              }
+            } catch (copyError) {
+              console.error('Feedback delivery failed for admin ' + adminChatId + ':', copyError && copyError.message ? copyError.message : copyError);
+            }
+          }
+
+          if (sentMsgId) {
             feedbackSent = true;
-          } catch (copyError) {
-            console.error('Feedback delivery failed:', copyError && copyError.message ? copyError.message : copyError);
+            try {
+              await env.MY_DB.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+                .bind('fb_reply_' + adminChatId + '_' + sentMsgId, String(m.chat.id))
+                .run();
+            } catch (dbErr) {
+              console.error('Failed to store fb_reply map:', dbErr);
+            }
+
+            try {
+              const senderName = [m.from && m.from.first_name, m.from && m.from.last_name].filter(Boolean).join(' ') || 'کاربر';
+              const senderTag = m.from && m.from.username ? `@${m.from.username}` : senderName;
+              const noteRes = await tgApi('sendMessage', {
+                chat_id: adminChatId,
+                text: `📩 <b>گزارش / پیام جدید از کاربر:</b>\n👤 <b>${escapeHtml(senderTag)}</b> (<code>${m.chat.id}</code>)\n\n<i>💬 برای پاسخ به این کاربر، روی پیام بالا یا همین پیام ریپلای (Reply) کنید، یا بنویسید:</i>\n<code>/reply ${m.chat.id} متن پیام شما</code>`,
+                parse_mode: 'HTML',
+                reply_to_message_id: sentMsgId
+              }, env);
+              if (noteRes && noteRes.result && noteRes.result.message_id) {
+                await env.MY_DB.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+                  .bind('fb_reply_' + adminChatId + '_' + noteRes.result.message_id, String(m.chat.id))
+                  .run();
+              }
+            } catch (noteErr) {
+              // Non-fatal if info note fails
+            }
           }
         }
 
