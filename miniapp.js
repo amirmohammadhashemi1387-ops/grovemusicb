@@ -105,7 +105,7 @@ export async function ensureMiniAppSchema(env) {
       "CREATE TABLE IF NOT EXISTS user_favorites(user_id TEXT NOT NULL, song_id INTEGER NOT NULL, added_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, song_id))",
       "CREATE TABLE IF NOT EXISTS listening_events(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, song_id INTEGER NOT NULL, event_type TEXT NOT NULL, played_seconds REAL DEFAULT 0, playlist_id TEXT, created_at INTEGER NOT NULL)",
       "CREATE TABLE IF NOT EXISTS daily_mixes(user_id TEXT NOT NULL, day_key TEXT NOT NULL, song_ids_json TEXT NOT NULL, breakdown_json TEXT, created_at INTEGER NOT NULL, refreshed_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, day_key))",
-      "CREATE TABLE IF NOT EXISTS user_preferences(user_id TEXT PRIMARY KEY, daily_mix_notify INTEGER NOT NULL DEFAULT 0, last_notified_day TEXT, updated_at INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS user_preferences(user_id TEXT PRIMARY KEY, daily_mix_notify INTEGER NOT NULL DEFAULT 0, last_notified_day TEXT, updated_at INTEGER NOT NULL, lyrics_view_style TEXT NOT NULL DEFAULT 'glass')",
       "CREATE TABLE IF NOT EXISTS guest_preview_usage(user_id TEXT NOT NULL, day_key TEXT NOT NULL, used_count INTEGER NOT NULL DEFAULT 0, played_song_ids_json TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, day_key))",
       "CREATE TABLE IF NOT EXISTS playlist_follows(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, playlist_id TEXT NOT NULL, followed_at INTEGER NOT NULL, last_seen_updated_at INTEGER NOT NULL DEFAULT 0, UNIQUE(user_id, playlist_id))"
     ];
@@ -150,7 +150,8 @@ export async function ensureMiniAppSchema(env) {
     await ensureTableColumns(env.MY_DB, 'user_preferences', [
       ['daily_mix_notify', 'INTEGER NOT NULL DEFAULT 0'],
       ['last_notified_day', 'TEXT'],
-      ['updated_at', 'INTEGER NOT NULL DEFAULT 0']
+      ['updated_at', 'INTEGER NOT NULL DEFAULT 0'],
+      ['lyrics_view_style', "TEXT NOT NULL DEFAULT 'glass'"]
     ]);
     await ensureTableColumns(env.MY_DB, 'daily_mixes', [
       ['breakdown_json', 'TEXT'],
@@ -2661,6 +2662,39 @@ async function getTelegramFilePath(fileId, env) {
   throw lastError || new Error('Telegram file lookup failed');
 }
 
+export async function handleLyricsStylePref(req, env, urlObj, bodyObj) {
+  const session = await resolveSessionAccess(req, bodyObj, urlObj, env, { skipMembership: true });
+  const uid = String(session && session.authId || '').trim();
+  if (!uid || uid === 'guest') return json({ ok: false, error: 'AUTH_REQUIRED' }, 401);
+
+  const VALID = new Set(['glass', 'classic']);
+  const isGet = (req.method || 'GET').toUpperCase() === 'GET';
+  if (isGet) {
+    const row = await env.MY_DB.prepare(
+      'SELECT lyrics_view_style FROM user_preferences WHERE user_id=?'
+    ).bind(uid).first();
+    const stored = String((row && row.lyrics_view_style) || '').trim();
+    return json({ ok: true, hasPreference: Boolean(row && stored && VALID.has(stored)), lyricsViewStyle: VALID.has(stored) ? stored : 'glass' });
+  }
+
+  let body = bodyObj;
+  if (!body) { try { body = await req.json(); } catch (e) { body = {}; } }
+  let style = String((body && body.lyricsViewStyle) || '').trim();
+  // Accept the terminology used in the requested patch while retaining the
+  // existing Mini App's canonical value, "classic".
+  if (style === 'old') style = 'classic';
+  if (!VALID.has(style)) return json({ ok: false, error: 'INVALID_STYLE' }, 400);
+
+  const now = Math.floor(Date.now() / 1000);
+  await env.MY_DB.prepare(
+    `INSERT INTO user_preferences(user_id, lyrics_view_style, updated_at) VALUES(?,?,?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       lyrics_view_style=excluded.lyrics_view_style,
+       updated_at=excluded.updated_at`
+  ).bind(uid, style, now).run();
+  return json({ ok: true, lyricsViewStyle: style === 'classic' ? 'old' : 'glass' });
+}
+
 export async function handleMiniApp(req, env) {
   const url = new URL(req.url);
   const p = url.pathname;
@@ -2706,6 +2740,12 @@ export async function handleMiniApp(req, env) {
     } catch (schemaErr) {
       if (p !== '/api/app/me') throw schemaErr;
     }
+  }
+
+  if (p === '/api/prefs/lyrics-style') {
+    let bodyObj = null;
+    if (req.method !== 'GET' && req.method !== 'HEAD') { try { bodyObj = await req.json(); } catch (e) { bodyObj = {}; } }
+    return await handleLyricsStylePref(req, env, url, bodyObj);
   }
 
   if (p === '/api/app/art' && req.method === 'GET') {
@@ -10146,6 +10186,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // Explicit selections are written to both browser storage systems.
         // Runtime-only guest styling never changes the remembered preference.
         saveLyricsStylePreference(nextStyle);
+        if (opts.userInitiated) saveLyricsStylePreferenceToServer(nextStyle);
       } else {
         safeStore.set('gm_lyrics_style', nextStyle);
       }
@@ -10165,6 +10206,48 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       });
     }
     return true;
+  }
+
+  var lyricsStyleServerSyncInFlight = null;
+  function lyricsStyleAuthHeaders(jsonBody) {
+    var headers = { 'x-telegram-init-data': (TG && TG.initData) || '' };
+    if (jsonBody) headers['Content-Type'] = 'application/json';
+    return headers;
+  }
+  async function syncLyricsStylePreferenceFromServer() {
+    if (lyricsStyleServerSyncInFlight) return lyricsStyleServerSyncInFlight;
+    lyricsStyleServerSyncInFlight = (async function () {
+      try {
+        var response = await fetch('/api/prefs/lyrics-style', {
+          method: 'GET', headers: lyricsStyleAuthHeaders(false), cache: 'no-store'
+        });
+        var data = await response.json();
+        if (!response.ok || !data || !data.ok) return false;
+        // On the first release of server-side preferences, migrate the user's
+        // existing local choice instead of overwriting it with the DB default.
+        if (data.hasPreference === false) {
+          saveLyricsStylePreferenceToServer(state.lyricsStyle);
+          return true;
+        }
+        var serverStyle = data.lyricsViewStyle === 'old' ? 'classic' : data.lyricsViewStyle;
+        if (serverStyle !== 'classic' && serverStyle !== 'glass') return false;
+        // Server is the source of truth. Do not apply a members-only style to a guest.
+        if (serverStyle === 'glass' && !hasMemberFeatureAccess()) return false;
+        applyLyricsStyle(serverStyle, { silent: true, remember: true });
+        return true;
+      } catch (e) { return false; }
+      finally { lyricsStyleServerSyncInFlight = null; }
+    })();
+    return lyricsStyleServerSyncInFlight;
+  }
+  function saveLyricsStylePreferenceToServer(style) {
+    var wireStyle = style === 'classic' ? 'old' : 'glass';
+    try {
+      fetch('/api/prefs/lyrics-style', {
+        method: 'POST', headers: lyricsStyleAuthHeaders(true),
+        body: JSON.stringify({ lyricsViewStyle: wireStyle }), keepalive: true
+      }).catch(function () {});
+    } catch (e) {}
   }
 
   function hasMemberFeatureAccess() {
@@ -22588,6 +22671,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         state.accessState = 'member';
         state.gateReasonKey = '';
         restoreMemberPreferencesOnJoin();
+        syncLyricsStylePreferenceFromServer();
         updateAccessStatusPill();
         hideChannelGate();
         bootAppContent();
@@ -22734,6 +22818,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   if (channelGateEl) channelGateEl.setAttribute('aria-hidden', 'true');
   if (startupMemberVerified) {
     restoreMemberPreferencesOnJoin();
+    syncLyricsStylePreferenceFromServer();
   } else {
     enforceMembershipLossRestrictions();
   }
