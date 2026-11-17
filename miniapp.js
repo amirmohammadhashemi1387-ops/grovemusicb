@@ -9183,8 +9183,46 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   var safeStore = {
     get: function (k, def) { try { return localStorage.getItem(k) || def; } catch (e) { return def; } },
-    set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+    set: function (k, v) { try { localStorage.setItem(k, v); return localStorage.getItem(k) === String(v); } catch (e) { return false; } }
   };
+
+  // Lyrics style preference has a cookie backup because some Telegram
+  // Android WebViews occasionally expose localStorage for the current view
+  // but fail to retain writes between Mini App launches.
+  var LYRICS_STYLE_COOKIE = 'gm_lyrics_style_pref';
+  function readLyricsStyleCookie() {
+    try {
+      var match = document.cookie.match(/(?:^|;\s*)gm_lyrics_style_pref=(classic|glass)(?:;|$)/);
+      return match ? match[1] : '';
+    } catch (e) { return ''; }
+  }
+  function writeLyricsStyleCookie(style) {
+    try {
+      document.cookie = LYRICS_STYLE_COOKIE + '=' + style + '; Max-Age=31536000; Path=/; SameSite=Lax';
+      return readLyricsStyleCookie() === style;
+    } catch (e) { return false; }
+  }
+  function readSavedLyricsStyle() {
+    // The cookie is written alongside every new explicit choice, so it can
+    // supersede a stale localStorage value left behind by a failed WebView write.
+    var cookieStyle = readLyricsStyleCookie();
+    if (cookieStyle) return cookieStyle;
+    var explicit = safeStore.get('gm_lyrics_style_user_v2', '');
+    if (explicit === 'classic' || explicit === 'glass') return explicit;
+    var active = safeStore.get('gm_lyrics_style', '');
+    if (active === 'classic' || active === 'glass') return active;
+    var legacy = safeStore.get('gm_pref_lyrics_style', '');
+    return legacy === 'glass' ? 'glass' : 'classic';
+  }
+  function saveLyricsStylePreference(style) {
+    var value = style === 'classic' ? 'classic' : 'glass';
+    var localSaved = safeStore.set('gm_lyrics_style_user_v2', value);
+    safeStore.set('gm_lyrics_style', value);
+    safeStore.set('gm_pref_lyrics_style', value);
+    var cookieSaved = writeLyricsStyleCookie(value);
+    // Verify at least one persistent browser store accepted the selection.
+    return localSaved || readSavedLyricsStyle() === value || cookieSaved;
+  }
 
   function memberVerificationCacheKey(uid) {
     var clean = String(uid || '').trim();
@@ -9728,10 +9766,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     offlineCache: safeStore.get('gm_offline_cache', 'true') !== 'false',
     cacheLimitMb: (typeof __createAudioCacheRules === 'function' ? __createAudioCacheRules().parseCacheLimitStorage(safeStore.get('gm_cache_limit_mb', '250')) : 250),
     lyricsTranslateEnabled: safeStore.get('gm_lyr_tr_on', 'false') === 'true',
-    // A versioned explicit choice is authoritative. Older keys are only
-    // migration fallbacks, so stale member-preference data cannot override a
-    // later Classic selection on refresh.
-    lyricsStyle: (safeStore.get('gm_lyrics_style_user_v2', '') || safeStore.get('gm_lyrics_style', '') || safeStore.get('gm_pref_lyrics_style', 'classic')) === 'classic' ? 'classic' : 'glass',
+    // Prefer the user's explicit choice, then the durable cookie backup,
+    // before consulting legacy storage keys.
+    lyricsStyle: readSavedLyricsStyle(),
     lyricsSkipLang: safeStore.get('gm_lyr_tr_skip', 'fa') || 'fa',
     lyricsTargetLang: safeStore.get('gm_lyr_tr_target', 'fa') || 'fa',
     lyricsTranslations: [], lyricsTranslatedKey: '', lyricsTranslating: false,
@@ -10077,18 +10114,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (prefMode && prefMode !== 'cover') {
       applyPlayerMode(prefMode);
     }
-    // Restore the versioned explicit choice first. Legacy active style is
-    // next; the old preference key is only used for installations that never
-    // stored an active style. Persist the migrated value so this decision is
-    // stable on every future refresh.
-    var chosenStyle = safeStore.get('gm_lyrics_style_user_v2', '');
-    if (chosenStyle !== 'classic' && chosenStyle !== 'glass') {
-      chosenStyle = safeStore.get('gm_lyrics_style', '');
-    }
-    if (chosenStyle !== 'classic' && chosenStyle !== 'glass') {
-      chosenStyle = safeStore.get('gm_pref_lyrics_style', 'classic');
-    }
-    applyLyricsStyle(chosenStyle === 'glass' ? 'glass' : 'classic', { silent: true, remember: true });
+    // Restore the explicit selection from localStorage or its cookie backup.
+    // This prevents an old legacy Glass value from overriding a newer Classic
+    // choice after Telegram recreates its WebView.
+    var chosenStyle = readSavedLyricsStyle();
+    applyLyricsStyle(chosenStyle, { silent: true, remember: true });
     updateOptionsLabels();
   }
 
@@ -10111,12 +10141,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // runtimeOnly changes the visible guest-safe style without touching the
     // saved user choice. Normal selections always update the canonical key.
     if (!opts.runtimeOnly) {
-      safeStore.set('gm_lyrics_style', nextStyle);
       if (opts.userInitiated || opts.remember) {
-        // This is the durable source of truth for the user's explicit choice.
-        // It is intentionally separate from the temporary guest-safe style.
-        safeStore.set('gm_lyrics_style_user_v2', nextStyle);
-        safeStore.set('gm_pref_lyrics_style', nextStyle);
+        // Explicit selections are written to both browser storage systems.
+        // Runtime-only guest styling never changes the remembered preference.
+        saveLyricsStylePreference(nextStyle);
+      } else {
+        safeStore.set('gm_lyrics_style', nextStyle);
       }
     }
     var lyrViewEl = document.getElementById('lyricsView');
