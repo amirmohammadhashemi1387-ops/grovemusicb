@@ -6788,7 +6788,7 @@ export function buildMiniAppHTML() {
     }
     .toast-card { background: var(--toast-bg); border: 1px solid var(--border-light); border-radius: var(--radius-md); padding: 11px 14px; color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: space-between; gap: 10px; pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab; animation: toastEnter 0.34s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s ease-out; }
     .toast-card.toast-shuffle { position: relative; overflow: hidden; padding: 10px 14px 12px; background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 22%, var(--toast-bg)), var(--toast-bg) 58%, color-mix(in srgb, var(--accent) 18%, var(--toast-bg))); border: 1px solid color-mix(in srgb, var(--primary) 50%, rgba(255, 255, 255, 0.16)); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.64), 0 0 24px color-mix(in srgb, var(--primary) 26%, transparent); }
-    .toast-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; touch-action: none; }
+    .toast-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; touch-action: none; pointer-events: none; user-select: none; -webkit-user-select: none; }
     .toast-shuffle-badge { width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; color: #fff; background: linear-gradient(135deg, var(--primary), var(--accent)); box-shadow: 0 4px 14px color-mix(in srgb, var(--primary) 42%, transparent); }
     .toast-shuffle-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
     .toast-shuffle-title-row { display: flex; align-items: center; gap: 7px; }
@@ -8086,7 +8086,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261117v40';
+      var base = '/app/app.js?v=20261117v41';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -8937,24 +8937,24 @@ export function createPlaybackQueueRules() {
 }
 
 export function createToastSwipeRules() {
-  var START_SLOP_PX = 5;
-  var CANCEL_VERTICAL_PX = 18;
+  var START_SLOP_PX = 3;
+  var CANCEL_VERTICAL_PX = 28;
   function classifyAxis(dx, dy) {
     var ax = Math.abs(Number(dx) || 0);
     var ay = Math.abs(Number(dy) || 0);
-    if (ax >= START_SLOP_PX && ax >= ay * 0.75) return 'horizontal';
-    if (ay >= CANCEL_VERTICAL_PX && ay > ax * 1.8) return 'vertical';
+    if (ax >= START_SLOP_PX && ax >= ay * 0.45) return 'horizontal';
+    if (ay >= CANCEL_VERTICAL_PX && ay > ax * 2.4) return 'vertical';
     return 'pending';
   }
   function resolveDismissDirection(dx, elapsedMs, cardWidth) {
     var val = Number(dx) || 0;
     var ax = Math.abs(val);
-    if (ax < 18) return 0;
+    if (ax < 10) return 0;
     var w = Number(cardWidth) > 0 ? Number(cardWidth) : 260;
-    var distThreshold = Math.min(54, Math.max(32, w * 0.22));
+    var distThreshold = Math.min(36, Math.max(22, w * 0.12));
     var dt = Math.max(1, Number(elapsedMs) || 1);
     var vel = ax / dt;
-    if (ax >= distThreshold || vel >= 0.28) {
+    if (ax >= distThreshold || vel >= 0.16) {
       return val < 0 ? -1 : 1;
     }
     return 0;
@@ -10894,16 +10894,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     : {
         classifyAxis: function (dx, dy) {
           var ax = Math.abs(dx || 0), ay = Math.abs(dy || 0);
-          if (ax >= 5 && ax >= ay * 0.75) return 'horizontal';
-          if (ay >= 18 && ay > ax * 1.8) return 'vertical';
+          if (ax >= 3 && ax >= ay * 0.45) return 'horizontal';
+          if (ay >= 28 && ay > ax * 2.4) return 'vertical';
           return 'pending';
         },
         resolveDismissDirection: function (dx, elapsedMs, cardWidth) {
           var ax = Math.abs(dx || 0);
-          if (ax < 18) return 0;
-          var distThreshold = Math.min(54, Math.max(32, (cardWidth || 260) * 0.22));
+          if (ax < 10) return 0;
+          var distThreshold = Math.min(36, Math.max(22, (cardWidth || 260) * 0.12));
           var vel = ax / Math.max(1, elapsedMs || 1);
-          if (ax >= distThreshold || vel >= 0.28) return dx < 0 ? -1 : 1;
+          if (ax >= distThreshold || vel >= 0.16) return dx < 0 ? -1 : 1;
           return 0;
         }
       };
@@ -10975,7 +10975,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       card.appendChild(uBtn);
     }
 
-    var sX = 0, sY = 0, dX = 0, startAt = 0;
+    var sX = 0, sY = 0, dX = 0, startAt = 0, swipeStartAt = 0;
     var active = false, lockedHorizontal = false, canceled = false;
     var inputMode = ''; // 'touch' | 'pointer'
     var toastPointerId = null;
@@ -10993,11 +10993,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     function applyDragVisuals(offsetX) {
       dX = offsetX;
       card.style.transform = 'translate3d(' + dX + 'px, 0, 0)';
-      card.style.opacity = String(Math.max(0.18, 1 - Math.abs(dX) / 150));
+      card.style.opacity = String(Math.max(0.15, 1 - Math.abs(dX) / 110));
     }
 
     function snapBackToast() {
-      card.style.transition = 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease-out';
+      card.style.transition = 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease-out';
       card.style.transform = 'translate3d(0, 0, 0)';
       card.style.opacity = '1';
       var remaining = autoDismissMs - (Date.now() - toastShownAt);
@@ -11019,13 +11019,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
         if (axis === 'horizontal') {
           lockedHorizontal = true;
+          swipeStartAt = Date.now();
           card.style.animation = 'none';
           card.style.transition = 'none';
           card.style.opacity = '1';
         }
       }
+      if (ev && ev.cancelable && (lockedHorizontal || Math.abs(dx) >= 2)) {
+        ev.preventDefault();
+      }
       if (lockedHorizontal) {
-        if (ev && ev.cancelable) ev.preventDefault();
         applyDragVisuals(dx);
       }
     }
@@ -11034,6 +11037,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (inputMode !== 'touch') return;
       var tItem = findTrackedTouch(e.touches) || findTrackedTouch(e.changedTouches);
       if (!tItem) return;
+      if (active && !canceled && e.cancelable) e.preventDefault();
       handleMoveCoords(tItem.clientX, tItem.clientY, e);
     }
 
@@ -11041,7 +11045,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (inputMode !== 'touch') return;
       var tItem = findTrackedTouch(e.changedTouches);
       if (!tItem && e.touches && e.touches.length > 0) return;
-      if (tItem && lockedHorizontal) dX = tItem.clientX - sX;
+      if (tItem && (lockedHorizontal || Math.abs(tItem.clientX - sX) >= 10)) dX = tItem.clientX - sX;
       finishToastDrag();
     }
 
@@ -11054,7 +11058,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     function onPointerEnd(e) {
       if (inputMode !== 'pointer') return;
       if (toastPointerId != null && e.pointerId != null && e.pointerId !== toastPointerId) return;
-      if (lockedHorizontal && typeof e.clientX === 'number') dX = e.clientX - sX;
+      if ((lockedHorizontal || (typeof e.clientX === 'number' && Math.abs(e.clientX - sX) >= 10)) && typeof e.clientX === 'number') {
+        dX = e.clientX - sX;
+      }
       finishToastDrag();
     }
 
@@ -11063,7 +11069,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (!active) return;
       active = false;
       if (canceled || dismissed) return;
-      var elapsed = Math.max(1, Date.now() - startAt);
+      var elapsed = Math.max(1, Date.now() - (swipeStartAt || startAt));
       var dismissDir = toastSwipeRules.resolveDismissDirection(dX, elapsed, card.offsetWidth);
       if (dismissDir !== 0) removeCard(dismissDir);
       else snapBackToast();
@@ -11103,6 +11109,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       sY = t0.clientY;
       dX = 0;
       startAt = Date.now();
+      swipeStartAt = 0;
       active = true;
       lockedHorizontal = false;
       canceled = false;
@@ -11128,6 +11135,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       sY = e.clientY;
       dX = 0;
       startAt = Date.now();
+      swipeStartAt = 0;
       active = true;
       lockedHorizontal = false;
       canceled = false;
