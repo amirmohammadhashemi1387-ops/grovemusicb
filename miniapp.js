@@ -4650,10 +4650,10 @@ export async function handleMiniApp(req, env) {
     const lang = sanitizeLang(userRow && userRow.lang, 'fa');
     const remainingLabel = quota.isAdmin ? '∞' : (quota.remaining + '/' + quota.limit);
     const messages = {
-      fa: '🎵 <b>افزودن به آهنگ‌های من</b>\n\nفایل‌های صوتی <b>MP3</b> یا <b>M4A</b> خود را ارسال کنید.\nسهمیه امروز شما: <b>' + remainingLabel + '</b>\n\nپس از ارسال فایل‌ها، روی دکمه <b>ذخیره</b> بزنید:',
-      en: '🎵 <b>Add to My Songs</b>\n\nSend your <b>MP3</b> or <b>M4A</b> audio files here.\nRemaining today: <b>' + remainingLabel + '</b>\n\nWhen finished, tap <b>Save</b>:',
-      ru: '🎵 <b>Добавить в Мои треки</b>\n\nОтправьте аудиофайлы <b>MP3</b> или <b>M4A</b>.\nОсталось сегодня: <b>' + remainingLabel + '</b>\n\nКогда закончите, нажмите <b>Сохранить</b>:',
-      ar: '🎵 <b>إضافة إلى أغانيّ</b>\n\nأرسل ملفات الصوت <b>MP3</b> أو <b>M4A</b> هنا.\nالمتبقي اليوم: <b>' + remainingLabel + '</b>\n\nبعد الإرسال اضغط على <b>حفظ</b>:'
+      fa: '🎵 <b>افزودن به آهنگ‌های من</b>\n\nفایل‌های صوتی <b>MP3</b> یا <b>M4A</b> خود را ارسال کنید.\nسهمیه امروز شما: <b>' + remainingLabel + '</b>\n\nپس از ارسال فایل‌ها، دستور /done را بزنید یا دکمه <b>ذخیره</b> را لمس کنید:',
+      en: '🎵 <b>Add to My Songs</b>\n\nSend your <b>MP3</b> or <b>M4A</b> audio files here.\nRemaining today: <b>' + remainingLabel + '</b>\n\nWhen finished, send /done or tap <b>Save</b>:',
+      ru: '🎵 <b>Добавить в Мои треки</b>\n\nОтправьте аудиофайлы <b>MP3</b> или <b>M4A</b>.\nОсталось сегодня: <b>' + remainingLabel + '</b>\n\nКогда закончите, отправьте /done или нажмите <b>Сохранить</b>:',
+      ar: '🎵 <b>إضافة إلى أغانيّ</b>\n\nأرسل ملفات الصوت <b>MP3</b> أو <b>M4A</b> هنا.\nالمتبقي اليوم: <b>' + remainingLabel + '</b>\n\nبعد الإرسال أرسل /done أو اضغط على <b>حفظ</b>:'
     };
     const labels = {
       fa: ['💾 ذخیره (0)', '❌ لغو'],
@@ -8027,7 +8027,7 @@ export function buildMiniAppHTML() {
         </span>
       </div>
       <div class="channel-gate-divider"></div>
-      <div id="channelGateTitle" class="channel-gate-title" data-i18n="joinChannelMsg">برای دسترسی به کتابخانه موزیک و پخش آنلاین، ابتدا در کانال رسمی عضو شوید.</div>
+      <div id="channelGateTitle" class="channel-gate-title" data-i18n="joinChannelMsg">برای دسترسی به پلی‌لیست‌های ابری، آهنگ‌های من و امکانات ویژه اعضا، ابتدا در کانال رسمی عضو شوید.</div>
     </a>
     <div id="channelGateAlert" class="channel-gate-alert" role="alert" aria-live="polite">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
@@ -8084,7 +8084,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261117v36';
+      var base = '/app/app.js?v=20261117v37';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -9378,7 +9378,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       sendingTg: 'در حال ارسال...', sentTg: 'به پی‌وی تلگرام ارسال شد', sendTgErr: 'خطا در ارسال', openFromBotErr: 'برای ارسال آهنگ، مینی‌اپ را از داخل ربات تلگرام باز کنید', connErr: 'خطای اتصال',
       themeChanged: 'پوسته تغییر یافت', playerModeChanged: 'حالت نمایش پلیر تغییر یافت', langChanged: 'زبان به فارسی تغییر یافت',
       selectedCount: '{n} انتخاب شده', songsCount: '{n} آهنگ', songSingle: '۱ آهنگ', plNamePrompt: 'نام پلی‌لیست را وارد کنید', refreshing: 'در حال بروزرسانی...',
-      channelGateName: 'کانال رسمی Grove Music', joinChannelMsg: 'برای دسترسی کامل به کتابخانه موزیک و امکانات ابری، در کانال رسمی عضو شوید.', joinChannelBtn: 'عضویت در کانال تلگرام', checkJoinBtn: 'تأیید عضویت و ورود', notMemberYet: 'عضویت شما در کانال @Grove_street_music هنوز تأیید نشده است.',
+      channelGateName: 'کانال رسمی Grove Music', joinChannelMsg: 'برای دسترسی به پلی‌لیست‌های ابری، آهنگ‌های من و امکانات ویژه اعضا، در کانال رسمی عضو شوید.', joinChannelBtn: 'عضویت در کانال تلگرام', checkJoinBtn: 'تأیید عضویت و ورود', notMemberYet: 'عضویت شما در کانال @Grove_street_music هنوز تأیید نشده است.',
       accessMember: 'عضو کامل', accessGuest: 'مهمان · پخش آزاد', accessChecking: 'در حال بررسی...', accessError: 'خطای موقت تأیید', retry: 'تلاش مجدد', continuePreview: 'ادامه در حالت پیش‌نمایش',
       previewLimitGateReason: 'سهمیه ۳ آهنگ کامل روزانه در حالت مهمان به پایان رسید. برای پخش نامحدود عضو کانال شوید!',
       featureGateReason: 'این قابلیت (ذخیره ابری، پلی‌لیست، کپی یا آپلود) مخصوص اعضای کانال است. بعد از عضویت، کار شما خودکار ادامه پیدا می‌کند.',
@@ -9469,7 +9469,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       sendingTg: 'Sending...', sentTg: 'Sent to Telegram', sendTgErr: 'Error sending', openFromBotErr: 'Open Mini App from the Telegram bot chat first', connErr: 'Connection error',
       themeChanged: 'Theme changed', playerModeChanged: 'Player mode changed', langChanged: 'Language changed to English',
       selectedCount: '{n} Selected', songsCount: '{n} songs', songSingle: '1 song', plNamePrompt: 'Enter playlist name', refreshing: 'Refreshing...',
-      channelGateName: 'Grove Music Official', joinChannelMsg: 'Join our official Telegram channel to unlock full playback, cloud playlists & uploads.', joinChannelBtn: 'Join Telegram Channel', checkJoinBtn: 'Verify Membership', notMemberYet: 'Your membership in @Grove_street_music has not been confirmed yet.',
+      channelGateName: 'Grove Music Official', joinChannelMsg: 'Join our official Telegram channel to unlock cloud playlists, My Songs uploads & member features.', joinChannelBtn: 'Join Telegram Channel', checkJoinBtn: 'Verify Membership', notMemberYet: 'Your membership in @Grove_street_music has not been confirmed yet.',
       accessMember: 'Full Member', accessGuest: 'Guest · Free playback', accessChecking: 'Checking...', accessError: 'Verify Error', retry: 'Retry', continuePreview: 'Continue Preview',
       previewLimitGateReason: 'You have played 3/3 free preview tracks today. Join @Grove_street_music for unlimited listening!',
       featureGateReason: 'Cloud playlists, copying, favorites sync & uploads require channel membership. Your action will resume automatically after joining.',
@@ -9560,7 +9560,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       sendingTg: 'Отправка...', sentTg: 'Отправлено в Telegram', sendTgErr: 'Ошибка отправки', openFromBotErr: 'Откройте Mini App через чат бота Telegram', connErr: 'Ошибка сети',
       themeChanged: 'Тема изменена', playerModeChanged: 'Режим плеера изменён', langChanged: 'Язык: Русский',
       selectedCount: 'Выбрано: {n}', songsCount: '{n} треков', songSingle: '1 трек', plNamePrompt: 'Введите название плейлиста', refreshing: 'Обновление...',
-      channelGateName: 'Официальный канал Grove Music', joinChannelMsg: 'Подпишитесь на официальный канал Telegram для безлимитного прослушивания и облачных плейлистов.', joinChannelBtn: 'Подписаться на канал', checkJoinBtn: 'Проверить подписку', notMemberYet: 'Вы ещё не подписались на канал @Grove_street_music.',
+      channelGateName: 'Официальный канал Grove Music', joinChannelMsg: 'Подпишитесь на официальный канал Telegram, чтобы открыть облачные плейлисты, «Мои треки» и функции участников.', joinChannelBtn: 'Подписаться на канал', checkJoinBtn: 'Проверить подписку', notMemberYet: 'Вы ещё не подписались на канал @Grove_street_music.',
       accessMember: 'Участник', accessGuest: 'Гость · свободное воспроизведение', accessChecking: 'Проверка...', accessError: 'Ошибка проверки', retry: 'Повторить', continuePreview: 'Продолжить предпросмотр',
       previewLimitGateReason: 'Дневной лимит 3/3 бесплатных трека исчерпан. Подпишитесь для безлимита!',
       featureGateReason: 'Облачные плейлисты, копирование и загрузки доступны участникам канала. Действие продолжится после подписки.',
@@ -9651,7 +9651,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       sendingTg: 'جارٍ الإرسال...', sentTg: 'تم الإرسال إلى تيليغرام', sendTgErr: 'خطأ في الإرسال', openFromBotErr: 'افتح التطبيق المصغر من محادثة البوت أولاً', connErr: 'خطأ في الاتصال',
       themeChanged: 'تم تغيير السمة', playerModeChanged: 'تم تغيير وضع المشغل', langChanged: 'تم تغيير اللغة للعربية',
       selectedCount: '{n} محدد', songsCount: '{n} أغنية', songSingle: 'أغنية واحدة', plNamePrompt: 'أدخل اسم القائمة', refreshing: 'جارٍ التحديث...',
-      channelGateName: 'قناة Grove Music الرسمية', joinChannelMsg: 'انضم إلى قناة تيليغرام الرسمية لفتح الاستماع غير المحدود وقوائم التشغيل السحابية.', joinChannelBtn: 'الانضمام إلى القناة', checkJoinBtn: 'تأكيد العضوية والمتابعة', notMemberYet: 'لم يتم تأكيد انضمامك إلى قناة @Grove_street_music بعد.',
+      channelGateName: 'قناة Grove Music الرسمية', joinChannelMsg: 'انضم إلى قناة تيليغرام الرسمية لفتح قوائم التشغيل السحابية و«أغانيّ» ومزايا الأعضاء.', joinChannelBtn: 'الانضمام إلى القناة', checkJoinBtn: 'تأكيد العضوية والمتابعة', notMemberYet: 'لم يتم تأكيد انضمامك إلى قناة @Grove_street_music بعد.',
       accessMember: 'عضو كامل', accessGuest: 'ضيف · تشغيل مجاني', accessChecking: 'جارٍ التحقق...', accessError: 'خطأ مؤقت', retry: 'إعادة المحاولة', continuePreview: 'متابعة المعاينة',
       previewLimitGateReason: 'انتهت الحصة اليومية (3/3 أغاني) لوضع الضيف. انضم للقناة للاستماع بلا حدود!',
       featureGateReason: 'القوائم السحابية والنسخ والرفع تتطلب الاشتراك في القناة. سيتم إكمال طلبك تلقائياً بعد الانضمام.',
@@ -10450,17 +10450,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return Boolean(state.isMember || state.isAdmin);
   }
 
-  function applyTheme(themeName) {
+  function applyTheme(themeName, opts) {
     var nextTheme = normalizeThemeName(themeName);
-    // Midnight is the only free theme. A locked theme is remembered as the
-    // user's requested preference and is applied immediately after successful
-    // membership verification, rather than being silently discarded.
+    var isUserInitiated = Boolean(opts && opts.userInitiated);
+    // Midnight is the only free theme. Non-interactive startup/restore calls
+    // silently fall back to Midnight so the channel gate never appears on boot.
     if (!hasMemberFeatureAccess() && nextTheme !== 'midnight') {
       safeStore.set('gm_pref_theme', nextTheme);
-      state.pendingGateAction = function () { applyTheme(nextTheme); };
-      updateOptionsLabels();
-      openContextualGate('featureGateReason', state.pendingGateAction);
-      return false;
+      if (isUserInitiated) {
+        state.pendingGateAction = function () { applyTheme(nextTheme, { userInitiated: true }); };
+        updateOptionsLabels();
+        openContextualGate('featureGateReason', state.pendingGateAction);
+        return false;
+      }
+      nextTheme = 'midnight';
     }
 
     var pal = THEME_PALETTES[nextTheme] || THEME_PALETTES.violet;
@@ -11690,7 +11693,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (typeof showChannelGate === 'function') showChannelGate();
   }
 
-  function handleApiMembershipDenied(res, data, pendingAction, reasonKey) {
+  function handleApiMembershipDenied(res, data, pendingAction, reasonKey, opts) {
     if (data && data.guestToken) saveGuestToken(data.guestToken);
     if (data && data.guestPreview) {
       state.guestPreview = data.guestPreview;
@@ -11699,7 +11702,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (res && res.status === 503 && data && data.transient) {
       state.accessState = 'tg_unavailable';
       updateAccessStatusPill();
-      showToast(t('accessError'), '⚠️');
+      if (!(opts && opts.silent)) showToast(t('accessError'), '⚠️');
       return true;
     }
     if (res && res.status === 403 && data && (data.error === 'NOT_CHANNEL_MEMBER' || data.error === 'PREVIEW_LIMIT_REACHED' || data.error === 'STREAM_AUTH_REQUIRED')) {
@@ -11711,8 +11714,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         enforceMembershipLossRestrictions();
         updateAccessStatusPill();
       }
-      var rk = reasonKey || (data.error === 'PREVIEW_LIMIT_REACHED' ? 'previewLimitGateReason' : 'featureGateReason');
-      openContextualGate(rk, pendingAction || null);
+      if (!(opts && opts.silent)) {
+        var rk = reasonKey || (data.error === 'PREVIEW_LIMIT_REACHED' ? 'previewLimitGateReason' : 'featureGateReason');
+        openContextualGate(rk, pendingAction || null);
+      }
       return true;
     }
     return false;
@@ -13399,13 +13404,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
   }
 
-  function applyPlayerMode(mode) {
+  function applyPlayerMode(mode, opts) {
     var nextMode = String(mode || 'cover');
-    // Cover Art is the only free player visualizer.
+    var isUserInitiated = Boolean(opts && opts.userInitiated);
+    // Cover Art is the only free player visualizer. Non-interactive boot/restore
+    // calls silently stay on Cover Art without opening the channel gate.
     if (!hasMemberFeatureAccess() && nextMode !== 'cover') {
-      updateOptionsLabels();
-      openContextualGate('featureGateReason', function () { applyPlayerMode(nextMode); });
-      return false;
+      if (isUserInitiated) {
+        updateOptionsLabels();
+        openContextualGate('featureGateReason', function () { applyPlayerMode(nextMode, { userInitiated: true }); });
+        return false;
+      }
+      nextMode = 'cover';
     }
     state.playerMode = nextMode;
     safeStore.set('gm_player_mode', nextMode);
@@ -14242,7 +14252,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             state.currentSong = prevSongRef;
             updatePlayerUI(prevSongRef);
           }
-          if (handleApiMembershipDenied(stRes, stData, function () { playSong(song, opts); }, stData && stData.error === 'PREVIEW_LIMIT_REACHED' ? 'previewLimitGateReason' : 'featureGateReason')) return;
           if (typeof showToast === 'function') showToast(t('audioLoadFailed'), '⚠️');
           return;
         }
@@ -16070,8 +16079,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var lyricsFetchDelayTimer = 0;
   var lyricsLoadTimeoutTimer = 0;
 
-  async function loadLyricsForSong(song, forceWithDuration) {
+  async function loadLyricsForSong(song, forceWithDuration, opts) {
     if (!song) return;
+    if (!hasMemberFeatureAccess() && !(opts && opts.interactive)) {
+      state.lastLyricsState = 'notFound';
+      state.lyrics = [];
+      state.lyricsRawPlain = '';
+      if (lyricsContentEl) {
+        lyricsContentEl.classList.remove('has-lines', 'lyrics-plain-mode');
+        lyricsContentEl.innerHTML = '<div class="lyrics-empty-state">' + t('lyricsNotFound') + '</div>';
+      }
+      return;
+    }
     if (lyricsFetchDelayTimer) {
       clearTimeout(lyricsFetchDelayTimer);
       lyricsFetchDelayTimer = 0;
@@ -16140,7 +16159,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var res = await fetch(lUrl, lFetchOpts);
         if (myLyricsSeq !== lyricsLoadSeq) return;
         data = await res.json();
-        if (handleApiMembershipDenied(res, data)) return;
+        if (handleApiMembershipDenied(res, data, null, 'memberGateReason', { silent: !(opts && opts.interactive) })) return;
         if (myLyricsSeq !== lyricsLoadSeq) return;
         if (data && (data.notFound || ((data.lyrics || data.plain) && (data.synced || durBucket > 0)))) {
           smartCacheWriteJson(lCacheKey, data);
@@ -18375,7 +18394,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var res = await fetch(u, { cache: 'no-store', headers: buildAuthHeaders() });
       if (res.status === 403) {
         var errMy = await res.json().catch(function () { return null; });
-        if (handleApiMembershipDenied(res, errMy, function () { switchTab('tabMySongs'); }, 'memberGateReason')) return;
+        if (handleApiMembershipDenied(res, errMy, function () { switchTab('tabMySongs'); }, 'memberGateReason', { silent: silent })) return;
       }
       if (!res.ok) return;
       var d = await res.json();
@@ -18781,8 +18800,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     } catch (e) {}
   }
 
-  async function syncPlaylistsToCloud(force) {
+  async function syncPlaylistsToCloud(force, opts) {
     if (!state.isMember && !state.isAdmin) return;
+    var isSilentSync = Boolean(opts && opts.silent);
     var uidStr = String(currentUserId || '').trim();
     if (!uidStr || uidStr === 'guest') return;
     if (!force && state.playlistsSyncedUid === uidStr) return;
@@ -18802,7 +18822,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         });
         if (getRes.status === 403) {
           var gErr = await getRes.json().catch(function () { return null; });
-          handleApiMembershipDenied(getRes, gErr);
+          handleApiMembershipDenied(getRes, gErr, null, 'featureGateReason', { silent: isSilentSync });
           return;
         }
         if (!getRes.ok) return;
@@ -18838,7 +18858,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       });
       if (res.status === 403) {
         var err = await res.json().catch(function () { return null; });
-        handleApiMembershipDenied(res, err);
+        handleApiMembershipDenied(res, err, null, 'featureGateReason', { silent: isSilentSync });
         return;
       }
       if (!res.ok) return;
@@ -21883,14 +21903,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   });
   document.querySelectorAll('#paneThemes .settings-row-card').forEach(function (row) {
     row.addEventListener('click', function () {
-      if (applyTheme(row.getAttribute('data-theme'))) {
+      if (applyTheme(row.getAttribute('data-theme'), { userInitiated: true })) {
         showToast(t('themeChanged'), '🎨');
       }
     });
   });
   document.querySelectorAll('#panePlayer .settings-row-card').forEach(function (row) {
     row.addEventListener('click', function () {
-      if (applyPlayerMode(row.getAttribute('data-player-mode'))) {
+      if (applyPlayerMode(row.getAttribute('data-player-mode'), { userInitiated: true })) {
         showToast(t('playerModeChanged'), '🎛');
       }
     });
@@ -22552,10 +22572,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             cache: 'no-store',
             headers: buildAuthHeaders()
           });
-          if (res.status === 403) {
-            var errSong = await res.json().catch(function () { return null; });
-            if (handleApiMembershipDenied(res, errSong)) return;
-          }
           if (!res.ok) return;
           d = await res.json();
           if (d && d.ok && d.song) smartCacheWriteJson(songKey, d);
@@ -22832,7 +22848,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     fetchDiscoverPlaylists();
     if (state.isMember || state.isAdmin) {
       fetchMySongs({ forceNetwork: true, silent: true });
-      syncPlaylistsToCloud();
+      syncPlaylistsToCloud(false, { silent: true });
       syncFavoritesToCloud();
     }
     var deepLinkJob = handleStartupDeepLink();
@@ -22894,7 +22910,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         updateAccessStatusPill();
         hideChannelGate();
         bootAppContent();
-        syncPlaylistsToCloud();
+        syncPlaylistsToCloud(false, { silent: true });
         syncFavoritesToCloud();
         fetchMySongs({ forceNetwork: true, silent: true });
         if (typeof state.pendingGateAction === 'function') {
