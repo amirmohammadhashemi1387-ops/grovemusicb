@@ -6236,7 +6236,7 @@ export function buildMiniAppHTML() {
     .mini-player.dragging-player { transition: none !important; will-change: transform, opacity; }
     .sheet-handle-zone, .sheet-header-row, .player-top-bar, .visualizer-area, .player-meta, #miniPlayer, #miniPlayer .mini-avatar, #miniPlayer .mini-info, #miniPlayer .mini-title, #miniPlayer .mini-artist, #miniPlayer .mini-controls { touch-action: none; }
     .mini-player.active { display: flex; }
-    body.pl-detail-open .mini-player, body.daily-mix-open .mini-player { bottom: calc(var(--safe-bottom) + 14px); }
+    body.pl-detail-open .mini-player, body.shared-pl-open .mini-player, body.daily-mix-open .mini-player { bottom: calc(var(--safe-bottom) + 14px); }
     .mini-player.context-lowered { bottom: calc(var(--safe-bottom) + 14px) !important; }
     .mini-wave-bar { position: absolute; top: 0; left: 10px; right: 10px; height: 3.5px; pointer-events: none; overflow: hidden; border-radius: 999px; background: var(--mini-bar-track, rgba(255, 255, 255, 0.12)); }
     .mini-progress-fill { width: 100%; height: 100%; border-radius: 999px; background: var(--mini-bar-fill, linear-gradient(90deg, #c084fc, #f472b6, #22d3ee)); box-shadow: 0 0 10px color-mix(in srgb, var(--primary) 75%, transparent); transform-origin: left center; transform: scaleX(0); transition: transform 0.14s linear; }
@@ -8084,7 +8084,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261116v35';
+      var base = '/app/app.js?v=20261117v36';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -10175,6 +10175,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // actual choice. This prevents refreshes from converting Classic to Glass
     // (or destroying a saved Glass preference) during the access bootstrap.
     applyLyricsStyle('classic', { silent: true, runtimeOnly: true });
+    if (state.activeTab === 'tabMySongs' && typeof switchTab === 'function') {
+      switchTab('tabLibrary');
+    }
     updateOptionsLabels();
   }
 
@@ -13443,6 +13446,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     document.getElementById('miniVinylImg').src = miniCoverUrl;
     document.getElementById('miniPlayer').classList.add('active');
     document.body.classList.add('has-mini-player');
+    if (typeof syncMiniPlayerOverlayPosition === 'function') syncMiniPlayerOverlayPosition();
     document.getElementById('playerTitle').textContent = song.title;
     document.getElementById('playerArtist').textContent = song.artist || 'Grove Music';
     document.getElementById('playerCoverImg').src = coverUrl;
@@ -13453,7 +13457,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var lyrBackdropEl = document.getElementById('lyricsBackdropImg');
     if (lyrBackdropEl) lyrBackdropEl.src = miniCoverUrl || coverUrl;
     updateFavoriteButtonsForSong(song);
-    applyPlayerMode(state.playerMode);
+    applyPlayerMode(hasMemberFeatureAccess() ? state.playerMode : 'cover');
     syncTimeLabels();
   }
 
@@ -18338,6 +18342,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var forceNet = Boolean(opts && opts.forceNetwork);
     var silent = Boolean(opts && opts.silent);
     if (state.mySongsLoading) return;
+    if (!hasMemberFeatureAccess()) return;
     currentUserId = resolveClientUserId();
     // Hydrate from synchronous snapshot if state is still empty (or uid resolved late)
     if (!state.mySongsLoaded || _mySongsHydratedUid !== String(currentUserId || 'guest')) {
@@ -18370,7 +18375,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var res = await fetch(u, { cache: 'no-store', headers: buildAuthHeaders() });
       if (res.status === 403) {
         var errMy = await res.json().catch(function () { return null; });
-        if (handleApiMembershipDenied(res, errMy)) return;
+        if (handleApiMembershipDenied(res, errMy, function () { switchTab('tabMySongs'); }, 'memberGateReason')) return;
       }
       if (!res.ok) return;
       var d = await res.json();
@@ -19661,7 +19666,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function syncMiniPlayerOverlayPosition() {
     var mini = document.getElementById('miniPlayer');
     if (!mini) return;
-    var lowered = document.body.classList.contains('pl-detail-open') || document.body.classList.contains('daily-mix-open');
+    var lowered = document.body.classList.contains('pl-detail-open') ||
+      document.body.classList.contains('shared-pl-open') ||
+      document.body.classList.contains('daily-mix-open');
     mini.classList.toggle('context-lowered', lowered);
   }
 
@@ -20861,6 +20868,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     renderSharedPlaylistView();
     var view = document.getElementById('sharedPlaylistView');
     if (!view) return;
+    document.body.classList.add('shared-pl-open');
+    syncMiniPlayerOverlayPosition();
     view.style.display = 'flex';
     view.style.visibility = 'visible';
     view.inert = false;
@@ -20883,6 +20892,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   function closeSharedPlaylistView() {
     state.sharedPlaylist = null;
+    document.body.classList.remove('shared-pl-open');
+    syncMiniPlayerOverlayPosition();
     var view = document.getElementById('sharedPlaylistView');
     if (!view) return;
     view.classList.remove('open');
@@ -22147,11 +22158,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   /* Tabs, Search, Chips, Refresh, Pagination & Two-way Lang Sync */
   var tabScrollPositions = Object.create(null);
   function switchTab(tabId) {
+    if (tabId === 'tabMySongs' && !hasMemberFeatureAccess()) {
+      openContextualGate('memberGateReason', function () {
+        switchTab('tabMySongs');
+      });
+      return;
+    }
     var previousTabId = state.activeTab;
     if (previousTabId) {
       tabScrollPositions[previousTabId] = Math.max(0, window.scrollY || window.pageYOffset || 0);
     }
     if (state.openPlaylistId != null) closePlaylistDetail();
+    if (state.sharedPlaylist != null) closeSharedPlaylistView();
+    if (document.body.classList.contains('daily-mix-open')) closeDailyMixView();
     if (tabId !== 'tabPlaylists' && state.plSelectMode) exitPlaylistSelectMode();
     document.querySelectorAll('.nav-item').forEach(function (n) {
       n.classList.toggle('active', n.getAttribute('data-tab') === tabId);
@@ -22985,7 +23004,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (typeof loadLyricsForSong === 'function') {
         try { loadLyricsForSong(parsed.song); } catch (eLyr) {}
       }
-      if (parsed.activeTab && parsed.activeTab !== state.activeTab) {
+      if (parsed.activeTab && parsed.activeTab !== state.activeTab && (parsed.activeTab !== 'tabMySongs' || hasMemberFeatureAccess())) {
         var tabBtn = document.querySelector('.nav-item[data-tab="' + parsed.activeTab + '"]');
         if (tabBtn) tabBtn.click();
       }
