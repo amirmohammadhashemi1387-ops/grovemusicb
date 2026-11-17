@@ -10217,14 +10217,33 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   var lyricsStyleServerSyncInFlight = null;
   var LYRICS_STYLE_CLOUD_KEY = 'lyrics_view_style_v1';
+  function lyricsStyleApiUrl() {
+    var base = '/api/prefs/lyrics-style';
+    try {
+      var params = new URLSearchParams();
+      currentUserId = resolveClientUserId();
+      var uid = String(currentUserId || '').trim();
+      var sig = String(currentUserSig || safeStore.get('gm_sig', '') || '').trim();
+      if (uid && uid !== 'guest') params.set('uid', uid);
+      if (sig) params.set('sig', sig);
+      var query = params.toString();
+      return query ? base + '?' + query : base;
+    } catch (e) { return base; }
+  }
   function lyricsStyleAuthHeaders(jsonBody) {
-    // Use the same authentication fallback as the rest of the Mini App.
-    // Official Telegram clients provide signed initData, while some alternate
-    // clients may only preserve the signed uid/sig query parameters added by
-    // buildMiniAppUrl(). Sending only initData made this endpoint return 401
-    // in those clients, so style preferences were never loaded or saved.
+    // Keep both authenticated headers and signed URL parameters. A few
+    // alternate Telegram WebViews do not consistently forward custom headers,
+    // while the signed uid/sig query fallback is already supported server-side.
     var headers = jsonBody ? { 'Content-Type': 'application/json' } : {};
     return buildAuthHeaders(headers);
+  }
+  function lyricsStyleAuthBody(style) {
+    currentUserId = resolveClientUserId();
+    return {
+      lyricsViewStyle: style,
+      uid: currentUserId && currentUserId !== 'guest' ? currentUserId : '',
+      sig: String(currentUserSig || safeStore.get('gm_sig', '') || '')
+    };
   }
   function normalizeLyricsStyle(value) {
     if (value === 'old' || value === 'classic') return 'classic';
@@ -10263,49 +10282,78 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       } catch (e) { clearTimeout(timer); resolve(false); }
     });
   }
+  function getExplicitLocalLyricsStyle() {
+    var candidates = [
+      safeStore.get('lyrics_view_style_v1', ''),
+      safeStore.get('gm_lyrics_style_user_v2', ''),
+      safeStore.get('gm_pref_lyrics_style', '')
+    ];
+    for (var i = 0; i < candidates.length; i++) {
+      var value = normalizeLyricsStyle(String(candidates[i] || '').trim());
+      if (value) return value;
+    }
+    var cookieValue = normalizeLyricsStyle(readLyricsStyleCookie());
+    return cookieValue || '';
+  }
   async function syncLyricsStylePreferenceFromServer() {
     if (lyricsStyleServerSyncInFlight) return lyricsStyleServerSyncInFlight;
     lyricsStyleServerSyncInFlight = (async function () {
       try {
-        // Telegram CloudStorage is checked first, as requested. If it contains
-        // a valid explicit selection, mirror it to local storage and server.
-        var cloudStyle = await getLyricsStyleFromCloud();
-        if (cloudStyle) {
-          if (cloudStyle === 'glass' && !hasMemberFeatureAccess()) return false;
-          applyLyricsStyle(cloudStyle, { silent: true, remember: true });
-          saveLyricsStylePreferenceToServer(cloudStyle);
-          return true;
-        }
-        var response = await fetch('/api/prefs/lyrics-style', {
+        // D1 is authoritative. CloudStorage in some alternate clients can
+        // return stale/default values; it must never overwrite a saved server
+        // preference when the server already has an explicit selection.
+        var response = await fetch(lyricsStyleApiUrl(), {
           method: 'GET', headers: lyricsStyleAuthHeaders(false), cache: 'no-store'
         });
-        var data = await response.json();
-        if (!response.ok || !data || !data.ok) return false;
-        if (data.hasPreference === false) {
-          // First migration: retain the already-selected local preference.
-          saveLyricsStylePreferenceToServer(state.lyricsStyle);
-          saveLyricsStyleToCloud(state.lyricsStyle);
+        if (response.ok) {
+          var data = await response.json();
+          if (data && data.ok) {
+            var serverStyle = normalizeLyricsStyle(data.lyricsViewStyle);
+            var hasServerChoice = data.hasPreference !== false && Boolean(serverStyle);
+            if (hasServerChoice) {
+              if (serverStyle === 'glass' && !hasMemberFeatureAccess()) return false;
+              applyLyricsStyle(serverStyle, { silent: true, remember: true });
+              saveLyricsStyleToCloud(serverStyle);
+              return true;
+            }
+            // Migration path only: consult local/cloud stores when D1 has no
+            // explicit user choice. Never mirror a cloud default over D1.
+            var localStyle = getExplicitLocalLyricsStyle();
+            var cloudStyle = localStyle ? '' : await getLyricsStyleFromCloud();
+            var migratedStyle = localStyle || cloudStyle;
+            if (migratedStyle) {
+              if (migratedStyle === 'glass' && !hasMemberFeatureAccess()) return false;
+              applyLyricsStyle(migratedStyle, { silent: true, remember: true });
+              await saveLyricsStylePreferenceToServer(migratedStyle);
+              saveLyricsStyleToCloud(migratedStyle);
+            }
+            return true;
+          }
+        }
+
+        // Server unavailable / unauthenticated: use device-local fallback only.
+        // Do not write an unverified local value to another user's D1 record.
+        var fallbackLocal = getExplicitLocalLyricsStyle();
+        var fallbackCloud = fallbackLocal ? '' : await getLyricsStyleFromCloud();
+        var fallbackStyle = fallbackLocal || fallbackCloud;
+        if (fallbackStyle && (fallbackStyle !== 'glass' || hasMemberFeatureAccess())) {
+          applyLyricsStyle(fallbackStyle, { silent: true, remember: true });
           return true;
         }
-        var serverStyle = normalizeLyricsStyle(data.lyricsViewStyle);
-        if (!serverStyle) return false;
-        if (serverStyle === 'glass' && !hasMemberFeatureAccess()) return false;
-        applyLyricsStyle(serverStyle, { silent: true, remember: true });
-        saveLyricsStyleToCloud(serverStyle);
-        return true;
       } catch (e) { return false; }
       finally { lyricsStyleServerSyncInFlight = null; }
+      return false;
     })();
     return lyricsStyleServerSyncInFlight;
   }
   function saveLyricsStylePreferenceToServer(style) {
     var wireStyle = style === 'classic' ? 'old' : 'glass';
     try {
-      fetch('/api/prefs/lyrics-style', {
+      return fetch(lyricsStyleApiUrl(), {
         method: 'POST', headers: lyricsStyleAuthHeaders(true),
-        body: JSON.stringify({ lyricsViewStyle: wireStyle }), keepalive: true
-      }).catch(function () {});
-    } catch (e) {}
+        body: JSON.stringify(lyricsStyleAuthBody(wireStyle)), keepalive: true
+      }).then(function (response) { return response.ok; }).catch(function () { return false; });
+    } catch (e) { return Promise.resolve(false); }
   }
 
   function hasMemberFeatureAccess() {
