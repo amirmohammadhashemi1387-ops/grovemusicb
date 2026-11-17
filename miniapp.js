@@ -10218,9 +10218,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var lyricsStyleServerSyncInFlight = null;
   var LYRICS_STYLE_CLOUD_KEY = 'lyrics_view_style_v1';
   function lyricsStyleAuthHeaders(jsonBody) {
-    var headers = { 'x-telegram-init-data': (TG && TG.initData) || '' };
-    if (jsonBody) headers['Content-Type'] = 'application/json';
-    return headers;
+    // Use the same authentication fallback as the rest of the Mini App.
+    // Official Telegram clients provide signed initData, while some alternate
+    // clients may only preserve the signed uid/sig query parameters added by
+    // buildMiniAppUrl(). Sending only initData made this endpoint return 401
+    // in those clients, so style preferences were never loaded or saved.
+    var headers = jsonBody ? { 'Content-Type': 'application/json' } : {};
+    return buildAuthHeaders(headers);
   }
   function normalizeLyricsStyle(value) {
     if (value === 'old' || value === 'classic') return 'classic';
