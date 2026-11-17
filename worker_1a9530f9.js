@@ -1,0 +1,3852 @@
+// ============================================================================
+// Grove Music Bot — v6.2 "Violet Ultra" (Full Features + Fixes)
+// ============================================================================
+
+import {
+  GENRE_ORDER,
+  computeDailyMixPlan,
+  handleMiniApp,
+  mapGenresToMiniAppTabs,
+  normalizeArtistTitle,
+  scoreLyricsCandidate,
+  signAudioStreamToken
+} from './miniapp.js';
+
+const CHANNEL_ID = '@Grove_street_music';
+const CHANNEL_USERNAME = 'Grove_street_music';
+const BOT_USERNAME = 'grovemusicbot';
+export const ADMIN_IDS = [1113439693, 8480671643];
+export const isAdminUser = id => ADMIN_IDS.includes(Number(id));
+const APIFY_ACTOR = 'dev00~shazam-song-recognition-api';
+// Channel posts cannot launch a Telegram Web App directly. Deep-link to the bot;
+// after the user starts the bot, it sends a private message with a real web_app button.
+const MINI_LINK = 'https://t.me/' + BOT_USERNAME + '?start=open_app';
+
+const cfg = e => ({
+  BOT_TOKEN: e.BOT_TOKEN,
+  LASTFM: e.LASTFM_API_KEY,
+  SP_ID: e.SPOTIFY_CLIENT_ID,
+  SP_SEC: e.SPOTIFY_CLIENT_SECRET,
+  APIFY: String(e.APIFY_TOKENS || '').split(',').map(s => s.trim()).filter(Boolean)
+});
+
+const T = {
+  fa: {
+    welcome: '👋 به ربات موسیقی Grove خوش آمدید!\n\n🎧 ',
+    welcome_sub: 'از دکمه‌های زیر استفاده کنید:',
+    lang_changed: '✅ زبان به فارسی تغییر یافت.',
+    language_prompt: '🌐 زبان مورد نظر خود را انتخاب کنید:',
+    join_req: 'برای دسترسی به ربات و مینی‌اپ، ابتدا در کانال رسمی عضو شوید:',
+    join_btn: 'عضویت در کانال تلگرام',
+    check_join: 'تأیید عضویت و ورود',
+    joined: 'عضویت شما تأیید شد.',
+    not_joined: 'شما هنوز در کانال رسمی عضو نشده‌اید.',
+    search_btn: '🔍 جستجوی آهنگ',
+    search_prompt: '🔍 نام آهنگ یا خواننده را بفرستید:',
+    no_results: '❌ هیچ آهنگی یافت نشد.',
+    results: '🔍 نتایج جستجو: ',
+    cancel: '❌ لغو',
+    link_btn: '🎵 مشاهده در کانال',
+    sent: '✅ ارسال شد!',
+    post_channel: '📤 ارسال به کانال',
+    send_now: '🚀 فوری',
+    m15: '⏰ ۱۵ دقیقه',
+    m30: '⏰ ۳۰ دقیقه',
+    h1: '⏰ ۱ ساعت',
+    h2: '⏰ ۲ ساعت',
+    imported: '✅ اضافه شد',
+    import_prompt: '📥 حالت ایمپورت فعال شد. آهنگ بفرستید و در آخر /done بزنید.',
+    import_done: '✅ ایمپورت تمام شد.',
+    other_versions: '🎵 سایر نسخه‌ها',
+    add_version: '➕ افزودن نسخه',
+    del_versions: '🗑 حذف نسخه',
+    select_version: '🎵 نسخه را انتخاب کنید:',
+    no_versions: '❌ نسخه دیگری ثبت نشده است.',
+    done: '✅ اتمام',
+    cancel_op: '❌ لغو',
+    close: '🔙 بستن',
+    del_title: '🗑 حذف کن: ',
+    all_del: '🗑 همه نسخه‌ها حذف شدند',
+    del_prefix: '❌ ',
+    ver_recv: '✅ نسخه دریافت شد. فایل بعدی:',
+    send_files: '📥 ورژن‌های دیگر را بفرستید.\nبرای پایان، دستور /done را بزنید.',
+    now_playing: '🎶 Now Playing',
+    artist: '👤 Artist:',
+    title: '🎵 Title:',
+    released: '📅 Released:',
+    lyrics: '📜 Lyrics:',
+    genres: '🎼 Genres:',
+    album_label: '💿 Album:',
+    join_us: 'عضویت',
+    myid: '🆔 آیدی:',
+    rec_error: '⚠️ خطا در پردازش صوت.',
+    not_found: '❌ آهنگ شناسایی نشد.',
+    bulkfix: '📦 حالت تعمیر لینک فعال شد.\n\nپست‌های کانال را فوروارد کنید.\nبرای پایان /done بزنید.',
+    bulkfix_done: '✅ حالت تعمیر لینک بسته شد.',
+    link_added: '✅ لینک ثبت شد.',
+    bulkfix_updated: '✅ آپدیت شد',
+    bulkfix_notfound: '⚠️ در دیتابیس پیدا نشد:',
+    invalid_link: '❌ لینک نامعتبر.',
+    not_found_name: '❌ پیدا نشد: ',
+    db_status: '🗄 وضعیت دیتابیس',
+    usage_setmsg: '📝 روش استفاده:\n/setmsg <rowid> <msg_id>',
+    usage_addlink: '📝 روش استفاده:\n/addlink <link> <song name>',
+    usage_setgenre: '📝 روش استفاده:\n/setgenre <song name> | <genre>\nیا /setgenre #12 | Phonk',
+    must_be_numbers: '❌ اعداد باید معتبر باشند.',
+    row_not_found: '❌ ردیف پیدا نشد: ',
+    updated: '✅ آپدیت شد:',
+    no_rows: '❌ ردیفی یافت نشد: ',
+    dedupe_start: '🔄 اصلاح تکراری‌ها...',
+    dedupe_done: '✅ اصلاح تکراری تمام شد.',
+    stats_title: '📊 آمار دیتابیس',
+    stats_total: 'کل آهنگ‌ها:',
+    stats_linked: 'دارای لینک کانال:',
+    stats_missing: 'فاقد لینک کانال:',
+    stats_top: 'برترین خواننده‌ها:',
+    random_empty: '❌ آهنگی در دیتابیس نیست.',
+    purge_start: '🧹 در حال پاکسازی تگ‌های اضافی...',
+    purge_done: '✅ پاکسازی تگ‌ها تمام شد!',
+    video_received: '🎬 ویدیو دریافت شد. لطفاً نام خواننده و آهنگ (یا لینک) را بفرستید تا کپشن اختصاصی و دکمه‌های ارسال آماده شود.',
+    document_received: '📥 سند/فایل دریافت شد. در صورت امکان فایل صوتی موزیک (MP3) بفرستید.',
+    video_success: '✅ ویدیو / پست کانال با موفقیت به آهنگ <b>{song}</b> متصل شد و کپشن آن تنظیم گردید!',
+    song_not_found_db: '❌ آهنگ در دیتابیس پیدا نشد.',
+    invalid_link_format: '❌ فرمت لینک اشتباه است.',
+    app_btn: '🟣 مینی پلیر',
+    only_private: '⚠️ این دستور فقط در چت خصوصی ربات کار می‌کند.',
+    player_prompt: '🎧 برای پخش آنلاین آهنگ‌ها، اجرای بازی ریتمیک و مشاهده متن ترانه‌ها روی دکمه زیر بزنید:',
+    my_files: '📁 فایل‌های من',
+    support: '✉️ پشتیبانی',
+    upload_url: '📤 آپلود از لینک',
+    help: '❓ راهنما',
+    help_text: '❓ راهنمای ربات Grove Music:\n\n🎧 از طریق دکمه «مینی پلیر» می‌توانید به کتابخانه کامل موزیک‌ها، پلیر پیشرفته، متن ترانه‌ها و بازی ریتمیک نئونی دسترسی داشته باشید.\n\n🔍 همچنین می‌توانید نام خواننده یا آهنگ را مستقیماً در چت بفرستید تا جستجو شود.',
+    support_text: '💬 پشتیبانی و کانال رسمی:\n\nhttps://t.me/Grove_street_music',
+    upload_instructions: '📥 برای ارسال و ذخیره موزیک در ربات، کافی است فایل صوتی (MP3) یا لینک مستقیم آن را بفرستید.',
+    my_files_text: '📁 بخش فایل‌ها و موزیک‌های شما:\n\nبرای دسترسی به کتابخانه کامل، پلی‌لیست‌ها و علاقه‌مندی‌ها، روی دکمه مینی پلیر کلیک کنید.',
+    change_link_btn: '🔗 عوض کردن لینک چنل',
+    add_link_btn: '🔗 اضافه کردن لینک',
+    failed_songs_btn: '⚠️ آهنگ های ناموفق',
+    ask_channel_link: '🔗 لینک جدید پست کانال را برای آهنگ زیر ارسال کنید:\n\n🎵 <b>{song}</b>\n\nمثال: <code>https://t.me/Grove_street_music/123</code>',
+    link_updated: '✅ لینک کانال برای <b>{song}</b> با موفقیت بروزرسانی شد!',
+    link_cancelled: '❌ تغییر لینک کانال لغو شد.',
+    no_failed_songs: '✅ همه آهنگ‌ها دارای لینک کانال هستند و هیچ آهنگ ناموفقی وجود ندارد.',
+    failed_songs_header: '⚠️ <b>آهنگ‌های فاقد لینک کانال ({n}):</b>\nبرای هر آهنگ روی «اضافه کردن لینک» بزنید:',
+    next_failed_btn: '➡️ صفحه بعدی آهنگ‌های ناموفق',
+    mysongs_prompt: '🎵 <b>افزودن به آهنگ‌های من</b>\n\nفایل‌های صوتی <b>MP3</b> یا <b>M4A</b> خود را ارسال کنید تا فوراً به کتابخانه آهنگ‌های شما افزوده شوند.\nسهمیه امروز شما: <b>{rem}</b>',
+    mysongs_quota_full: '⚠️ سهمیه روزانه شما (۱۰ آهنگ در روز به وقت تهران) تکمیل شده است.',
+    mysongs_bad_format: '⚠️ فقط فایل‌های صوتی <b>MP3</b> یا <b>M4A</b> پذیرفته می‌شوند.',
+    mysongs_added: '✅ آهنگ <b>{song}</b> به آهنگ‌های شما افزوده شد!',
+    mysongs_save_btn: '💾 ذخیره',
+    mysongs_cancel_btn: '❌ لغو',
+    mysongs_empty_draft: '⚠️ فایلی یافت نشد.',
+    mysongs_saved: '✅ آهنگ با موفقیت در «آهنگ‌های من» ثبت شد!',
+    mysongs_cancelled: '❌ عملیات لغو شد.',
+    mysongs_open_btn: '🎵 مشاهده در آهنگ‌های من'
+  },
+  en: {
+    welcome: '👋 Welcome to Grove Music Bot!\n\n🎧 ',
+    welcome_sub: 'Use the buttons below:',
+    lang_changed: '✅ Language changed to English.',
+    language_prompt: '🌐 Select your language:',
+    join_req: 'Please join our official channel to continue:',
+    join_btn: 'Join @Grove_street_music',
+    check_join: 'Verify Membership',
+    joined: 'Membership confirmed.',
+    not_joined: 'You have not joined the channel yet.',
+    search_btn: '🔍 Search Songs',
+    search_prompt: '🔍 Send song title or artist:',
+    no_results: '❌ No songs found.',
+    results: '🔍 Search Results: ',
+    cancel: '❌ Cancel',
+    link_btn: '🎵 View in Channel',
+    sent: '✅ Sent!',
+    post_channel: '📤 Post to Channel',
+    send_now: '🚀 Post Now',
+    m15: '⏰ 15 min',
+    m30: '⏰ 30 min',
+    h1: '⏰ 1 hour',
+    h2: '⏰ 2 hours',
+    imported: '✅ Added',
+    import_prompt: '📥 Import mode activated. Send audio files and /done when finished.',
+    import_done: '✅ Import completed.',
+    other_versions: '🎵 Other Versions',
+    add_version: '➕ Add Version',
+    del_versions: '🗑 Delete Version',
+    select_version: '🎵 Select version:',
+    no_versions: '❌ No other versions.',
+    done: '✅ Done',
+    cancel_op: '❌ Cancel',
+    close: '🔙 Close',
+    del_title: '🗑 Delete: ',
+    all_del: '🗑 All deleted',
+    del_prefix: '❌ ',
+    ver_recv: '✅ Version received. Next file:',
+    send_files: '📥 Send the other versions.\nWhen finished, send /done.',
+    now_playing: '🎶 Now Playing',
+    artist: '👤 Artist:',
+    title: '🎵 Title:',
+    released: '📅 Released:',
+    lyrics: '📜 Lyrics:',
+    genres: '🎼 Genres:',
+    album_label: '💿 Album:',
+    join_us: 'Join',
+    myid: '🆔 ID:',
+    rec_error: '⚠️ Error recognizing audio.',
+    not_found: '❌ Song not recognized.',
+    bulkfix: '📦 Link Fix Mode.\n\nForward channel posts here.\nSend /done when finished.',
+    bulkfix_done: '✅ Link Fix Mode closed.',
+    link_added: '✅ Link added.',
+    bulkfix_updated: '✅ Updated',
+    bulkfix_notfound: '⚠️ Not found in DB:',
+    invalid_link: '❌ Invalid link.',
+    not_found_name: '❌ Not found: ',
+    db_status: '🗄 DB Status',
+    usage_setmsg: '📝 Usage:\n/setmsg <rowid> <msg_id>',
+    usage_addlink: '📝 Usage:\n/addlink <link> <song name>',
+    usage_setgenre: '📝 Usage:\n/setgenre <song name> | <genre>',
+    must_be_numbers: '❌ Numbers must be valid.',
+    row_not_found: '❌ Row not found: ',
+    updated: '✅ Updated:',
+    no_rows: '❌ No rows matching: ',
+    dedupe_start: '🔄 Fixing duplicates...',
+    dedupe_done: '✅ Dedupe completed.',
+    stats_title: '📊 Statistics',
+    stats_total: 'Total songs:',
+    stats_linked: 'With channel link:',
+    stats_missing: 'Missing link:',
+    stats_top: 'Top artists:',
+    random_empty: '❌ No songs in DB.',
+    purge_start: '🧹 Cleaning tags...',
+    purge_done: '✅ Purge complete!',
+    video_received: '🎬 Video received. Please send the artist and song name (or link) to generate the caption and post buttons.',
+    document_received: '📥 Document/File received. Please send an audio file (MP3) if possible.',
+    video_success: '✅ Video / Channel post successfully linked to <b>{song}</b> and caption updated!',
+    song_not_found_db: '❌ Song not found in DB.',
+    invalid_link_format: '❌ Invalid link format.',
+    app_btn: '🟣 Mini Player',
+    only_private: '⚠️ Private chat only.',
+    player_prompt: '🎧 Tap below to launch the Mini Player, rhythm game, and synced lyrics:',
+    my_files: '📁 My files',
+    support: '✉️ Support',
+    upload_url: '📤 Upload from URL',
+    help: '❓ Help',
+    help_text: '❓ Grove Music Help:\n\n🎧 Tap "Mini Player" to access the full library, advanced player, synced lyrics, and rhythm arcade.\n\n🔍 You can also send any song title or artist name here to search.',
+    support_text: '💬 Support & Official Channel:\n\nhttps://t.me/Grove_street_music',
+    upload_instructions: '📥 To upload music, simply send an audio file (MP3) or direct media link.',
+    my_files_text: '📁 Your Music Library:\n\nOpen the Mini Player to access your playlists, favorites, and downloaded tracks.',
+    change_link_btn: '🔗 Change Channel Link',
+    add_link_btn: '🔗 Add Link',
+    failed_songs_btn: '⚠️ Failed / Unlinked Songs',
+    ask_channel_link: '🔗 Send the new channel post link for:\n\n🎵 <b>{song}</b>\n\nExample: <code>https://t.me/Grove_street_music/123</code>',
+    link_updated: '✅ Channel link updated for <b>{song}</b>!',
+    link_cancelled: '❌ Channel link update cancelled.',
+    no_failed_songs: '✅ All songs already have a valid channel link.',
+    failed_songs_header: '⚠️ <b>Songs without channel link ({n}):</b>\nTap "Add Link" on any track:',
+    next_failed_btn: '➡️ Next Unlinked Songs',
+    mysongs_prompt: '🎵 <b>Add to My Songs</b>\n\nSend your <b>MP3</b> or <b>M4A</b> audio files here to instantly add them to your music library.\nRemaining today: <b>{rem}</b>',
+    mysongs_quota_full: '⚠️ Your daily upload quota (10 songs/day Tehran time) is full.',
+    mysongs_bad_format: '⚠️ Only <b>MP3</b> or <b>M4A</b> audio files are accepted.',
+    mysongs_added: '✅ <b>{song}</b> added to your songs!',
+    mysongs_save_btn: '💾 Save',
+    mysongs_cancel_btn: '❌ Cancel',
+    mysongs_empty_draft: '⚠️ No audio files found.',
+    mysongs_saved: '✅ Song(s) saved to My Songs!',
+    mysongs_cancelled: '❌ Upload cancelled.',
+    mysongs_open_btn: '🎵 Open My Songs'
+  },
+  ru: {
+    welcome: '👋 Добро пожаловать в Grove Music Bot!\n\n🎧 ',
+    welcome_sub: 'Используйте кнопки ниже:',
+    lang_changed: '✅ Язык изменен на Русский.',
+    language_prompt: '🌐 Выберите язык:',
+    join_req: 'Подпишитесь на официальный канал, чтобы продолжить:',
+    join_btn: 'Подписаться на @Grove_street_music',
+    check_join: 'Проверить подписку',
+    joined: 'Подписка подтверждена.',
+    not_joined: 'Вы еще не подписались на канал.',
+    search_btn: '🔍 Поиск',
+    search_prompt: '🔍 Отправьте название трека:',
+    no_results: '❌ Не найдено.',
+    results: '🔍 Результаты: ',
+    cancel: '❌ Отмена',
+    link_btn: '🎵 Открыть в канале',
+    sent: '✅ Отправлено!',
+    post_channel: '📤 Опубликовать',
+    send_now: '🚀 Сейчас',
+    m15: '⏰ 15 мин',
+    m30: '⏰ 30 мин',
+    h1: '⏰ 1 час',
+    h2: '⏰ 2 часа',
+    imported: '✅ Добавлено',
+    import_prompt: '📥 Режим импорта. /done для завершения.',
+    import_done: '✅ Готово.',
+    other_versions: '🎵 Другие версии',
+    add_version: '➕ Добавить',
+    del_versions: '🗑 Удалить',
+    select_version: '🎵 Выберите версию:',
+    no_versions: '❌ Версий нет.',
+    done: '✅ Готово',
+    cancel_op: '❌ Отмена',
+    close: '🔙 Закрыть',
+    del_title: '🗑 Удалить: ',
+    all_del: '🗑 Всё удалено',
+    del_prefix: '❌ ',
+    ver_recv: '✅ Версия получена.',
+    send_files: '📥 Отправьте другие версии.\nДля завершения отправьте /done.',
+    now_playing: '🎶 Now Playing',
+    artist: '👤 Artist:',
+    title: '🎵 Title:',
+    released: '📅 Released:',
+    lyrics: '📜 Lyrics:',
+    genres: '🎼 Genres:',
+    album_label: '💿 Album:',
+    join_us: 'Подписаться',
+    myid: '🆔 ID:',
+    rec_error: '⚠️ Ошибка распознавания.',
+    not_found: '❌ Не найдено.',
+    bulkfix: '📦 Режим ссылок.\n\n/done для завершения.',
+    bulkfix_done: '✅ Закрыто.',
+    link_added: '✅ Ссылка сохранена.',
+    bulkfix_updated: '✅ Обновлено',
+    bulkfix_notfound: '⚠️ Не найдено:',
+    invalid_link: '❌ Неверная ссылка.',
+    not_found_name: '❌ Не найдено: ',
+    db_status: '🗄 Статус БД',
+    usage_setmsg: '📝 /setmsg <rowid> <msg_id>',
+    usage_addlink: '📝 /addlink <link> <song>',
+    usage_setgenre: '📝 /setgenre <song> | <genre>',
+    must_be_numbers: '❌ Числа неверны.',
+    row_not_found: '❌ Не найдено: ',
+    updated: '✅ Обновлено:',
+    no_rows: '❌ Нет строк: ',
+    dedupe_start: '🔄 Исправление...',
+    dedupe_done: '✅ Готово.',
+    stats_title: '📊 Статистика',
+    stats_total: 'Всего:',
+    stats_linked: 'С ссылкой:',
+    stats_missing: 'Без ссылки:',
+    stats_top: 'Топ:',
+    random_empty: '❌ Нет треков.',
+    purge_start: '🧹 Очистка...',
+    purge_done: '✅ Готово!',
+    video_received: '🎬 Видео получено. Отправьте имя исполнителя и название трека (или ссылку), чтобы создать подпись и кнопки.',
+    document_received: '📥 Документ/Файл получен. Пожалуйста, отправьте аудиофайл (MP3), если возможно.',
+    video_success: '✅ Видео успешно привязано к <b>{song}</b> и подпись обновлена!',
+    song_not_found_db: '❌ Трек не найден в БД.',
+    invalid_link_format: '❌ Неверный формат.',
+    app_btn: '🟣 Мини-плеер',
+    only_private: '⚠️ Только личный чат.',
+    player_prompt: '🎧 Нажмите ниже, чтобы открыть плеер, тексты и игру:',
+    change_link_btn: '🔗 Изменить ссылку канала',
+    add_link_btn: '🔗 Добавить ссылку',
+    failed_songs_btn: '⚠️ Треки без ссылки',
+    ask_channel_link: '🔗 Отправьте новую ссылку поста канала для:\n\n🎵 <b>{song}</b>\n\nПример: <code>https://t.me/Grove_street_music/123</code>',
+    link_updated: '✅ Ссылка канала обновлена для <b>{song}</b>!',
+    link_cancelled: '❌ Изменение ссылки отменено.',
+    no_failed_songs: '✅ У всех треков есть ссылка канала.',
+    failed_songs_header: '⚠️ <b>Треки без ссылки канала ({n}):</b>',
+    next_failed_btn: '➡️ Следующие треки',
+    mysongs_prompt: '🎵 <b>Добавить в Мои треки</b>\n\nОтправьте аудиофайлы <b>MP3</b> или <b>M4A</b>, чтобы сразу добавить их в свою библиотеку.\nОсталось сегодня: <b>{rem}</b>',
+    mysongs_quota_full: '⚠️ Дневной лимит (10 треков в день по Тегерану) исчерпан.',
+    mysongs_bad_format: '⚠️ Принимаются только файлы <b>MP3</b> и <b>M4A</b>.',
+    mysongs_added: '✅ Трек <b>{song}</b> добавлен в ваши треки!',
+    mysongs_save_btn: '💾 Сохранить',
+    mysongs_cancel_btn: '❌ Отмена',
+    mysongs_empty_draft: '⚠️ Аудиофайлы не найдены.',
+    mysongs_saved: '✅ Трек успешно сохранён в «Мои треки»!',
+    mysongs_cancelled: '❌ Отменено.',
+    mysongs_open_btn: '🎵 Открыть Мои треки'
+  },
+  ar: {
+    welcome: '👋 مرحباً بك في Grove Music Bot!\n\n🎧 ',
+    welcome_sub: 'استخدم الأزرار أدناه:',
+    lang_changed: '✅ تم تغيير اللغة إلى العربية.',
+    language_prompt: '🌐 اختر لغتك المفضلة:',
+    join_req: 'يرجى الانضمام إلى القناة الرسمية للمتابعة:',
+    join_btn: 'الانضمام إلى @Grove_street_music',
+    check_join: 'تأكيد العضوية والمتابعة',
+    joined: 'تم تأكيد انضمامك.',
+    not_joined: 'لم تنضم إلى القناة بعد.',
+    search_btn: '🔍 بحث عن أغنية',
+    search_prompt: '🔍 أرسل اسم الأغنية أو الفنان:',
+    no_results: '❌ لم يتم العثور على نتائج.',
+    results: '🔍 نتائج البحث: ',
+    cancel: '❌ إلغاء',
+    link_btn: '🎵 عرض في القناة',
+    sent: '✅ تم الإرسال!',
+    post_channel: '📤 نشر في القناة',
+    send_now: '🚀 نشر فوري',
+    m15: '⏰ 15 دقيقة',
+    m30: '⏰ 30 دقيقة',
+    h1: '⏰ ساعة',
+    h2: '⏰ ساعتان',
+    imported: '✅ تمت الإضافة',
+    import_prompt: '📥 وضع الاستيراد. أرسل الملفات ثم /done عند الانتهاء.',
+    import_done: '✅ انتهى الاستيراد.',
+    other_versions: '🎵 نسخ أخرى',
+    add_version: '➕ إضافة نسخة',
+    del_versions: '🗑 حذف نسخة',
+    select_version: '🎵 اختر النسخة:',
+    no_versions: '❌ لا توجد نسخ أخرى.',
+    done: '✅ تم',
+    cancel_op: '❌ إلغاء',
+    close: '🔙 إغلاق',
+    del_title: '🗑 حذف: ',
+    all_del: '🗑 تم حذف جميع النسخ',
+    del_prefix: '❌ ',
+    ver_recv: '✅ تم استلام النسخة.',
+    send_files: '📥 أرسل النسخ الأخرى.\nللانتهاء أرسل /done.',
+    now_playing: '🎶 Now Playing',
+    artist: '👤 Artist:',
+    title: '🎵 Title:',
+    released: '📅 Released:',
+    lyrics: '📜 Lyrics:',
+    genres: '🎼 Genres:',
+    album_label: '💿 Album:',
+    join_us: 'انضمام',
+    myid: '🆔 ID:',
+    rec_error: '⚠️ خطأ في التعرف على الصوت.',
+    not_found: '❌ لم يتم التعرف على الصوت.',
+    bulkfix: '📦 وضع تصحيح الروابط.\n\n/done للإنهاء.',
+    bulkfix_done: '✅ تم الإغلاق.',
+    link_added: '✅ تمت إضافة الرابط.',
+    bulkfix_updated: '✅ تم التحديث',
+    bulkfix_notfound: '⚠️ غير موجود في القاعدة:',
+    invalid_link: '❌ رابط غير صالح.',
+    not_found_name: '❌ غير موجود: ',
+    db_status: '🗄 حالة قاعدة البيانات',
+    usage_setmsg: '📝 /setmsg <rowid> <msg_id>',
+    usage_addlink: '📝 /addlink <link> <song>',
+    usage_setgenre: '📝 /setgenre <song> | <genre>',
+    must_be_numbers: '❌ الأرقام غير صالحة.',
+    row_not_found: '❌ الصف غير موجود: ',
+    updated: '✅ تم التحديث:',
+    no_rows: '❌ لا توجد صفوف: ',
+    dedupe_start: '🔄 إصلاح التكرار...',
+    dedupe_done: '✅ تم إصلاح التكرار.',
+    stats_title: '📊 إحصائيات',
+    stats_total: 'الإجمالي:',
+    stats_linked: 'مع روابط:',
+    stats_missing: 'بدون روابط:',
+    stats_top: 'الأكثر استماعاً:',
+    random_empty: '❌ لا توجد أغاني.',
+    purge_start: '🧹 جاري التنظيف...',
+    purge_done: '✅ تم التنظيف!',
+    video_received: '🎬 تم استلام الفيديو. أرسل اسم الفنان واسم الأغنية (أو الرابط) لإنشاء الكابشن وأزرار النشر.',
+    document_received: '📥 تم استلام المستند/الملف. يرجى إرسال ملف صوتي (MP3) إن أمكن.',
+    video_success: '✅ تم ربط الفيديو / المنشور بنجاح بـ <b>{song}</b> وتم تحديث الكابشن!',
+    song_not_found_db: '❌ الأغنية غير موجودة في القاعدة.',
+    invalid_link_format: '❌ تنسيق الرابط غير صالح.',
+    app_btn: '🟣 ميني بلاير',
+    only_private: '⚠️ المحادثات الخاصة فقط.',
+    player_prompt: '🎧 اضغط أدناه لفتح المشغل ولعبة الإيقاع وكلمات الأغاني:',
+    change_link_btn: '🔗 تغيير رابط القناة',
+    add_link_btn: '🔗 إضافة رابط',
+    failed_songs_btn: '⚠️ الأغاني غير المرتبطة',
+    ask_channel_link: '🔗 أرسل رابط منشور القناة الجديد للأغنية:\n\n🎵 <b>{song}</b>\n\nمثال: <code>https://t.me/Grove_street_music/123</code>',
+    link_updated: '✅ تم تحديث رابط القناة للأغنية <b>{song}</b>!',
+    link_cancelled: '❌ تم إلغاء تغيير الرابط.',
+    no_failed_songs: '✅ جميع الأغاني تحتوي على رابط قناة.',
+    failed_songs_header: '⚠️ <b>الأغاني بدون رابط قناة ({n}):</b>',
+    next_failed_btn: '➡️ الأغاني التالية',
+    mysongs_prompt: '🎵 <b>إضافة إلى أغانيّ</b>\n\nأرسل ملفات الصوت <b>MP3</b> أو <b>M4A</b> وستتم إضافتها فوراً إلى مكتبتك.\nالمتبقي اليوم: <b>{rem}</b>',
+    mysongs_quota_full: '⚠️ لقد استهلكت حصتك اليومية (١٠ أغاني يومياً بتوقیت طهران).',
+    mysongs_bad_format: '⚠️ يتم قبول ملفات <b>MP3</b> أو <b>M4A</b> فقط.',
+    mysongs_added: '✅ تمت إضافة <b>{song}</b> إلى أغانيّ!',
+    mysongs_save_btn: '💾 حفظ',
+    mysongs_cancel_btn: '❌ إلغاء',
+    mysongs_empty_draft: '⚠️ لم يتم العثور على ملفات صوتية.',
+    mysongs_saved: '✅ تم حفظ الأغنية في «أغانيّ» بنجاح!',
+    mysongs_cancelled: '❌ تم الإلغاء.',
+    mysongs_open_btn: '🎵 فتح أغانيّ'
+  }
+};
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+const buildChannelLink = id => 'https://t.me/' + CHANNEL_USERNAME + '/' + id;
+
+let groveMenuButtonReset = false;
+
+// Remove the extra Web App menu button beside the message input.
+// The Mini App remains available as the first button in the welcome keyboard.
+async function resetGroveMenuButton(env) {
+  if (groveMenuButtonReset) return;
+  await tgApi('setChatMenuButton', { menu_button: { type: 'default' } }, env);
+  groveMenuButtonReset = true;
+}
+
+async function tgApi(m, p, env) {
+  const token = cfg(env).BOT_TOKEN;
+  const doCall = async (payload) => {
+    const r = await fetch('https://api.telegram.org/bot' + token + '/' + m, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const d = await r.json();
+    return { status: r.status, data: d };
+  };
+  let res = await doCall(p);
+  if (!res.data.ok && p && p.reply_markup && Array.isArray(p.reply_markup.inline_keyboard)) {
+    const hasStyledBtn = p.reply_markup.inline_keyboard.some(
+      (row) => Array.isArray(row) && row.some((b) => b && typeof b === 'object' && 'style' in b)
+    );
+    if (hasStyledBtn) {
+      const strippedKb = p.reply_markup.inline_keyboard.map((row) =>
+        Array.isArray(row)
+          ? row.map((b) => {
+              if (!b || typeof b !== 'object') return b;
+              const copy = Object.assign({}, b);
+              delete copy.style;
+              return copy;
+            })
+          : row
+      );
+      res = await doCall(Object.assign({}, p, {
+        reply_markup: Object.assign({}, p.reply_markup, { inline_keyboard: strippedKb })
+      }));
+    }
+  }
+  if (!res.data.ok) {
+    throw new Error('Telegram API ' + m + ' failed (' + res.status + '): ' + (res.data.description || 'unknown error'));
+  }
+  return res.data;
+}
+
+async function tgApiForm(m, fields, fileField, blob, filename, env) {
+  const f = new FormData();
+  for (const [k, v] of Object.entries(fields)) f.append(k, String(v));
+  f.append(fileField, blob, filename);
+  const r = await fetch('https://api.telegram.org/bot' + cfg(env).BOT_TOKEN + '/' + m, { method: 'POST', body: f });
+  const d = await r.json();
+  if (!d.ok) throw new Error(d.description || m + ' failed');
+  return d;
+}
+
+const btn = (text, extra = {}, style = 'primary') => Object.assign({ text, style }, extra);
+
+function sanitizeKeyboard(kb, isChannel) {
+  const out = [];
+  for (const row of (kb && kb.inline_keyboard) || []) {
+    const r = [];
+    for (const b of row) {
+      if (!b || !b.text) continue;
+      const c = { text: b.text };
+      if (b.url) c.url = b.url;
+      else if (b.callback_data) c.callback_data = b.callback_data;
+      else if (b.web_app) {
+        if (isChannel) c.url = MINI_LINK;
+        else c.web_app = b.web_app;
+      } else continue;
+      if (['primary', 'danger', 'success'].includes(b.style)) c.style = b.style;
+      r.push(c);
+    }
+    if (r.length) out.push(r);
+  }
+  return { inline_keyboard: out };
+}
+
+function channelKeyboard(appUrl, songKey, hasVersions, songRowId = null) {
+  const miniTarget = (songRowId != null && Number(songRowId) > 0)
+    ? ('https://t.me/' + BOT_USERNAME + '?startapp=song_' + Number(songRowId))
+    : MINI_LINK;
+  const kb = [
+    [btn('📢 Join', { url: 'https://t.me/' + CHANNEL_USERNAME }, 'success'), btn('🟣 Mini Player', { url: miniTarget }, 'primary')]
+  ];
+  if (hasVersions && songKey) {
+    kb.push([btn(T.en.other_versions, { url: 'https://t.me/' + BOT_USERNAME + '?start=ver_' + songKey }, 'success')]);
+  }
+  return sanitizeKeyboard({ inline_keyboard: kb }, true);
+}
+
+// Track schema initialization per DB binding so separate Worker or test DB
+// instances initialize cleanly without sharing promises across requests.
+const _workerSchemaReadyDbs = new WeakSet();
+
+async function ensureTableColumns(db, tableName, columnDefs) {
+  try {
+    const tableInfo = await db.prepare("PRAGMA table_info(" + tableName + ")").all();
+    const existing = new Set(((tableInfo && tableInfo.results) || []).map((c) => String(c.name || '').toLowerCase()));
+    if (existing.size === 0) return;
+    for (const [colName, ddlDef] of columnDefs) {
+      if (!existing.has(colName.toLowerCase())) {
+        try {
+          await db.prepare("ALTER TABLE " + tableName + " ADD COLUMN " + colName + " " + ddlDef).run();
+        } catch (e) {
+          const message = String((e && e.message) || e);
+          if (!new RegExp("duplicate column name:\\s*" + colName, "i").test(message)) {
+            console.warn("Auto-migration add column warning:", tableName, colName, message);
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("Auto-migration inspect warning for " + tableName + ":", err);
+  }
+}
+
+async function ensureSchema(env) {
+  if (!env || !env.MY_DB) throw new Error('D1 binding MY_DB is unavailable');
+  if (_workerSchemaReadyDbs.has(env.MY_DB)) return;
+
+  const tables = [
+    "CREATE TABLE IF NOT EXISTS songs(file_id TEXT PRIMARY KEY,title TEXT,artist TEXT,channel_msg_id INTEGER,album TEXT,genre TEXT,artwork_url TEXT,source TEXT DEFAULT 'channel',owner_id INTEGER,created_at INTEGER)",
+    "CREATE TABLE IF NOT EXISTS versions(version_id TEXT PRIMARY KEY,song_key TEXT,label TEXT,file_id TEXT)",
+    "CREATE TABLE IF NOT EXISTS user_states(chat_id INTEGER PRIMARY KEY,lang TEXT DEFAULT 'fa',state_type TEXT,payload TEXT)",
+    "CREATE TABLE IF NOT EXISTS pending_posts(post_id TEXT PRIMARY KEY,data TEXT)",
+    "CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY AUTOINCREMENT,post_id TEXT,target_time INTEGER,data TEXT)",
+    "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT)",
+    "CREATE TABLE IF NOT EXISTS autogenre_jobs(song_rowid INTEGER PRIMARY KEY,status TEXT DEFAULT 'done',attempts INTEGER DEFAULT 0,last_error TEXT,updated_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS user_upload_quota(chat_id INTEGER,day_key TEXT,used_count INTEGER DEFAULT 0,PRIMARY KEY(chat_id,day_key))",
+    "CREATE TABLE IF NOT EXISTS user_upload_quota_v2(chat_id INTEGER PRIMARY KEY,day_key TEXT NOT NULL,used_count INTEGER NOT NULL DEFAULT 0,updated_at INTEGER NOT NULL DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS lyrics_cache(cache_key TEXT PRIMARY KEY,song_id TEXT,artist TEXT,title TEXT,duration_bucket INTEGER,synced INTEGER DEFAULT 0,time_scale REAL DEFAULT 1,lyrics TEXT NOT NULL,source TEXT,created_at INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS lyrics_translations_cache(cache_key TEXT PRIMARY KEY,song_id TEXT,artist TEXT,title TEXT,target_lang TEXT NOT NULL,detected_lang TEXT,lines_hash TEXT NOT NULL,translations_json TEXT NOT NULL,created_at INTEGER NOT NULL,hits INTEGER DEFAULT 1)",
+    "CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY,client_ref TEXT,owner_id TEXT NOT NULL,owner_name TEXT NOT NULL DEFAULT '',name TEXT NOT NULL,description TEXT DEFAULT '',artwork_url TEXT NOT NULL DEFAULT '',visibility TEXT NOT NULL DEFAULT 'private',share_token TEXT,play_count INTEGER NOT NULL DEFAULT 0,is_featured INTEGER NOT NULL DEFAULT 0,custom_position INTEGER NOT NULL DEFAULT 0,published_at INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id TEXT NOT NULL,song_id INTEGER NOT NULL,position INTEGER NOT NULL DEFAULT 0,added_at INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(playlist_id,song_id))",
+    "CREATE TABLE IF NOT EXISTS playlist_likes(id INTEGER PRIMARY KEY AUTOINCREMENT,playlist_id TEXT NOT NULL,user_id TEXT NOT NULL,created_at INTEGER NOT NULL,UNIQUE(playlist_id,user_id))",
+    "CREATE TABLE IF NOT EXISTS playlist_follows(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,playlist_id TEXT NOT NULL,followed_at INTEGER NOT NULL,last_seen_updated_at INTEGER NOT NULL DEFAULT 0,UNIQUE(user_id,playlist_id))",
+    "CREATE TABLE IF NOT EXISTS playlist_events(id INTEGER PRIMARY KEY AUTOINCREMENT,playlist_id TEXT NOT NULL,user_id TEXT NOT NULL,event_type TEXT NOT NULL,created_at INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS user_favorites(user_id TEXT NOT NULL,song_id INTEGER NOT NULL,added_at INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,song_id))",
+    "CREATE TABLE IF NOT EXISTS listening_events(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,song_id INTEGER NOT NULL,event_type TEXT NOT NULL,played_seconds REAL DEFAULT 0,playlist_id TEXT,created_at INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS daily_mixes(user_id TEXT NOT NULL,day_key TEXT NOT NULL,song_ids_json TEXT NOT NULL,breakdown_json TEXT,created_at INTEGER NOT NULL,refreshed_count INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,day_key))",
+    "CREATE TABLE IF NOT EXISTS user_preferences(user_id TEXT PRIMARY KEY,daily_mix_notify INTEGER NOT NULL DEFAULT 0,last_notified_day TEXT,updated_at INTEGER NOT NULL,lyrics_view_style TEXT NOT NULL DEFAULT 'glass',lyrics_view_style_set INTEGER NOT NULL DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS guest_preview_usage(user_id TEXT NOT NULL,day_key TEXT NOT NULL,used_count INTEGER NOT NULL DEFAULT 0,played_song_ids_json TEXT NOT NULL DEFAULT '[]',updated_at INTEGER NOT NULL,PRIMARY KEY(user_id,day_key))"
+  ];
+
+  // 1. Create tables if not present
+  for (const statement of tables) {
+    await env.MY_DB.prepare(statement).run();
+  }
+
+  // 2. Add any missing columns to pre-existing tables before creating indexes
+  await ensureTableColumns(env.MY_DB, 'songs', [
+    ['artwork_url', 'TEXT'],
+    ['source', "TEXT DEFAULT 'channel'"],
+    ['owner_id', 'INTEGER'],
+    ['created_at', 'INTEGER']
+  ]);
+  await ensureTableColumns(env.MY_DB, 'playlist_tracks', [
+    ['position', 'INTEGER NOT NULL DEFAULT 0'],
+    ['added_at', 'INTEGER NOT NULL DEFAULT 0']
+  ]);
+  await ensureTableColumns(env.MY_DB, 'user_favorites', [
+    ['added_at', 'INTEGER NOT NULL DEFAULT 0']
+  ]);
+  await ensureTableColumns(env.MY_DB, 'playlists', [
+    ['client_ref', "TEXT DEFAULT ''"],
+    ['owner_name', "TEXT NOT NULL DEFAULT ''"],
+    ['description', "TEXT DEFAULT ''"],
+    ['artwork_url', "TEXT NOT NULL DEFAULT ''"],
+    ['visibility', "TEXT NOT NULL DEFAULT 'private'"],
+    ['share_token', 'TEXT'],
+    ['play_count', 'INTEGER NOT NULL DEFAULT 0'],
+    ['is_featured', 'INTEGER NOT NULL DEFAULT 0'],
+    ['custom_position', 'INTEGER NOT NULL DEFAULT 0'],
+    ['published_at', 'INTEGER NOT NULL DEFAULT 0'],
+    ['created_at', 'INTEGER NOT NULL DEFAULT 0'],
+    ['updated_at', 'INTEGER NOT NULL DEFAULT 0']
+  ]);
+  await ensureTableColumns(env.MY_DB, 'playlist_follows', [
+    ['followed_at', 'INTEGER NOT NULL DEFAULT 0'],
+    ['last_seen_updated_at', 'INTEGER NOT NULL DEFAULT 0']
+  ]);
+  await ensureTableColumns(env.MY_DB, 'user_preferences', [
+    ['daily_mix_notify', 'INTEGER NOT NULL DEFAULT 0'],
+    ['last_notified_day', 'TEXT'],
+    ['updated_at', 'INTEGER NOT NULL DEFAULT 0'],
+    ['lyrics_view_style', "TEXT NOT NULL DEFAULT 'glass'"],
+    ['lyrics_view_style_set', 'INTEGER NOT NULL DEFAULT 0']
+  ]);
+  await ensureTableColumns(env.MY_DB, 'daily_mixes', [
+    ['breakdown_json', 'TEXT'],
+    ['refreshed_count', 'INTEGER NOT NULL DEFAULT 0'],
+    ['created_at', 'INTEGER NOT NULL DEFAULT 0']
+  ]);
+  await ensureTableColumns(env.MY_DB, 'guest_preview_usage', [
+    ['used_count', 'INTEGER NOT NULL DEFAULT 0'],
+    ['played_song_ids_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['updated_at', 'INTEGER NOT NULL DEFAULT 0']
+  ]);
+
+  // 3. Create indexes safely (each in try/catch to ensure schema readiness never fails)
+  const indexes = [
+    "CREATE INDEX IF NOT EXISTS idx_playlists_owner ON playlists(owner_id,updated_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_playlists_owner_pos ON playlists(owner_id,custom_position ASC,updated_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_playlists_visibility_updated ON playlists(visibility,updated_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_playlists_visibility_published ON playlists(visibility,published_at DESC,updated_at DESC)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_playlists_share_token ON playlists(share_token)",
+    "CREATE INDEX IF NOT EXISTS idx_playlists_popular ON playlists(visibility,play_count DESC,updated_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_playlists_featured ON playlists(visibility,is_featured DESC,updated_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_playlist_tracks_pos ON playlist_tracks(playlist_id,position ASC,added_at ASC)",
+    "CREATE INDEX IF NOT EXISTS idx_playlist_tracks_song ON playlist_tracks(song_id)",
+    "CREATE INDEX IF NOT EXISTS idx_playlist_likes_playlist ON playlist_likes(playlist_id,created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_playlist_likes_user ON playlist_likes(user_id,playlist_id)",
+    "CREATE INDEX IF NOT EXISTS idx_playlist_follows_user ON playlist_follows(user_id,followed_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_playlist_follows_playlist ON playlist_follows(playlist_id)",
+    "CREATE INDEX IF NOT EXISTS idx_playlist_events_pl_type_created ON playlist_events(playlist_id,event_type,created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_user_favorites_user_added ON user_favorites(user_id,added_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_le_user_created ON listening_events(user_id,created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_le_song_type ON listening_events(song_id,event_type,created_at DESC)"
+  ];
+  for (const idxStmt of indexes) {
+    try {
+      await env.MY_DB.prepare(idxStmt).run();
+    } catch (e) {
+      console.warn("Index creation notice:", e && e.message ? e.message : e);
+    }
+  }
+
+  _workerSchemaReadyDbs.add(env.MY_DB);
+}
+
+const getUserLang = async (id, env) => {
+  const r = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id=?').bind(id).first();
+  return (r && r.lang) || 'fa';
+};
+const setUserLang = async (id, l, env) => env.MY_DB.prepare(
+  "INSERT INTO user_states(chat_id,lang) VALUES(?,?) ON CONFLICT(chat_id) DO UPDATE SET lang=excluded.lang"
+).bind(id, l).run();
+const getState = (id, env) => env.MY_DB.prepare('SELECT state_type,payload FROM user_states WHERE chat_id=?').bind(id).first();
+const setState = (id, t, p, env) => env.MY_DB.prepare(
+  'INSERT INTO user_states(chat_id,state_type,payload) VALUES(?,?,?) ON CONFLICT(chat_id) DO UPDATE SET state_type=excluded.state_type,payload=excluded.payload'
+).bind(id, t, p || '').run();
+const clearState = (id, env) => env.MY_DB.prepare('UPDATE user_states SET state_type=NULL, payload=NULL WHERE chat_id=?').bind(id).run();
+
+function getSongKey(a, t) {
+  const s = (a + ' ' + t).toLowerCase().trim();
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return 's' + (h2 >>> 0).toString(36) + (h1 >>> 0).toString(36);
+}
+
+const checkMembership = async (id, env) => {
+  try {
+    const r = await tgApi('getChatMember', { chat_id: CHANNEL_ID, user_id: id }, env);
+    return !!(r && r.result && ['creator', 'administrator', 'member'].includes(r.result.status));
+  } catch (e) {
+    return false;
+  }
+};
+
+async function signMiniAppUid(uid, botToken) {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid || !botToken || botToken === 'mock-token') return '';
+  try {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(String(botToken)),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode('gm_uid:' + cleanUid));
+    return Array.from(new Uint8Array(sigBuf))
+      .map(b => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch (e) {
+    return '';
+  }
+}
+
+async function buildMiniAppUrl(origin, lang, userId, env, songId = null, tab = null, extraParams = null) {
+  const safeLang = ['fa', 'en', 'ru', 'ar'].includes(String(lang || '')) ? lang : 'fa';
+  let url = origin + '/app?lang=' + encodeURIComponent(safeLang);
+  const cleanUid = userId != null ? String(userId).trim() : '';
+  if (cleanUid && cleanUid !== 'guest') {
+    url += '&uid=' + encodeURIComponent(cleanUid);
+    const token = env && env.BOT_TOKEN ? String(env.BOT_TOKEN) : '';
+    const sig = await signMiniAppUid(cleanUid, token);
+    if (sig) url += '&sig=' + sig;
+  }
+  const numSong = Number(songId);
+  if (Number.isFinite(numSong) && numSong > 0) {
+    url += '&song=' + encodeURIComponent(String(Math.floor(numSong)));
+  }
+  if (tab && /^[a-z0-9_-]{1,24}$/i.test(String(tab))) {
+    url += '&tab=' + encodeURIComponent(String(tab));
+  }
+  if (extraParams && typeof extraParams === 'object') {
+    if (extraParams.startapp && /^[a-z0-9_-]{1,64}$/i.test(String(extraParams.startapp))) {
+      url += '&startapp=' + encodeURIComponent(String(extraParams.startapp));
+    }
+    if (extraParams.playlist && /^[a-z0-9_-]{4,64}$/i.test(String(extraParams.playlist))) {
+      url += '&playlist=' + encodeURIComponent(String(extraParams.playlist));
+    }
+  }
+  return url;
+}
+
+export const UNCLASSIFIED_GENRE_TOKENS = new Set(['', 'other', 'trend', 'remix', 'bass', 'all', 'music', 'audio', 'unknown']);
+
+export function inferMultiGenres(artist, title, rawGenres = []) {
+  const out = new Set();
+  const addFromText = (value) => {
+    const text = String(value || '').toLowerCase();
+    if (!text) return;
+    if (/phonk|drift|krushfunk|super\s*slowed|automotivo|kordhell|dvrst|mc\s*orsen|interworld|sxmpra|ghostface\s*playa|kslv|moondeity|playaphonk/.test(text)) out.add('Phonk');
+    if (/\bfunk\b|baile\s*funk|brazilian\s*funk|montagem|memphis\s*funk|carioca/.test(text)) out.add('Funk');
+    if (/\brap\b|\btrap\b|\bdrill\b|uk\s*drill|\bgrime\b|boom\s*bap|melodic\s*rap|cloud\s*rap|gangsta\s*rap|persian\s*rap|رپ/.test(text)) out.add('Rap');
+    if (/hip[\s-]?hop|hiphop|هیپ\s*هاپ/.test(text)) out.add('Hip-Hop');
+    if (/\bpop\b|synth[\s-]?pop|indie\s*pop|dance\s*pop|dream\s*pop|electropop|electro-?pop|psychedelic\s*pop|persian\s*pop|afrobeat|پاپ/.test(text)) out.add('Pop');
+    if (/electronic|electro|edm|\bdance\b|house|techno|trance|dubstep|\bdnb\b|drum\s*(?:and|&)\s*bass|synthwave|future\s*bass|hardstyle|ambient|chillwave|uk\s*garage|الکترونیک/.test(text)) out.add('Electronic');
+    if (/\brock\b|metal|punk|alternative\s*(?:rock|metal)|alt\s*(?:rock|metal)|indie\s*rock|hard\s*rock|grunge|psychedelic\s*rock|shoegaze|راک/.test(text)) out.add('Rock');
+    if (/r\s*&\s*b|\brnb\b|\bsoul\b|neo[\s-]?soul/.test(text)) out.add('R&B');
+    if (/lo-?fi|lofi/.test(text)) out.add('Lofi');
+  };
+
+  for (const raw of rawGenres) {
+    const parts = String(raw || '').split(/[,/|;]+/).map((part) => part.trim()).filter(Boolean);
+    for (const part of parts) {
+      const lower = part.toLowerCase();
+      if (UNCLASSIFIED_GENRE_TOKENS.has(lower)) continue;
+      const before = out.size;
+      addFromText(lower);
+      if (out.size === before && !UNCLASSIFIED_GENRE_TOKENS.has(lower)) {
+        if (/hip[\s/&-]?hop|rap/.test(lower)) out.add('Hip-Hop');
+        else if (/alternative|indie/.test(lower)) out.add('Rock');
+        else if (/rb|rhythm and blues/.test(lower)) out.add('R&B');
+        else out.add(part.split(' ').map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' '));
+      }
+    }
+  }
+  addFromText((artist || '') + ' ' + (title || ''));
+  const list = [...out].slice(0, 6);
+  return list.length ? list : ['Other'];
+}
+
+const MYSONGS_DAILY_LIMIT = 10;
+
+function getTehranDayKey(nowMs = Date.now()) {
+  // Tehran uses UTC+03:30. Calculate the calendar date explicitly rather than
+  // relying on locale-specific Intl formatting, which can vary by runtime.
+  const tehranMs = Number(nowMs) + 210 * 60 * 1000;
+  const d = new Date(tehranMs);
+  const year = d.getUTCFullYear();
+  const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return year + '-' + month + '-' + day;
+}
+
+async function getUserDailyQuota(chatId, env) {
+  const dayKey = getTehranDayKey();
+  const isAdm = isAdminUser(chatId);
+  let used = 0;
+  try {
+    const row = await env.MY_DB.prepare(
+      'SELECT day_key, used_count FROM user_upload_quota_v2 WHERE chat_id=?'
+    ).bind(Number(chatId)).first();
+    // A row from yesterday (or any earlier day) is never counted against today.
+    if (row && String(row.day_key || '') === dayKey) {
+      used = Math.max(0, Number(row.used_count) || 0);
+    }
+  } catch (e) {
+    console.error('Daily My Songs quota read failed:', e && e.message ? e.message : e);
+  }
+  return {
+    dayKey,
+    used,
+    limit: MYSONGS_DAILY_LIMIT,
+    remaining: isAdm ? 999999 : Math.max(0, MYSONGS_DAILY_LIMIT - used),
+    isAdmin: isAdm
+  };
+}
+
+async function incrementUserDailyQuota(chatId, env, delta = 1) {
+  const dayKey = getTehranDayKey();
+  const d = Math.max(1, Number(delta) || 1);
+  const nowSec = Math.floor(Date.now() / 1000);
+  await env.MY_DB.prepare(
+    'INSERT INTO user_upload_quota_v2(chat_id, day_key, used_count, updated_at) VALUES(?,?,?,?) ' +
+    'ON CONFLICT(chat_id) DO UPDATE SET ' +
+    'used_count = CASE WHEN user_upload_quota_v2.day_key = excluded.day_key ' +
+    'THEN user_upload_quota_v2.used_count + excluded.used_count ELSE excluded.used_count END, ' +
+    'day_key = excluded.day_key, updated_at = excluded.updated_at'
+  ).bind(Number(chatId), dayKey, d, nowSec).run();
+}
+
+export const AUTOGENRE_DAILY_LIMIT = 200;
+export const AUTOGENRE_SAFE_QUOTA_PCT = 0.60;
+export const AUTOGENRE_MAX_DAILY_CALLS = Math.floor(AUTOGENRE_DAILY_LIMIT * AUTOGENRE_SAFE_QUOTA_PCT); // 120 calls (60% cap)
+export const MAX_WAVE_SUBREQUESTS = 30; // 60% of Cloudflare Workers' 50-subrequest per-invocation limit
+const RESERVED_REPORT_SUBREQUESTS = 3;
+const AUTOGENRE_JOB_KEY = 'autogenre_active_job';
+const UNCLASSIFIED_GENRE_SQL = "(genre IS NULL OR trim(genre) = '' OR lower(trim(genre)) IN ('other', 'trend', 'remix', 'bass', 'all', 'music', 'audio', 'unknown'))";
+
+function createEmptyTabCounts() {
+  return {
+    funkphonk: 0,
+    hippoppop: 0,
+    rap: 0,
+    electronic: 0,
+    rock: 0,
+    other: 0
+  };
+}
+
+async function getAutoGenreDailyUsage(env) {
+  const dayKey = getTehranDayKey();
+  const settingKey = 'autogenre_usage_' + dayKey;
+  try {
+    const row = await env.MY_DB.prepare('SELECT value FROM settings WHERE key=?').bind(settingKey).first();
+    const parsed = Number(row && row.value) || 0;
+    return {
+      dayKey,
+      used: Math.max(0, parsed),
+      max: AUTOGENRE_MAX_DAILY_CALLS,
+      dailyLimit: AUTOGENRE_DAILY_LIMIT,
+      pctLimit: Math.round(AUTOGENRE_SAFE_QUOTA_PCT * 100)
+    };
+  } catch (e) {
+    return {
+      dayKey,
+      used: 0,
+      max: AUTOGENRE_MAX_DAILY_CALLS,
+      dailyLimit: AUTOGENRE_DAILY_LIMIT,
+      pctLimit: Math.round(AUTOGENRE_SAFE_QUOTA_PCT * 100)
+    };
+  }
+}
+
+async function incrementAutoGenreDailyUsage(env, count = 1) {
+  const dayKey = getTehranDayKey();
+  const settingKey = 'autogenre_usage_' + dayKey;
+  try {
+    const existing = await env.MY_DB.prepare('SELECT value FROM settings WHERE key=?').bind(settingKey).first();
+    const current = Number(existing && existing.value) || 0;
+    const next = current + Math.max(1, count);
+    await env.MY_DB.prepare(
+      'INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value'
+    ).bind(settingKey, String(next)).run();
+    return next;
+  } catch (e) {
+    return 0;
+  }
+}
+
+export async function getActiveAutoGenreJob(env) {
+  try {
+    const row = await env.MY_DB.prepare('SELECT value FROM settings WHERE key=?').bind(AUTOGENRE_JOB_KEY).first();
+    if (!row || !row.value) return null;
+    return JSON.parse(row.value);
+  } catch (e) {
+    return null;
+  }
+}
+
+export async function saveActiveAutoGenreJob(env, job) {
+  try {
+    await env.MY_DB.prepare(
+      'INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value'
+    ).bind(AUTOGENRE_JOB_KEY, JSON.stringify(job)).run();
+  } catch (e) {}
+}
+
+async function countRemainingAutoGenreTracks(env) {
+  const row = await env.MY_DB.prepare(
+    `SELECT COUNT(*) AS c FROM songs WHERE file_id IS NOT NULL AND ${UNCLASSIFIED_GENRE_SQL} AND rowid NOT IN (SELECT song_rowid FROM autogenre_jobs WHERE status = 'done')`
+  ).first();
+  return Number(row && row.c) || 0;
+}
+
+function buildProgressBar(ratio, width = 10) {
+  const clamped = Math.max(0, Math.min(1, Number(ratio) || 0));
+  const filled = Math.round(clamped * width);
+  return '█'.repeat(filled) + '░'.repeat(Math.max(0, width - filled));
+}
+
+function formatDurationCompact(ms, isPersian) {
+  const totalSec = Math.max(1, Math.round((Number(ms) || 0) / 1000));
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  if (min <= 0) return isPersian ? `${sec} ثانیه` : `${sec}s`;
+  return isPersian ? `${min} دقیقه و ${sec} ثانیه` : `${min}m ${sec}s`;
+}
+
+export function buildAutoGenreStatusHtml(job, quotaInfo, isPersian = true) {
+  const qMax = Math.max(1, Number(quotaInfo && quotaInfo.max) || AUTOGENRE_MAX_DAILY_CALLS);
+  const qUsed = Math.min(qMax, Math.max(0, Number(quotaInfo && quotaInfo.used) || 0));
+  const capacityRatio = qUsed / qMax;
+  const capacityPctOfCap = Math.min(100, Math.round(capacityRatio * 100));
+  const capacityPctOfTotal = Math.min(60, Math.round((qUsed / AUTOGENRE_DAILY_LIMIT) * 100));
+
+  const processed = Number(job.processedTotal) || 0;
+  const categorized = Number(job.categorizedTotal) || 0;
+  const localMatched = Number(job.localMatchedTotal) || 0;
+  const otherCount = Number(job.otherTotal) || 0;
+  const remaining = Math.max(0, Number(job.remainingAfter) || 0);
+  const initialTotal = Math.max(processed + remaining, Number(job.initialQueued) || 0, 1);
+  const queueRatio = remaining === 0 ? 1 : Math.min(1, processed / initialTotal);
+  const queuePct = Math.round(queueRatio * 100);
+  const tabCounts = Object.assign(createEmptyTabCounts(), job.genreTabCounts || {});
+  const elapsed = formatDurationCompact((job.updatedAt || Date.now()) - (job.startedAt || Date.now()), isPersian);
+
+  const isRunning = job.status === 'running';
+  const isContinuing = job.status === 'continuing';
+  const isFinal = !isRunning && !isContinuing;
+
+  let header = '';
+  if (isRunning) {
+    header = isPersian
+      ? '⚡ <b>پردازش زنده دسته‌بندی خودکار ژانرها (/setgener)</b>'
+      : '⚡ <b>Live Auto Genre Classification (/setgener)</b>';
+  } else if (isContinuing) {
+    header = isPersian
+      ? '🔄 <b>ادامه خودکار موج بعدی دسته‌بندی ژانرها (/setgener)</b>'
+      : '🔄 <b>Auto-Continuing Next Wave (/setgener)</b>';
+  } else if (job.status === 'stopped_capacity') {
+    header = isPersian
+      ? '🛑 <b>گزارش نهایی — توقف در سقف ۶۰٪ ظرفیت پردازش (/setgener)</b>'
+      : '🛑 <b>Final Report — Stopped at 60% Processing Capacity (/setgener)</b>';
+  } else if (job.status === 'stopped_user') {
+    header = isPersian
+      ? '⏹ <b>گزارش نهایی — توقف به درخواست ادمین (/setgener)</b>'
+      : '⏹ <b>Final Report — Stopped by Admin (/setgener)</b>';
+  } else if (job.status === 'error') {
+    header = isPersian
+      ? '⚠️ <b>گزارش وضعیت — توقف با خطای غیرمنتظره (/setgener)</b>'
+      : '⚠️ <b>Status Report — Stopped on Unexpected Error (/setgener)</b>';
+  } else {
+    header = isPersian
+      ? '✅ <b>گزارش کامل پایان دسته‌بندی خودکار ژانرها (/setgener)</b>'
+      : '✅ <b>Complete Auto Genre Classification Report (/setgener)</b>';
+  }
+
+  const lines = [header, '━━━━━━━━━━━━━━━━━━━━'];
+
+  if (!isFinal) {
+    lines.push(
+      isPersian
+        ? `📈 پیشرفت صف: <code>[${buildProgressBar(queueRatio)}]</code> <b>${queuePct}%</b> (${processed} از ${initialTotal})`
+        : `📈 Queue progress: <code>[${buildProgressBar(queueRatio)}]</code> <b>${queuePct}%</b> (${processed}/${initialTotal})`
+    );
+    if (job.lastTrack) {
+      lines.push(
+        isPersian
+          ? `🎵 آخرین آهنگ: <b>${escapeHtml(job.lastTrack)}</b>${job.lastGenres ? ` ← <code>${escapeHtml(job.lastGenres)}</code>` : ''}`
+          : `🎵 Current track: <b>${escapeHtml(job.lastTrack)}</b>${job.lastGenres ? ` → <code>${escapeHtml(job.lastGenres)}</code>` : ''}`
+      );
+    }
+  }
+
+  lines.push(
+    isPersian
+      ? `✅ پردازش‌شده: <b>${processed}</b> آهنگ (تطبیق سریع/محلی: <b>${localMatched}</b>)`
+      : `✅ Processed: <b>${processed}</b> tracks (Fast/DB reuse: <b>${localMatched}</b>)`
+  );
+  lines.push(
+    isPersian
+      ? `🎯 قرارگرفته در ژانرهای مینی‌اپ: <b>${categorized}</b> | 📁 نامشخص (Other): <b>${otherCount}</b>`
+      : `🎯 Placed in Mini App tabs: <b>${categorized}</b> | 📁 Unclassified (Other): <b>${otherCount}</b>`
+  );
+  lines.push(
+    isPersian
+      ? `📦 باقی‌مانده در صف: <b>${remaining}</b> آهنگ`
+      : `📦 Remaining in queue: <b>${remaining}</b> tracks`
+  );
+  lines.push('');
+  lines.push(
+    isPersian
+      ? '🎼 <b>توزیع آهنگ‌ها در بخش‌های مینی‌اپ:</b>'
+      : '🎼 <b>Mini App Tab Placement:</b>'
+  );
+  lines.push(
+    `• Funk & Phonk: <b>${tabCounts.funkphonk}</b> | Hip-Hop & Pop: <b>${tabCounts.hippoppop}</b>`
+  );
+  lines.push(
+    `• Rap: <b>${tabCounts.rap}</b> | Electronic: <b>${tabCounts.electronic}</b> | Rock: <b>${tabCounts.rock}</b>`
+  );
+  lines.push('');
+  lines.push(
+    isPersian
+      ? `⚙️ مصرف ظرفیت مجاز (۶۰٪): <code>[${buildProgressBar(capacityRatio)}]</code> <b>${qUsed}/${qMax}</b> (${capacityPctOfCap}٪ از سقف ۶۰٪ | ${capacityPctOfTotal}٪ کل)`
+      : `⚙️ 60% Capacity used: <code>[${buildProgressBar(capacityRatio)}]</code> <b>${qUsed}/${qMax}</b> (${capacityPctOfCap}% of cap | ${capacityPctOfTotal}% total)`
+  );
+  lines.push(isPersian ? `⏱ زمان سپری‌شده: <b>${elapsed}</b>` : `⏱ Elapsed: <b>${elapsed}</b>`);
+  lines.push('━━━━━━━━━━━━━━━━━━━━');
+
+  if (isRunning) {
+    lines.push(
+      isPersian
+        ? '⏳ در حال پردازش لحظه‌ای و جایگذاری خودکار در بخش‌های مینی‌اپ...'
+        : '⏳ Classifying in real time and placing tracks into Mini App sections...'
+    );
+  } else if (isContinuing) {
+    lines.push(
+      isPersian
+        ? '⏳ این موج به سقف امن زیرساخت رسید؛ موج بعدی تا ۱ دقیقه دیگر خودکار ادامه می‌یابد (یا روی «ادامه فوری» بزنید).'
+        : '⏳ Safe wave limit reached; next wave will auto-resume within 1 minute (or tap Continue Now).'
+    );
+  } else if (job.status === 'stopped_capacity') {
+    lines.push(
+      isPersian
+        ? `🛑 پردازش دقیقاً در سقف <b>۶۰٪ ظرفیت مجاز (${qUsed}/${qMax})</b> متوقف شد. تمامی <b>${categorized}</b> آهنگِ شناسایی‌شده همین الان در تب‌های مربوطه مینی‌اپ قرار گرفتند. برای ادامه ${remaining} آهنگ باقی‌مانده، فردا دوباره <code>/setgener</code> بزنید.`
+        : `🛑 Stopped cleanly at the <b>60% capacity limit (${qUsed}/${qMax})</b>. All <b>${categorized}</b> classified songs are live in their Mini App tabs. Run <code>/setgener</code> tomorrow for the remaining ${remaining} tracks.`
+    );
+  } else if (job.status === 'stopped_user') {
+    lines.push(
+      isPersian
+        ? `⏹ پردازش توسط ادمین متوقف شد. تمام <b>${categorized}</b> آهنگ پردازش‌شده در مینی‌اپ ثبت شده‌اند.`
+        : `⏹ Stopped by admin. All <b>${categorized}</b> classified tracks are saved in the Mini App.`
+    );
+  } else if (job.status === 'error') {
+    lines.push(
+      isPersian
+        ? `⚠️ خطا: <code>${escapeHtml(job.errorMessage || 'Unknown error')}</code>\nپیشرفت تا این لحظه در دیتابیس ذخیره شد.`
+        : `⚠️ Error: <code>${escapeHtml(job.errorMessage || 'Unknown error')}</code>\nProgress up to this point has been saved.`
+    );
+  } else {
+    lines.push(
+      isPersian
+        ? '✨ تمام آهنگ‌های صف با موفقیت دسته‌بندی و در بخش‌های مربوطه مینی‌اپ قرار گرفتند!'
+        : '✨ All queued tracks have been classified and placed in their Mini App sections!'
+    );
+  }
+
+  return lines.join('\n');
+}
+
+function buildAutoGenreKeyboard(job, isPersian = true) {
+  if (job.status === 'running') {
+    return sanitizeKeyboard({
+      inline_keyboard: [[
+        btn(isPersian ? '⏹ توقف و گزارش کامل' : '⏹ Stop & Final Report', { callback_data: 'autogenre_stop' }, 'danger')
+      ]]
+    }, false);
+  }
+  if (job.status === 'continuing') {
+    return sanitizeKeyboard({
+      inline_keyboard: [[
+        btn(isPersian ? '🔄 ادامه فوری موج بعدی' : '🔄 Continue Now', { callback_data: 'autogenre_batch' }, 'primary'),
+        btn(isPersian ? '⏹ توقف و گزارش' : '⏹ Stop & Report', { callback_data: 'autogenre_stop' }, 'danger')
+      ]]
+    }, false);
+  }
+  return undefined;
+}
+
+async function editAutoGenreStatusMessage(chatId, messageId, html, replyMarkup, env) {
+  if (!chatId || !messageId) return false;
+  const payload = {
+    chat_id: chatId,
+    message_id: messageId,
+    text: html,
+    parse_mode: 'HTML'
+  };
+  if (replyMarkup && replyMarkup.inline_keyboard && replyMarkup.inline_keyboard.length) {
+    payload.reply_markup = replyMarkup;
+  }
+  try {
+    await tgApi('editMessageText', payload, env);
+    return true;
+  } catch (e) {
+    const msg = String(e && e.message || e);
+    if (/message is not modified/i.test(msg)) return true;
+    throw e;
+  }
+}
+
+export async function processAutoGenreWave(env, opts = {}) {
+  const isPersian = ((opts && opts.lang) || 'fa') === 'fa';
+  let job = opts.job || await getActiveAutoGenreJob(env);
+  if (!job || !job.chatId || !job.messageId) return null;
+
+  const nowTs = Date.now();
+  if (job.status === 'running' && job.lockTs && (nowTs - Number(job.lockTs) < 45000) && !opts.forceTakeover) {
+    return job;
+  }
+
+  const chatId = job.chatId;
+  const messageId = job.messageId;
+  const effectivePersian = (job.lang || opts.lang || 'fa') === 'fa';
+  const quotaInfo = await getAutoGenreDailyUsage(env);
+  const artistGenreCache = new Map();
+  const C = cfg(env);
+
+  let waveSubrequests = 0;
+  let anyGenresUpdated = false;
+  let lastProgressEditAt = Date.now();
+  let lastProgressCount = Number(job.processedTotal) || 0;
+  const waveId = 'w_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+
+  job.status = 'running';
+  job.lockTs = Date.now();
+  job.waveId = waveId;
+  job.updatedAt = Date.now();
+  await saveActiveAutoGenreJob(env, job);
+
+  const pushLiveEdit = async (force = false) => {
+    const now = Date.now();
+    const delta = (Number(job.processedTotal) || 0) - lastProgressCount;
+    if (!force && delta < 5 && (now - lastProgressEditAt) < 2000) return;
+    if (!force && waveSubrequests >= MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS) return;
+    waveSubrequests += 1;
+    lastProgressEditAt = now;
+    lastProgressCount = Number(job.processedTotal) || 0;
+    job.updatedAt = now;
+    try {
+      const rem = await countRemainingAutoGenreTracks(env);
+      job.remainingAfter = rem;
+      await saveActiveAutoGenreJob(env, job);
+      await editAutoGenreStatusMessage(
+        chatId,
+        messageId,
+        buildAutoGenreStatusHtml(job, quotaInfo, effectivePersian),
+        buildAutoGenreKeyboard(job, effectivePersian),
+        env
+      );
+    } catch (e) {}
+  };
+
+  try {
+    if (quotaInfo.used >= quotaInfo.max) {
+      job.status = 'stopped_capacity';
+      job.stopReason = 'capacity_60_limit';
+    } else {
+      const waveFetchLimit = Math.min(60, Math.max(10, Number(opts.maxWaveTracks) || 60));
+      const { results: candidates } = await env.MY_DB.prepare(
+        `SELECT rowid AS id, file_id, title, artist, album, genre, source FROM songs WHERE file_id IS NOT NULL AND ${UNCLASSIFIED_GENRE_SQL} AND rowid NOT IN (SELECT song_rowid FROM autogenre_jobs WHERE status = 'done') ORDER BY rowid ASC LIMIT ?`
+      ).bind(waveFetchLimit).all();
+
+      const list = candidates || [];
+      if (list.length === 0) {
+        job.status = 'completed';
+        job.stopReason = 'queue_empty';
+      } else {
+        for (const song of list) {
+          // Respect admin cancellation pressed mid-wave
+          const latestJob = await getActiveAutoGenreJob(env);
+          if (latestJob && latestJob.stopRequested) {
+            job.status = 'stopped_user';
+            job.stopReason = 'admin_stopped';
+            break;
+          }
+
+          job.lockTs = Date.now();
+          const songRowId = Number(song.id);
+          const artist = String(song.artist || '').trim();
+          const title = String(song.title || '').trim();
+          const normArtistKey = artist.toLowerCase();
+          const isRealArtist = normArtistKey && !['unknown artist', 'unknown', 'various artists', 'various'].includes(normArtistKey);
+
+          let resolvedViaLocal = false;
+          let detected = inferMultiGenres(artist, title, []).filter(g => !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase()));
+
+          // Zero-cost DB artist genre reuse before calling external APIs
+          if (!detected.length && isRealArtist) {
+            if (artistGenreCache.has(normArtistKey)) {
+              detected = artistGenreCache.get(normArtistKey).slice();
+              resolvedViaLocal = detected.length > 0;
+            } else {
+              try {
+                const sameArtist = await env.MY_DB.prepare(
+                  `SELECT genre FROM songs WHERE lower(trim(artist)) = ? AND NOT ${UNCLASSIFIED_GENRE_SQL} LIMIT 1`
+                ).bind(normArtistKey).first();
+                if (sameArtist && sameArtist.genre) {
+                  const reused = inferMultiGenres(artist, title, [sameArtist.genre]).filter(g => !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase()));
+                  if (reused.length) {
+                    detected = reused;
+                    resolvedViaLocal = true;
+                    artistGenreCache.set(normArtistKey, reused);
+                  }
+                }
+              } catch (e) {}
+            }
+          } else if (detected.length) {
+            resolvedViaLocal = true;
+          }
+
+          if (!detected.length) {
+            if (quotaInfo.used >= quotaInfo.max) {
+              job.status = 'stopped_capacity';
+              job.stopReason = 'capacity_60_limit';
+              break;
+            }
+            if (waveSubrequests + 4 > (MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS)) {
+              job.status = 'continuing';
+              job.stopReason = 'wave_subrequest_cap';
+              break;
+            }
+
+            quotaInfo.used = await incrementAutoGenreDailyUsage(env, 1);
+            job.apiCallsUsed = (Number(job.apiCallsUsed) || 0) + 1;
+
+            const rawGenres = [];
+            const cleanMeta = normalizeArtistTitle(artist, title);
+            const cleanArtist = cleanMeta && cleanMeta.artist ? cleanMeta.artist : (artist === 'Unknown Artist' ? '' : artist);
+            const cleanTitle = cleanMeta && cleanMeta.title ? cleanMeta.title : (title === 'Unknown Title' ? '' : title);
+            const query = [
+              artist === 'Unknown Artist' ? '' : cleanArtist,
+              title === 'Unknown Title' ? '' : cleanTitle
+            ].filter(Boolean).join(' ').trim();
+
+            if (query) {
+              // Run iTunes + Deezer concurrently (2 subrequests max)
+              waveSubrequests += 2;
+              const [itRes, dzRes] = await Promise.allSettled([
+                fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(query) + '&entity=song&limit=1', { signal: AbortSignal.timeout(3000) })
+                  .then(r => r.ok ? r.json() : null),
+                fetch('https://api.deezer.com/search?q=' + encodeURIComponent(query) + '&limit=1', { signal: AbortSignal.timeout(3000) })
+                  .then(r => r.ok ? r.json() : null)
+              ]);
+
+              if (itRes.status === 'fulfilled' && itRes.value && itRes.value.results && itRes.value.results[0]) {
+                const tr = itRes.value.results[0];
+                if (tr.primaryGenreName) rawGenres.push(tr.primaryGenreName);
+              }
+
+              if (!rawGenres.length && dzRes.status === 'fulfilled' && dzRes.value && dzRes.value.data && dzRes.value.data[0] && dzRes.value.data[0].id) {
+                if (waveSubrequests + 1 <= (MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS)) {
+                  waveSubrequests += 1;
+                  try {
+                    const tdRes = await fetch('https://api.deezer.com/track/' + dzRes.value.data[0].id, { signal: AbortSignal.timeout(3000) });
+                    if (tdRes.ok) {
+                      const td = await tdRes.json();
+                      if (td && td.genres && td.genres.data && td.genres.data[0] && td.genres.data[0].name) {
+                        rawGenres.push(td.genres.data[0].name);
+                      }
+                    }
+                  } catch (e) {}
+                }
+              }
+
+              // Artist-only iTunes fallback when exact track lookup found no genre
+              if (!rawGenres.length && isRealArtist && cleanArtist && cleanArtist !== query && waveSubrequests + 1 <= (MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS)) {
+                waveSubrequests += 1;
+                try {
+                  const iaRes = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(cleanArtist) + '&entity=song&limit=1', { signal: AbortSignal.timeout(3000) });
+                  if (iaRes.ok) {
+                    const iad = await iaRes.json();
+                    if (iad && iad.results && iad.results[0] && iad.results[0].primaryGenreName) {
+                      rawGenres.push(iad.results[0].primaryGenreName);
+                    }
+                  }
+                } catch (e) {}
+              }
+
+              // Optional Spotify artist genre fallback if configured
+              if (!rawGenres.length && isRealArtist && cleanArtist && C.SP_ID && C.SP_SEC && !String(C.SP_ID).startsWith('MY_') && !String(C.SP_SEC).startsWith('MY_') && waveSubrequests + 2 <= (MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS)) {
+                waveSubrequests += 2;
+                try {
+                  const tokRes = await fetch('https://accounts.spotify.com/api/token', {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/x-www-form-urlencoded',
+                      Authorization: 'Basic ' + btoa(C.SP_ID + ':' + C.SP_SEC)
+                    },
+                    body: 'grant_type=client_credentials',
+                    signal: AbortSignal.timeout(3000)
+                  });
+                  if (tokRes.ok) {
+                    const tokData = await tokRes.json();
+                    if (tokData && tokData.access_token) {
+                      const spSearch = await fetch('https://api.spotify.com/v1/search?q=' + encodeURIComponent(cleanArtist) + '&type=artist&limit=1', {
+                        headers: { Authorization: 'Bearer ' + tokData.access_token },
+                        signal: AbortSignal.timeout(3000)
+                      });
+                      if (spSearch.ok) {
+                        const spData = await spSearch.json();
+                        const spArtist = spData && spData.artists && spData.artists.items && spData.artists.items[0];
+                        if (spArtist && Array.isArray(spArtist.genres)) {
+                          spArtist.genres.slice(0, 4).forEach(g => rawGenres.push(g));
+                        }
+                      }
+                    }
+                  }
+                } catch (e) {}
+              }
+
+              if (!rawGenres.length && C.LASTFM && isRealArtist && waveSubrequests + 1 <= (MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS)) {
+                waveSubrequests += 1;
+                try {
+                  const lf = await fetch('https://ws.audioscrobbler.com/2.0/?method=artist.getTopTags&api_key=' + encodeURIComponent(C.LASTFM) + '&artist=' + encodeURIComponent(cleanArtist || artist) + '&format=json', { signal: AbortSignal.timeout(3000) });
+                  if (lf.ok) {
+                    const ld = await lf.json();
+                    if (ld && ld.toptags && ld.toptags.tag) {
+                      const tags = Array.isArray(ld.toptags.tag) ? ld.toptags.tag : [ld.toptags.tag];
+                      tags.slice(0, 4).forEach(x => { if (x && x.name) rawGenres.push(x.name); });
+                    }
+                  }
+                } catch (e) {}
+              }
+
+              if (!rawGenres.length && env.AI && waveSubrequests + 1 <= (MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS)) {
+                waveSubrequests += 1;
+                try {
+                  const ai = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+                    messages: [
+                      { role: 'system', content: 'Reply ONLY with 1-3 comma-separated genres chosen from: Phonk, Funk, Hip-Hop, Pop, Rap, Electronic, Rock, R&B, Lofi. No explanations.' },
+                      { role: 'user', content: 'Artist: ' + (cleanArtist || artist) + ', Title: ' + (cleanTitle || title) }
+                    ],
+                    temperature: 0.1,
+                    max_tokens: 28
+                  });
+                  if (ai && ai.response) {
+                    String(ai.response).split(',').map(g => g.trim().replace(/^[-*\s]+/, '')).filter(g => g.length > 1 && g.length < 25).forEach(g => rawGenres.push(g));
+                  }
+                } catch (e) {}
+              }
+            }
+
+            detected = inferMultiGenres(artist, title, rawGenres).filter(g => !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase()));
+            if (detected.length && isRealArtist) {
+              artistGenreCache.set(normArtistKey, detected.slice());
+            }
+          }
+
+          let genreString = 'Other';
+          let mappedTabs = [];
+          if (detected.length > 0) {
+            genreString = detected.slice(0, 5).join(', ');
+            await env.MY_DB.prepare('UPDATE songs SET genre=? WHERE rowid=?').bind(genreString, songRowId).run();
+            anyGenresUpdated = true;
+            job.categorizedTotal = (Number(job.categorizedTotal) || 0) + 1;
+            if (resolvedViaLocal) {
+              job.localMatchedTotal = (Number(job.localMatchedTotal) || 0) + 1;
+            }
+            mappedTabs = mapGenresToMiniAppTabs(genreString, title, artist);
+          } else {
+            await env.MY_DB.prepare("UPDATE songs SET genre='Other' WHERE rowid=? AND (genre IS NULL OR trim(genre)='')").bind(songRowId).run();
+            job.otherTotal = (Number(job.otherTotal) || 0) + 1;
+          }
+
+          if (!job.genreTabCounts) job.genreTabCounts = createEmptyTabCounts();
+          if (mappedTabs.length > 0) {
+            for (const tabKey of mappedTabs) {
+              job.genreTabCounts[tabKey] = (Number(job.genreTabCounts[tabKey]) || 0) + 1;
+            }
+          } else if (detected.length === 0) {
+            job.genreTabCounts.other = (Number(job.genreTabCounts.other) || 0) + 1;
+          }
+
+          await env.MY_DB.prepare(
+            "INSERT INTO autogenre_jobs(song_rowid, status, attempts, updated_at) VALUES(?, 'done', 1, datetime('now')) ON CONFLICT(song_rowid) DO UPDATE SET status='done', attempts=attempts+1, updated_at=datetime('now')"
+          ).bind(songRowId).run();
+
+          job.processedTotal = (Number(job.processedTotal) || 0) + 1;
+          job.lastTrack = [artist === 'Unknown Artist' ? '' : artist, title === 'Unknown Title' ? '' : title].filter(Boolean).join(' - ') || ('Track #' + songRowId);
+          job.lastGenres = genreString;
+
+          if (quotaInfo.used >= quotaInfo.max) {
+            job.status = 'stopped_capacity';
+            job.stopReason = 'capacity_60_limit';
+            break;
+          }
+
+          await pushLiveEdit(false);
+        }
+      }
+    }
+
+    const remAfter = await countRemainingAutoGenreTracks(env);
+    job.remainingAfter = remAfter;
+
+    if (job.status === 'running') {
+      if (remAfter === 0) {
+        job.status = 'completed';
+        job.stopReason = 'queue_empty';
+      } else if (quotaInfo.used >= quotaInfo.max) {
+        job.status = 'stopped_capacity';
+        job.stopReason = 'capacity_60_limit';
+      } else {
+        job.status = 'continuing';
+        job.stopReason = 'wave_batch_complete';
+      }
+    }
+  } catch (err) {
+    job.status = 'error';
+    job.stopReason = 'exception';
+    job.errorMessage = String((err && err.message) || err || 'Unknown error').slice(0, 240);
+  } finally {
+    job.lockTs = 0;
+    job.updatedAt = Date.now();
+    if (anyGenresUpdated) {
+      try {
+        await env.MY_DB.prepare(
+          "INSERT INTO settings(key,value) VALUES('genres_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+        ).bind(String(Date.now())).run();
+      } catch (e) {}
+    }
+    try {
+      job.remainingAfter = await countRemainingAutoGenreTracks(env);
+    } catch (e) {}
+    await saveActiveAutoGenreJob(env, job);
+
+    const latestQuota = await getAutoGenreDailyUsage(env);
+    const reportHtml = buildAutoGenreStatusHtml(job, latestQuota, effectivePersian);
+    const kb = buildAutoGenreKeyboard(job, effectivePersian);
+    try {
+      await editAutoGenreStatusMessage(chatId, messageId, reportHtml, kb, env);
+    } catch (e) {
+      try {
+        await tgApi('sendMessage', {
+          chat_id: chatId,
+          text: reportHtml,
+          parse_mode: 'HTML',
+          reply_markup: kb
+        }, env);
+      } catch (e2) {}
+    }
+  }
+
+  return job;
+}
+
+export async function runAutoGenreClassification(chatId, env, lang, opts = {}) {
+  if (opts && opts.actorId != null && !isAdminUser(opts.actorId)) {
+    const denyText = (lang || 'fa') === 'fa'
+      ? '⛔️ این قابلیت فقط مخصوص ادمین‌های ربات است.'
+      : '⛔️ This feature is restricted to bot admins only.';
+    return tgApi('sendMessage', { chat_id: chatId, text: denyText, parse_mode: 'HTML' }, env);
+  }
+
+  const isPersian = (lang || 'fa') === 'fa';
+  const initialRemaining = await countRemainingAutoGenreTracks(env);
+
+  if (initialRemaining === 0) {
+    const emptyText = isPersian
+      ? '✅ تمام آهنگ‌های مینی‌اپ قبلاً بررسی شده‌اند یا دارای دسته‌بندی مشخص هستند و موردی برای پردازش وجود ندارد.'
+      : '✅ All library songs have already been checked or categorized.';
+    return tgApi('sendMessage', { chat_id: chatId, text: emptyText, parse_mode: 'HTML' }, env);
+  }
+
+  const quotaInfo = await getAutoGenreDailyUsage(env);
+  if (quotaInfo.used >= quotaInfo.max) {
+    const quotaMsg = isPersian
+      ? `🛑 <b>توقف در سقف ۶۰٪ ظرفیت پردازش:</b>\nسقف ۶۰٪ سهمیه روزانه (${quotaInfo.used}/${quotaInfo.max} درخواست از ${AUTOGENRE_DAILY_LIMIT}) پر شده است.\nبرای ادامه بقیه صف، لطفاً فردا مجدداً دستور <code>/setgener</code> را ارسال کنید.`
+      : `🛑 <b>60% Capacity Limit Reached:</b>\nDaily 60% quota (${quotaInfo.used}/${quotaInfo.max} of ${AUTOGENRE_DAILY_LIMIT}) has been used. Run /setgener again tomorrow.`;
+    return tgApi('sendMessage', { chat_id: chatId, text: quotaMsg, parse_mode: 'HTML' }, env);
+  }
+
+  let job = await getActiveAutoGenreJob(env);
+  const reuseMessageId = opts.messageId || (job && job.status === 'continuing' ? job.messageId : null);
+
+  if (!opts.resumeOnly || !job || job.chatId !== chatId || ['completed', 'stopped_capacity', 'stopped_user', 'error'].includes(job.status)) {
+    job = {
+      status: 'running',
+      chatId,
+      messageId: reuseMessageId || null,
+      lang: lang || 'fa',
+      startedAt: Date.now(),
+      updatedAt: Date.now(),
+      lockTs: 0,
+      stopRequested: false,
+      initialQueued: initialRemaining,
+      remainingAfter: initialRemaining,
+      processedTotal: 0,
+      categorizedTotal: 0,
+      localMatchedTotal: 0,
+      otherTotal: 0,
+      apiCallsUsed: 0,
+      genreTabCounts: createEmptyTabCounts(),
+      lastTrack: '',
+      lastGenres: '',
+      stopReason: '',
+      errorMessage: ''
+    };
+  } else {
+    job.stopRequested = false;
+    job.status = 'running';
+    if (reuseMessageId) job.messageId = reuseMessageId;
+  }
+
+  if (!job.messageId) {
+    const initialHtml = buildAutoGenreStatusHtml(job, quotaInfo, isPersian);
+    const initialKb = buildAutoGenreKeyboard(job, isPersian);
+    const sentNotice = await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: initialHtml,
+      parse_mode: 'HTML',
+      reply_markup: initialKb
+    }, env);
+    job.messageId = sentNotice && sentNotice.result && sentNotice.result.message_id;
+  } else {
+    await editAutoGenreStatusMessage(
+      chatId,
+      job.messageId,
+      buildAutoGenreStatusHtml(job, quotaInfo, isPersian),
+      buildAutoGenreKeyboard(job, isPersian),
+      env
+    );
+  }
+
+  await saveActiveAutoGenreJob(env, job);
+
+  const wavePromise = processAutoGenreWave(env, {
+    job,
+    lang: lang || 'fa',
+    maxWaveTracks: opts.maxWaveTracks,
+    forceTakeover: Boolean(opts.forceTakeover)
+  });
+
+  if (opts.ctx && typeof opts.ctx.waitUntil === 'function' && !opts.sync) {
+    opts.ctx.waitUntil(wavePromise);
+    return { ok: true, async: true, messageId: job.messageId, job };
+  }
+
+  return wavePromise;
+}
+
+function isAcceptedMySongsAudio(media) {
+  if (!media || !media.file_id) return false;
+  const name = String(media.file_name || '').trim();
+  const mime = String(media.mime_type || '').toLowerCase().trim();
+  if (/\.(mp3|m4a)$/i.test(name)) return true;
+  return ['audio/mpeg', 'audio/mp3', 'audio/mp4', 'audio/x-m4a', 'audio/m4a', 'audio/aac'].includes(mime);
+}
+
+async function detectSongMetadataFast(artist, title, env, batchCache = new Map()) {
+  const cacheKey = (artist + '|' + title).toLowerCase().trim();
+  if (batchCache.has(cacheKey)) return batchCache.get(cacheKey);
+  let album = '';
+  let artworkUrl = null;
+  const rawGenres = [];
+  const query = [artist === 'Unknown Artist' ? '' : artist, title === 'Unknown Title' ? '' : title].filter(Boolean).join(' ').trim();
+  if (query) {
+    try {
+      const it = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(query) + '&entity=song&limit=1', { signal: AbortSignal.timeout(4000) });
+      const id = await it.json();
+      const tr = id.results && id.results[0];
+      if (tr) {
+        if (tr.artworkUrl100) artworkUrl = tr.artworkUrl100.replace('100x100bb', '600x600bb');
+        if (tr.collectionName) album = tr.collectionName;
+        if (tr.primaryGenreName) rawGenres.push(tr.primaryGenreName);
+      }
+    } catch (e) {}
+    if (!artworkUrl) {
+      try {
+        const ds = await fetch('https://api.deezer.com/search?q=' + encodeURIComponent(query) + '&limit=1', { signal: AbortSignal.timeout(4000) });
+        const dd = await ds.json();
+        const tr = dd.data && dd.data[0];
+        if (tr) {
+          if (tr.album && tr.album.cover_xl) artworkUrl = tr.album.cover_xl;
+          if (!album && tr.album && tr.album.title) album = tr.album.title;
+        }
+      } catch (e) {}
+    }
+  }
+  const genres = inferMultiGenres(artist, title, rawGenres);
+  const res = { album, artworkUrl, genre: genres.join(', ') };
+  batchCache.set(cacheKey, res);
+  return res;
+}
+
+function parseArtistTitleFromMedia(media) {
+  let artist = String((media && media.performer) || '').trim();
+  let title = String((media && media.title) || '').trim();
+  const fn = String((media && media.file_name) || '').replace(/\.(mp3|m4a|ogg|wav|flac|aac)$/i, '').replace(/_/g, ' ').trim();
+  if ((!artist || !title) && fn) {
+    if (fn.includes(' - ')) {
+      const idx = fn.indexOf(' - ');
+      if (!artist) artist = fn.slice(0, idx).trim();
+      if (!title) title = fn.slice(idx + 3).trim();
+    } else if (!title) {
+      title = fn;
+    }
+  }
+  return {
+    artist: (artist || 'Unknown Artist').replace(/\s+/g, ' ').trim(),
+    title: (title || 'Unknown Title').replace(/\s+/g, ' ').trim(),
+    album: String((media && media.album) || '').replace(/\s+/g, ' ').trim()
+  };
+}
+
+async function handleMySongsIncomingAudio(m, env, origin) {
+  const chatId = m.chat.id;
+  const senderId = Number((m.from && m.from.id) || chatId);
+  const l = await getUserLang(chatId, env);
+  const t = T[l] || T.fa;
+  const media = m.audio || m.document;
+  if (!isAcceptedMySongsAudio(media)) {
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: t.mysongs_bad_format,
+      parse_mode: 'HTML',
+      reply_to_message_id: m.message_id
+    }, env);
+  }
+
+  const quota = await getUserDailyQuota(senderId, env);
+  if (!quota.isAdmin && quota.remaining <= 0) {
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: t.mysongs_quota_full,
+      parse_mode: 'HTML',
+      reply_to_message_id: m.message_id
+    }, env);
+  }
+
+  const parsedMeta = parseArtistTitleFromMedia(media);
+  let detected = { album: '', genre: '', artworkUrl: '' };
+  try {
+    detected = await detectSongMetadataFast(parsedMeta.artist, parsedMeta.title, env);
+  } catch (e) {}
+
+  const songRowId = await saveSongToIndex(
+    media.file_id,
+    parsedMeta.title,
+    parsedMeta.artist,
+    null,
+    env,
+    parsedMeta.album || detected.album || '',
+    detected.genre || '',
+    detected.artworkUrl || '',
+    { source: 'user', ownerId: senderId, createdAt: resolveMessageTimestamp(m) }
+  );
+
+  if (!quota.isAdmin) {
+    await incrementUserDailyQuota(senderId, env, 1);
+  }
+
+  try {
+    const st = await getState(chatId, env);
+    if (st && st.state_type === 'mysongs_upload') {
+      await clearState(chatId, env);
+    }
+  } catch (e) {}
+
+  const labelStr = escapeHtml(parsedMeta.artist) + ' - ' + escapeHtml(parsedMeta.title);
+  const replyText = (t.mysongs_added || '✅ آهنگ <b>{song}</b> به آهنگ‌های شما افزوده شد!')
+    .replace('{song}', labelStr)
+    .replace('{count}', '1');
+  const mySongsUrl = await buildMiniAppUrl(origin, l, chatId, env, songRowId, 'mysongs');
+
+  return tgApi('sendMessage', {
+    chat_id: chatId,
+    text: replyText,
+    parse_mode: 'HTML',
+    reply_to_message_id: m.message_id,
+    reply_markup: sanitizeKeyboard({
+      inline_keyboard: [[
+        btn(t.mysongs_open_btn || '🎵 مشاهده در آهنگ‌های من', { web_app: { url: mySongsUrl } }, 'primary')
+      ]]
+    }, false)
+  }, env);
+}
+
+function resolveMessageTimestamp(msg) {
+  const raw =
+    (msg && msg.forward_origin && msg.forward_origin.date) ||
+    (msg && msg.forward_date) ||
+    (msg && msg.date) ||
+    0;
+  const n = Number(raw) || 0;
+  return n > 0 ? Math.round(n) : Math.floor(Date.now() / 1000);
+}
+
+async function saveSongToIndex(fileId, title, artist, msgId, env, album, genre, artwork, opts = {}) {
+  const ex = await env.MY_DB.prepare('SELECT rowid AS id,channel_msg_id,album,genre,artwork_url,source,owner_id,created_at FROM songs WHERE file_id=?').bind(fileId).first();
+  const al = (album && String(album).trim()) || ((ex && ex.album) || '');
+  const rawG = (genre && String(genre).trim()) || ((ex && ex.genre) || '');
+  const inferred = inferMultiGenres(artist, title, rawG ? [rawG] : []);
+  const g = inferred.join(', ');
+  const art = artwork || ((ex && ex.artwork_url) || '');
+  const src = (opts && opts.source) || (ex && ex.source) || 'channel';
+  const ownerId = (opts && opts.ownerId != null) ? Number(opts.ownerId) : (ex && ex.owner_id != null ? Number(ex.owner_id) : null);
+  const explicitTs = (opts && opts.createdAt != null && Number(opts.createdAt) > 0) ? Math.round(Number(opts.createdAt)) : 0;
+  const existingTs = (ex && Number(ex.created_at) > 0) ? Math.round(Number(ex.created_at)) : 0;
+  const createdAt = existingTs > 0 ? existingTs : (explicitTs > 0 ? explicitTs : Math.floor(Date.now() / 1000));
+  if (ex) {
+    const m = (msgId && msgId > 0) ? msgId : ex.channel_msg_id;
+    await env.MY_DB.prepare('UPDATE songs SET title=?,artist=?,channel_msg_id=?,album=?,genre=?,artwork_url=?,source=?,owner_id=?,created_at=? WHERE file_id=?')
+      .bind(title, artist, m, al, g, art, src, ownerId, createdAt, fileId).run();
+    return Number(ex.id) || null;
+  } else {
+    const res = await env.MY_DB.prepare('INSERT INTO songs(file_id,title,artist,channel_msg_id,album,genre,artwork_url,source,owner_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .bind(fileId, title, artist, msgId || null, al, g, art, src, ownerId, createdAt).run();
+    const lastId = res && res.meta && Number(res.meta.last_row_id);
+    if (lastId > 0) return lastId;
+    const inserted = await env.MY_DB.prepare('SELECT rowid AS id FROM songs WHERE file_id=?').bind(fileId).first();
+    return inserted && Number(inserted.id) ? Number(inserted.id) : null;
+  }
+}
+
+async function fetchImageBlob(url) {
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(8000), headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'image/*' } });
+    if (!r.ok) return null;
+    const ct = r.headers.get('content-type') || '';
+    if (!ct.startsWith('image/')) return null;
+    const b = await r.arrayBuffer();
+    if (b.byteLength < 500 || b.byteLength > 8e6) return null;
+    return new Blob([b], { type: ct });
+  } catch (e) {
+    return null;
+  }
+}
+
+async function findArtworkFallback(a, t) {
+  try {
+    const r = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(a + ' ' + t) + '&entity=song&limit=1', { signal: AbortSignal.timeout(5000) });
+    const d = await r.json();
+    if (d.results && d.results[0] && d.results[0].artworkUrl100) return d.results[0].artworkUrl100.replace('100x100bb', '600x600bb');
+  } catch (e) {}
+  try {
+    const r = await fetch('https://api.deezer.com/search?q=' + encodeURIComponent(a + ' ' + t), { signal: AbortSignal.timeout(5000) });
+    const d = await r.json();
+    if (d.data && d.data[0] && d.data[0].album && d.data[0].album.cover_xl) return d.data[0].album.cover_xl;
+  } catch (e) {}
+  return null;
+}
+
+async function sendCoverPhoto(chatId, a, t, artUrl, caption, env, replyTo) {
+  const fb = await findArtworkFallback(a, t);
+  const ph = 'https://placehold.co/600x600/171026/e879f9/png?text=' + encodeURIComponent(String(t || 'Grove').slice(0, 40));
+  for (const u of [artUrl, fb, ph].filter(Boolean)) {
+    const b = await fetchImageBlob(u);
+    if (!b) continue;
+    try {
+      const params = { chat_id: String(chatId), caption, parse_mode: 'HTML' };
+      if (replyTo) params.reply_to_message_id = replyTo;
+      const r = await tgApiForm('sendPhoto', params, 'photo', b, 'cover.jpg', env);
+      return r.result.message_id;
+    } catch (e) {}
+  }
+  try {
+    const params = { chat_id: chatId, text: caption, parse_mode: 'HTML' };
+    if (replyTo) params.reply_to_message_id = replyTo;
+    const r = await tgApi('sendMessage', params, env);
+    return r.result.message_id;
+  } catch (e) {
+    return null;
+  }
+}
+
+function welcomeMenuTexts(lang) {
+  return {
+    random: '🎲 ' + (lang === 'fa' ? 'تصادفی' : lang === 'ru' ? 'Случайный' : lang === 'ar' ? 'عشوائي' : 'Random'),
+    language: '🌐 ' + (lang === 'fa' ? 'زبان' : lang === 'ru' ? 'Язык' : lang === 'ar' ? 'اللغة' : 'Language')
+  };
+}
+
+function welcomeKeyboard(lang, origin, userId, env) {
+  return buildReplyWelcomeKeyboard(lang, origin, userId, env);
+}
+
+async function buildReplyWelcomeKeyboard(lang, origin, userId, env) {
+  const t = T[lang] || T.fa;
+  const labels = welcomeMenuTexts(lang);
+  const appUrl = await buildMiniAppUrl(origin, lang, userId, env);
+
+  return {
+    keyboard: [
+      [{ text: t.app_btn || '🟣 Mini Player', web_app: { url: appUrl } }],
+      [
+        { text: t.search_btn || '🔍 Search Songs' },
+        { text: labels.random }
+      ],
+      [{ text: labels.language }],
+      [{ text: '🐞 Report a Bug / Send a Request' }]
+    ],
+    resize_keyboard: true,
+    is_persistent: false,
+    one_time_keyboard: false,
+    input_field_placeholder: String(t.search_prompt || '').replace(/^🔍\s*/, '')
+  };
+}
+
+async function cleanupForceJoinMsg(chatId, env, extraMsgId) {
+  const key = 'fj_msg_' + String(chatId);
+  const ids = new Set();
+  if (extraMsgId) ids.add(Number(extraMsgId));
+  try {
+    const row = await env.MY_DB.prepare('SELECT value FROM settings WHERE key=?').bind(key).first();
+    if (row && row.value) {
+      for (const part of String(row.value).split(',')) {
+        const n = Number(part.trim());
+        if (Number.isFinite(n) && n > 0) ids.add(n);
+      }
+    }
+  } catch (e) {}
+  for (const mid of ids) {
+    if (!Number.isFinite(mid) || mid <= 0) continue;
+    try {
+      await tgApi('deleteMessage', { chat_id: chatId, message_id: mid }, env);
+    } catch (e) {}
+  }
+  try {
+    await env.MY_DB.prepare('DELETE FROM settings WHERE key=?').bind(key).run();
+  } catch (e) {}
+}
+
+async function sendWelcome(chatId, env, origin) {
+  const l = await getUserLang(chatId, env);
+  const t = T[l] || T.fa;
+  await tgApi('sendMessage', {
+    chat_id: chatId,
+    text: t.welcome + t.welcome_sub + '\n\n🎧 ' + CHANNEL_ID,
+    parse_mode: 'HTML',
+    reply_markup: await welcomeKeyboard(l, origin, chatId, env)
+  }, env);
+}
+
+async function sendForceJoin(id, env) {
+  await cleanupForceJoinMsg(id, env);
+  const t = T[await getUserLang(id, env)] || T.fa;
+  const channelUrl = 'https://t.me/' + CHANNEL_USERNAME;
+  const sent = await tgApi('sendMessage', {
+    chat_id: id,
+    text: '<a href="' + channelUrl + '">' + escapeHtml(t.join_req) + '</a>\n\n🎧 ' + CHANNEL_ID,
+    parse_mode: 'HTML',
+    disable_web_page_preview: true,
+    reply_markup: sanitizeKeyboard({
+      inline_keyboard: [
+        [btn(t.join_btn, { url: channelUrl }, 'primary')],
+        [btn(t.check_join, { callback_data: 'check_join' }, 'success')]
+      ]
+    }, false)
+  }, env);
+  if (sent && sent.result && sent.result.message_id) {
+    try {
+      await env.MY_DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+        .bind('fj_msg_' + String(id), String(sent.result.message_id))
+        .run();
+    } catch (e) {}
+  }
+}
+
+async function saveForceJoinPending(chatId, action, env) {
+  try {
+    await env.MY_DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+      .bind('fj_pending_' + String(chatId), JSON.stringify(Object.assign({ ts: Date.now() }, action || {})))
+      .run();
+  } catch (e) {}
+}
+
+async function peekForceJoinPending(chatId, env) {
+  const key = 'fj_pending_' + String(chatId);
+  try {
+    const row = await env.MY_DB.prepare('SELECT value FROM settings WHERE key=?').bind(key).first();
+    if (!row || !row.value) return null;
+    try { return JSON.parse(row.value); } catch (e) { return null; }
+  } catch (e) {
+    return null;
+  }
+}
+
+async function consumeForceJoinPending(chatId, env) {
+  const key = 'fj_pending_' + String(chatId);
+  const parsed = await peekForceJoinPending(chatId, env);
+  try {
+    await env.MY_DB.prepare('DELETE FROM settings WHERE key=?').bind(key).run();
+  } catch (e) {}
+  return parsed;
+}
+
+async function sendMiniAppLaunchMessage(chatId, lang, origin, env, opts = {}) {
+  const t = T[lang] || T.fa;
+  const tab = opts.tab || null;
+  const songId = opts.songId || null;
+  const extraParams = opts.extraParams || null;
+  const appUrl = await buildMiniAppUrl(origin, lang, chatId, env, songId, tab, extraParams);
+  const customText = opts.text || ('🎧 <b>Grove Music Player</b>\n\n' + (t.player_prompt || ''));
+  return tgApi('sendMessage', {
+    chat_id: chatId,
+    text: customText,
+    parse_mode: 'HTML',
+    reply_markup: sanitizeKeyboard({
+      inline_keyboard: [[btn(opts.btnText || t.app_btn || '🟣 Mini Player', { web_app: { url: appUrl } }, 'primary')]]
+    }, false)
+  }, env);
+}
+
+async function sendMySongsUploadPrompt(chatId, senderId, l, env, origin) {
+  const t = T[l] || T.fa;
+  const quota = await getUserDailyQuota(senderId, env);
+  if (!quota.isAdmin && quota.remaining <= 0) {
+    return tgApi('sendMessage', { chat_id: chatId, text: t.mysongs_quota_full, parse_mode: 'HTML' }, env);
+  }
+  const remLabel = quota.isAdmin ? '∞' : (quota.remaining + '/' + quota.limit);
+  const promptText = t.mysongs_prompt.replace('{rem}', remLabel);
+  const mySongsUrl = await buildMiniAppUrl(origin, l, chatId, env, null, 'mysongs');
+  return tgApi('sendMessage', {
+    chat_id: chatId,
+    text: promptText,
+    parse_mode: 'HTML',
+    reply_markup: sanitizeKeyboard({
+      inline_keyboard: [[
+        btn(t.mysongs_open_btn || '🎵 مشاهده در آهنگ‌های من', { web_app: { url: mySongsUrl } }, 'primary')
+      ]]
+    }, false)
+  }, env);
+}
+
+async function deliverPendingOrWelcome(chatId, actorId, l, origin, env) {
+  const pending = await consumeForceJoinPending(chatId, env);
+  const effectiveOrigin = (pending && pending.origin) || origin;
+  const t = T[l] || T.fa;
+  if (pending && pending.type === 'open_app') {
+    return sendMiniAppLaunchMessage(chatId, l, effectiveOrigin, env);
+  }
+  if (pending && pending.type === 'mysongs_tab') {
+    return sendMiniAppLaunchMessage(chatId, l, effectiveOrigin, env, {
+      tab: 'mysongs',
+      text: t.my_files_text
+    });
+  }
+  if (pending && pending.type === 'mysongs') {
+    return sendMySongsUploadPrompt(chatId, actorId, l, env, effectiveOrigin);
+  }
+  if (pending && pending.type === 'song' && pending.songId) {
+    const song = await env.MY_DB.prepare('SELECT rowid AS id, artist, title FROM songs WHERE rowid=?').bind(Number(pending.songId)).first();
+    if (!song) {
+      return tgApi('sendMessage', { chat_id: chatId, text: t.song_not_found_db }, env);
+    }
+    return sendMiniAppLaunchMessage(chatId, l, effectiveOrigin, env, {
+      songId: song.id,
+      text: '🎵 <b>' + escapeHtml(song.artist) + ' - ' + escapeHtml(song.title) + '</b>\n\n' + (t.player_prompt || '')
+    });
+  }
+  if (pending && pending.type === 'ver' && pending.key) {
+    return sendVersionsToUser(chatId, pending.key, env, l, effectiveOrigin);
+  }
+  return sendWelcome(chatId, env, effectiveOrigin);
+}
+
+const sendLanguageMenu = async (id, env) => tgApi('sendMessage', {
+  chat_id: id,
+  text: (T[await getUserLang(id, env)] || T.fa).language_prompt,
+  reply_markup: sanitizeKeyboard({
+    inline_keyboard: [
+      [{ text: '🇮🇷 فارسی', callback_data: 'setlang_fa' }, { text: '🇬🇧 English', callback_data: 'setlang_en' }],
+      [{ text: '🇷🇺 Русский', callback_data: 'setlang_ru' }, { text: '🇸🇦 العربية', callback_data: 'setlang_ar' }]
+    ]
+  }, false)
+}, env);
+
+async function performSearch(chatId, q, env, t, lang = 'fa', origin = '', isPrivateChat = true) {
+  const s = String(q || '').slice(0, 50).toLowerCase().trim();
+  if (!s) {
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: t.no_results,
+      reply_markup: origin ? await welcomeKeyboard(lang, origin, chatId, env) : undefined
+    }, env);
+  }
+  const { results } = await env.MY_DB.prepare(
+    'SELECT rowid AS id,* FROM songs WHERE (instr(lower(title),?)>0 OR instr(lower(artist),?)>0) AND file_id IS NOT NULL ORDER BY CASE WHEN channel_msg_id IS NOT NULL AND channel_msg_id > 0 THEN 0 ELSE 1 END, rowid DESC LIMIT 10'
+  ).bind(s, s).all();
+  if (!results || !results.length) {
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: t.no_results,
+      reply_markup: origin ? await welcomeKeyboard(lang, origin, chatId, env) : undefined
+    }, env);
+  }
+  const rows = await Promise.all(results.map(async r => {
+    const label = '🎵 ' + r.artist + ' - ' + r.title;
+    if (isPrivateChat && origin) {
+      const songAppUrl = await buildMiniAppUrl(origin, lang, chatId, env, r.id);
+      return [btn(label, { web_app: { url: songAppUrl } }, 'primary')];
+    }
+    return [btn(label, { url: 'https://t.me/' + BOT_USERNAME + '?startapp=song_' + r.id }, 'primary')];
+  }));
+  return tgApi('sendMessage', {
+    chat_id: chatId,
+    text: t.results,
+    parse_mode: 'HTML',
+    reply_markup: sanitizeKeyboard({ inline_keyboard: rows }, false)
+  }, env);
+}
+
+async function findParentSongForVersion(songKey, env, preferredSongId = null, preferredFileId = '', channelMessageId = null) {
+  if (preferredSongId) {
+    const byId = await env.MY_DB.prepare('SELECT rowid AS id,* FROM songs WHERE rowid=? AND file_id IS NOT NULL').bind(Number(preferredSongId)).first();
+    if (byId) return byId;
+  }
+  if (preferredFileId) {
+    const byFile = await env.MY_DB.prepare('SELECT rowid AS id,* FROM songs WHERE file_id=? AND file_id IS NOT NULL').bind(String(preferredFileId)).first();
+    if (byFile) return byFile;
+  }
+  if (channelMessageId) {
+    const byMessage = await env.MY_DB.prepare('SELECT rowid AS id,* FROM songs WHERE channel_msg_id=? AND file_id IS NOT NULL ORDER BY rowid DESC LIMIT 1').bind(Number(channelMessageId)).first();
+    if (byMessage) return byMessage;
+  }
+  // Fallback for versions created before the parent song ID was stored in
+  // the add-version state. This path runs only during version management.
+  const allSongs = await env.MY_DB.prepare('SELECT rowid AS id,* FROM songs WHERE file_id IS NOT NULL ORDER BY rowid DESC').all();
+  return ((allSongs && allSongs.results) || []).find((song) => getSongKey(song.artist || '', song.title || '') === String(songKey || '')) || null;
+}
+
+async function mirrorVersionToMiniApp(version, parentSong, env, audioMeta = {}) {
+  if (!version || !version.file_id) return null;
+  const fileId = String(version.file_id);
+  const existing = await env.MY_DB.prepare('SELECT rowid AS id,source FROM songs WHERE file_id=?').bind(fileId).first();
+  // Never overwrite a normal channel track or a user's own upload just because
+  // the same Telegram file was also attached as an alternative version.
+  if (existing && String(existing.source || '').toLowerCase() !== 'version') {
+    return Number(existing.id) || null;
+  }
+
+  const label = String(version.label || 'Alternative version').trim();
+  const labelParts = label.split(/\s+-\s+/);
+  const fallbackArtist = labelParts.length > 1
+    ? labelParts.shift().trim()
+    : String((parentSong && parentSong.artist) || 'Unknown Artist');
+  const fallbackTitle = labelParts.length > 1 ? labelParts.join(' - ').trim() : (labelParts[0] || label);
+  const artist = String(audioMeta.artist || fallbackArtist || (parentSong && parentSong.artist) || 'Unknown Artist').trim();
+  const title = String(audioMeta.title || fallbackTitle || label || 'Alternative version').trim();
+  const linkedChannelMessageId = Number(parentSong && parentSong.channel_msg_id) || null;
+  const album = (parentSong && parentSong.album) || '';
+  const genre = (parentSong && parentSong.genre) || '';
+  const artwork = (parentSong && parentSong.artwork_url) || '';
+  return saveSongToIndex(
+    fileId, title, artist, linkedChannelMessageId, env, album, genre, artwork,
+    { source: 'version', createdAt: Math.floor(Date.now() / 1000) }
+  );
+}
+
+async function syncVersionsToMiniApp(songKey, parentSong, env) {
+  const parent = parentSong || await findParentSongForVersion(songKey, env);
+  if (!parent) return 0;
+  const { results } = await env.MY_DB.prepare('SELECT version_id,label,file_id FROM versions WHERE song_key=? ORDER BY rowid ASC').bind(songKey).all();
+  let synced = 0;
+  for (const version of (results || [])) {
+    try {
+      const id = await mirrorVersionToMiniApp(version, parent, env);
+      if (id) synced++;
+    } catch (e) {
+      console.warn('Mini App version sync failed:', e && e.message ? e.message : e);
+    }
+  }
+  return synced;
+}
+
+async function sendVersionsToUser(chatId, key, env, lang, origin = '') {
+  const t = T[lang] || T.fa;
+  const parentSong = await findParentSongForVersion(key, env);
+  if (parentSong) await syncVersionsToMiniApp(key, parentSong, env);
+  const { results } = await env.MY_DB.prepare('SELECT version_id,label FROM versions WHERE song_key=? ORDER BY rowid ASC').bind(key).all();
+  if (results && results.length) {
+    await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: t.select_version,
+      parse_mode: 'HTML',
+      reply_markup: sanitizeKeyboard({
+        inline_keyboard: results.map(v => [btn('🎵 ' + v.label, { callback_data: 'get-' + v.version_id }, 'primary')])
+      }, false)
+    }, env);
+  } else {
+    await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: t.no_versions,
+      reply_markup: origin ? await welcomeKeyboard(lang, origin, chatId, env) : undefined
+    }, env);
+  }
+}
+
+async function updateOriginalPost(chatId, st, env) {
+  if (!st.origAudioMsgId) return;
+  const t = T[await getUserLang(chatId, env)];
+  const r = await env.MY_DB.prepare('SELECT COUNT(*) AS c FROM versions WHERE song_key=?').bind(st.key).first();
+  const hasV = r && r.c > 0;
+  let kb = st.origKeyboard || { inline_keyboard: [] };
+  kb.inline_keyboard = (kb.inline_keyboard || []).filter(row => !row.some(b => (b.callback_data && /^(addver|manver)-/.test(b.callback_data)) || (b.url && b.url.includes('?start=ver_' + st.key))));
+  if (hasV) kb.inline_keyboard.push([btn(t.other_versions, { url: 'https://t.me/' + BOT_USERNAME + '?start=ver_' + st.key }, 'success')]);
+  kb.inline_keyboard.push([btn(t.add_version, { callback_data: 'addver-' + st.key }, 'primary')]);
+  if (hasV) kb.inline_keyboard.push([btn(t.del_versions, { callback_data: 'manver-' + st.key }, 'danger')]);
+  try {
+    await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: st.origAudioMsgId, reply_markup: sanitizeKeyboard(kb, false) }, env);
+  } catch (e) {}
+}
+
+async function handleAudioMessage(m, origin, env) {
+  const chatId = m.chat.id, fileId = m.audio.file_id, t = T[await getUserLang(chatId, env)], tCap = T.en;
+
+  // While Add Version mode is active, every incoming audio is saved as a
+  // version of the selected song; it must not enter the normal caption flow.
+  const currentState = await getState(chatId, env);
+  if (currentState && currentState.state_type === 'version') {
+    let versionState;
+    try { versionState = JSON.parse(currentState.payload || '{}'); } catch (_) { versionState = {}; }
+    if (!versionState.key) {
+      await clearState(chatId, env);
+      await tgApi('sendMessage', { chat_id: chatId, text: t.rec_error }, env);
+      return;
+    }
+    const fileBase = String(m.audio.file_name || '').replace(/\.(mp3|m4a|ogg|wav|flac|aac)$/i, '').trim();
+    const label = [m.audio.performer, m.audio.title].filter(Boolean).join(' - ') || fileBase || 'Alternative version';
+    const versionId = 'v_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+    await env.MY_DB.prepare('INSERT INTO versions(version_id,song_key,label,file_id) VALUES(?,?,?,?)')
+      .bind(versionId, versionState.key, label.slice(0, 180), fileId).run();
+
+    // Mirror each alternative version into the main songs catalog so it is
+    // searchable, playable, and eligible for Channel library / Daily Mix.
+    const parentSong = await findParentSongForVersion(
+      versionState.key, env, versionState.parentSongId, versionState.parentFileId, versionState.channelMessageId
+    );
+    let versionArtist = String(m.audio.performer || '').trim();
+    let versionTitle = String(m.audio.title || '').trim();
+    if (!versionTitle && fileBase) {
+      const dash = fileBase.indexOf(' - ');
+      if (!versionArtist && dash > 0) {
+        versionArtist = fileBase.slice(0, dash).trim();
+        versionTitle = fileBase.slice(dash + 3).trim();
+      } else {
+        versionTitle = fileBase;
+      }
+    }
+    if (!versionArtist) versionArtist = String((parentSong && parentSong.artist) || 'Unknown Artist');
+    await mirrorVersionToMiniApp(
+      { version_id: versionId, label: label.slice(0, 180), file_id: fileId },
+      parentSong,
+      env,
+      { artist: versionArtist, title: versionTitle || label }
+    );
+    await updateOriginalPost(chatId, versionState, env);
+    await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: '✅ ورژن اضافه شد: <b>' + escapeHtml(label) + '</b>\nمی‌توانید ورژن بعدی را هم بفرستید یا /done را بزنید.',
+      parse_mode: 'HTML'
+    }, env);
+    return;
+  }
+
+  try {
+    let artist = m.audio.performer || 'Unknown Artist', title = m.audio.title || 'Unknown Title', album = m.audio.album || '', releaseDate = '', lyrics = '', artworkUrl = null, rawGenres = [], song = null, tF = false, aF = false;
+    if (m.audio.file_name) {
+      const fn = m.audio.file_name.replace(/\.(mp3|m4a|ogg|wav|flac|aac)$/i, '');
+      if (title === 'Unknown Title') { title = fn; tF = true; }
+      if (artist === 'Unknown Artist' && fn.includes(' - ')) {
+        const p = fn.split(' - ');
+        artist = p[0].trim();
+        title = p.slice(1).join(' - ').trim();
+        aF = true;
+        tF = true;
+      }
+    }
+    artist = artist.replace(/\s+/g, ' ').trim();
+    title = title.replace(/\s+/g, ' ').trim();
+    album = String(album).replace(/\s+/g, ' ').trim();
+    const dirty = artist;
+    artist = artist.replace(/\s*-\s*Topic/gi, '').replace(/VEVO/gi, '').replace(/\s+/g, ' ').trim();
+    const wasDirty = dirty !== artist;
+    const lc = (artist + ' ' + title).toLowerCase();
+    if (/phonk|drift|aggrophonck/.test(lc)) rawGenres.push('phonk');
+    if (/funk|baile|brazilian/.test(lc) || artist.toLowerCase().startsWith('mc ') || artist.toLowerCase().startsWith('dj ')) rawGenres.push('funk');
+    const reliable = artist !== 'Unknown Artist' && !aF && title !== 'Unknown Title' && !tF && !wasDirty;
+    const C = cfg(env);
+    if (!reliable) {
+      const shazamExp = Math.floor(Date.now() / 1000) + 600;
+      const shazamToken = await signAudioStreamToken(fileId, 'worker_shazam', shazamExp, env && env.BOT_TOKEN);
+      const pub = origin + '/audio/' + encodeURIComponent(fileId) + (shazamToken ? ('?st=' + encodeURIComponent(shazamToken) + '&exp=' + shazamExp + '&suid=worker_shazam') : '');
+      let ok = false, ti = 0;
+      while (ti < C.APIFY.length && !ok) {
+        try {
+          const r = await fetch('https://api.apify.com/v2/acts/' + APIFY_ACTOR + '/run-sync-get-dataset-items?token=' + encodeURIComponent(C.APIFY[ti]) + '&timeout=120', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ audioUrl: pub }),
+            signal: AbortSignal.timeout(45000)
+          });
+          if (r.ok) {
+            const it = await r.json();
+            song = it[0];
+            ok = true;
+          }
+        } catch (e) {}
+        if (!ok) ti++;
+      }
+      if (ok && song && song.title) {
+        artist = song.artist || song.artist_name || song.subtitle || (song.artists && song.artists[0] && song.artists[0].name) || artist;
+        title = song.title || song.name || title;
+        lyrics = song.lyrics || '';
+        artworkUrl = song.albumArt || song.cover || song.image || null;
+        if (song.album) album = song.album;
+        if (Array.isArray(song.genre)) rawGenres.push(...song.genre.filter(g => typeof g === 'string'));
+        else if (song.genre) rawGenres.push(song.genre);
+      } else if (artist === 'Unknown Artist' || title === 'Unknown Title') {
+        return tgApi('sendMessage', { chat_id: chatId, text: t.not_found, reply_to_message_id: m.message_id }, env);
+      }
+    }
+    if (!lyrics.trim()) {
+      try {
+        const cleanMeta = normalizeArtistTitle(artist, title);
+        const lrcUrl =
+          'https://lrclib.net/api/get?artist_name=' +
+          encodeURIComponent(cleanMeta.artist || artist) +
+          '&track_name=' +
+          encodeURIComponent(cleanMeta.title || title);
+        const lr = await fetch(lrcUrl, { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'GroveMusicBot/7.0' } });
+        if (lr.ok) {
+          const ld = await lr.json();
+          if (ld && (ld.plainLyrics || ld.syncedLyrics)) {
+            const sc = scoreLyricsCandidate(cleanMeta.artist || artist, cleanMeta.title || title, 0, ld.artistName || '', ld.trackName || '', Number(ld.duration) || 0, { allowDurationShift: true });
+            if (sc >= 45) {
+              const rawTxt = ld.plainLyrics || String(ld.syncedLyrics).replace(/\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]/g, '');
+              lyrics = String(rawTxt).replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+            }
+          }
+        }
+      } catch (e) {}
+    }
+    if (!lyrics.trim()) {
+      try {
+        const cleanMeta = normalizeArtistTitle(artist, title);
+        const r = await fetch('https://api.lyrics.ovh/v1/' + encodeURIComponent(cleanMeta.artist || artist) + '/' + encodeURIComponent(cleanMeta.title || title), { signal: AbortSignal.timeout(5000) });
+        if (r.ok) {
+          const d = await r.json();
+          if (d.lyrics) lyrics = d.lyrics.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+        }
+      } catch (e) {}
+    }
+    if (!artworkUrl || !releaseDate || !album) {
+      try {
+        const cr = await fetch('https://accounts.spotify.com/api/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Basic ' + btoa(C.SP_ID + ':' + C.SP_SEC) },
+          body: 'grant_type=client_credentials',
+          signal: AbortSignal.timeout(5000)
+        });
+        const td = await cr.json();
+        if (td.access_token) {
+          const sr = await fetch('https://api.spotify.com/v1/search?q=' + encodeURIComponent(artist + ' ' + title) + '&type=track&limit=1', {
+            headers: { Authorization: 'Bearer ' + td.access_token },
+            signal: AbortSignal.timeout(5000)
+          });
+          const sd = await sr.json();
+          const tr = sd.tracks && sd.tracks.items && sd.tracks.items[0];
+          if (tr) {
+            releaseDate = releaseDate || (tr.album && tr.album.release_date) || '';
+            artworkUrl = artworkUrl || (tr.album && tr.album.images && tr.album.images[0] && tr.album.images[0].url) || null;
+            album = album || (tr.album && tr.album.name) || '';
+            const aid = tr.artists && tr.artists[0] && tr.artists[0].id;
+            if (aid) {
+              const ar = await fetch('https://api.spotify.com/v1/artists/' + aid, { headers: { Authorization: 'Bearer ' + td.access_token }, signal: AbortSignal.timeout(5000) });
+              const ad = await ar.json();
+              if (ad.genres) rawGenres.push(...ad.genres);
+            }
+          }
+        }
+      } catch (e) {}
+    }
+    if (!artworkUrl || !releaseDate || !album) {
+      try {
+        const ds = await fetch('https://api.deezer.com/search?q=' + encodeURIComponent(artist + ' ' + title), { signal: AbortSignal.timeout(5000) });
+        const dd = await ds.json();
+        if (dd.data && dd.data.length) {
+          const td = await (await fetch('https://api.deezer.com/track/' + dd.data[0].id, { signal: AbortSignal.timeout(5000) })).json();
+          releaseDate = releaseDate || (td.release_date && td.release_date !== '0000-00-00' ? td.release_date : '');
+          artworkUrl = artworkUrl || (td.album && td.album.cover_xl) || null;
+          album = album || (td.album && td.album.title) || '';
+        }
+      } catch (e) {}
+    }
+    if (!artworkUrl || rawGenres.length < 6) {
+      try {
+        const lf = await fetch('https://ws.audioscrobbler.com/2.0/?method=artist.getTopTags&api_key=' + encodeURIComponent(C.LASTFM) + '&artist=' + encodeURIComponent(artist) + '&format=json', { signal: AbortSignal.timeout(5000) });
+        const ld = await lf.json();
+        if (ld.toptags && ld.toptags.tag) {
+          let tags = Array.isArray(ld.toptags.tag) ? ld.toptags.tag : [ld.toptags.tag];
+          const bad = ['seen live', 'favorites', 'spotify', 'female vocalists', 'male vocalists', 'awesome', 'love', 'beautiful', 'party', 'usa', 'uk', 'american', 'british', 'canadian', 'album', 'single', 'track', 'songs', 'youtube', 'soundcloud', 'chill', 'summer', 'happy', 'sad', 'melancholy', 'greatest hits', 'best', 'cover', 'remix', 'live', 'top', 'favorite', 'good', 'cool', 'amazing', 'epic', 'classic', 'oldies', 'swag', 'experimental', 'underground', 'indie', '00s', '80s', '90s', '10s', '2020s'];
+          tags.filter(x => x.name && x.name.length > 2 && !bad.includes(x.name.toLowerCase())).slice(0, 6).forEach(x => rawGenres.push(x.name));
+        }
+      } catch (e) {}
+    }
+    if (!releaseDate || !artworkUrl || !album) {
+      try {
+        const it = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(artist + ' ' + title) + '&entity=song&limit=1', { signal: AbortSignal.timeout(5000) });
+        const id = await it.json();
+        const tr = id.results && id.results[0];
+        if (tr) {
+          releaseDate = releaseDate || (tr.releaseDate ? tr.releaseDate.split('T')[0] : '');
+          artworkUrl = artworkUrl || (tr.artworkUrl100 ? tr.artworkUrl100.replace('100x100bb', '600x600bb') : null);
+          album = album || tr.collectionName || '';
+          if (tr.primaryGenreName) rawGenres.push(tr.primaryGenreName);
+        }
+      } catch (e) {}
+    }
+    if (!releaseDate) releaseDate = 'N/A';
+    if (!rawGenres.length && /[\u0600-\u06FF]/.test(artist + ' ' + title)) rawGenres.push('Persian');
+
+    if (env.AI) {
+      try {
+        const ai = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+          messages: [
+            { role: 'system', content: 'Reply ONLY with 2-4 comma-separated music genres. No explanations.' },
+            { role: 'user', content: 'Artist: ' + artist + ', Title: ' + title }
+          ],
+          temperature: 0.1,
+          max_tokens: 30
+        });
+        if (ai && ai.response) String(ai.response).split(',').map(g => g.trim().replace(/^[-*\s]+/, '')).filter(g => g.length > 1 && g.length < 25).forEach(g => rawGenres.push(g));
+      } catch (e) {}
+    }
+
+    const uniq = inferMultiGenres(artist, title, rawGenres).filter(g => g !== 'Other');
+    uniq.sort((a, b) => ((/phonk|funk|drift/.test(b.toLowerCase()) ? 1 : 0) - (/phonk|funk|drift/.test(a.toLowerCase()) ? 1 : 0)));
+    const finalG = uniq.slice(0, 5), genreToSave = finalG.join(', ');
+    let tags = [];
+    finalG.forEach(g => String(g).split(/[\/,]|\s+and\s+/i).forEach(p => {
+      const c = p.toLowerCase().replace(/[^a-z0-9\u0600-\u06FF\u0400-\u04FF]+/g, '_').replace(/^_+|_+$/g, '');
+      if (c && c !== 'dance') tags.push('#' + c);
+    }));
+    if (uniq.some(g => /phonk/.test(g.toLowerCase())) && !tags.some(h => h.includes('phonk'))) tags.unshift('#phonk');
+    if (uniq.some(g => /funk/.test(g.toLowerCase())) && !tags.some(h => h.includes('funk'))) tags.unshift('#funk');
+    const hashtags = [...new Set(['#trend', ...tags])].slice(0, 6).join(' ¦ ');
+
+    const sep = '━━━━━━━━━━━━━━━━━━━━';
+    const albumLine = album ? '\n' + tCap.album_label + ' ' + escapeHtml(album) : '';
+
+    // کپشن کاور آهنگ (caption1): لینک کانال در پایین
+    const caption1 = tCap.now_playing + '\n' + sep + '\n' + tCap.artist + ' ' + escapeHtml(artist) + '\n' + tCap.title + ' <b><u>' + escapeHtml(title) + '</u></b>' + albumLine + '\n' + tCap.released + ' ' + escapeHtml(releaseDate) + '\n' + sep + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">@' + CHANNEL_USERNAME + '</a>';
+    
+    // کپشن فایل آهنگ (caption2): فاصله بین لیریکس و ژانر + لینک Share us
+    const lyricBlock = lyrics.trim() ? '\n📜 Lyrics\n<blockquote expandable>' + escapeHtml(lyrics.slice(0, 350)) + '</blockquote>\n\n' : '';
+    const genreBlock = '<blockquote>🎼 Genres: ' + hashtags + '</blockquote>\n';
+    let caption2 = lyricBlock + genreBlock + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
+    
+    if (caption2.length > 1000) {
+      const shortLy = lyrics.trim() ? '\n📜 Lyrics\n<blockquote expandable>' + escapeHtml(lyrics.slice(0, 250)) + '</blockquote>\n\n' : '';
+      caption2 = shortLy + genreBlock + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
+    }
+
+    const msgCreatedAt = resolveMessageTimestamp(m);
+    const postData = { fileId, artist, title, album, releaseDate, genre: genreToSave, artworkUrl, caption1, caption2, origin, createdAt: msgCreatedAt };
+    const pid = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    await env.MY_DB.prepare('INSERT INTO pending_posts(post_id,data) VALUES(?,?)').bind(pid, JSON.stringify(postData)).run();
+
+    const songKey = getSongKey(artist, title);
+    const rV = await env.MY_DB.prepare('SELECT COUNT(*) AS c FROM versions WHERE song_key=?').bind(songKey).first();
+    const hasV = rV && rV.c > 0;
+    
+    const coverMsgId = await sendCoverPhoto(chatId, artist, title, artworkUrl, caption1, env);
+    
+    const pubKb = [
+      [btn(t.send_now, { callback_data: 'pub_' + pid + '_0' }, 'primary')],
+      [
+        btn(t.m15, { callback_data: 'pub_' + pid + '_15' }, 'primary'),
+        btn(t.m30, { callback_data: 'pub_' + pid + '_30' }, 'primary')
+      ],
+      [
+        btn(t.h1, { callback_data: 'pub_' + pid + '_60' }, 'primary'),
+        btn(t.h2, { callback_data: 'pub_' + pid + '_120' }, 'primary')
+      ]
+    ];
+
+    const audRes = await tgApi('sendAudio', {
+      chat_id: chatId,
+      audio: fileId,
+      caption: caption2,
+      parse_mode: 'HTML',
+      reply_to_message_id: coverMsgId || undefined,
+      reply_markup: sanitizeKeyboard({
+        inline_keyboard: [
+          ...pubKb,
+          ...(hasV ? [[btn(t.other_versions, { url: 'https://t.me/' + BOT_USERNAME + '?start=ver_' + songKey }, 'success')]] : []),
+          [btn(t.add_version, { callback_data: 'addver-' + songKey }, 'primary')],
+          ...(hasV ? [[btn(t.del_versions, { callback_data: 'manver-' + songKey }, 'danger')]] : [])
+        ]
+      }, false)
+    }, env);
+
+    const rowId = await saveSongToIndex(fileId, title, artist, null, env, album, genreToSave, artworkUrl, { createdAt: msgCreatedAt });
+    postData.rowId = rowId;
+    postData.origAudioMsgId = audRes.result && audRes.result.message_id;
+    await env.MY_DB.prepare('UPDATE pending_posts SET data=? WHERE post_id=?').bind(JSON.stringify(postData), pid).run();
+  } catch (e) {
+    await tgApi('sendMessage', { chat_id: chatId, text: t.rec_error + ' ' + (e.message || String(e)) }, env);
+  }
+}
+
+async function publishPending(postData, env) {
+  if (postData.isVideo) {
+    const { fileId, caption, origin, targetMsgId } = postData;
+    const ap = {
+      chat_id: CHANNEL_ID,
+      video: fileId,
+      caption: caption,
+      parse_mode: 'HTML',
+      reply_markup: channelKeyboard(origin + '/app', null, false, postData.rowId || null)
+    };
+    if (targetMsgId) ap.reply_to_message_id = targetMsgId;
+    await tgApi('sendVideo', ap, env);
+    return;
+  }
+  const { fileId, artist, title, album, releaseDate, genre, artworkUrl, caption1, caption2, origin, targetMsgId } = postData;
+  const songKey = getSongKey(artist, title);
+  const rV = await env.MY_DB.prepare('SELECT COUNT(*) AS c FROM versions WHERE song_key=?').bind(songKey).first();
+  const hasV = rV && rV.c > 0;
+  let songRowId = postData.rowId || null;
+  const fallbackCreatedAt = Number(postData.createdAt) > 0 ? Number(postData.createdAt) : Math.floor(Date.now() / 1000);
+  if (!songRowId) {
+    const existing = await env.MY_DB.prepare('SELECT rowid AS id FROM songs WHERE file_id=?').bind(fileId).first();
+    songRowId = (existing && existing.id) || await saveSongToIndex(fileId, title, artist, null, env, album, genre, artworkUrl, { createdAt: fallbackCreatedAt });
+  }
+
+  const coverMsgId = await sendCoverPhoto(CHANNEL_ID, artist, title, artworkUrl, caption1, env, targetMsgId);
+  
+  const ap = {
+    chat_id: CHANNEL_ID,
+    audio: fileId,
+    caption: caption2,
+    parse_mode: 'HTML',
+    reply_markup: channelKeyboard(origin + '/app', songKey, hasV, songRowId)
+  };
+  if (coverMsgId) ap.reply_to_message_id = coverMsgId;
+  else if (targetMsgId) ap.reply_to_message_id = targetMsgId;
+  
+  const ar = await tgApi('sendAudio', ap, env);
+  if (ar.result && ar.result.message_id) {
+    await saveSongToIndex(fileId, title, artist, ar.result.message_id, env, album, genre, artworkUrl, { createdAt: fallbackCreatedAt });
+    const parentSong = await env.MY_DB.prepare('SELECT rowid AS id,* FROM songs WHERE file_id=?').bind(fileId).first();
+    // Versions may have been attached before the original upload was posted
+    // to the channel. Link them now so they appear in the Channel tab as well.
+    await syncVersionsToMiniApp(songKey, parentSong, env);
+  }
+}
+
+/**
+ * @param {any} m
+ * @param {string} origin
+ * @param {any} env
+ * @param {any} [ctx]
+ */
+async function handleTextCommand(m, origin, env, ctx = null) {
+  const chatId = m.chat.id;
+  let text = (m.text || '').trim();
+  const senderId = Number(m.from && m.from.id || chatId);
+  const isAdmin = isAdminUser(senderId);
+
+  // Progressive Access deep links launch the Mini App directly; the Mini App
+  // enforces server-side guest preview limits (3 tracks/day) and contextual Force Join.
+  if (text === '/start open_app') {
+    const l = await getUserLang(chatId, env);
+    return sendMiniAppLaunchMessage(chatId, l, origin, env);
+  }
+
+  if (/^\/start(?:@\w+)?\s+playlist_([a-z0-9_-]{4,64})$/i.test(text)) {
+    const token = text.match(/^\/start(?:@\w+)?\s+playlist_([a-z0-9_-]{4,64})$/i)[1];
+    const l = await getUserLang(chatId, env);
+    const pl = await env.MY_DB.prepare("SELECT name FROM playlists WHERE share_token=? AND visibility='public'").bind(token).first();
+    const label = pl && pl.name
+      ? ('🎶 <b>' + escapeHtml(pl.name) + '</b>\n\n' + (l === 'fa' ? 'برای مشاهده و پخش پلی‌لیست، دکمه زیر را بزنید:' : 'Tap below to open and listen to this public playlist:'))
+      : (l === 'fa' ? '🎶 برای مشاهده پلی‌لیست اشتراکی، دکمه زیر را بزنید:' : '🎶 Tap below to open the shared playlist:');
+    return sendMiniAppLaunchMessage(chatId, l, origin, env, {
+      extraParams: { startapp: 'playlist_' + token, playlist: token },
+      text: label,
+      btnText: l === 'fa' ? '🎶 باز کردن پلی‌لیست' : '🎶 Open Playlist'
+    });
+  }
+
+  if (/^\/start(?:@\w+)?\s+dailymix$/i.test(text)) {
+    const l = await getUserLang(chatId, env);
+    return sendMiniAppLaunchMessage(chatId, l, origin, env, {
+      tab: 'dailymix',
+      extraParams: { startapp: 'dailymix' },
+      text: l === 'fa'
+        ? '✨ <b>Grove Daily Mix</b>\n\nمیکس شخصی امروز شما آماده است! برای شنیدن دکمه زیر را بزنید:'
+        : '✨ <b>Grove Daily Mix</b>\n\nYour personalized daily mix is ready! Tap below to listen:',
+      btnText: l === 'fa' ? '✨ باز کردن Daily Mix' : '✨ Open Daily Mix'
+    });
+  }
+
+  if (/^\/start(?:@\w+)?\s+mysongs(?:\s|$)/i.test(text)) {
+    const l = await getUserLang(chatId, env);
+    if (!isAdmin) {
+      await cleanupForceJoinMsg(chatId, env);
+      await consumeForceJoinPending(chatId, env);
+    }
+    return sendMySongsUploadPrompt(chatId, senderId, l, env, origin);
+  }
+
+  if (/^\/start song_\d+$/i.test(text)) {
+    const songId = parseInt(text.split('_')[1], 10);
+    const l = await getUserLang(chatId, env);
+    const t = T[l] || T.fa;
+    const song = songId > 0
+      ? await env.MY_DB.prepare('SELECT rowid AS id, artist, title FROM songs WHERE rowid=?').bind(songId).first()
+      : null;
+    if (!song) {
+      return tgApi('sendMessage', { chat_id: chatId, text: t.song_not_found_db }, env);
+    }
+    return sendMiniAppLaunchMessage(chatId, l, origin, env, {
+      songId: song.id,
+      extraParams: { startapp: 'song_' + song.id },
+      text: '🎵 <b>' + escapeHtml(song.artist) + ' - ' + escapeHtml(song.title) + '</b>\n\n' + (t.player_prompt || '')
+    });
+  }
+
+  // Members can chat with the bot without channel membership checks;
+  // channel membership remains enforced inside the Mini App.
+  if (!isAdmin) {
+    const l = await getUserLang(chatId, env);
+    const t = T[l] || T.fa;
+    const labels = welcomeMenuTexts(l);
+
+    if (text === labels.language) return sendLanguageMenu(chatId, env);
+
+    if (text === '/start') {
+      const hasLangRow = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id=?').bind(chatId).first();
+      if (!hasLangRow || !hasLangRow.lang) return sendLanguageMenu(chatId, env);
+      await cleanupForceJoinMsg(chatId, env);
+      await consumeForceJoinPending(chatId, env);
+      return sendWelcome(chatId, env, origin);
+    }
+
+    await cleanupForceJoinMsg(chatId, env);
+    await consumeForceJoinPending(chatId, env);
+
+    if (text.startsWith('/start ')) {
+      const p = text.split(' ')[1] || '';
+      if (p.startsWith('ver_')) {
+        return sendVersionsToUser(chatId, p.slice(4), env, l, origin);
+      }
+      return sendWelcome(chatId, env, origin);
+    }
+    if (text === t.app_btn) {
+      return sendMiniAppLaunchMessage(chatId, l, origin, env);
+    }
+    if (text === t.my_files || text === '📁 فایل‌های من' || text === '📁 My files' || text === '📁 Мои файлы' || text === '📁 ملفاتي') {
+      return sendMiniAppLaunchMessage(chatId, l, origin, env, {
+        tab: 'mysongs',
+        text: t.my_files_text
+      });
+    }
+    if (text === t.support || text === '✉️ پشتیبانی' || text === '✉️ Support' || text === '✉️ Поддержка' || text === '✉️ الدعم') {
+      return tgApi('sendMessage', { chat_id: chatId, text: t.support_text, parse_mode: 'HTML', reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
+    }
+    if (text === t.upload_url || text === '📤 آپلود از لینک' || text === '📤 Upload from URL' || text === '📤 Загрузить по ссылке' || text === '📤 رفع من الرابط') {
+      return tgApi('sendMessage', { chat_id: chatId, text: t.upload_instructions, parse_mode: 'HTML', reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
+    }
+    if (text === t.help || text === '❓ راهنما' || text === '❓ Help' || text === '❓ Помощь' || text === '❓ المساعدة') {
+      return tgApi('sendMessage', { chat_id: chatId, text: t.help_text, parse_mode: 'HTML', reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
+    }
+    if (text === t.search_btn) return tgApi('sendMessage', { chat_id: chatId, text: t.search_prompt, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
+    if (text === labels.random || text === '/random') {
+      const song = await env.MY_DB.prepare('SELECT * FROM songs WHERE channel_msg_id IS NOT NULL ORDER BY RANDOM() LIMIT 1').first();
+      if (!song) return tgApi('sendMessage', { chat_id: chatId, text: t.random_empty, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
+      const hasLink = Number(song.channel_msg_id) > 0;
+      const songLink = hasLink ? buildChannelLink(song.channel_msg_id) : '';
+      const titleText = hasLink
+        ? `🎵 <a href="${songLink}"><b>${escapeHtml(song.artist)} - ${escapeHtml(song.title)}</b></a>`
+        : `🎵 <b>${escapeHtml(song.artist)} - ${escapeHtml(song.title)}</b>`;
+      const rKb = [];
+      if (hasLink) rKb.push([btn(t.link_btn, { url: songLink }, 'primary')]);
+      rKb.push([btn('🎲 ' + (l === 'fa' ? 'یکی دیگه' : 'Next'), { callback_data: 'welcome_random' }, 'success')]);
+      return tgApi('sendAudio', {
+        chat_id: chatId, audio: song.file_id,
+        caption: titleText + '\n\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">' + CHANNEL_ID + '</a>',
+        parse_mode: 'HTML',
+        reply_markup: sanitizeKeyboard({ inline_keyboard: rKb }, false)
+      }, env);
+    }
+    else if (text === '/player') {
+      if (m.chat.type !== 'private') return tgApi('sendMessage', { chat_id: chatId, text: t.only_private }, env);
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: '🎧 <b>Grove Music Player</b>\n\n' + (t.player_prompt || '🎧 برای اجرای پلیر، روی دکمه زیر بزنید:'),
+        parse_mode: 'HTML',
+        reply_markup: sanitizeKeyboard({
+          inline_keyboard: [[btn(t.app_btn, { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env) } }, 'primary')]]
+        }, false)
+      }, env);
+    } else if (text === '/cancel') {
+      const activeSt = await getState(chatId, env);
+      if (activeSt && activeSt.state_type === 'mysongs_upload') {
+        await clearState(chatId, env);
+        return tgApi('sendMessage', { chat_id: chatId, text: t.mysongs_cancelled, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
+      }
+      return;
+    } else if (/^\/(?:setgener|setgenre|autogenre)(?:@\w+)?(?:\s|$)/i.test(text)) {
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: l === 'fa'
+          ? '⛔️ دستور <code>/setgener</code> فقط مخصوص ادمین‌های ربات است.'
+          : '⛔️ The <code>/setgener</code> command is restricted to bot admins only.',
+        parse_mode: 'HTML'
+      }, env);
+    } else if (text.startsWith('/')) return;
+    else return performSearch(chatId, text, env, t, l, origin, m.chat.type === 'private');
+  }
+
+  const st = await getState(chatId, env);
+  if (st && st.state_type === 'waiting_for_song_for_video') {
+    let payloadData = { fileId: '' };
+    try { payloadData = JSON.parse(st.payload); } catch(e) { payloadData.fileId = st.payload; }
+    const fileId = payloadData.fileId;
+    
+    let song = null;
+    let targetMsgId = null;
+    let postLink = 'https://t.me/' + CHANNEL_USERNAME;
+    
+    if (text.includes('t.me/')) {
+      const mMatch = text.match(/\/(\d+)\/?$/);
+      if (mMatch) {
+        targetMsgId = parseInt(mMatch[1]);
+        song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs WHERE channel_msg_id = ? LIMIT 1').bind(targetMsgId).first();
+      }
+      postLink = text.trim();
+    }
+
+    if (!song) {
+      if (text.includes('t.me/') || text.length < 3) {
+        song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs ORDER BY rowid DESC LIMIT 1').first();
+      } else {
+        song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs WHERE lower(title) LIKE ? OR lower(artist) LIKE ? LIMIT 1').bind('%' + text.toLowerCase() + '%', '%' + text.toLowerCase() + '%').first();
+        if (!song) {
+          song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs ORDER BY rowid DESC LIMIT 1').first();
+        }
+      }
+    }
+
+    if (!song) {
+      song = { artist: 'Various Artists', title: 'Music Edit' };
+    }
+
+    await clearState(chatId, env);
+
+    const videoCaption = `<blockquote>#edit</blockquote>\n🎵 <a href="${postLink}"><b>Music | ${escapeHtml(song.artist)} - ${escapeHtml(song.title)}</b></a>\n\n🖤 @${CHANNEL_USERNAME}`;
+    const postData = { isVideo: true, fileId, artist: song.artist, title: song.title, caption: videoCaption, origin, targetMsgId };
+    const pid = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    await env.MY_DB.prepare('INSERT INTO pending_posts(post_id,data) VALUES(?,?)').bind(pid, JSON.stringify(postData)).run();
+
+    const t = T[await getUserLang(chatId, env)];
+    const pubKb = [
+      [btn(t.send_now, { callback_data: 'pub_' + pid + '_0' }, 'primary')],
+      [btn(t.m15, { callback_data: 'pub_' + pid + '_15' }, 'primary'), btn(t.m30, { callback_data: 'pub_' + pid + '_30' }, 'primary')],
+      [btn(t.h1, { callback_data: 'pub_' + pid + '_60' }, 'primary'), btn(t.h2, { callback_data: 'pub_' + pid + '_120' }, 'primary')]
+    ];
+
+    await tgApi('sendVideo', {
+      chat_id: chatId,
+      video: fileId,
+      caption: videoCaption,
+      parse_mode: 'HTML',
+      reply_markup: sanitizeKeyboard({ inline_keyboard: pubKb }, false)
+    }, env);
+
+    return;
+  }
+
+  const l = await getUserLang(chatId, env);
+  const t = T[l] || T.fa;
+  const send = async (txt, kb) => tgApi('sendMessage', {
+    chat_id: chatId,
+    text: txt,
+    parse_mode: 'HTML',
+    reply_markup: kb || (m.chat.type === 'private' ? await welcomeKeyboard(l, origin, chatId, env) : undefined)
+  }, env);
+
+  if (st && st.state_type === 'waiting_for_channel_link') {
+    let linkState = {};
+    try { linkState = JSON.parse(st.payload || '{}'); } catch (e) {}
+    if (text === '/cancel' || text === '/done' || text === t.cancel) {
+      await clearState(chatId, env);
+      return send(t.link_cancelled);
+    }
+    const cleaned = text.trim();
+    const linkMatch = cleaned.match(/(?:t\.me\/(?:c\/\d+\/)?[^/\s]+\/)(\d+)(?:\?.*)?$/i) || cleaned.match(/^(\d+)$/);
+    const msgId = linkMatch ? parseInt(linkMatch[1], 10) : 0;
+    if (!Number.isFinite(msgId) || msgId <= 0) {
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: t.invalid_link_format,
+        parse_mode: 'HTML',
+        reply_markup: sanitizeKeyboard({
+          inline_keyboard: [[btn(t.cancel, { callback_data: 'cancel_chglink' }, 'danger')]]
+        }, false)
+      }, env);
+    }
+    const targetRowId = Number(linkState.rowid);
+    const songRow = targetRowId ? await env.MY_DB.prepare('SELECT rowid AS id, artist, title FROM songs WHERE rowid=?').bind(targetRowId).first() : null;
+    if (!songRow) {
+      await clearState(chatId, env);
+      return send(t.song_not_found_db);
+    }
+    await env.MY_DB.prepare('UPDATE songs SET channel_msg_id=? WHERE rowid=?').bind(msgId, songRow.id).run();
+    await clearState(chatId, env);
+    const labelStr = escapeHtml(songRow.artist) + ' - ' + escapeHtml(songRow.title);
+    await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: t.link_updated.replace('{song}', labelStr),
+      parse_mode: 'HTML',
+      reply_markup: sanitizeKeyboard({
+        inline_keyboard: [[btn(t.link_btn, { url: buildChannelLink(msgId) }, 'primary')]]
+      }, false)
+    }, env);
+    return;
+  }
+
+  if (text.includes('t.me/') && text.match(/\/(\d+)$/)) {
+    const mMatch = text.match(/\/(\d+)$/);
+    if (mMatch) {
+      const msgId = parseInt(mMatch[1]);
+      let song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs WHERE channel_msg_id = ? LIMIT 1').bind(msgId).first();
+      if (!song) {
+        song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs ORDER BY rowid DESC LIMIT 1').first();
+        if (song) {
+          await env.MY_DB.prepare('UPDATE songs SET channel_msg_id=? WHERE file_id=?').bind(msgId, song.file_id).run();
+        }
+      }
+      if (song) {
+        await clearState(chatId, env);
+        
+        const pendingRow = await env.MY_DB.prepare('SELECT post_id, data FROM pending_posts ORDER BY rowid DESC LIMIT 1').first();
+        if (pendingRow) {
+          const pData = JSON.parse(pendingRow.data);
+          pData.targetMsgId = msgId;
+          
+          const postLink = text.trim();
+          if (pData.isVideo) {
+             pData.caption = `<blockquote>#edit</blockquote>\n🎵 <a href="${postLink}"><b>Music | ${escapeHtml(song.artist)} - ${escapeHtml(song.title)}</b></a>\n\n🖤 @${CHANNEL_USERNAME}`;
+          } else {
+             if (pData.caption1) {
+                const titleRegex = /(🎵 Title:\s*)<b><u>(.*?)<\/u><\/b>/;
+                pData.caption1 = pData.caption1.replace(titleRegex, `$1<a href="${postLink}"><b><u>$2</u></b></a>`);
+             }
+          }
+          
+          await env.MY_DB.prepare('UPDATE pending_posts SET data=? WHERE post_id=?').bind(JSON.stringify(pData), pendingRow.post_id).run();
+        }
+
+        try {
+          const customCaption = `<blockquote>#edit</blockquote>\n🎵 <a href="${text.trim()}"><b>Music | ${escapeHtml(song.artist)} - ${escapeHtml(song.title)}</b></a>\n\n🖤 @${CHANNEL_USERNAME}`;
+          await tgApi('editMessageCaption', {
+            chat_id: CHANNEL_ID,
+            message_id: msgId,
+            caption: customCaption,
+            parse_mode: 'HTML'
+          }, env);
+        } catch (e) {}
+        
+        return send(t.video_success.replace('{song}', escapeHtml(song.artist) + ' - ' + escapeHtml(song.title)));
+      }
+    }
+  }
+
+  if (text === '/start' || text.startsWith('/start ')) {
+    const p = text.split(' ')[1] || '';
+    if (p.startsWith('ver_')) {
+      const key = p.slice(4);
+      return sendVersionsToUser(chatId, key, env, l, origin);
+    }
+    
+    const hasLangRow = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id=?').bind(chatId).first();
+    if (!hasLangRow || !hasLangRow.lang) {
+      return sendLanguageMenu(chatId, env);
+    }
+    return sendWelcome(chatId, env, origin);
+  }
+
+  // Main menu buttons are ReplyKeyboard messages, so route their text here.
+  const menuLabels = welcomeMenuTexts(l);
+  if (text === t.app_btn) {
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: '🎧 <b>Grove Music Player</b>\n\n' + (t.player_prompt || '🎧 برای اجرای پلیر، روی دکمه زیر بزنید:'),
+      parse_mode: 'HTML',
+      reply_markup: sanitizeKeyboard({
+        inline_keyboard: [[btn(t.app_btn, { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env) } }, 'primary')]]
+      }, false)
+    }, env);
+  }
+  if (text === t.search_btn) {
+    return send(t.search_prompt);
+  }
+  if (text === menuLabels.random) {
+    return handleTextCommand({ ...m, text: '/random' }, origin, env);
+  }
+  if (text === menuLabels.language) {
+    return sendLanguageMenu(chatId, env);
+  }
+
+  if (text === '/player') {
+    if (m.chat.type !== 'private') return send(t.only_private);
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: '🎧 <b>Grove Music Player</b>\n\n' + (t.player_prompt || '🎧 برای اجرای پلیر، روی دکمه زیر بزنید:'),
+      parse_mode: 'HTML',
+      reply_markup: sanitizeKeyboard({
+        inline_keyboard: [
+          [btn(t.app_btn, { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env) } }, 'primary')]
+        ]
+      }, false)
+    }, env);
+  }
+
+  if (text === '/stats' || text === '/state') {
+    const total = (await env.MY_DB.prepare('SELECT COUNT(*) as c FROM songs').first()).c;
+    const linked = (await env.MY_DB.prepare('SELECT COUNT(*) as c FROM songs WHERE channel_msg_id IS NOT NULL AND channel_msg_id > 0').first()).c;
+    const top = await env.MY_DB.prepare('SELECT artist, COUNT(*) as c FROM songs GROUP BY artist ORDER BY c DESC LIMIT 5').all();
+    const topText = (top.results || []).map((x, i) => `${i + 1}. ${x.artist} (${x.c})`).join('\n');
+    const statsKb = sanitizeKeyboard({
+      inline_keyboard: [[btn(t.failed_songs_btn, { callback_data: 'failed_songs-0' }, 'danger')]]
+    }, false);
+    return send(`📊 <b>${t.stats_title}</b>\n\n${t.stats_total} ${total}\n${t.stats_linked} ${linked}\n${t.stats_missing} ${total - linked}\n\n<b>${t.stats_top}</b>\n${topText}`, statsKb);
+  }
+
+  if (text === '/random') {
+    const s = await env.MY_DB.prepare('SELECT rowid AS id, * FROM songs WHERE channel_msg_id IS NOT NULL ORDER BY RANDOM() LIMIT 1').first();
+    if (!s) return send(t.random_empty);
+    const hasLink = Number(s.channel_msg_id) > 0;
+    const songLink = hasLink ? buildChannelLink(s.channel_msg_id) : '';
+    const titleText = hasLink
+      ? `🎵 <a href="${songLink}"><b>${escapeHtml(s.artist)} - ${escapeHtml(s.title)}</b></a>`
+      : `🎵 <b>${escapeHtml(s.artist)} - ${escapeHtml(s.title)}</b>`;
+    const rKb = [];
+    if (hasLink) rKb.push([btn(t.link_btn, { url: songLink }, 'primary')]);
+    if (isAdmin && s.id) rKb.push([btn(hasLink ? t.change_link_btn : t.add_link_btn, { callback_data: 'chglink-' + s.id }, 'primary')]);
+    rKb.push([btn('🎲 ' + (l === 'fa' ? 'یکی دیگه' : 'Next'), { callback_data: 'welcome_random' }, 'success')]);
+    return tgApi('sendAudio', {
+      chat_id: chatId,
+      audio: s.file_id,
+      caption: titleText + '\n\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">' + CHANNEL_ID + '</a>',
+      parse_mode: 'HTML',
+      reply_markup: sanitizeKeyboard({ inline_keyboard: rKb }, false)
+    }, env);
+  }
+
+  if (text === '/bulkfix' && isAdmin) {
+    await setState(chatId, 'bulkfix', '', env);
+    return send(t.bulkfix);
+  }
+
+  if (text === '/import' && isAdmin) {
+    await setState(chatId, 'import', '', env);
+    return send(t.import_prompt);
+  }
+
+  if (text === '/done' && isAdmin) {
+    const activeState = await getState(chatId, env);
+    const wasAddingVersions = activeState && activeState.state_type === 'version';
+    await clearState(chatId, env);
+    if (wasAddingVersions) return send('✅ حالت افزودن ورژن پایان یافت.');
+    return send(t.done);
+  }
+
+  if ((text.startsWith('/featureplaylist ') || text.startsWith('/unfeatureplaylist ')) && isAdmin) {
+    const featuredFlag = text.startsWith('/featureplaylist ') ? 1 : 0;
+    const targetKey = text.split(/\s+/).slice(1).join(' ').trim();
+    if (!targetKey) return send('Usage: /featureplaylist <playlist_id|share_token>');
+    const pl = await env.MY_DB.prepare(
+      "SELECT id, name, visibility FROM playlists WHERE id=? OR share_token=?"
+    ).bind(targetKey, targetKey).first();
+    if (!pl) return send('❌ Playlist not found.');
+    if (featuredFlag === 1 && pl.visibility !== 'public') {
+      return send('⚠️ Only public playlists can be featured.');
+    }
+    await env.MY_DB.prepare('UPDATE playlists SET is_featured=? WHERE id=?').bind(featuredFlag, pl.id).run();
+    return send((featuredFlag ? '⭐ Featured: ' : '➖ Unfeatured: ') + escapeHtml(pl.name || pl.id));
+  }
+
+  if (text.startsWith('/addlink ') && isAdmin) {
+    const parts = text.slice(9).trim().split(/\s+/);
+    if (parts.length < 2) return send(t.usage_addlink);
+    const link = parts[0];
+    const name = parts.slice(1).join(' ').toLowerCase();
+    const mMatch = link.match(/\/(\d+)$/);
+    if (!mMatch) return send(t.invalid_link_format);
+    const msgId = parseInt(mMatch[1]);
+    const r = await env.MY_DB.prepare('SELECT file_id,artist,title FROM songs WHERE lower(title) LIKE ? OR lower(artist) LIKE ? LIMIT 1').bind(`%${name}%`, `%${name}%`).first();
+    if (!r) return send(t.song_not_found_db);
+    await env.MY_DB.prepare('UPDATE songs SET channel_msg_id=? WHERE file_id=?').bind(msgId, r.file_id).run();
+    return send(`✅ <b>${r.artist} - ${r.title}</b> linked to ${msgId}`);
+  }
+
+  if (
+    /^\/(?:setgener|setgenre|autogenre)(?:@\w+)?(?:\s|$)/i.test(text)
+  ) {
+    if (!isAdmin) {
+      return send(
+        l === 'fa'
+          ? '⛔️ دستور <code>/setgener</code> فقط مخصوص ادمین‌های ربات است.'
+          : '⛔️ Admin-only command.'
+      );
+    }
+    if (text.includes('|')) {
+      const raw = text.replace(/^\/(?:setgenre|setgener)(?:@\w+)?\s*/i, '').trim();
+      const parts = raw.split('|').map(s => s.trim());
+      if (parts.length < 2) return send(t.usage_setgenre);
+      const target = parts[0], g = parts[1];
+      if (target.startsWith('#')) {
+        const rowid = parseInt(target.slice(1));
+        await env.MY_DB.prepare('UPDATE songs SET genre=? WHERE rowid=?').bind(g, rowid).run();
+        await env.MY_DB.prepare("INSERT INTO settings(key,value) VALUES('genres_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(String(Date.now())).run();
+        return send(`✅ #${rowid} genre set to: ${g}`);
+      }
+      await env.MY_DB.prepare('UPDATE songs SET genre=? WHERE lower(title)=lower(?) OR lower(artist)=lower(?)').bind(g, target, target).run();
+      await env.MY_DB.prepare("INSERT INTO settings(key,value) VALUES('genres_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(String(Date.now())).run();
+      return send(`✅ Genre updated to: ${g}`);
+    }
+    if (/^\/(?:setgener|setgenre|autogenre)(?:@\w+)?\s+recheck(?:\s|$)/i.test(text)) {
+      await env.MY_DB.prepare(
+        `DELETE FROM autogenre_jobs WHERE song_rowid IN (SELECT rowid FROM songs WHERE ${UNCLASSIFIED_GENRE_SQL})`
+      ).run();
+    }
+    return runAutoGenreClassification(chatId, env, l, { origin, ctx, actorId: senderId });
+  }
+
+  if (text === '/purge' && isAdmin) {
+    const { results } = await env.MY_DB.prepare('SELECT file_id, title, artist, channel_msg_id FROM songs').all();
+    if (!results || results.length === 0) return send('❌ هیچ آهنگی در دیتابیس نیست.');
+    const groups = {};
+    for (const s of results) {
+      const key = (String(s.artist || '').trim() + ' - ' + String(s.title || '').trim()).toLowerCase();
+      if (!groups[key]) groups[key] = [];
+      groups[key].push(s);
+    }
+    let deletedCount = 0;
+    for (const [key, list] of Object.entries(groups)) {
+      if (list.length <= 1) continue;
+      list.sort((a, b) => {
+        const aHasLink = Number(a.channel_msg_id) > 0 ? 1 : 0;
+        const bHasLink = Number(b.channel_msg_id) > 0 ? 1 : 0;
+        if (aHasLink !== bHasLink) return bHasLink - aHasLink;
+        return 0;
+      });
+      for (let i = 1; i < list.length; i++) {
+        const item = list[i];
+        const itemHasLink = Number(item.channel_msg_id) > 0;
+        if (!itemHasLink) {
+          await env.MY_DB.prepare('DELETE FROM songs WHERE file_id=?').bind(item.file_id).run();
+          const sk = getSongKey(item.artist, item.title);
+          await env.MY_DB.prepare('DELETE FROM versions WHERE song_key=?').bind(sk).run();
+          deletedCount++;
+        }
+      }
+    }
+    return send(`✅ پاکسازی آهنگ‌های تکراری فاقد لینک انجام شد.\nتعداد <b>${deletedCount}</b> آهنگ تکراری پاک شدند.`);
+  }
+
+  if (text === '/delete' && isAdmin) {
+    const reply = m.reply_to_message;
+    if (!reply) return send('⚠️ لطفاً این دستور را روی پیام آهنگ یا ربات ریپلای کنید.');
+    let songToDelete = null;
+    if (reply.audio && reply.audio.file_id) {
+      songToDelete = await env.MY_DB.prepare('SELECT * FROM songs WHERE file_id=?').bind(reply.audio.file_id).first();
+    }
+    if (!songToDelete && reply.message_id) {
+      songToDelete = await env.MY_DB.prepare('SELECT * FROM songs WHERE channel_msg_id=?').bind(reply.message_id).first();
+    }
+    if (!songToDelete && (reply.text || reply.caption)) {
+      const txt = (reply.text || reply.caption || '').toLowerCase();
+      const allS = await env.MY_DB.prepare('SELECT * FROM songs').all();
+      songToDelete = (allS.results || []).find(s => txt.includes(s.title.toLowerCase()) || txt.includes(s.artist.toLowerCase()));
+    }
+    if (!songToDelete) {
+      return send('❌ آهنگ مربوط به پیام ریپلای‌شده در دیتابیس پیدا نشد.');
+    }
+    await env.MY_DB.prepare('DELETE FROM songs WHERE file_id=?').bind(songToDelete.file_id).run();
+    const sk = getSongKey(songToDelete.artist, songToDelete.title);
+    await env.MY_DB.prepare('DELETE FROM versions WHERE song_key=?').bind(sk).run();
+    try {
+      await tgApi('deleteMessage', { chat_id: chatId, message_id: reply.message_id }, env);
+    } catch (e) {}
+    return send(`✅ آهنگ <b>${escapeHtml(songToDelete.artist)} - ${escapeHtml(songToDelete.title)}</b> با موفقیت کامل از دیتابیس حذف شد.`);
+  }
+
+  return performSearch(chatId, text, env, t, l, origin, m.chat.type === 'private');
+}
+
+/**
+ * @param {any} cq
+ * @param {string} origin
+ * @param {any} env
+ * @param {any} [ctx]
+ */
+async function handleCallbackQuery(cq, origin, env, ctx = null) {
+  const id = cq.id, chatId = cq.message.chat.id, data = cq.data || '', msgId = cq.message.message_id;
+  const actorId = cq.from.id;
+  const isAdminActor = isAdminUser(actorId);
+  const l = await getUserLang(chatId, env);
+  const t = T[l] || T.fa;
+  const ack = (txt, alert = false) => tgApi('answerCallbackQuery', { callback_query_id: id, text: txt, show_alert: alert }, env);
+
+  if (data.startsWith('autogenre_') && !isAdminActor) {
+    return ack(l === 'fa' ? '⛔️ این بخش فقط مخصوص ادمین‌های ربات است.' : '⛔️ Admin-only action.', true);
+  }
+
+  // Only these callback actions are public. Every other callback (publishing,
+  // importing, version management, database tools, etc.) is admin-only.
+  const publicCallback = data.startsWith('setlang_') ||
+    data === 'check_join' || data === 'welcome_lang' || data === 'start_search' ||
+    data === 'welcome_random' || data === 'mysongs_save' || data === 'mysongs_cancel' ||
+    data.startsWith('find-') || data.startsWith('get-');
+  if (!isAdminActor && !publicCallback) return ack();
+
+  if (data.startsWith('setlang_')) {
+    const n = data.slice(8);
+    await setUserLang(chatId, n, env);
+    await ack(T[n].lang_changed);
+    await cleanupForceJoinMsg(chatId, env);
+    return deliverPendingOrWelcome(chatId, actorId, n, origin, env);
+  }
+
+  if (data === 'check_join') {
+    await ack();
+    await cleanupForceJoinMsg(chatId, env, msgId);
+    return deliverPendingOrWelcome(chatId, actorId, l, origin, env);
+  }
+
+  if (data === 'welcome_lang') {
+    await ack();
+    return sendLanguageMenu(chatId, env);
+  }
+
+  if (!isAdminActor) {
+    await cleanupForceJoinMsg(chatId, env);
+  }
+
+  if (data === 'mysongs_cancel') {
+    await clearState(chatId, env);
+    await ack(t.cancel);
+    try {
+      await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } }, env);
+    } catch (e) {}
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: t.mysongs_cancelled,
+      parse_mode: 'HTML',
+      reply_markup: await welcomeKeyboard(l, origin, chatId, env)
+    }, env);
+  }
+
+  if (data === 'mysongs_save') {
+    await clearState(chatId, env);
+    await ack(t.sent || '✅');
+    try {
+      await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } }, env);
+    } catch (e) {}
+    const mySongsUrl = await buildMiniAppUrl(origin, l, chatId, env, null, 'mysongs');
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: t.mysongs_saved || '✅',
+      parse_mode: 'HTML',
+      reply_markup: sanitizeKeyboard({
+        inline_keyboard: [[btn(t.mysongs_open_btn || '🎵 مشاهده در آهنگ‌های من', { web_app: { url: mySongsUrl } }, 'primary')]]
+      }, false)
+    }, env);
+  }
+
+  if (data === 'autogenre_batch' && isAdminActor) {
+    await ack('⚡ در حال ادامه موج بعدی...');
+    return runAutoGenreClassification(chatId, env, l, { messageId: msgId, origin, ctx, actorId, resumeOnly: true, forceTakeover: true });
+  }
+
+  if (data === 'autogenre_stop' && isAdminActor) {
+    await ack('⏹ در حال توقف و صدور گزارش نهایی...');
+    const activeJob = await getActiveAutoGenreJob(env);
+    if (activeJob) {
+      activeJob.stopRequested = true;
+      if (activeJob.status !== 'running') {
+        activeJob.status = 'stopped_user';
+        activeJob.stopReason = 'admin_stopped';
+        activeJob.updatedAt = Date.now();
+        activeJob.remainingAfter = await countRemainingAutoGenreTracks(env);
+        await saveActiveAutoGenreJob(env, activeJob);
+        const qInfo = await getAutoGenreDailyUsage(env);
+        const effFa = (activeJob.lang || l || 'fa') === 'fa';
+        await editAutoGenreStatusMessage(
+          activeJob.chatId || chatId,
+          activeJob.messageId || msgId,
+          buildAutoGenreStatusHtml(activeJob, qInfo, effFa),
+          undefined,
+          env
+        );
+      } else {
+        await saveActiveAutoGenreJob(env, activeJob);
+      }
+    }
+    return;
+  }
+
+  if (data === 'start_search') {
+    await ack();
+    return tgApi('sendMessage', { chat_id: chatId, text: t.search_prompt, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
+  }
+
+  if (data === 'welcome_random') {
+    await ack();
+    const s = await env.MY_DB.prepare('SELECT rowid AS id, * FROM songs WHERE channel_msg_id IS NOT NULL ORDER BY RANDOM() LIMIT 1').first();
+    if (!s) return tgApi('sendMessage', { chat_id: chatId, text: t.random_empty, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
+    const hasLink = Number(s.channel_msg_id) > 0;
+    const songLink = hasLink ? buildChannelLink(s.channel_msg_id) : '';
+    const titleText = hasLink
+      ? `🎵 <a href="${songLink}"><b>${escapeHtml(s.artist)} - ${escapeHtml(s.title)}</b></a>`
+      : `🎵 <b>${escapeHtml(s.artist)} - ${escapeHtml(s.title)}</b>`;
+    const rKb = [];
+    if (hasLink) rKb.push([btn(t.link_btn, { url: songLink }, 'primary')]);
+    if (isAdminActor && s.id) rKb.push([btn(hasLink ? t.change_link_btn : t.add_link_btn, { callback_data: 'chglink-' + s.id }, 'primary')]);
+    rKb.push([btn('🎲 ' + (l === 'fa' ? 'یکی دیگه' : 'Next'), { callback_data: 'welcome_random' }, 'success')]);
+    return tgApi('sendAudio', {
+      chat_id: chatId,
+      audio: s.file_id,
+      caption: titleText + '\n\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">' + CHANNEL_ID + '</a>',
+      parse_mode: 'HTML',
+      reply_markup: sanitizeKeyboard({ inline_keyboard: rKb }, false)
+    }, env);
+  }
+
+  if (data.startsWith('find-')) {
+    const rowid = parseInt(data.slice(5), 10);
+    const s = await env.MY_DB.prepare('SELECT rowid AS id, * FROM songs WHERE rowid=?').bind(rowid).first();
+    await ack();
+    if (!s) return tgApi('sendMessage', { chat_id: chatId, text: t.no_results, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
+    const isUserSong = String(s.source || '').toLowerCase() === 'user';
+    const hasLink = !isUserSong && Number(s.channel_msg_id) > 0;
+    const kb = [];
+    if (hasLink) kb.push([btn(t.link_btn, { url: buildChannelLink(s.channel_msg_id) }, 'primary')]);
+    if (isAdminActor && !isUserSong) {
+      kb.push([btn(hasLink ? t.change_link_btn : t.add_link_btn, { callback_data: 'chglink-' + s.id }, 'primary')]);
+    }
+    kb.push([btn(t.app_btn, { web_app: { url: await buildMiniAppUrl(origin, l, chatId, env, s.id) } }, 'primary')]);
+    const caption = isUserSong
+      ? `🎵 <b>${escapeHtml(s.artist)} - ${escapeHtml(s.title)}</b>`
+      : `🎵 <b>${escapeHtml(s.artist)} - ${escapeHtml(s.title)}</b>\n\n🖤 <a href="https://t.me/${CHANNEL_USERNAME}">${CHANNEL_ID}</a>`;
+    return tgApi('sendAudio', {
+      chat_id: chatId,
+      audio: s.file_id,
+      caption,
+      parse_mode: 'HTML',
+      reply_markup: sanitizeKeyboard({ inline_keyboard: kb }, false)
+    }, env);
+  }
+
+  if (data === 'cancel_chglink') {
+    await clearState(chatId, env);
+    await ack(t.cancel);
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: t.link_cancelled,
+      parse_mode: 'HTML',
+      reply_markup: await welcomeKeyboard(l, origin, chatId, env)
+    }, env);
+  }
+
+  if (data.startsWith('chglink-')) {
+    const rowid = parseInt(data.slice(8), 10);
+    const s = Number.isFinite(rowid) && rowid > 0
+      ? await env.MY_DB.prepare('SELECT rowid AS id, artist, title FROM songs WHERE rowid=?').bind(rowid).first()
+      : null;
+    await ack();
+    if (!s) {
+      return tgApi('sendMessage', { chat_id: chatId, text: t.song_not_found_db, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
+    }
+    await setState(chatId, 'waiting_for_channel_link', JSON.stringify({ rowid: s.id, msgId }), env);
+    const songLabel = escapeHtml(s.artist) + ' - ' + escapeHtml(s.title);
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: t.ask_channel_link.replace('{song}', songLabel),
+      parse_mode: 'HTML',
+      reply_markup: sanitizeKeyboard({
+        inline_keyboard: [[btn(t.cancel, { callback_data: 'cancel_chglink' }, 'danger')]]
+      }, false)
+    }, env);
+  }
+
+  if (data.startsWith('failed_songs-')) {
+    const offset = Math.max(0, parseInt(data.slice(13), 10) || 0);
+    const BATCH = 10;
+    const countRow = await env.MY_DB.prepare('SELECT COUNT(*) AS c FROM songs WHERE channel_msg_id IS NULL OR channel_msg_id <= 0').first();
+    const totalUnlinked = Number(countRow && countRow.c) || 0;
+    await ack();
+    if (totalUnlinked === 0) {
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: t.no_failed_songs,
+        parse_mode: 'HTML',
+        reply_markup: await welcomeKeyboard(l, origin, chatId, env)
+      }, env);
+    }
+    const { results } = await env.MY_DB.prepare(
+      'SELECT rowid AS id, file_id, title, artist, channel_msg_id FROM songs WHERE channel_msg_id IS NULL OR channel_msg_id <= 0 ORDER BY rowid DESC LIMIT ? OFFSET ?'
+    ).bind(BATCH, offset).all();
+    const list = results || [];
+    if (offset === 0) {
+      await tgApi('sendMessage', {
+        chat_id: chatId,
+        text: t.failed_songs_header.replace('{n}', String(totalUnlinked)),
+        parse_mode: 'HTML'
+      }, env);
+    }
+    for (const s of list) {
+      await tgApi('sendAudio', {
+        chat_id: chatId,
+        audio: s.file_id,
+        caption: `🎵 <b>${escapeHtml(s.artist)} - ${escapeHtml(s.title)}</b>`,
+        parse_mode: 'HTML',
+        reply_markup: sanitizeKeyboard({
+          inline_keyboard: [[btn(t.add_link_btn, { callback_data: 'chglink-' + s.id }, 'primary')]]
+        }, false)
+      }, env);
+    }
+    const nextOffset = offset + list.length;
+    if (nextOffset < totalUnlinked) {
+      await tgApi('sendMessage', {
+        chat_id: chatId,
+        text: `📌 ${nextOffset} / ${totalUnlinked}`,
+        reply_markup: sanitizeKeyboard({
+          inline_keyboard: [[btn(t.next_failed_btn, { callback_data: 'failed_songs-' + nextOffset }, 'primary')]]
+        }, false)
+      }, env);
+    }
+    return;
+  }
+
+  const dashIdx = data.indexOf('-');
+  const action = dashIdx >= 0 ? data.slice(0, dashIdx) : data;
+  const uid = dashIdx >= 0 ? data.slice(dashIdx + 1) : '';
+
+  if (action === 'get') {
+    const version = await env.MY_DB.prepare('SELECT label,file_id FROM versions WHERE version_id=?').bind(uid).first();
+    await ack();
+    if (!version) return tgApi('sendMessage', { chat_id: chatId, text: t.no_versions }, env);
+    return tgApi('sendAudio', {
+      chat_id: chatId,
+      audio: version.file_id,
+      caption: '🎵 <b>' + escapeHtml(version.label || 'Alternative version') + '</b>',
+      parse_mode: 'HTML'
+    }, env);
+  }
+
+  // Open version manager on the original admin message. Keep its original
+  // keyboard in state so it can be restored after management is finished.
+  if (action === 'manver') {
+    const versions = await env.MY_DB.prepare('SELECT version_id,label FROM versions WHERE song_key=? ORDER BY rowid ASC').bind(uid).all();
+    await ack();
+    if (!versions.results || !versions.results.length) {
+      return tgApi('sendMessage', { chat_id: chatId, text: t.no_versions }, env);
+    }
+    await setState(actorId, 'version_manage', JSON.stringify({ key: uid, origAudioMsgId: msgId, origKeyboard: cq.message.reply_markup }), env);
+    const rows = versions.results.map(v => [btn('🗑 ' + (v.label || 'Version'), { callback_data: 'delver-' + v.version_id }, 'danger')]);
+    rows.push([btn(t.close || '🔙 Back', { callback_data: 'manback-' + uid }, 'primary')]);
+    return tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: sanitizeKeyboard({ inline_keyboard: rows }, false) }, env);
+  }
+
+  if (action === 'delver') {
+    const version = await env.MY_DB.prepare('SELECT song_key,file_id FROM versions WHERE version_id=?').bind(uid).first();
+    await ack();
+    if (!version) return tgApi('sendMessage', { chat_id: chatId, text: t.no_versions }, env);
+    await env.MY_DB.prepare('DELETE FROM versions WHERE version_id=?').bind(uid).run();
+    // Remove only the Mini App mirror created for this alternative version.
+    // Keep any independent song record that happens to share the same file ID.
+    const sameFileVersions = await env.MY_DB.prepare('SELECT COUNT(*) AS c FROM versions WHERE file_id=?').bind(version.file_id).first();
+    if (!Number(sameFileVersions && sameFileVersions.c)) {
+      await env.MY_DB.prepare("DELETE FROM songs WHERE file_id=? AND lower(COALESCE(source,''))='version'").bind(version.file_id).run();
+    }
+    const stRow = await getState(actorId, env);
+    let st = {};
+    try { st = stRow && stRow.state_type === 'version_manage' ? JSON.parse(stRow.payload || '{}') : {}; } catch (_) {}
+    if (!st.key) st = { key: version.song_key, origAudioMsgId: msgId, origKeyboard: cq.message.reply_markup };
+    const remaining = await env.MY_DB.prepare('SELECT version_id,label FROM versions WHERE song_key=? ORDER BY rowid ASC').bind(version.song_key).all();
+    if (!remaining.results || !remaining.results.length) {
+      await updateOriginalPost(chatId, st, env);
+      await clearState(actorId, env);
+      return tgApi('sendMessage', { chat_id: chatId, text: t.all_del || '✅ All versions deleted.' }, env);
+    }
+    const rows = remaining.results.map(v => [btn('🗑 ' + (v.label || 'Version'), { callback_data: 'delver-' + v.version_id }, 'danger')]);
+    rows.push([btn(t.close || '🔙 Back', { callback_data: 'manback-' + version.song_key }, 'primary')]);
+    return tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: sanitizeKeyboard({ inline_keyboard: rows }, false) }, env);
+  }
+
+  if (action === 'manback') {
+    const stRow = await getState(actorId, env);
+    let st = {};
+    try { st = stRow && stRow.state_type === 'version_manage' ? JSON.parse(stRow.payload || '{}') : {}; } catch (_) {}
+    if (!st.key) st = { key: uid, origAudioMsgId: msgId, origKeyboard: cq.message.reply_markup };
+    await clearState(actorId, env);
+    await ack();
+    return updateOriginalPost(chatId, st, env);
+  }
+
+  if (action === 'addver') {
+    const parentAudioFileId = String((cq.message && cq.message.audio && cq.message.audio.file_id) || '');
+    const parentSong = await findParentSongForVersion(uid, env, null, parentAudioFileId, msgId);
+    await setState(actorId, 'version', JSON.stringify({
+      key: uid,
+      origAudioMsgId: msgId,
+      origKeyboard: cq.message.reply_markup,
+      parentSongId: parentSong ? Number(parentSong.id) : null,
+      parentFileId: parentAudioFileId,
+      channelMessageId: parentSong ? Number(parentSong.channel_msg_id) || null : null
+    }), env);
+    await tgApi('sendMessage', { chat_id: actorId, text: t.send_files }, env);
+    return ack();
+  }
+
+  if (action === 'pnow') {
+    const row = await env.MY_DB.prepare('SELECT data FROM pending_posts WHERE post_id=?').bind(uid).first();
+    if (!row) return ack('Expired', true);
+    const pData = JSON.parse(row.data);
+    await publishPending(pData, env);
+    await env.MY_DB.prepare('DELETE FROM pending_posts WHERE post_id=?').bind(uid).run();
+    return tgApi('editMessageText', { chat_id: chatId, message_id: msgId, text: t.sent }, env);
+  }
+  
+  if (action === 'scancel') {
+    try { await tgApi('deleteMessage', { chat_id: chatId, message_id: msgId }); } catch (e) {}
+    await env.MY_DB.prepare('DELETE FROM pending_posts WHERE post_id=?').bind(uid).run();
+    return ack(t.cancel);
+  }
+
+  if (/^s\d+$/.test(action)) {
+    const min = parseInt(action.substring(1));
+    if (!isNaN(min)) {
+      const row = await env.MY_DB.prepare('SELECT data FROM pending_posts WHERE post_id=?').bind(uid).first();
+      if (row) {
+        await env.MY_DB.prepare('INSERT INTO schedules(post_id,target_time,data) VALUES(?,?,?)').bind(uid, Date.now() + min * 60000, row.data).run();
+        await env.MY_DB.prepare('DELETE FROM pending_posts WHERE post_id=?').bind(uid).run();
+        await tgApi('editMessageText', { chat_id: chatId, message_id: msgId, text: '✅ ' + min + ' min' }, env);
+      }
+    }
+    return ack();
+  }
+  
+  if (data.startsWith('pub_')) {
+    const parts = data.split('_');
+    const delayMinStr = parts.pop();
+    const pid = parts.slice(1).join('_');
+    const delayMin = parseInt(delayMinStr);
+    const pRow = await env.MY_DB.prepare('SELECT data FROM pending_posts WHERE post_id=?').bind(pid).first();
+    if (!pRow) return ack('Post not found.', true);
+    const pData = JSON.parse(pRow.data);
+    if (delayMin === 0) {
+      await publishPending(pData, env);
+      await env.MY_DB.prepare('DELETE FROM pending_posts WHERE post_id=?').bind(pid).run();
+      await ack(t.sent);
+      try {
+        await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } }, env);
+      } catch (e) {}
+    } else {
+      const targetTime = Math.floor(Date.now() / 1000) + (delayMin * 60);
+      await env.MY_DB.prepare('INSERT INTO schedules(post_id,target_time,data) VALUES(?,?,?)').bind(pid, targetTime, pRow.data).run();
+      await env.MY_DB.prepare('DELETE FROM pending_posts WHERE post_id=?').bind(pid).run();
+      await ack(`⏰ Scheduled for ${delayMin} min.`);
+      try {
+        await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } }, env);
+      } catch (e) {}
+    }
+  }
+}
+
+/**
+ * @param {Request} req
+ * @param {any} env
+ * @param {any} [ctx]
+ * @returns {Promise<Response>}
+ */
+export async function handleBotRequest(req, env, ctx = null) {
+  if (req.method !== 'POST') {
+    return new Response('Grove Music Bot is active & running.', { status: 200 });
+  }
+  try {
+    await ensureSchema(env);
+    const update = await req.json();
+    const origin = new URL(req.url).origin;
+    if (origin && /^https?:\/\//i.test(origin) && !origin.includes('grove.test')) {
+      try {
+        await env.MY_DB.prepare(
+          "INSERT INTO settings(key,value) VALUES('app_origin',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+        ).bind(origin).run();
+      } catch (e) {}
+    }
+    
+    // ✅ ذخیره خودکار پست‌های کانال (اگر ادمین مستقیماً فایل صوتی در کانال بفرستد)
+    if (update.channel_post) {
+      const cp = update.channel_post;
+      if (cp.audio && (cp.chat.username === CHANNEL_USERNAME || String(cp.chat.id) === String(CHANNEL_ID))) {
+        const cpTitle = cp.audio.title || 'Unknown Title';
+        const cpArtist = cp.audio.performer || 'Unknown Artist';
+        let cpArt = null;
+        let cpGenre = '';
+        let cpAlbum = cp.audio.album || '';
+        try {
+          const existing = await env.MY_DB.prepare('SELECT artwork_url,genre,album FROM songs WHERE file_id=?').bind(cp.audio.file_id).first();
+          if (existing && existing.artwork_url) cpArt = existing.artwork_url;
+          if (existing && existing.genre) cpGenre = existing.genre;
+          if (!cpAlbum && existing && existing.album) cpAlbum = existing.album;
+        } catch (e) {}
+        if (cpArtist !== 'Unknown Artist' || cpTitle !== 'Unknown Title') {
+          try {
+            const meta = await detectSongMetadataFast(cpArtist, cpTitle, env);
+            cpArt = cpArt || meta.artworkUrl || await findArtworkFallback(cpArtist, cpTitle);
+            cpGenre = meta.genre || cpGenre;
+            cpAlbum = cpAlbum || meta.album || '';
+          } catch (e) {
+            if (!cpArt) cpArt = await findArtworkFallback(cpArtist, cpTitle);
+          }
+        }
+        await saveSongToIndex(cp.audio.file_id, cpTitle, cpArtist, cp.message_id, env, cpAlbum, cpGenre, cpArt, { createdAt: resolveMessageTimestamp(cp) });
+      }
+      return new Response('OK', { status: 200 });
+    }
+
+    if (update.message) {
+      const m = update.message;
+      const senderId = Number((m.from && m.from.id) || m.chat.id);
+      const senderIsAdmin = isAdminUser(senderId);
+      const incomingText = String(m.text || '').trim();
+      const feedbackButtonText = '🐞 Report a Bug / Send a Request';
+
+      if (m.chat.type === 'private' && incomingText === feedbackButtonText) {
+        const feedbackLang = await getUserLang(m.chat.id, env);
+        await setState(m.chat.id, 'bug_report', '', env);
+        await tgApi('sendMessage', {
+          chat_id: m.chat.id,
+          text: feedbackLang === 'fa'
+            ? 'پیام یا نظر خود را برای ادمین بفرستید.\nبرای پایان، /done را بزنید.'
+            : feedbackLang === 'ru'
+              ? 'Отправьте сообщение или отзыв администратору.\nЧтобы закончить, отправьте /done.'
+              : feedbackLang === 'ar'
+                ? 'أرسل رسالتك أو ملاحظتك إلى المسؤول.\nلإنهاء، أرسل /done.'
+                : 'Send your message or feedback to the admin.\nSend /done when finished.'
+        }, env);
+        return new Response('OK', { status: 200 });
+      }
+
+      const activeFeedbackState = await getState(m.chat.id, env);
+      if (m.chat.type === 'private' && activeFeedbackState && activeFeedbackState.state_type === 'bug_report') {
+        const feedbackLang = await getUserLang(m.chat.id, env);
+        if (/^\/done(?:@\w+)?$/i.test(incomingText)) {
+          await clearState(m.chat.id, env);
+          await tgApi('sendMessage', {
+            chat_id: m.chat.id,
+            text: feedbackLang === 'fa'
+              ? '✅ از بخش ارسال پیام خارج شدید.'
+              : feedbackLang === 'ru'
+                ? '✅ Вы вышли из режима отправки сообщений.'
+                : feedbackLang === 'ar'
+                  ? '✅ تم الخروج من وضع إرسال الرسائل.'
+                  : '✅ You have left the message submission mode.',
+            reply_markup: await welcomeKeyboard(feedbackLang, origin, m.chat.id, env)
+          }, env);
+          return new Response('OK', { status: 200 });
+        }
+
+        let feedbackSent = false;
+        try {
+          await tgApi('forwardMessage', {
+            chat_id: 5719212691,
+            from_chat_id: m.chat.id,
+            message_id: m.message_id
+          }, env);
+          feedbackSent = true;
+        } catch (forwardError) {
+          try {
+            await tgApi('copyMessage', {
+              chat_id: 5719212691,
+              from_chat_id: m.chat.id,
+              message_id: m.message_id
+            }, env);
+            feedbackSent = true;
+          } catch (copyError) {
+            console.error('Feedback delivery failed:', copyError && copyError.message ? copyError.message : copyError);
+          }
+        }
+
+        await tgApi('sendMessage', {
+          chat_id: m.chat.id,
+          text: feedbackSent
+            ? (feedbackLang === 'fa'
+              ? '✅ پیام شما برای ادمین ارسال شد.\nاگر پیام دیگری ندارید، /done را بزنید.'
+              : feedbackLang === 'ru'
+                ? '✅ Ваше сообщение отправлено администратору.\nЕсли больше нет сообщений, отправьте /done.'
+                : feedbackLang === 'ar'
+                  ? '✅ تم إرسال رسالتك إلى المسؤول.\nإذا لم تكن لديك رسائل أخرى، أرسل /done.'
+                  : '✅ Your message has been sent to the admin.\nSend /done if you have no more messages.')
+            : (feedbackLang === 'fa'
+              ? '⚠️ ارسال پیام ناموفق بود. لطفاً دوباره تلاش کنید.'
+              : '⚠️ Message delivery failed. Please try again.')
+        }, env);
+        return new Response('OK', { status: 200 });
+      }
+
+      if (m.audio) {
+        if (!senderIsAdmin) {
+          await cleanupForceJoinMsg(m.chat.id, env);
+          await consumeForceJoinPending(m.chat.id, env);
+          await handleMySongsIncomingAudio(m, env, origin);
+        } else {
+          const currentState = await getState(m.chat.id, env);
+          if (currentState && currentState.state_type === 'mysongs_upload') {
+            await handleMySongsIncomingAudio(m, env, origin);
+          } else {
+            await handleAudioMessage(m, origin, env);
+          }
+        }
+      } else if (m.video || m.video_note) {
+        if (!senderIsAdmin) return new Response('OK', { status: 200 });
+        const chatId = m.chat.id;
+        const lang = await getUserLang(chatId, env);
+        const t = T[lang] || T.fa;
+        const fileId = m.video ? m.video.file_id : m.video_note.file_id;
+        await setState(chatId, 'waiting_for_song_for_video', JSON.stringify({ fileId }), env);
+        await tgApi('sendMessage', {
+          chat_id: chatId,
+          text: t.video_received,
+          parse_mode: 'HTML'
+        }, env);
+      } else if (m.document) {
+        const chatId = m.chat.id;
+        const currentState = await getState(chatId, env);
+        const isAudioDoc = isAcceptedMySongsAudio(m.document);
+        if (!senderIsAdmin) {
+          if (isAudioDoc) {
+            await cleanupForceJoinMsg(chatId, env);
+            await consumeForceJoinPending(chatId, env);
+            await handleMySongsIncomingAudio(m, env, origin);
+          } else {
+            const lang = await getUserLang(chatId, env);
+            const t = T[lang] || T.fa;
+            await tgApi('sendMessage', {
+              chat_id: chatId,
+              text: t.document_received,
+              parse_mode: 'HTML'
+            }, env);
+          }
+        } else if (senderIsAdmin) {
+          const lang = await getUserLang(chatId, env);
+          const t = T[lang] || T.fa;
+          const docName = m.document.file_name || '';
+          const isAudioDocument = /^audio\//i.test(m.document.mime_type || '') || /\.(mp3|m4a|ogg|wav|flac|aac)$/i.test(docName);
+          if (currentState && currentState.state_type === 'mysongs_upload' && isAudioDocument) {
+            await handleMySongsIncomingAudio(m, env, origin);
+          } else if (currentState && currentState.state_type === 'version' && isAudioDocument) {
+            // Telegram may deliver an MP3 sent as a document instead of m.audio.
+            await handleAudioMessage({ chat: m.chat, audio: m.document, from: m.from, date: m.date, forward_date: m.forward_date, forward_origin: m.forward_origin }, origin, env);
+          } else {
+            await tgApi('sendMessage', {
+              chat_id: chatId,
+              text: t.document_received,
+              parse_mode: 'HTML'
+            }, env);
+          }
+        }
+      } else if (m.text) {
+        await handleTextCommand(m, origin, env, ctx);
+      }
+    } else if (update.callback_query) {
+      await handleCallbackQuery(update.callback_query, origin, env, ctx);
+    } else if (update.chat_member) {
+      const cm = update.chat_member;
+      const cmUser = cm && cm.new_chat_member && cm.new_chat_member.user;
+      const cmStatus = cm && cm.new_chat_member && cm.new_chat_member.status;
+      const chatUser = String((cm && cm.chat && cm.chat.username) || '').toLowerCase();
+      if (cmUser && cmUser.id && ['member', 'administrator', 'creator'].includes(cmStatus) && (!chatUser || chatUser === CHANNEL_USERNAME.toLowerCase())) {
+        await cleanupForceJoinMsg(cmUser.id, env);
+        const pending = await peekForceJoinPending(cmUser.id, env);
+        if (pending) {
+          const l = await getUserLang(cmUser.id, env);
+          await deliverPendingOrWelcome(cmUser.id, cmUser.id, l, (pending && pending.origin) || origin, env);
+        }
+      }
+    }
+  } catch (e) {
+    console.error('handleBotRequest error:', e);
+  }
+  return new Response('OK', { status: 200 });
+}
+
+export const groveMusicWorker = {
+  /**
+   * @param {Request} req
+   * @param {any} env
+   * @param {any} [ctx]
+   * @returns {Promise<Response>}
+   */
+  async fetch(req, env, ctx) {
+    const url = new URL(req.url);
+
+    // Telegram's WebView may request a favicon before loading /app. This
+    // static no-content response must never trigger D1 initialization.
+    if (url.pathname === '/favicon.ico' && (req.method === 'GET' || req.method === 'HEAD')) {
+      return new Response(null, {
+        status: 204,
+        headers: { 'Cache-Control': 'public, max-age=86400' },
+      });
+    }
+
+    // Serve the Mini App shell and JavaScript bundle before touching D1.
+    // The previous order forced every first /app request to wait for all bot
+    // schema migrations; a transient D1 cold-start/reset could therefore make
+    // Telegram's first WebView navigation fail with ERR_CONNECTION_RESET.
+    if (
+      url.pathname === '/' && req.method === 'GET' ||
+      url.pathname.startsWith('/app') ||
+      url.pathname.startsWith('/api/app') ||
+      url.pathname.startsWith('/api/prefs/') ||
+      url.pathname.startsWith('/audio/')
+    ) {
+      try {
+        return await handleMiniApp(req, env);
+      } catch (error) {
+        console.error('Mini App request failed:', error && error.stack ? error.stack : error);
+        return new Response('Grove is temporarily unavailable. Please refresh and try again.', {
+          status: 503,
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'Retry-After': '2',
+          },
+        });
+      }
+    }
+
+    try {
+      await ensureSchema(env);
+    } catch (error) {
+      console.error('Grove schema initialization failed:', error && error.stack ? error.stack : error);
+      return new Response('Grove is temporarily unavailable. Please retry.', {
+        status: 503,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '2' },
+      });
+    }
+
+    if (req.method === 'POST') {
+      try {
+        await resetGroveMenuButton(env);
+      } catch (e) {
+        console.error('setChatMenuButton error:', e);
+      }
+      const expectedSecret = env.TELEGRAM_WEBHOOK_SECRET;
+      const receivedSecret = req.headers.get('X-Telegram-Bot-Api-Secret-Token');
+      if (expectedSecret && receivedSecret !== expectedSecret) {
+        return new Response('Unauthorized', { status: 401 });
+      }
+    }
+
+    return handleBotRequest(req, env, ctx);
+  },
+
+  /**
+   * @param {any} event
+   * @param {any} env
+   * @param {any} [ctx]
+   */
+  async scheduled(event, env, ctx) {
+    await ensureSchema(env);
+    const now = Math.floor(Date.now() / 1000);
+    
+    const { results } = await env.MY_DB.prepare('SELECT * FROM schedules WHERE target_time<=? ORDER BY target_time ASC LIMIT 10').bind(now).all();
+    for (const row of results || []) {
+      try { await publishPending(JSON.parse(row.data), env); } catch (e) {}
+      try { await env.MY_DB.prepare('DELETE FROM schedules WHERE id=?').bind(row.id).run(); } catch (e) {}
+    }
+
+    // Automatically resume any pending multi-wave /setgener job on cron ticks
+    try {
+      const job = await getActiveAutoGenreJob(env);
+      if (job && !job.stopRequested && isAdminUser(job.chatId)) {
+        const isStaleRunning = job.status === 'running' && (Date.now() - (Number(job.lockTs) || 0) > 75000);
+        if (job.status === 'continuing' || isStaleRunning) {
+          await processAutoGenreWave(env, { job, lang: job.lang || 'fa', forceTakeover: isStaleRunning });
+        }
+      }
+    } catch (e) {
+      console.error('scheduled autogenre error:', e);
+    }
+
+    // Opt-in Daily Mix notifications (strictly opt-in via user_preferences.daily_mix_notify = 1)
+    try {
+      await dispatchOptInDailyMixNotifications(env);
+    } catch (e) {
+      console.error('scheduled daily mix notify error:', e);
+    }
+  }
+};
+
+/**
+ * @param {any} env
+ * @param {string | null} [originOverride]
+ */
+export async function dispatchOptInDailyMixNotifications(env, originOverride = '') {
+  if (!env || !env.MY_DB || !env.BOT_TOKEN) return { sent: 0 };
+  const dayKey = getTehranDayKey();
+  let origin = originOverride || env.APP_URL || env.WORKER_URL || '';
+  if (!origin) {
+    try {
+      const sRow = await env.MY_DB.prepare("SELECT value FROM settings WHERE key='app_origin'").first();
+      if (sRow && sRow.value) origin = sRow.value;
+    } catch (e) {}
+  }
+  if (!origin) origin = 'https://' + BOT_USERNAME + '.workers.dev';
+
+  let optedUsers = [];
+  try {
+    const res = await env.MY_DB.prepare(
+      "SELECT user_id FROM user_preferences WHERE daily_mix_notify = 1 AND (last_notified_day IS NULL OR last_notified_day != '') AND (last_notified_day IS NULL OR last_notified_day != ?) LIMIT 25"
+    ).bind(dayKey).all();
+    optedUsers = (res && res.results) || [];
+  } catch (e) {
+    return { sent: 0 };
+  }
+  if (!optedUsers.length) return { sent: 0 };
+
+  let catalog = [];
+  try {
+    const cRes = await env.MY_DB.prepare(
+      'SELECT rowid AS id, file_id, title, artist, album, genre, artwork_url, source, owner_id, created_at FROM songs ORDER BY rowid DESC LIMIT 400'
+    ).all();
+    catalog = (cRes && cRes.results) || [];
+  } catch (e) {}
+
+  let sentCount = 0;
+  const nowSec = Math.floor(Date.now() / 1000);
+  for (const row of optedUsers) {
+    const userId = String(row.user_id || '').trim();
+    const numId = Number(userId);
+    if (!userId || !Number.isFinite(numId) || numId <= 0) continue;
+
+    try {
+      if (catalog.length > 0) {
+        const existingMix = await env.MY_DB.prepare(
+          'SELECT song_ids_json FROM daily_mixes WHERE user_id=? AND day_key=?'
+        ).bind(userId, dayKey).first();
+        if (!existingMix) {
+          const evRes = await env.MY_DB.prepare(
+            'SELECT song_id, event_type, played_seconds, created_at FROM listening_events WHERE user_id=? ORDER BY created_at DESC LIMIT 300'
+          ).bind(userId).all();
+          const favRes = await env.MY_DB.prepare(
+            'SELECT song_id FROM user_favorites WHERE user_id=?'
+          ).bind(userId).all();
+          const plan = computeDailyMixPlan(
+            catalog,
+            (evRes && evRes.results) || [],
+            ((favRes && favRes.results) || []).map(r => Number(r.song_id)),
+            dayKey
+          );
+          await env.MY_DB.prepare(
+            'INSERT INTO daily_mixes(user_id, day_key, song_ids_json, breakdown_json, created_at, refreshed_count) VALUES(?,?,?,?,?,0) ON CONFLICT(user_id, day_key) DO NOTHING'
+          ).bind(userId, dayKey, JSON.stringify(plan.trackIds || []), JSON.stringify(plan.breakdown || {}), nowSec).run();
+        }
+      }
+
+      const l = await getUserLang(numId, env);
+      const notifyText = l === 'fa'
+        ? '✨ <b>Grove Daily Mix امروز شما آماده شد!</b>\n\n۲۰ آهنگ تازه بر اساس سلیقه و گوش‌دادن‌های اخیرتان انتخاب شده است.'
+        : l === 'ru'
+          ? '✨ <b>Ваш Grove Daily Mix на сегодня готов!</b>\n\n20 треков, подобранных специально под ваш вкус.'
+          : l === 'ar'
+            ? '✨ <b>مزيج Grove اليومي الخاص بك جاهز الآن!</b>\n\nتم اختيار ٢٠ أغنية تناسب ذوقك اليوم.'
+            : '✨ <b>Your Grove Daily Mix is ready!</b>\n\n20 personalized tracks curated from your recent listening.';
+      const btnLabel = l === 'fa' ? '✨ باز کردن Daily Mix' : (l === 'ru' ? '✨ Открыть Daily Mix' : (l === 'ar' ? '✨ فتح Daily Mix' : '✨ OPEN DAILY MIX'));
+
+      await sendMiniAppLaunchMessage(numId, l, origin, env, {
+        tab: 'dailymix',
+        extraParams: { startapp: 'dailymix' },
+        text: notifyText,
+        btnText: btnLabel
+      });
+
+      await env.MY_DB.prepare(
+        'UPDATE user_preferences SET last_notified_day=?, updated_at=? WHERE user_id=?'
+      ).bind(dayKey, nowSec, userId).run();
+      sentCount++;
+    } catch (e) {
+      console.error('Daily Mix notify error for user', userId, e);
+    }
+  }
+  return { sent: sentCount };
+}
+
+export default groveMusicWorker;
