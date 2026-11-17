@@ -184,15 +184,9 @@ export async function ensureMiniAppSchema(env) {
       ['updated_at', 'INTEGER NOT NULL DEFAULT 0']
     ]);
     await ensureTableColumns(env.MY_DB, 'channel_membership_state', [
-      ['status', "TEXT NOT NULL DEFAULT ''"],
-      ['is_member', 'INTEGER NOT NULL DEFAULT 0'],
-      ['source', "TEXT NOT NULL DEFAULT ''"],
-      ['left_at', 'INTEGER NOT NULL DEFAULT 0'],
-      ['updated_at', 'INTEGER NOT NULL DEFAULT 0']
-    ]);
-    await ensureTableColumns(env.MY_DB, 'channel_membership_state', [
       ['status', "TEXT NOT NULL DEFAULT 'unknown'"],
       ['is_member', 'INTEGER NOT NULL DEFAULT 0'],
+      ['source', "TEXT NOT NULL DEFAULT ''"],
       ['left_at', 'INTEGER NOT NULL DEFAULT 0'],
       ['joined_at', 'INTEGER NOT NULL DEFAULT 0'],
       ['updated_at', 'INTEGER NOT NULL DEFAULT 0']
@@ -886,6 +880,19 @@ export async function checkChannelMembershipDetailed(userId, env, opts) {
         env,
         { timeoutMs: 4200 }
       );
+      if (!r || !r.ok) {
+        const desc = String((r && r.description) || '').toLowerCase();
+        if (/user_not_participant|participant_id_invalid|user_id_invalid|user not found|member not found/.test(desc)) {
+          await recordChannelMembershipState(cleanUid, env, {
+            isMember: false,
+            status: 'left',
+            cachePositive: false,
+          });
+          return { member: false, transient: false, displayName: '' };
+        }
+        lastErr = new Error((r && r.description) || 'TG_API_ERROR');
+        continue;
+      }
       const rawStatus = r && r.result && r.result.status;
       const isMem = Boolean(r && r.result && isChannelMemberStatus(rawStatus));
       const u = r && r.result && r.result.user;
@@ -8198,7 +8205,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261117v42';
+      var base = '/app/app.js?v=20261117v43';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -22903,7 +22910,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
         var d = await lastRes.json();
         if (!d) return null;
-        lastMemberVerifyAt = Date.now();
+        _lastMembershipVerifyAt = Date.now();
         if (d.guestToken) saveGuestToken(d.guestToken);
         if (d.guestPreview) state.guestPreview = d.guestPreview;
         if (d.preferences && typeof d.preferences.dailyMixNotify === 'boolean') {
@@ -23430,6 +23437,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           }
           hideChannelGate();
           bootAppContent();
+          return false;
+        }
+        if (isManual && (!me || !me.isMember)) {
+          showChannelGate();
+          setChannelGateAlert(true);
           return false;
         }
         if (isSilent && wasMember) {
