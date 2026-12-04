@@ -1461,7 +1461,7 @@ export async function processAutoGenreWave(env, opts = {}) {
               if (!rawGenres.length && env.AI && waveSubrequests + 1 <= (MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS)) {
                 waveSubrequests += 1;
                 try {
-                  const ai = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+                  const ai = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
                     messages: [
                       { role: 'system', content: 'Reply ONLY with 1-3 comma-separated genres chosen from: Phonk, Funk, Hip-Hop, Pop, Rap, Electronic, Rock, R&B, Lofi. No explanations.' },
                       { role: 'user', content: 'Artist: ' + (cleanArtist || artist) + ', Title: ' + (cleanTitle || title) }
@@ -1472,7 +1472,9 @@ export async function processAutoGenreWave(env, opts = {}) {
                   if (ai && ai.response) {
                     String(ai.response).split(',').map(g => g.trim().replace(/^[-*\s]+/, '')).filter(g => g.length > 1 && g.length < 25).forEach(g => rawGenres.push(g));
                   }
-                } catch (e) {}
+                } catch (e) {
+                  console.warn('Auto-genre AI fallback failed:', e && e.message ? e.message : e);
+                }
               }
             }
 
@@ -2546,7 +2548,7 @@ async function handleAudioMessage(m, origin, env) {
         }
       } catch (e) {}
     }
-    if (!artworkUrl || !releaseDate || !album) {
+    if (!artworkUrl || !releaseDate || !album || !rawGenres.length) {
       try {
         const ds = await fetch('https://api.deezer.com/search?q=' + encodeURIComponent(artist + ' ' + title), { signal: AbortSignal.timeout(5000) });
         const dd = await ds.json();
@@ -2555,10 +2557,15 @@ async function handleAudioMessage(m, origin, env) {
           releaseDate = releaseDate || (td.release_date && td.release_date !== '0000-00-00' ? td.release_date : '');
           artworkUrl = artworkUrl || (td.album && td.album.cover_xl) || null;
           album = album || (td.album && td.album.title) || '';
+          if (td && td.genres && Array.isArray(td.genres.data)) {
+            td.genres.data.forEach(g => {
+              if (g && g.name) rawGenres.push(g.name);
+            });
+          }
         }
       } catch (e) {}
     }
-    if (!artworkUrl || rawGenres.length < 6) {
+    if (C.LASTFM && (!artworkUrl || rawGenres.length < 6)) {
       try {
         const lf = await fetch('https://ws.audioscrobbler.com/2.0/?method=artist.getTopTags&api_key=' + encodeURIComponent(C.LASTFM) + '&artist=' + encodeURIComponent(artist) + '&format=json', { signal: AbortSignal.timeout(5000) });
         const ld = await lf.json();
@@ -2569,7 +2576,7 @@ async function handleAudioMessage(m, origin, env) {
         }
       } catch (e) {}
     }
-    if (!releaseDate || !artworkUrl || !album) {
+    if (!releaseDate || !artworkUrl || !album || !rawGenres.length) {
       try {
         const it = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(artist + ' ' + title) + '&entity=song&limit=1', { signal: AbortSignal.timeout(5000) });
         const id = await it.json();
@@ -2587,7 +2594,7 @@ async function handleAudioMessage(m, origin, env) {
 
     if (env.AI) {
       try {
-        const ai = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+        const ai = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
           messages: [
             { role: 'system', content: 'Reply ONLY with 2-4 comma-separated music genres. No explanations.' },
             { role: 'user', content: 'Artist: ' + artist + ', Title: ' + title }
@@ -2596,7 +2603,9 @@ async function handleAudioMessage(m, origin, env) {
           max_tokens: 30
         });
         if (ai && ai.response) String(ai.response).split(',').map(g => g.trim().replace(/^[-*\s]+/, '')).filter(g => g.length > 1 && g.length < 25).forEach(g => rawGenres.push(g));
-      } catch (e) {}
+      } catch (e) {
+        console.warn('Caption genre AI fallback failed:', e && e.message ? e.message : e);
+      }
     }
 
     const uniq = inferMultiGenres(artist, title, rawGenres).filter(g => g !== 'Other');
