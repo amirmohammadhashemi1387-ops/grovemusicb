@@ -2048,20 +2048,10 @@ function cleanTranslatedLineArtifact(s) {
   // Remove unrelated UI/search-site artifacts even when inserted mid-line.
   str = str.replace(/(?:دانلود\s*(?:فیلم|آهنگ)|زیرنویس\s*فارسی|download\s*(?:the\s*)?(?:movie|film|song)|free\s+download|watch\s+now)/gi, ' ');
   str = str.replace(/^(?:ترجمه\s*:?)\s*/gi, '');
-  // Translation engines sometimes emit stray or directionally-mirrored brackets.
-  str = str.replace(/[()（）﴾﴿]/g, '');
   return str
     .replace(/^(?:\[?\d+\]?\s*\|\|\|\s*|\[\s*#\d+\s*\]\s*|【\s*\d+\s*】\s*)/, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
-}
-
-// Remove translator-added wrapping parentheses and any unmatched leftovers.
-// Parentheses used normally inside a sentence are preserved.
-function removeUnmatchedTranslationParentheses(value) {
-  // Parentheses in these one-line lyric translations are translator artifacts;
-  // strip ASCII, full-width and Arabic presentation forms in every position.
-  return String(value || '').replace(/[()（）﴾﴿]/g, '').replace(/\s{2,}/g, ' ').trim();
 }
 
 export function parseTranslatedLinesOutput(rawOut, expectedCount) {
@@ -2544,10 +2534,13 @@ export function normalizeConversationalPersian(text) {
 
 export function normalizeKnownLyricTranslation(orig, translated, targetLang) {
   const source = String(orig || '').trim().replace(/[’‘]/g, "'");
-  let output = removeUnmatchedTranslationParentheses(String(translated || '').trim());
+  let output = String(translated || '').trim();
   const knownVocal = translateKnownVocalization(source, targetLang);
-  if (knownVocal) return removeUnmatchedTranslationParentheses(knownVocal);
+  if (knownVocal) return knownVocal;
   if (targetLang === 'fa') {
+    // Translation engines sometimes append a stray closing parenthesis to German lyric translations.
+    // Parentheses are not useful in rendered Persian lyric subtitles; strip all common bracket forms.
+    output = output.replace(/[()（）［］\[\]{}｛｝﴾﴿]/g, '').replace(/\s{2,}/g, ' ').trim();
     const compactSource = source.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (/^i[' ]?m still standing$/.test(compactSource)) return 'من هنوز سرِ پام';
     if (/^yeah(?:\s+yeah){1,3}$/.test(compactSource)) return new Array((compactSource.match(/\byeah\b/g) || []).length).fill('آره').join('، ');
@@ -2569,9 +2562,9 @@ export function normalizeKnownLyricTranslation(orig, translated, targetLang) {
     // Cleanse untranslated foreign words
     output = output.replace(/\banlam\s*پیدا\s*(?:می‌?کنه|کرد|می‌?کند)/gi, 'معنی پیدا می‌کنه');
     output = output.replace(/\banlam\b/gi, 'معنی');
-    return removeUnmatchedTranslationParentheses(normalizeConversationalPersian(output));
+    return normalizeConversationalPersian(output);
   }
-  return removeUnmatchedTranslationParentheses(output);
+  return output;
 }
 
 export function extractWorkersAiText(aiRes) {
@@ -5110,7 +5103,7 @@ export async function handleMiniApp(req, env) {
     }
 
     const linesHash = computeServerLinesHash(rawLines);
-    const trCacheKey = 'v16:' + targetLang + ':' + linesHash;
+    const trCacheKey = 'v14:' + targetLang + ':' + linesHash;
     let cachedPartial = null;
 
     if (!isChunk && env && env.MY_DB) {
@@ -5231,7 +5224,7 @@ export async function handleMiniApp(req, env) {
         '1) NEVER censor, soften, omit, skip, or mask profanity, swear words, curses, or explicit street slang (no ***, no polite euphemisms). Translate every explicit or vulgar word directly into its real natural spoken equivalent in ' + targetName + '.\n' +
         '2) Lyrics frequently contain clipped, incomplete, contracted, or stuttered words (e.g., gonna, wanna, gotta, tryna, finna, outta, cuz, ain\'t, \'em, \'til, \'bout, runnin\', nothin\', fuckin\', w-wait). Mentally expand every clipped/incomplete word using context and "expanded_hint", and translate the ENTIRE meaning into ' + targetName + '. NEVER leave untranslated English slang or clipped words in the output.\n' +
         '3) Keep only genuine proper names of artists/cities natural.\n' +
-        'Return ONLY valid JSON: {"translations":[...]} with exactly ' + items.length + ' strings in the same order.';
+        'Do not wrap translated lyric lines in parentheses or brackets; do not add decorative parentheses. Return ONLY valid JSON: {"translations":[...]} with exactly ' + items.length + ' strings in the same order.';
       try {
         const gApiUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(String(env.GEMINI_API_KEY));
         const gRes = await fetch(gApiUrl, {
@@ -5300,7 +5293,7 @@ export async function handleMiniApp(req, env) {
           ? '3) For Persian, write STRICTLY in smooth everyday spoken Persian (فارسی محاوره‌ای روان، صمیمی و امروزی: نمی‌دونم، می‌خوام، نمی‌تونم، می‌گم، برام، بهم، ازم، می‌شه، می‌رم، اونا، همه‌چی، آره). NEVER write formal or bookish Persian (ننویس: می‌دانم، برای من، است، آیا). For example, "Guess who\'s back?" = "حدس بزن کی برگشته؟".\n'
           : '') +
         'Keep only genuine artist/person/city names natural. ' +
-        'Return ONLY valid JSON: {"translations":[...]} containing exactly ' + items.length +
+        'Do not wrap translated lyric lines in parentheses or brackets; do not add decorative parentheses. Return ONLY valid JSON: {"translations":[...]} containing exactly ' + items.length +
         ' strings in order of ids 1 through ' + items.length + '. No markdown fences.';
 
       let parsed = [];
@@ -16743,10 +16736,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
   }
 
-  function cleanLyricsTranslationDisplayText(value) {
-    return String(value || '').replace(/[()（）﴾﴿]/g, '').replace(/\s{2,}/g, ' ').trim();
-  }
-
   var lyricsTranslateCache = new Map();
   var lyricsTransSeq = 0;
   function getActiveLyricsTextLines() {
@@ -16769,7 +16758,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return String(lines.length) + ':' + String(h >>> 0);
   }
   function buildTranslateCacheKey(targetSong, rawLines, manualFlag) {
-    return 'v16|' + String(targetSong && targetSong.id ? targetSong.id : '') +
+    return 'v14|' + String(targetSong && targetSong.id ? targetSong.id : '') +
       '|' + String(state.lyricsSkipLang || 'none') +
       '|' + String(state.lyricsTargetLang || 'fa') +
       '|' + (manualFlag ? '1' : '0') +
@@ -16800,8 +16789,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     var domChanged = Boolean(oldBadge) || Boolean(badgeText && (isLoading || hasAny));
     lyricsContentEl.querySelectorAll('button.lyrics-line').forEach(function (btnEl, idx) {
-      var trText = trList[idx] ? cleanLyricsTranslationDisplayText(trList[idx]) : '';
-      if (trList[idx] !== undefined) trList[idx] = trText;
+      var trText = trList[idx] ? String(trList[idx]).trim() : '';
+      if ((state.lyricsTargetLang || 'fa') === 'fa') {
+        trText = trText.replace(/[()（）［］\[\]{}｛｝﴾﴿]/g, '').replace(/\s{2,}/g, ' ').trim();
+      }
       var subEl = btnEl.querySelector('.lyrics-line-sub');
       if (trText) {
         if (!subEl) {
@@ -16854,7 +16845,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var rawLines = getActiveLyricsTextLines();
     if (rawLines.length === 0) return;
     var cacheKey = buildTranslateCacheKey(targetSong, rawLines, manualFlag);
-    var persistCacheKey = 'lyr_tr_v16:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
+    var persistCacheKey = 'lyr_tr_v14:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
     var langMap = { fa: 'langFa', en: 'langEn', ru: 'langRu', ar: 'langAr' };
     var langLabel = t(langMap[state.lyricsTargetLang] || 'langFa');
 
@@ -17041,8 +17032,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             .replace(/\b(noth|someth|everyth|anyth|fuck|runn|wait|walk|talk|look|think|feel|fall|call)in\b/gi, '$1ing');
         };
         var normalizeFaClient = function (txt) {
-          if (dstLang !== 'fa') return cleanLyricsTranslationDisplayText(txt);
-          var normalized = String(txt || '')
+          if (dstLang !== 'fa') return String(txt || '').trim();
+          return String(txt || '')
+            // Remove stray parentheses/brackets returned by auto-detection on German lyrics.
+            .replace(/[()（）［］\[\]{}｛｝﴾﴿]/g, '')
             .replace(/برای من/g, 'برام').replace(/برای تو/g, 'برات').replace(/برای او/g, 'براش')
             .replace(/به من/g, 'بهم').replace(/به تو/g, 'بهت').replace(/به او/g, 'بهش')
             .replace(/از من/g, 'ازم').replace(/از تو/g, 'ازت').replace(/از او/g, 'ازش')
@@ -17055,8 +17048,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             .replace(/می‌?گوید/g, 'می‌گه').replace(/می‌?خواهد/g, 'می‌خواد')
             .replace(/می‌?کند/g, 'می‌کنه').replace(/نمی‌?کند/g, 'نمی‌کنه')
             .replace(/همه\s*چیز/g, 'همه‌چی').replace(/هیچ\s*چیز/g, 'هیچ‌چی')
-            .replace(/آنها/g, 'اونا').replace(/اینها/g, 'اینا').replace(/دیگر/g, 'دیگه');
-          return cleanLyricsTranslationDisplayText(normalized);
+            .replace(/آنها/g, 'اونا').replace(/اینها/g, 'اینا').replace(/دیگر/g, 'دیگه')
+            .trim();
         };
         var applyClientBatchText = function (cgCombined, sliceKeys) {
           if (!cgCombined) return 0;
