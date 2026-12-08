@@ -2054,16 +2054,29 @@ function cleanTranslatedLineArtifact(s) {
     .trim();
 }
 
-// Remove only unmatched parentheses from translation output. Balanced parentheses
-// are legitimate punctuation and are intentionally preserved.
+// Remove translator-added wrapping parentheses and any unmatched leftovers.
+// Parentheses used normally inside a sentence are preserved.
 function removeUnmatchedTranslationParentheses(value) {
-  const chars = Array.from(String(value || ''));
+  let text = String(value || '').trim();
+  const isWholeLineWrapped = (input) => {
+    if (input.length < 2 || input[0] !== '(' || input[input.length - 1] !== ')') return false;
+    let depth = 0;
+    for (let i = 0; i < input.length; i++) {
+      if (input[i] === '(') depth++;
+      else if (input[i] === ')') depth--;
+      if (depth === 0 && i < input.length - 1) return false;
+      if (depth < 0) return false;
+    }
+    return depth === 0;
+  };
+  while (isWholeLineWrapped(text)) text = text.slice(1, -1).trim();
+
+  const chars = Array.from(text);
   const open = [];
   const remove = new Set();
   for (let i = 0; i < chars.length; i++) {
-    if (chars[i] === '(') {
-      open.push(i);
-    } else if (chars[i] === ')') {
+    if (chars[i] === '(') open.push(i);
+    else if (chars[i] === ')') {
       if (open.length) open.pop();
       else remove.add(i);
     }
@@ -5118,7 +5131,7 @@ export async function handleMiniApp(req, env) {
     }
 
     const linesHash = computeServerLinesHash(rawLines);
-    const trCacheKey = 'v14:' + targetLang + ':' + linesHash;
+    const trCacheKey = 'v15:' + targetLang + ':' + linesHash;
     let cachedPartial = null;
 
     if (!isChunk && env && env.MY_DB) {
@@ -6571,20 +6584,19 @@ export function buildMiniAppHTML() {
     button.lyrics-line.rtl .lyrics-line-main { direction: rtl; text-align: center !important; }
     button.lyrics-line.ltr { direction: ltr; }
     button.lyrics-line.ltr .lyrics-line-main { direction: ltr; text-align: center !important; }
-    button.lyrics-line.active { z-index: 2; background: linear-gradient(135deg, rgba(255, 255, 255, 0.22), color-mix(in srgb, var(--fp-c1, var(--primary)) 18%, rgba(255, 255, 255, 0.10))); border-color: color-mix(in srgb, var(--fp-c1, var(--primary)) 64%, rgba(255, 255, 255, 0.68)); box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.52), inset 0 -1px 0 rgba(255, 255, 255, 0.14), 0 0 0 1px color-mix(in srgb, var(--fp-c1, var(--primary)) 22%, transparent), 0 12px 32px rgba(0, 0, 0, 0.38), 0 0 28px color-mix(in srgb, var(--fp-c1, var(--primary)) 22%, transparent); transform: scale(1.025); }
-    button.lyrics-line.active .lyrics-line-main { color: #ffffff; font-weight: 800; text-shadow: 0 0 18px color-mix(in srgb, var(--fp-c1, var(--primary)) 52%, rgba(255, 255, 255, 0.28)); }
-    button.lyrics-line.active .lyrics-line-sub { color: #ffffff; font-size: clamp(14.5px, 3.8vw, 17px); font-weight: 700; text-shadow: 0 0 14px color-mix(in srgb, var(--fp-c1, var(--primary)) 42%, transparent); }
-    .lyrics-content.is-manual-scrolling button.lyrics-line:not(.active) .lyrics-line-main { color: rgba(255, 255, 255, 0.38); }
-    .lyrics-content.is-manual-scrolling button.lyrics-line:not(.active) .lyrics-line-sub { color: rgba(255, 255, 255, 0.32); }
+    button.lyrics-line.active { background-color: rgba(255, 255, 255, 0.13); border-color: rgba(255, 255, 255, 0.28); box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.38), inset 0 -1px 0 rgba(255, 255, 255, 0.08), inset 0 24px 36px -18px rgba(255, 255, 255, 0.22), 0 12px 28px rgba(0, 0, 0, 0.26); }
+    button.lyrics-line.active .lyrics-line-main { color: rgba(255, 255, 255, 0.99); }
+    button.lyrics-line.active .lyrics-line-sub { color: rgba(255, 255, 255, 0.88); }
+    .lyrics-content.is-manual-scrolling button.lyrics-line .lyrics-line-main { color: rgba(255, 255, 255, 0.92); }
     .lyrics-content.is-manual-scrolling button.lyrics-line.active .lyrics-line-main { color: #ffffff; }
-    .lyrics-content.is-manual-scrolling button.lyrics-line.active .lyrics-line-sub { color: #ffffff; }
+    .lyrics-content.is-manual-scrolling .lyrics-line-sub { color: rgba(255, 255, 255, 0.84); }
     .lyrics-view.lyrics-style-classic .lyrics-backdrop-img { display: block; opacity: 0.94; }
     .lyrics-view.lyrics-style-classic .lyrics-backdrop-scrim { background: radial-gradient(ellipse 85% 52% at 50% 45%, color-mix(in srgb, var(--fp-c1, var(--primary)) 22%, transparent) 0%, rgba(7, 8, 13, 0.44) 58%, rgba(5, 6, 10, 0.86) 100%), linear-gradient(180deg, rgba(6, 7, 11, 0.72) 0%, rgba(7, 8, 12, 0.12) 26%, rgba(7, 8, 12, 0.12) 70%, rgba(5, 6, 10, 0.88) 100%); }
     .lyrics-view.lyrics-style-classic .lyrics-top-bar { background: color-mix(in srgb, var(--fp-c1, #0a0b11) 12%, rgba(10, 11, 17, 0.78)); }
     .lyrics-view.lyrics-style-classic .lyrics-bottom-bar { background: linear-gradient(180deg, rgba(10, 11, 17, 0.52) 0%, color-mix(in srgb, var(--fp-c1, #08090e) 14%, rgba(8, 9, 14, 0.92)) 100%); }
     .lyrics-view.lyrics-style-classic .lyrics-content { gap: 8px; }
     .lyrics-view.lyrics-style-classic button.lyrics-line { min-width: 0; min-height: 44px; padding: 10px 18px; border-radius: 14px; gap: 5px; }
-    .lyrics-view.lyrics-style-classic button.lyrics-line.active { background: color-mix(in srgb, var(--fp-c1, var(--primary)) 16%, rgba(255, 255, 255, 0.12)); border-color: color-mix(in srgb, var(--fp-c1, var(--primary)) 68%, rgba(255, 255, 255, 0.62)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--fp-c1, var(--primary)) 20%, transparent), 0 10px 28px rgba(0, 0, 0, 0.34); }
+    .lyrics-view.lyrics-style-classic button.lyrics-line.active { background-color: transparent; border-color: transparent; box-shadow: none; }
     .lyrics-view.lyrics-style-classic button.lyrics-line .lyrics-line-main { color: rgba(255, 255, 255, 0.42); }
     .lyrics-view.lyrics-style-classic button.lyrics-line.near .lyrics-line-main { color: rgba(255, 255, 255, 0.64); }
     .lyrics-view.lyrics-style-classic button.lyrics-line.mid .lyrics-line-main { color: rgba(255, 255, 255, 0.46); }
@@ -16755,6 +16767,33 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
   }
 
+  function cleanLyricsTranslationDisplayText(value) {
+    var text = String(value || '').trim();
+    function isWholeLineWrapped(input) {
+      if (input.length < 2 || input.charAt(0) !== '(' || input.charAt(input.length - 1) !== ')') return false;
+      var depth = 0;
+      for (var i = 0; i < input.length; i++) {
+        if (input.charAt(i) === '(') depth++;
+        else if (input.charAt(i) === ')') depth--;
+        if (depth === 0 && i < input.length - 1) return false;
+        if (depth < 0) return false;
+      }
+      return depth === 0;
+    }
+    while (isWholeLineWrapped(text)) text = text.slice(1, -1).trim();
+    var chars = Array.from(text);
+    var open = [];
+    var remove = new Set();
+    for (var j = 0; j < chars.length; j++) {
+      if (chars[j] === '(') open.push(j);
+      else if (chars[j] === ')') {
+        if (open.length) open.pop();
+        else remove.add(j);
+      }
+    }
+    open.forEach(function (idx) { remove.add(idx); });
+    return chars.filter(function (_, idx) { return !remove.has(idx); }).join('').replace(/\s{2,}/g, ' ').trim();
+  }
   var lyricsTranslateCache = new Map();
   var lyricsTransSeq = 0;
   function getActiveLyricsTextLines() {
@@ -16777,7 +16816,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return String(lines.length) + ':' + String(h >>> 0);
   }
   function buildTranslateCacheKey(targetSong, rawLines, manualFlag) {
-    return 'v14|' + String(targetSong && targetSong.id ? targetSong.id : '') +
+    return 'v15|' + String(targetSong && targetSong.id ? targetSong.id : '') +
       '|' + String(state.lyricsSkipLang || 'none') +
       '|' + String(state.lyricsTargetLang || 'fa') +
       '|' + (manualFlag ? '1' : '0') +
@@ -16808,7 +16847,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     var domChanged = Boolean(oldBadge) || Boolean(badgeText && (isLoading || hasAny));
     lyricsContentEl.querySelectorAll('button.lyrics-line').forEach(function (btnEl, idx) {
-      var trText = trList[idx] ? String(trList[idx]).trim() : '';
+      var trText = trList[idx] ? cleanLyricsTranslationDisplayText(trList[idx]) : '';
+      if (trList[idx] !== undefined) trList[idx] = trText;
       var subEl = btnEl.querySelector('.lyrics-line-sub');
       if (trText) {
         if (!subEl) {
@@ -16861,7 +16901,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var rawLines = getActiveLyricsTextLines();
     if (rawLines.length === 0) return;
     var cacheKey = buildTranslateCacheKey(targetSong, rawLines, manualFlag);
-    var persistCacheKey = 'lyr_tr_v14:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
+    var persistCacheKey = 'lyr_tr_v15:' + String(state.lyricsTargetLang || 'fa') + ':' + String(state.lyricsSkipLang || 'none') + ':' + computeLinesSignatureHash(rawLines);
     var langMap = { fa: 'langFa', en: 'langEn', ru: 'langRu', ar: 'langAr' };
     var langLabel = t(langMap[state.lyricsTargetLang] || 'langFa');
 
@@ -17048,8 +17088,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             .replace(/\b(noth|someth|everyth|anyth|fuck|runn|wait|walk|talk|look|think|feel|fall|call)in\b/gi, '$1ing');
         };
         var normalizeFaClient = function (txt) {
-          if (dstLang !== 'fa') return String(txt || '').trim();
-          return String(txt || '')
+          if (dstLang !== 'fa') return cleanLyricsTranslationDisplayText(txt);
+          var normalized = String(txt || '')
             .replace(/برای من/g, 'برام').replace(/برای تو/g, 'برات').replace(/برای او/g, 'براش')
             .replace(/به من/g, 'بهم').replace(/به تو/g, 'بهت').replace(/به او/g, 'بهش')
             .replace(/از من/g, 'ازم').replace(/از تو/g, 'ازت').replace(/از او/g, 'ازش')
@@ -17062,8 +17102,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             .replace(/می‌?گوید/g, 'می‌گه').replace(/می‌?خواهد/g, 'می‌خواد')
             .replace(/می‌?کند/g, 'می‌کنه').replace(/نمی‌?کند/g, 'نمی‌کنه')
             .replace(/همه\s*چیز/g, 'همه‌چی').replace(/هیچ\s*چیز/g, 'هیچ‌چی')
-            .replace(/آنها/g, 'اونا').replace(/اینها/g, 'اینا').replace(/دیگر/g, 'دیگه')
-            .trim();
+            .replace(/آنها/g, 'اونا').replace(/اینها/g, 'اینا').replace(/دیگر/g, 'دیگه');
+          return cleanLyricsTranslationDisplayText(normalized);
         };
         var applyClientBatchText = function (cgCombined, sliceKeys) {
           if (!cgCombined) return 0;
