@@ -2635,15 +2635,38 @@ export async function findExistingSongForAudio(audio, env, normalizedMeta = null
   const runFirst = async (sql, binds) => {
     try { return await db.prepare(sql).bind(...binds).first(); } catch (e) { return null; }
   };
+  const hasChannelMsg = (row) => !!(row && Number(row.channel_msg_id) > 0);
+  // A duplicate song can have several rows (e.g. an unposted library/user row
+  // and the row that was actually posted to the channel). Prefer the posted row
+  // so the duplicate notice shows the real channel status and View in Channel.
+  const postedOrder = 'CASE WHEN channel_msg_id IS NOT NULL AND channel_msg_id > 0 THEN 0 ELSE 1 END, CASE WHEN lower(COALESCE(source,\'\'))=\'version\' THEN 1 ELSE 0 END, rowid ASC';
+  const findPostedSibling = async (row) => {
+    if (!row || hasChannelMsg(row)) return row;
+    const key = getSongKey(row.artist || '', row.title || '');
+    if (!key) return row;
+    const byExactPosted = await runFirst(
+      "SELECT rowid AS id, * FROM songs WHERE channel_msg_id IS NOT NULL AND channel_msg_id > 0 AND lower(trim(artist))=lower(?) AND lower(trim(title))=lower(?) ORDER BY CASE WHEN lower(COALESCE(source,''))='version' THEN 1 ELSE 0 END, rowid ASC LIMIT 1",
+      [String(row.artist || '').trim(), String(row.title || '').trim()]
+    );
+    if (byExactPosted) return byExactPosted;
+    try {
+      const res = await db.prepare("SELECT rowid AS id, * FROM songs WHERE channel_msg_id IS NOT NULL AND channel_msg_id > 0 AND file_id IS NOT NULL ORDER BY CASE WHEN lower(COALESCE(source,''))='version' THEN 1 ELSE 0 END, rowid ASC LIMIT 5000").all();
+      const rows = (res && res.results) || [];
+      for (const cand of rows) {
+        if (getSongKey(cand.artist || '', cand.title || '') === key) return cand;
+      }
+    } catch (e) {}
+    return row;
+  };
   const fileId = String(audio.file_id || '').trim();
   const fileUniqueId = String(audio.file_unique_id || '').trim();
   if (fileId) {
     const byFile = await runFirst('SELECT rowid AS id, * FROM songs WHERE file_id=? LIMIT 1', [fileId]);
-    if (byFile) return { song: byFile, matchType: 'file_id' };
+    if (byFile) return { song: await findPostedSibling(byFile), matchType: 'file_id' };
   }
   if (fileUniqueId) {
-    const byUnique = await runFirst("SELECT rowid AS id, * FROM songs WHERE file_unique_id=? AND file_unique_id IS NOT NULL AND trim(file_unique_id)!='' ORDER BY CASE WHEN lower(COALESCE(source,''))='version' THEN 1 ELSE 0 END, rowid ASC LIMIT 1", [fileUniqueId]);
-    if (byUnique) return { song: byUnique, matchType: 'file_unique_id' };
+    const byUnique = await runFirst("SELECT rowid AS id, * FROM songs WHERE file_unique_id=? AND file_unique_id IS NOT NULL AND trim(file_unique_id)!='' ORDER BY " + postedOrder + ' LIMIT 1', [fileUniqueId]);
+    if (byUnique) return { song: await findPostedSibling(byUnique), matchType: 'file_unique_id' };
   }
   const meta = normalizedMeta || normalizeAudioMetadata(audio);
   const artist = String(meta.artist || '').trim();
@@ -2652,7 +2675,7 @@ export async function findExistingSongForAudio(audio, env, normalizedMeta = null
   const unknownTitle = !title || /^(?:unknown(?:\s+title)?)$/i.test(title);
   if (!unknownArtist && !unknownTitle) {
     const byExact = await runFirst(
-      "SELECT rowid AS id, * FROM songs WHERE lower(trim(artist))=? AND lower(trim(title))=? ORDER BY CASE WHEN lower(COALESCE(source,''))='version' THEN 1 ELSE 0 END, rowid ASC LIMIT 1",
+      "SELECT rowid AS id, * FROM songs WHERE lower(trim(artist))=? AND lower(trim(title))=? ORDER BY " + postedOrder + ' LIMIT 1',
       [artist.toLowerCase(), title.toLowerCase()]
     );
     if (byExact) return { song: byExact, matchType: 'song_key' };
@@ -2660,9 +2683,19 @@ export async function findExistingSongForAudio(audio, env, normalizedMeta = null
     try {
       const res = await db.prepare('SELECT rowid AS id, * FROM songs WHERE file_id IS NOT NULL ORDER BY rowid ASC LIMIT 5000').all();
       const rows = (res && res.results) || [];
+      let best = null;
+      const rank = (row) => [
+        hasChannelMsg(row) ? 0 : 1,
+        String(row.source || '').toLowerCase() === 'version' ? 1 : 0,
+        Number(row.id) || 0
+      ];
       for (const row of rows) {
-        if (getSongKey(row.artist || '', row.title || '') === targetKey) return { song: row, matchType: 'song_key' };
+        if (getSongKey(row.artist || '', row.title || '') !== targetKey) continue;
+        if (!best) { best = row; continue; }
+        const a = rank(row), b = rank(best);
+        if (a[0] < b[0] || (a[0] === b[0] && (a[1] < b[1] || (a[1] === b[1] && a[2] < b[2])))) best = row;
       }
+      if (best) return { song: best, matchType: 'song_key' };
     } catch (e) {}
   }
   return null;
@@ -2688,6 +2721,12 @@ const DUP_SONG_TEXT = {
     btn_manver: '🗑 مدیریت نسخه‌ها',
     btn_sync: '🔄 سینک دکمه کانال',
     btn_view_channel: '📢 مشاهده در کانال',
+    btn_post_channel: '📢 پست در کانال',
+    posting: '⏳ در حال پست در کانال...',
+    posted_ok: '✅ آهنگ در کانال پست شد.',
+    already_posted: '✅ این آهنگ قبلاً در کانال پست شده است.',
+    post_busy: '⏳ پست این آهنگ در حال انجام است.',
+    post_failed: '⚠️ پست در کانال انجام نشد. لطفاً دوباره تلاش کنید.',
     updated_ok: '✅ جزئیات آهنگ از فایل جدید آپدیت شد.',
     updated_nothing: 'ℹ️ تغییری در جزئیات پیدا نشد، اما ژانر/کاور بررسی شد.',
     update_failed: '⚠️ آپدیت جزئیات آهنگ انجام نشد. لطفاً دوباره تلاش کنید.',
@@ -2720,6 +2759,12 @@ const DUP_SONG_TEXT = {
     btn_manver: '🗑 Manage versions',
     btn_sync: '🔄 Sync channel button',
     btn_view_channel: '📢 View in Channel',
+    btn_post_channel: '📢 Post to Channel',
+    posting: '⏳ Posting to channel...',
+    posted_ok: '✅ Song posted to channel.',
+    already_posted: '✅ This song is already posted to the channel.',
+    post_busy: '⏳ This song is already being posted.',
+    post_failed: '⚠️ Failed to post to channel. Please try again.',
     updated_ok: '✅ Song details updated from the new file.',
     updated_nothing: 'ℹ️ No detail changed, but genre/artwork was checked.',
     update_failed: '⚠️ Failed to update song details. Please try again.',
@@ -2752,6 +2797,12 @@ const DUP_SONG_TEXT = {
     btn_manver: '🗑 Управлять версиями',
     btn_sync: '🔄 Синхронизировать кнопку канала',
     btn_view_channel: '📢 Открыть в канале',
+    btn_post_channel: '📢 Опубликовать в канале',
+    posting: '⏳ Публикация в канале...',
+    posted_ok: '✅ Трек опубликован в канале.',
+    already_posted: '✅ Этот трек уже опубликован в канале.',
+    post_busy: '⏳ Публикация этого трека уже выполняется.',
+    post_failed: '⚠️ Не удалось опубликовать в канале. Попробуйте ещё раз.',
     updated_ok: '✅ Детали трека обновлены из нового файла.',
     updated_nothing: 'ℹ️ Детали не изменились, но жанр/обложка проверены.',
     update_failed: '⚠️ Не удалось обновить детали трека. Попробуйте ещё раз.',
@@ -2784,6 +2835,12 @@ const DUP_SONG_TEXT = {
     btn_manver: '🗑 إدارة النسخ',
     btn_sync: '🔄 مزامنة زر القناة',
     btn_view_channel: '📢 عرض في القناة',
+    btn_post_channel: '📢 نشر في القناة',
+    posting: '⏳ جارٍ النشر في القناة...',
+    posted_ok: '✅ تم نشر الأغنية في القناة.',
+    already_posted: '✅ هذه الأغنية منشورة بالفعل في القناة.',
+    post_busy: '⏳ نشر هذه الأغنية قيد التنفيذ.',
+    post_failed: '⚠️ تعذّر النشر في القناة. حاول مرة أخرى.',
     updated_ok: '✅ تم تحديث تفاصيل الأغنية من الملف الجديد.',
     updated_nothing: 'ℹ️ لم يتغير شيء، لكن تم فحص النوع/الغلاف.',
     update_failed: '⚠️ تعذّر تحديث تفاصيل الأغنية. حاول مرة أخرى.',
@@ -2801,6 +2858,49 @@ const DUP_SONG_TEXT = {
 
 function dupSongText(lang) {
   return DUP_SONG_TEXT[lang] || DUP_SONG_TEXT.fa;
+}
+
+function buildDuplicateCardKeyboard(tD, song, songKey, hasVersions, hasChannel, token) {
+  const kbRows = [];
+  if (hasChannel && CHANNEL_USERNAME) {
+    kbRows.push([btn(tD.btn_view_channel, { url: buildChannelLink(Number(song.channel_msg_id)) }, 'success')]);
+  } else if (!hasChannel && token) {
+    kbRows.push([btn(tD.btn_post_channel, { callback_data: 'duppost-' + token }, 'primary')]);
+  }
+  if (token) {
+    kbRows.push([btn(tD.btn_update, { callback_data: 'dupupd-' + token }, 'success')]);
+    kbRows.push([
+      btn(tD.btn_edit, { callback_data: 'dupedit-' + token }, 'primary'),
+      btn(tD.btn_genre, { callback_data: 'dupgenre-' + token }, 'primary')
+    ]);
+  }
+  kbRows.push([btn(tD.btn_addver, { callback_data: 'addver-' + songKey }, 'primary')]);
+  if (hasVersions) kbRows.push([btn(tD.btn_manver, { callback_data: 'manver-' + songKey }, 'danger')]);
+  if (hasChannel) kbRows.push([btn(tD.btn_sync, { callback_data: 'syncver-' + songKey }, 'primary')]);
+  return sanitizeKeyboard({ inline_keyboard: kbRows }, false);
+}
+
+function buildSongChannelCaptions(song) {
+  const tCap = T.en;
+  const artist = (song && song.artist) || 'Unknown Artist';
+  const title = (song && song.title) || 'Unknown Title';
+  const album = (song && song.album) || '';
+  const genre = (song && song.genre) || '';
+  const releaseDate = (song && song.releaseDate && String(song.releaseDate).trim()) || 'N/A';
+  const sep = '━━━━━━━━━━━━━━━━━━━━';
+  const albumLine = album ? '\n' + tCap.album_label + ' ' + escapeHtml(album) : '';
+  const caption1 = tCap.now_playing + '\n' + sep + '\n' + tCap.artist + ' ' + escapeHtml(artist) + '\n' + tCap.title + ' <b><u>' + escapeHtml(title) + '</u></b>' + albumLine + '\n' + tCap.released + ' ' + escapeHtml(releaseDate) + '\n' + sep + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">@' + CHANNEL_USERNAME + '</a>';
+  const tags = [];
+  String(genre).split(/[\/,]|\s+and\s+/i).forEach((p) => {
+    const c = p.toLowerCase().replace(/[^a-z0-9\u0600-\u06FF\u0400-\u04FF]+/g, '_').replace(/^_+|_+$/g, '');
+    if (c && c !== 'dance') tags.push('#' + c);
+  });
+  if (/phonk/.test(genre.toLowerCase()) && !tags.some((h) => h.includes('phonk'))) tags.unshift('#phonk');
+  if (/funk/.test(genre.toLowerCase()) && !tags.some((h) => h.includes('funk'))) tags.unshift('#funk');
+  const hashtags = [...new Set(['#trend', ...tags])].slice(0, 6).join(' ¦ ');
+  const genreBlock = '<blockquote>🎼 Genres: ' + hashtags + '</blockquote>\n';
+  const caption2 = genreBlock + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
+  return { caption1, caption2 };
 }
 
 async function saveDupMetaToken(env, data) {
@@ -2871,28 +2971,14 @@ async function handleDuplicateAudioNotice(chatId, m, incomingMeta, duplicate, or
   const changed = (incA && incA !== (song.artist || '')) || (incT && incT !== (song.title || '')) || (incomingMeta.album && incomingMeta.album !== (song.album || ''));
   if (changed) lines.push('', tD.meta_diff);
   lines.push('', tD.genre_hint, '<code>/setgenre #' + Number(song.id || 0) + ' | ' + (l === 'fa' ? 'ژانر' : 'Genre') + '</code>');
-  const kbRows = [];
-  if (hasChannel && CHANNEL_USERNAME) {
-    kbRows.push([btn(tD.btn_view_channel, { url: buildChannelLink(Number(song.channel_msg_id)) }, 'success')]);
-  }
-  if (token) {
-    kbRows.push([btn(tD.btn_update, { callback_data: 'dupupd-' + token }, 'success')]);
-    kbRows.push([
-      btn(tD.btn_edit, { callback_data: 'dupedit-' + token }, 'primary'),
-      btn(tD.btn_genre, { callback_data: 'dupgenre-' + token }, 'primary')
-    ]);
-  } else {
-    lines.push('', tD.actions_unavailable);
-  }
-  kbRows.push([btn(tD.btn_addver, { callback_data: 'addver-' + songKey }, 'primary')]);
-  if (hasVersions) kbRows.push([btn(tD.btn_manver, { callback_data: 'manver-' + songKey }, 'danger')]);
-  if (hasChannel) kbRows.push([btn(tD.btn_sync, { callback_data: 'syncver-' + songKey }, 'primary')]);
+  if (!token) lines.push('', tD.actions_unavailable);
+  const dupKeyboard = buildDuplicateCardKeyboard(tD, song, songKey, hasVersions, hasChannel, token);
   return tgApi('sendMessage', {
     chat_id: chatId,
     text: lines.join('\n'),
     parse_mode: 'HTML',
     reply_to_message_id: m.message_id,
-    reply_markup: sanitizeKeyboard({ inline_keyboard: kbRows }, false)
+    reply_markup: dupKeyboard
   }, env);
 }
 
@@ -3737,8 +3823,8 @@ async function publishPending(postData, env) {
       reply_markup: channelKeyboard(origin + '/app', null, false, postData.rowId || null)
     };
     if (targetMsgId) ap.reply_to_message_id = targetMsgId;
-    await tgApi('sendVideo', ap, env);
-    return;
+    const vr = await tgApi('sendVideo', ap, env);
+    return (vr && vr.result && Number(vr.result.message_id)) || null;
   }
   const { fileId, artist, title, album, releaseDate, genre, artworkUrl, caption1, caption2, origin, targetMsgId } = postData;
   const songKey = getSongKey(artist, title);
@@ -3771,7 +3857,9 @@ async function publishPending(postData, env) {
     // Versions may have been attached before the original upload was posted
     // to the channel. Link them now so they appear in the Channel tab as well.
     await syncVersionsToMiniApp(songKey, parentSong, env);
+    return Number(ar.result.message_id) || null;
   }
+  return null;
 }
 
 const NUMERIC_TEXT_ID_SQL = (col) =>
@@ -4962,6 +5050,96 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
     const updated = await syncChannelVersionButton(uid, env);
     await ack(updated > 0 ? tD.sync_ok : tD.sync_none, updated > 0 ? false : true);
     return;
+  }
+
+  if (action === 'duppost') {
+    const tD = dupSongText(l);
+    const tokenData = await getDupMetaToken(env, uid);
+    if (!tokenData) return ack(tD.expired, true);
+    const rowId = Number(tokenData.songRowId);
+    if (!(rowId > 0)) return ack(tD.expired, true);
+    let existing = null;
+    try {
+      existing = await env.MY_DB.prepare('SELECT rowid AS id, * FROM songs WHERE rowid=?').bind(rowId).first();
+    } catch (e) {}
+    if (!existing) return ack(tD.expired, true);
+    const viewKb = (channelMsgId) => {
+      const mid = Number(channelMsgId);
+      if (!(mid > 0) || !CHANNEL_USERNAME) return null;
+      return sanitizeKeyboard({ inline_keyboard: [[btn(tD.btn_view_channel, { url: buildChannelLink(mid) }, 'success')]] }, false);
+    };
+    const notifyAlreadyPosted = async (row) => {
+      await ack(tD.already_posted, true);
+      const kb = viewKb(row && row.channel_msg_id);
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: '✅ <b>' + escapeHtml((row && row.artist) || existing.artist || 'Unknown Artist') + ' - ' + escapeHtml((row && row.title) || existing.title || 'Unknown Title') + '</b>\n' + tD.already_posted,
+        parse_mode: 'HTML',
+        ...(kb ? { reply_markup: kb } : {})
+      }, env);
+    };
+    if (Number(existing.channel_msg_id) > 0) return notifyAlreadyPosted(existing);
+
+    // Atomically claim the row so concurrent taps cannot double-post.
+    let claimed = false;
+    try {
+      const claim = await env.MY_DB.prepare('UPDATE songs SET channel_msg_id=-1 WHERE rowid=? AND (channel_msg_id IS NULL OR channel_msg_id <= 0)').bind(rowId).run();
+      claimed = !!(claim && claim.meta && Number(claim.meta.changes) === 1);
+    } catch (e) {}
+    if (!claimed) {
+      let again = null;
+      try { again = await env.MY_DB.prepare('SELECT rowid AS id, * FROM songs WHERE rowid=?').bind(rowId).first(); } catch (e) {}
+      if (again && Number(again.channel_msg_id) > 0) return notifyAlreadyPosted(again);
+      return ack(tD.post_busy, true);
+    }
+
+    await ack(tD.posting);
+    try {
+      const artist = existing.artist || 'Unknown Artist';
+      const title = existing.title || 'Unknown Title';
+      const { caption1, caption2 } = buildSongChannelCaptions({
+        artist, title, album: existing.album || '', genre: existing.genre || ''
+      });
+      const postData = {
+        fileId: existing.file_id,
+        fileUniqueId: existing.file_unique_id || '',
+        artist, title,
+        album: existing.album || '',
+        releaseDate: 'N/A',
+        genre: existing.genre || '',
+        artworkUrl: existing.artwork_url || '',
+        caption1, caption2,
+        origin,
+        createdAt: Number(existing.created_at) > 0 ? Number(existing.created_at) : Math.floor(Date.now() / 1000),
+        rowId
+      };
+      const sentId = await publishPending(postData, env);
+      let updated = null;
+      try { updated = await env.MY_DB.prepare('SELECT rowid AS id, * FROM songs WHERE rowid=?').bind(rowId).first(); } catch (e) {}
+      const postedMsgId = Number(updated && updated.channel_msg_id) > 0 ? Number(updated.channel_msg_id) : (Number(sentId) || 0);
+      if (!(postedMsgId > 0)) throw new Error('channel post was not linked to the song row');
+      const songKey = getSongKey((updated && updated.artist) || artist, (updated && updated.title) || title);
+      let hasVersions = false;
+      try {
+        const vRow = await env.MY_DB.prepare('SELECT COUNT(*) AS c FROM versions WHERE song_key=?').bind(songKey).first();
+        hasVersions = Number(vRow && vRow.c) > 0;
+      } catch (e) {}
+      const cardSong = Object.assign({}, (updated || existing), { channel_msg_id: postedMsgId });
+      const kb = buildDuplicateCardKeyboard(tD, cardSong, songKey, hasVersions, true, uid);
+      try {
+        await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: kb }, env);
+      } catch (e) {}
+      const viewKbNow = viewKb(postedMsgId);
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: '✅ <b>' + escapeHtml(cardSong.artist || artist) + ' - ' + escapeHtml(cardSong.title || title) + '</b>\n' + tD.posted_ok,
+        parse_mode: 'HTML',
+        ...(viewKbNow ? { reply_markup: viewKbNow } : {})
+      }, env);
+    } catch (e) {
+      try { await env.MY_DB.prepare('UPDATE songs SET channel_msg_id=NULL WHERE rowid=? AND channel_msg_id=-1').bind(rowId).run(); } catch (_) {}
+      return tgApi('sendMessage', { chat_id: chatId, text: tD.post_failed, parse_mode: 'HTML' }, env);
+    }
   }
 
   if (action === 'dupupd') {
