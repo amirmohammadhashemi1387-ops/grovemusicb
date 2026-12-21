@@ -1063,7 +1063,7 @@ test('normal duplicate upload shows existing-song actions without inserting a ne
   }
 });
 
-test('duplicate upload omits View in Channel button when the song is not posted to the channel', async () => {
+test('unposted row does not trigger the duplicate card; upload opens the normal preview/post menu', async () => {
   const db = new D1Adapter();
   const env = { MY_DB: db, BOT_TOKEN: 'test-token' };
   const adminId = 1113439693;
@@ -1081,8 +1081,9 @@ test('duplicate upload omits View in Channel button when the song is not posted 
       file_id: 'UNPOSTED-F', file_unique_id: 'UNPOSTED-U', title: 'Unposted Song', artist: 'Unposted Artist',
       genre: 'Phonk', channel_msg_id: null, source: 'library'
     });
+    const originalRowId = db.db.prepare('SELECT rowid AS id FROM songs WHERE file_id=?').get('UNPOSTED-F').id;
     mock.calls.length = 0;
-    const dupRes = await W.handleBotRequest(new Request('https://grove.test/webhook', {
+    const res = await W.handleBotRequest(new Request('https://grove.test/webhook', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         message: {
@@ -1093,14 +1094,19 @@ test('duplicate upload omits View in Channel button when the song is not posted 
         }
       })
     }), env);
-    assert.equal(dupRes.status, 200);
+    assert.equal(res.status, 200);
     const dupMsg = mock.calls.find((c) => c.url.endsWith('/sendMessage') && String(c.body && c.body.text || '').includes('از قبل در کتابخانه'));
-    assert.ok(dupMsg, 'duplicate notice sent');
-    assert.ok(dupMsg.body.text.includes('هنوز در کانال پست نشده'));
-    const buttons = dupMsg.body.reply_markup.inline_keyboard.flat();
-    assert.ok(!buttons.some((b) => b.url && b.url.startsWith('https://t.me/Grove_street_music/')), 'no View in Channel button for unposted song');
-    assert.ok(!buttons.some((b) => b.text && b.text.includes('مشاهده در کانال')), 'no View in Channel label');
-    assert.ok(!buttons.some((b) => b.callback_data === 'syncver-' + W.getSongKey('Unposted Artist', 'Unposted Song')), 'no sync channel button for unposted song');
+    assert.ok(!dupMsg, 'no duplicate card for an unposted row');
+    const previewAudio = mock.calls.find((c) => c.url.endsWith('/sendAudio') && c.body && c.body.chat_id === adminId);
+    assert.ok(previewAudio, 'normal new-song preview audio sent to admin');
+    const previewButtons = previewAudio.body.reply_markup.inline_keyboard.flat();
+    assert.ok(previewButtons.some((b) => b.callback_data && b.callback_data.startsWith('pub_')), 'preview carries publish buttons');
+    assert.ok(String(previewAudio.body.caption || '').includes('Genres:'), 'preview includes genre caption');
+    assert.equal(db.db.prepare('SELECT COUNT(*) AS c FROM pending_posts').get().c, 1, 'pending post created for preview');
+    assert.equal(db.db.prepare('SELECT COUNT(*) AS c FROM songs').get().c, 1, 'unposted row reused, not duplicated');
+    const row = db.db.prepare('SELECT rowid AS id, channel_msg_id FROM songs WHERE file_id=?').get('UNPOSTED-F');
+    assert.equal(Number(row.id), Number(originalRowId), 'same row id updated');
+    assert.equal(row.channel_msg_id, null, 'row stays unposted until admin posts');
   } finally {
     mock.restore();
   }
@@ -1124,7 +1130,7 @@ test('duplicate action buttons remain usable after Update Details: dupedit, dupg
     assert.equal(initRes.status, 200);
     insertSong(env, {
       file_id: 'DUP-JSON-F', file_unique_id: 'DUP-JSON-U', title: 'Original Song', artist: 'Original Artist',
-      genre: 'Phonk', channel_msg_id: null, source: 'library'
+      genre: 'Phonk', channel_msg_id: 900, source: 'channel'
     });
 
     mock.calls.length = 0;
@@ -1250,7 +1256,7 @@ test('dupupd reports an update failure instead of expired when applying metadata
     await postJson({});
     insertSong(env, {
       file_id: 'FAIL-F', file_unique_id: 'FAIL-U', title: 'Failure Song', artist: 'Failure Artist',
-      genre: 'Phonk', channel_msg_id: null, source: 'library'
+      genre: 'Phonk', channel_msg_id: 901, source: 'channel'
     });
     mock.calls.length = 0;
     await postJson({
@@ -1323,7 +1329,7 @@ test('duplicate notice omits token-backed buttons when the metadata token cannot
     await postJson({});
     insertSong(env, {
       file_id: 'NOSAVE-F', file_unique_id: 'NOSAVE-U', title: 'No Token Song', artist: 'No Token Artist',
-      genre: 'Phonk', channel_msg_id: null, source: 'library'
+      genre: 'Phonk', channel_msg_id: 902, source: 'channel'
     });
     db.db.exec("CREATE TRIGGER fail_dupmeta_insert BEFORE INSERT ON settings WHEN NEW.key LIKE 'dupmeta_%' BEGIN SELECT RAISE(ABORT, 'forced token save failure'); END;");
     console.warn = () => {};
@@ -1391,7 +1397,7 @@ test('findExistingSongForAudio prefers the posted row when duplicate rows share 
   assert.equal(Number(byUnique.song.channel_msg_id), 777);
 });
 
-test('duplicate song card offers Post to Channel when unposted and View in Channel (not Post) when posted', async () => {
+test('posted duplicate upload still shows the card with View in Channel and no Post to Channel button', async () => {
   const db = new D1Adapter();
   const env = { MY_DB: db, BOT_TOKEN: 'test-token' };
   const adminId = 1113439693;
@@ -1406,29 +1412,6 @@ test('duplicate song card offers Post to Channel when unposted and View in Chann
   try {
     await postJson({});
     insertSong(env, {
-      file_id: 'CARD-UNPOSTED-F', file_unique_id: 'CARD-UNPOSTED-U', title: 'Card Unposted', artist: 'Card Artist',
-      genre: 'Phonk', channel_msg_id: null, source: 'library'
-    });
-
-    mock.calls.length = 0;
-    await postJson({
-      message: {
-        message_id: 81, date: 1700000700,
-        chat: { id: adminId, type: 'private' }, from: { id: adminId },
-        audio: { file_id: 'CARD-NEW-1', file_unique_id: 'CARD-UNPOSTED-U', performer: 'Card Artist', title: 'Card Unposted', file_name: 'card1.mp3' }
-      }
-    });
-    let dupMsg = mock.calls.find((c) => c.url.endsWith('/sendMessage') && String(c.body && c.body.text || '').includes('از قبل در کتابخانه'));
-    assert.ok(dupMsg, 'unposted duplicate notice sent');
-    let buttons = dupMsg.body.reply_markup.inline_keyboard.flat();
-    let postBtn = buttons.find((b) => b.callback_data && b.callback_data.startsWith('duppost-'));
-    assert.ok(postBtn, 'Post to Channel button shown when unposted');
-    assert.equal(postBtn.text, '📢 پست در کانال');
-    assert.match(postBtn.callback_data.slice('duppost-'.length), /^[a-z0-9]{4,24}$/i);
-    assert.ok(!buttons.some((b) => b.url && b.url.startsWith('https://t.me/Grove_street_music/')));
-    assert.ok(!buttons.some((b) => b.text && b.text.includes('مشاهده در کانال')));
-
-    insertSong(env, {
       file_id: 'CARD-POSTED-F', file_unique_id: 'CARD-POSTED-U', title: 'Card Posted', artist: 'Card Artist',
       genre: 'Phonk', channel_msg_id: 888, source: 'channel'
     });
@@ -1440,24 +1423,32 @@ test('duplicate song card offers Post to Channel when unposted and View in Chann
         audio: { file_id: 'CARD-NEW-2', file_unique_id: 'CARD-POSTED-U', performer: 'Card Artist', title: 'Card Posted', file_name: 'card2.mp3' }
       }
     });
-    dupMsg = mock.calls.find((c) => c.url.endsWith('/sendMessage') && String(c.body && c.body.text || '').includes('از قبل در کتابخانه'));
+    const dupMsg = mock.calls.find((c) => c.url.endsWith('/sendMessage') && String(c.body && c.body.text || '').includes('از قبل در کتابخانه'));
     assert.ok(dupMsg, 'posted duplicate notice sent');
-    buttons = dupMsg.body.reply_markup.inline_keyboard.flat();
+    const buttons = dupMsg.body.reply_markup.inline_keyboard.flat();
     const viewBtn = buttons.find((b) => b.url === 'https://t.me/Grove_street_music/888');
     assert.ok(viewBtn, 'View in Channel shown when posted');
     assert.equal(viewBtn.text, '📢 مشاهده در کانال');
     assert.ok(!buttons.some((b) => b.callback_data && b.callback_data.startsWith('duppost-')), 'no Post to Channel button when posted');
     assert.ok(!buttons.some((b) => b.text && b.text === '📢 پست در کانال'), 'no Post to Channel label when posted');
+    assert.ok(!mock.calls.some((c) => c.url.endsWith('/sendAudio')), 'posted duplicate is not treated as a new preview');
   } finally {
     mock.restore();
   }
 });
 
-test('duppost publishes an unposted duplicate song once via publishPending and blocks double posting', async () => {
+test('duppost publishes an unposted duplicate song once via publishPending, adds lyrics, and refreshes the card text', async () => {
   const db = new D1Adapter();
   const env = { MY_DB: db, BOT_TOKEN: 'test-token' };
   const adminId = 1113439693;
+  const lyricsText = 'First lyric line\nSecond lyric line';
   const mock = installFetch((u) => {
+    if (u.includes('lrclib.net/api/get')) {
+      return jsonResponse({
+        artistName: 'Post Me Artist', trackName: 'Post Me Song',
+        plainLyrics: lyricsText, duration: 0
+      });
+    }
     if (u.includes('itunes.apple.com')) return jsonResponse({ results: [] });
     if (u.includes('api.deezer.com')) return jsonResponse({ data: [] });
     if (u.includes('ws.audioscrobbler.com')) return jsonResponse({ toptags: { tag: [] } });
@@ -1472,23 +1463,17 @@ test('duppost publishes an unposted duplicate song once via publishPending and b
       genre: 'Phonk', channel_msg_id: null, source: 'library', album: 'Post Album'
     });
     const key = W.getSongKey('Post Me Artist', 'Post Me Song');
+    const rowId = db.db.prepare('SELECT rowid AS id FROM songs WHERE file_id=?').get('POSTME-F').id;
     db.db.prepare('INSERT INTO versions(version_id,song_key,label,file_id) VALUES(?,?,?,?)')
       .run('v-postme', key, 'Post Me Artist - Post Me Song (Slowed)', 'POSTME-VER');
-
-    mock.calls.length = 0;
-    await postJson({
-      message: {
-        message_id: 91, date: 1700000800,
-        chat: { id: adminId, type: 'private' }, from: { id: adminId },
-        audio: { file_id: 'POSTME-NEW', file_unique_id: 'POSTME-U', performer: 'Post Me Artist', title: 'Post Me Song', album: 'Post Album', file_name: 'postme.mp3' }
-      }
-    });
-    const dupMsg = mock.calls.find((c) => c.url.endsWith('/sendMessage') && String(c.body && c.body.text || '').includes('از قبل در کتابخانه'));
-    assert.ok(dupMsg, 'duplicate notice sent');
-    const postCb = dupMsg.body.reply_markup.inline_keyboard.flat()
-      .map((b) => b.callback_data).filter(Boolean)
-      .find((d) => d.startsWith('duppost-'));
-    assert.ok(postCb, 'duppost callback present');
+    const token = 'postmetok1';
+    db.db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('dupmeta_' + token, JSON.stringify({
+      createdAt: Date.now(), songRowId: rowId, songKey: key,
+      incoming: { artist: 'Post Me Artist', title: 'Post Me Song', album: 'Post Album' },
+      existing: { artist: 'Post Me Artist', title: 'Post Me Song', album: 'Post Album', genre: 'Phonk', artworkUrl: '', channelMsgId: 0 },
+      matchType: 'file_unique_id'
+    }));
+    const postCb = 'duppost-' + token;
 
     // First tap posts to the channel once, with the styled channelKeyboard buttons.
     let before = mock.calls.length;
@@ -1509,18 +1494,26 @@ test('duppost publishes an unposted duplicate song once via publishPending and b
     assert.equal(kb[0][1].style, 'primary');
     assert.equal(kb[1][0].text, '🎵 Other Versions');
     assert.equal(kb[1][0].style, 'success');
-    assert.ok(String(audioCalls[0].body.caption || '').includes('Genres:'), 'genre caption used');
+    const channelCaption = String(audioCalls[0].body.caption || '');
+    assert.ok(channelCaption.includes('Genres:'), 'genre caption used');
+    assert.ok(channelCaption.includes('📜 Lyrics\n<blockquote expandable>'), 'lyrics block included in duppost caption');
+    assert.ok(channelCaption.includes('First lyric line\nSecond lyric line'), 'lyrics text included');
+    assert.ok(channelCaption.includes('#trend ¦ #phonk'), 'buildGenreHashtags used for duppost caption');
 
     const row = db.db.prepare('SELECT * FROM songs WHERE file_id=?').get('POSTME-F');
     assert.ok(Number(row.channel_msg_id) > 0, 'channel_msg_id saved on the row');
     const postedMsgId = Number(row.channel_msg_id);
     assert.ok(calls.some((c) => c.url.endsWith('/sendMessage') && c.body && c.body.chat_id === adminId && String(c.body.text || '').includes('در کانال پست شد')), 'confirmation sent');
     assert.ok(calls.some((c) => c.url.endsWith('/sendMessage') && c.body && c.body.reply_markup && c.body.reply_markup.inline_keyboard.flat().some((b) => b.url === 'https://t.me/Grove_street_music/' + postedMsgId)), 'confirmation has View in Channel link');
-    const cardEdit = calls.find((c) => c.url.endsWith('/editMessageReplyMarkup') && c.body && c.body.message_id === 812);
-    assert.ok(cardEdit, 'duplicate card keyboard updated');
+    const cardEdit = calls.find((c) => c.url.endsWith('/editMessageText') && c.body && c.body.message_id === 812);
+    assert.ok(cardEdit, 'duplicate card text updated');
+    assert.equal(cardEdit.body.parse_mode, 'HTML');
+    assert.ok(cardEdit.body.text.includes('در کانال پست شده'), 'card text now says posted');
+    assert.ok(!cardEdit.body.text.includes('هنوز در کانال پست نشده'), 'card text no longer says not posted');
     const editedButtons = cardEdit.body.reply_markup.inline_keyboard.flat();
     assert.ok(editedButtons.some((b) => b.url === 'https://t.me/Grove_street_music/' + postedMsgId), 'card now has View in Channel');
     assert.ok(!editedButtons.some((b) => b.callback_data && b.callback_data.startsWith('duppost-')), 'card no longer offers Post to Channel');
+    assert.ok(!calls.some((c) => c.url.endsWith('/editMessageReplyMarkup') && c.body && c.body.message_id === 812), 'no markup-only fallback needed when editMessageText succeeds');
 
     // Second tap does not post again.
     before = mock.calls.length;
@@ -1541,6 +1534,109 @@ test('duppost publishes an unposted duplicate song once via publishPending and b
   } finally {
     mock.restore();
   }
+});
+
+test('duppost falls back to editMessageReplyMarkup when editMessageText fails', async () => {
+  const db = new D1Adapter();
+  const env = { MY_DB: db, BOT_TOKEN: 'test-token' };
+  const adminId = 1113439693;
+  const mock = installFetch((u) => {
+    if (u.endsWith('/editMessageText')) {
+      return jsonResponse({ ok: false, error_code: 400, description: 'Bad Request: message to edit not found' }, 400);
+    }
+    if (u.includes('itunes.apple.com')) return jsonResponse({ results: [] });
+    if (u.includes('api.deezer.com')) return jsonResponse({ data: [] });
+    if (u.includes('ws.audioscrobbler.com')) return jsonResponse({ toptags: { tag: [] } });
+  });
+  const postJson = (payload) => W.handleBotRequest(new Request('https://grove.test/webhook', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+  }), env);
+  try {
+    await postJson({});
+    insertSong(env, {
+      file_id: 'FALLBACK-F', file_unique_id: 'FALLBACK-U', title: 'Fallback Song', artist: 'Fallback Artist',
+      genre: 'Phonk', channel_msg_id: null, source: 'library'
+    });
+    const key = W.getSongKey('Fallback Artist', 'Fallback Song');
+    const rowId = db.db.prepare('SELECT rowid AS id FROM songs WHERE file_id=?').get('FALLBACK-F').id;
+    const token = 'fallbacktok1';
+    db.db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('dupmeta_' + token, JSON.stringify({
+      createdAt: Date.now(), songRowId: rowId, songKey: key,
+      incoming: { artist: 'Fallback Artist', title: 'Fallback Song', album: '' }
+    }));
+    mock.calls.length = 0;
+    await postJson({
+      callback_query: {
+        id: 'cb-fallback-1', from: { id: adminId },
+        message: { message_id: 814, chat: { id: adminId, type: 'private' } },
+        data: 'duppost-' + token
+      }
+    });
+    const editTextCalls = mock.calls.filter((c) => c.url.endsWith('/editMessageText') && c.body && c.body.message_id === 814);
+    assert.equal(editTextCalls.length, 1, 'editMessageText attempted first');
+    const editMarkupCalls = mock.calls.filter((c) => c.url.endsWith('/editMessageReplyMarkup') && c.body && c.body.message_id === 814);
+    assert.equal(editMarkupCalls.length, 1, 'editMessageReplyMarkup fallback used');
+    const fallbackButtons = editMarkupCalls[0].body.reply_markup.inline_keyboard.flat();
+    assert.ok(fallbackButtons.some((b) => b.url && b.url.startsWith('https://t.me/Grove_street_music/')), 'fallback keyboard has View in Channel');
+    assert.ok(!fallbackButtons.some((b) => b.callback_data && b.callback_data.startsWith('duppost-')), 'fallback keyboard drops Post to Channel');
+    assert.ok(Number(db.db.prepare('SELECT channel_msg_id FROM songs WHERE file_id=?').get('FALLBACK-F').channel_msg_id) > 0, 'song still posted');
+  } finally {
+    mock.restore();
+  }
+});
+
+test('isDuplicatePosted only treats channel_msg_id > 0 as posted', () => {
+  assert.equal(W.isDuplicatePosted(null), false);
+  assert.equal(W.isDuplicatePosted({ song: {} }), false);
+  assert.equal(W.isDuplicatePosted({ song: { channel_msg_id: null } }), false);
+  assert.equal(W.isDuplicatePosted({ song: { channel_msg_id: 0 } }), false);
+  assert.equal(W.isDuplicatePosted({ song: { channel_msg_id: -1 } }), false);
+  assert.equal(W.isDuplicatePosted({ song: { channel_msg_id: 5 } }), true);
+  assert.equal(W.isDuplicatePosted({ song: { channel_msg_id: '42' } }), true);
+});
+
+test('buildSongChannelCaptions includes expandable lyrics and uses buildGenreHashtags', () => {
+  const { caption2 } = W.buildSongChannelCaptions({
+    artist: 'A', title: 'B',
+    genre: 'Phonk, Funk, Electronic, Rock, Pop, Rap, Hip-Hop, Lofi',
+    lyrics: 'Line one <tag> & more'
+  });
+  assert.ok(caption2.includes('📜 Lyrics\n<blockquote expandable>'), 'lyrics header uses expandable blockquote');
+  assert.ok(caption2.includes('Line one &lt;tag&gt; &amp; more'), 'lyrics are HTML escaped');
+  assert.ok(caption2.includes('</blockquote>\n\n<blockquote>🎼 Genres: '), 'lyrics block sits before genres block');
+  const hashtagLine = caption2.match(/🎼 Genres: ([^<]+)<\/blockquote>/)[1];
+  assert.equal(hashtagLine, W.buildGenreHashtags(['Phonk', 'Funk', 'Electronic', 'Rock', 'Pop', 'Rap', 'Hip-Hop', 'Lofi']));
+  assert.equal(hashtagLine.split(' ¦ ').length, 8, '#trend plus 7 genre tags');
+  assert.ok(hashtagLine.startsWith('#trend ¦ '));
+
+  const withoutLyrics = W.buildSongChannelCaptions({ artist: 'A', title: 'B', genre: 'Phonk' }).caption2;
+  assert.ok(!withoutLyrics.includes('📜 Lyrics'), 'no lyrics block when lyrics are empty');
+  assert.ok(withoutLyrics.includes('🎼 Genres: #trend ¦ #phonk'));
+
+  const arrayGenres = W.buildSongChannelCaptions({ artist: 'A', title: 'B', genre: ['Hardtekk', 'Electronic'] }).caption2;
+  assert.ok(arrayGenres.includes('🎼 Genres: #trend ¦ #hardtekk ¦ #electronic'));
+
+  const truncated = W.buildSongChannelCaptions({ artist: 'A', title: 'B', genre: 'Phonk', lyrics: 'a'.repeat(400) }).caption2;
+  assert.ok(truncated.includes('a'.repeat(350)), 'lyrics truncated to 350 chars like normal upload');
+  assert.ok(!truncated.includes('a'.repeat(351)));
+});
+
+test('buildDuplicateCardText shows posted when channel_msg_id > 0 and not_posted otherwise', () => {
+  const tD = {
+    exists: 'EXISTS', artist: 'ARTIST:', title: 'TITLE:', album: 'ALBUM:', genre: 'GENRE:',
+    channel: 'CHANNEL:', posted: 'POSTED_OK', not_posted: 'NOT_POSTED_YET', row: 'ROW:',
+    meta_diff: 'META_DIFF', genre_hint: 'GENRE_HINT', actions_unavailable: 'ACTIONS_UNAVAILABLE'
+  };
+  const song = { id: 77, artist: 'A', title: 'B', genre: 'Phonk', album: '' };
+  const posted = W.buildDuplicateCardText(tD, { ...song, channel_msg_id: 123 }, { artist: 'A', title: 'B', album: '' }, 'en', 'tok1');
+  assert.ok(posted.includes('CHANNEL: POSTED_OK'));
+  assert.ok(!posted.includes('NOT_POSTED_YET'));
+  const unposted = W.buildDuplicateCardText(tD, { ...song, channel_msg_id: null }, { artist: 'A', title: 'B', album: '' }, 'en', 'tok1');
+  assert.ok(unposted.includes('CHANNEL: NOT_POSTED_YET'));
+  assert.ok(!unposted.includes('POSTED_OK'));
+  const zero = W.buildDuplicateCardText(tD, { ...song, channel_msg_id: 0 }, { artist: 'A', title: 'B', album: '' }, 'en', '');
+  assert.ok(zero.includes('CHANNEL: NOT_POSTED_YET'));
+  assert.ok(zero.includes('ACTIONS_UNAVAILABLE'));
 });
 
 // ---------------------------------------------------------------------------
