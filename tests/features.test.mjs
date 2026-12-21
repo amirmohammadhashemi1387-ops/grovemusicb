@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import * as W from '../worker.js';
+import { mapGenresToMiniAppTabs } from '../miniapp.js';
 
 class D1Adapter {
   constructor() {
@@ -1538,6 +1539,211 @@ test('duppost publishes an unposted duplicate song once via publishPending and b
     assert.equal(answer2.body.show_alert, true);
     assert.equal(Number(db.db.prepare('SELECT channel_msg_id FROM songs WHERE file_id=?').get('POSTME-F').channel_msg_id), postedMsgId, 'row keeps original channel_msg_id');
   } finally {
+    mock.restore();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 4. Expanded genre taxonomy, caption hashtags, AI diagnostics, Last.fm header
+// ---------------------------------------------------------------------------
+
+test('expanded ALLOWED_GENRES includes sub-genres and stays compatible with mini-app tabs', () => {
+  const required = [
+    'Phonk', 'Funk', 'Hip-Hop', 'Pop', 'Rap', 'Electronic', 'Rock', 'R&B', 'Lofi',
+    'Persian Pop', 'Persian Rap', 'Persian Hip-Hop', 'Persian Traditional',
+    'Hardtekk', 'Tekk', 'Techno', 'Hardstyle', 'House', 'Trance', 'EDM', 'Trap', 'Drill',
+    'Synthwave', 'Darkwave', 'Drum & Bass', 'Dubstep', 'Hyperpop', 'Indie', 'Alternative',
+    'Ambient', 'Chill', 'Disco', 'Afrobeats', 'Latin', 'Jazz', 'Classical', 'Metal', 'Soul',
+    'Reggae', 'Acoustic', 'Instrumental', 'Drift Phonk', 'Brazilian Phonk', 'Deep House',
+    'Tech House', 'Garage'
+  ];
+  for (const g of required) assert.ok(W.ALLOWED_GENRES.includes(g), 'ALLOWED_GENRES includes ' + g);
+  for (const bad of ['Sped Up', 'Slowed', 'Reverb', 'Remix', 'Edit', 'Mix']) {
+    assert.ok(!W.ALLOWED_GENRES.includes(bad), 'modifier is not a genre: ' + bad);
+  }
+  const electronic = ['Hardtekk', 'Tekk', 'Techno', 'Hardstyle', 'House', 'Deep House', 'Tech House', 'Trance', 'EDM', 'Dubstep', 'Drum & Bass', 'Synthwave', 'Darkwave', 'Ambient', 'Chill', 'Garage'];
+  for (const g of electronic) {
+    assert.ok(mapGenresToMiniAppTabs(g).includes('electronic'), g + ' maps to electronic: ' + mapGenresToMiniAppTabs(g));
+  }
+  for (const g of ['Trap', 'Drill', 'Rap']) assert.ok(mapGenresToMiniAppTabs(g).includes('rap'), g + ' maps to rap');
+  for (const g of ['Drift Phonk', 'Brazilian Phonk', 'Phonk']) assert.ok(mapGenresToMiniAppTabs(g).includes('funkphonk'), g + ' maps to funkphonk');
+  for (const g of ['Indie', 'Alternative', 'Metal', 'Rock']) assert.ok(mapGenresToMiniAppTabs(g).includes('rock'), g + ' maps to rock');
+  for (const g of ['Hyperpop', 'Pop', 'Afrobeats', 'Latin', 'Disco', 'Jazz', 'Soul', 'Reggae']) {
+    assert.ok(mapGenresToMiniAppTabs(g).includes('hippoppop'), g + ' maps to hippoppop');
+  }
+});
+
+test('detectGenresFromText and inferLocalStrongGenres recognize real sub-genres and ignore version modifiers', () => {
+  const cases = [
+    ['Hardtekk', 'Hardtekk'], ['Tekk', 'Tekk'], ['Techno', 'Techno'], ['Hardstyle', 'Hardstyle'],
+    ['Deep House', 'Deep House'], ['Tech House', 'Tech House'], ['House', 'House'], ['Trance', 'Trance'],
+    ['EDM', 'EDM'], ['Dubstep', 'Dubstep'], ['Drum & Bass', 'Drum & Bass'], ['Synthwave', 'Synthwave'],
+    ['Darkwave', 'Darkwave'], ['Ambient', 'Ambient'], ['Chill', 'Chill'], ['Garage', 'Garage'],
+    ['Trap', 'Trap'], ['Drill', 'Drill'], ['Hyperpop', 'Hyperpop'], ['Indie', 'Indie'],
+    ['Alternative', 'Alternative'], ['Metal', 'Metal'], ['Jazz', 'Jazz'], ['Classical', 'Classical'],
+    ['Reggae', 'Reggae'], ['Soul', 'Soul'], ['Disco', 'Disco'], ['Afrobeats', 'Afrobeats'],
+    ['Latin', 'Latin'], ['Drift Phonk', 'Drift Phonk'], ['Brazilian Phonk', 'Brazilian Phonk']
+  ];
+  for (const [text, expected] of cases) {
+    const detected = W.detectGenresFromText(text);
+    assert.ok(detected.includes(expected), 'detectGenresFromText(' + text + ') should include ' + expected + ', got: ' + detected.join(', '));
+    const local = W.inferLocalStrongGenres('Some Artist', 'Some Song (' + text + ')');
+    assert.ok(local.includes(expected), 'inferLocalStrongGenres should include ' + expected + ', got: ' + local.join(', '));
+  }
+  assert.deepEqual(W.detectGenresFromText('Hardtekk'), ['Hardtekk', 'Electronic']);
+  assert.deepEqual(W.detectGenresFromText('Trap'), ['Trap', 'Rap']);
+  assert.deepEqual(W.detectGenresFromText('Drift Phonk'), ['Drift Phonk', 'Phonk']);
+
+  // Version modifiers must never become genre labels by themselves.
+  for (const modifier of ['Sped Up', 'Slowed', 'Reverb', 'Edit', 'Mix', 'Remix']) {
+    assert.ok(!W.ALLOWED_GENRES.includes(modifier), modifier + ' is not an allowed genre');
+    assert.ok(!W.detectGenresFromText(modifier).includes(modifier), modifier + ' never returned as a genre');
+    assert.deepEqual(W.inferLocalStrongGenres('Some Artist', 'Some Song (' + modifier + ')'), [], modifier + ' is not a local strong genre');
+  }
+  assert.deepEqual(W.parseAiGenreResponse('Hardtekk, Techno, Sped Up, Slowed, Edit, Mix, NotAGenre'), ['Hardtekk', 'Techno']);
+});
+
+test('DJ SENSX Hardtekk (Sped Up) detects Hardtekk + Electronic, enriches to 4+ genres, and captions #trend ¦ #hardtekk without #sped_up', async () => {
+  const db = new D1Adapter();
+  const aiInputs = [];
+  const env = {
+    MY_DB: db,
+    BOT_TOKEN: 'test-token',
+    AI: {
+      async run(model, input) {
+        aiInputs.push(input);
+        return { response: 'Techno, House, EDM' };
+      }
+    }
+  };
+  const adminId = 1113439693;
+  const mock = installFetch((u) => {
+    if (u.includes('itunes.apple.com')) return jsonResponse({ results: [] });
+    if (u.includes('api.deezer.com')) return jsonResponse({ data: [] });
+  });
+  const postJson = (payload) => W.handleBotRequest(new Request('https://grove.test/webhook', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+  }), env);
+  try {
+    await postJson({});
+    mock.calls.length = 0;
+    const title = 'Night , Blooming Jasmine . (Hardtekk) (Sped Up)';
+    assert.deepEqual(W.detectGenresFromText('DJ SENSX ' + title), ['Hardtekk', 'Electronic']);
+    assert.ok(W.inferLocalStrongGenres('DJ SENSX', title).includes('Hardtekk'));
+
+    await postJson({
+      message: {
+        message_id: 301, date: 1700000900,
+        chat: { id: adminId, type: 'private' }, from: { id: adminId },
+        audio: {
+          file_id: 'HARDTEKK-F', file_unique_id: 'HARDTEKK-U',
+          performer: 'DJ SENSX', title,
+          file_name: 'DJ SENSX - Night , Blooming Jasmine . (Hardtekk) (Sped Up).mp3'
+        }
+      }
+    });
+
+    const audioCall = mock.calls.find((c) => c.url.endsWith('/sendAudio') && c.body && c.body.chat_id === adminId);
+    assert.ok(audioCall, 'preview audio sent to admin');
+    const caption = String(audioCall.body.caption || '');
+    assert.ok(caption.includes('Genres:'), 'caption has genre block: ' + caption);
+    assert.ok(caption.includes('#trend ¦ #hardtekk'), 'caption starts with #trend ¦ #hardtekk: ' + caption);
+    assert.ok(caption.includes('#electronic'), 'caption keeps broader Electronic genre');
+    assert.ok(!caption.includes('#sped_up'), 'no #sped_up hashtag');
+    assert.ok(!/sped\s*up/i.test(caption.replace(/<[^>]+>/g, '')), 'sped up modifier is not shown as genre');
+
+    const row = db.db.prepare('SELECT genre FROM songs WHERE file_id=?').get('HARDTEKK-F');
+    const genres = String(row.genre).split(',').map((g) => g.trim()).filter(Boolean);
+    assert.equal(genres.length, 5, 'Hardtekk + Electronic + 3 AI genres: ' + row.genre);
+    assert.ok(genres.length >= 4 && genres.length <= 7, 'genre count within 4..7: ' + row.genre);
+    assert.equal(genres[0], 'Hardtekk', 'specific Hardtekk stays first');
+    assert.equal(genres[1], 'Electronic', 'Electronic stays second');
+    for (const g of ['Techno', 'House', 'EDM']) assert.ok(genres.includes(g), 'AI genre kept: ' + g);
+    assert.equal(new Set(genres.map((g) => g.toLowerCase())).size, genres.length, 'deduplicated');
+
+    assert.ok(aiInputs.length >= 1, 'Workers AI enrichment was called');
+    assert.equal(aiInputs[0].max_tokens, 80, 'max_tokens raised to 80');
+    const sysPrompt = aiInputs[0].messages[0].content;
+    assert.ok(sysPrompt.includes('Hardtekk') && sysPrompt.includes('Techno'), 'AI prompt lists the expanded allowed genres');
+    assert.ok(aiInputs[0].messages[1].content.includes('Hardtekk') && aiInputs[0].messages[1].content.includes('Electronic'), 'detected genres passed to AI');
+  } finally {
+    mock.restore();
+  }
+});
+
+test('caption hashtags allow #trend plus 7 genre tags (8 total)', () => {
+  const line = W.buildGenreHashtags(['Phonk', 'Funk', 'Electronic', 'Rock', 'Pop', 'Rap', 'Hip-Hop', 'Lofi']);
+  const parts = line.split(' ¦ ');
+  assert.equal(parts.length, 8, '8 hashtags total: ' + line);
+  assert.equal(parts[0], '#trend');
+  assert.equal(parts[1], '#phonk');
+  assert.equal(parts[7], '#hip_hop');
+  assert.equal(new Set(parts).size, 8);
+  assert.ok(!line.includes('#lofi'), '8th genre dropped beyond the 7-genre cap: ' + line);
+
+  assert.equal(W.buildGenreHashtags(['Hardtekk', 'Electronic']), '#trend ¦ #hardtekk ¦ #electronic');
+  assert.equal(W.buildGenreHashtags([]), '#trend');
+});
+
+test('Workers AI genre response is parsed defensively (string/array/object), uses 80 max_tokens, and logs diagnostics on unusable replies', async () => {
+  const warns = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warns.push(args.map(String).join(' '));
+  try {
+    const runWith = async (ret) => W.askWorkersAiForGenres({ artist: 'DJ SENSX', title: 'Night' }, {
+      env: { AI: { async run() { return ret; } } }
+    });
+    assert.deepEqual(await runWith({ response: 'Hardtekk, Techno, Hardstyle' }), ['Hardtekk', 'Techno', 'Hardstyle']);
+    assert.deepEqual(await runWith('Dubstep, EDM'), ['Dubstep', 'EDM']);
+    assert.deepEqual(await runWith([{ response: 'House, Trance' }]), ['House', 'Trance']);
+    assert.deepEqual(await runWith({ response: { response: 'Deep House, Chill' } }), ['Deep House', 'Chill']);
+    assert.deepEqual(await runWith({ response: 'Sped Up, Slowed, Edit, Mix' }), [], 'modifier-only reply yields no genre');
+
+    let inputs = [];
+    const env = { AI: { async run(model, input) { inputs.push(input); return { response: 'Hardtekk' }; } } };
+    await W.askWorkersAiForGenres({ artist: 'A', title: 'B' }, { env });
+    assert.equal(inputs[0].max_tokens, 80);
+
+    warns.length = 0;
+    const empty = await runWith({ response: '' });
+    assert.deepEqual(empty, []);
+    assert.ok(warns.some((w) => w.includes('DJ SENSX') && w.includes('Night') && w.includes('keptCount') && w.includes('rawSnippet')), 'empty reply logs artist/title/keptCount/rawSnippet: ' + warns.join(' || '));
+
+    warns.length = 0;
+    const weird = await runWith({ response: '<weird>' });
+    assert.deepEqual(weird, []);
+    assert.ok(warns.some((w) => w.includes('DJ SENSX') && w.includes('<weird>') && w.includes('"keptCount":0')), 'unparseable reply logs raw snippet and kept count: ' + warns.join(' || '));
+
+    warns.length = 0;
+    const good = await runWith({ response: 'Hardtekk, Techno, House, EDM' });
+    assert.equal(good.length, 4);
+    assert.equal(warns.filter((w) => w.includes('Workers AI genre response')).length, 0, 'no diagnostic warning for a full valid reply');
+  } finally {
+    console.warn = origWarn;
+  }
+});
+
+test('fetchLastfmGenreSignals sends a User-Agent header and logs one warning on HTTP 403 without failing', async () => {
+  const urls = [];
+  const headers = [];
+  const mock = installFetch((u, body, init) => {
+    urls.push(u);
+    headers.push(init && init.headers);
+    return jsonResponse({ error: 9, message: 'HTTP 403' }, 403);
+  });
+  const warns = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warns.push(args.map(String).join(' '));
+  try {
+    const res = await W.fetchLastfmGenreSignals('DJ SENSX', 'Night', { LASTFM: 'key' });
+    assert.deepEqual(res.tags, []);
+    assert.equal(urls.length, 2, 'tries track tags then artist tags');
+    for (const h of headers) {
+      assert.equal((h && (h['User-Agent'] || h['user-agent'])) || '', 'GroveMusicBot/1.0', 'standard User-Agent sent');
+    }
+    assert.equal(warns.filter((w) => /403/.test(w)).length, 1, 'single clean 403 warning per call: ' + warns.join(' || '));
+  } finally {
+    console.warn = origWarn;
     mock.restore();
   }
 });
