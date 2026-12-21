@@ -55,11 +55,11 @@ const VALID_LANGS = new Set(['fa', 'en', 'ru', 'ar']);
 
 export const GENRE_ALIAS_MAP = {
   // The visible chips are category groups. A track can match more than one group.
-  funkphonk: ['phonk', 'funk', 'drift phonk', 'baile funk', 'brazilian funk', 'montagem', 'memphis funk', 'krushfunk', 'phonk house', 'super slowed', 'automotivo'],
-  hippoppop: ['hip-hop', 'hip hop', 'hiphop', 'pop', 'synthpop', 'synth-pop', 'indie pop', 'dance pop', 'dream pop', 'electropop', 'electro-pop', 'psychedelic pop', 'r&b', 'rnb', 'soul', 'afrobeats', 'afrobeat', 'persian pop', 'persian hip-hop'],
+  funkphonk: ['phonk', 'funk', 'drift phonk', 'brazilian phonk', 'baile funk', 'brazilian funk', 'montagem', 'memphis funk', 'krushfunk', 'phonk house', 'super slowed', 'automotivo'],
+  hippoppop: ['hip-hop', 'hip hop', 'hiphop', 'pop', 'hyperpop', 'synthpop', 'synth-pop', 'indie pop', 'dance pop', 'dream pop', 'electropop', 'electro-pop', 'psychedelic pop', 'r&b', 'rnb', 'soul', 'afrobeats', 'afrobeat', 'latin', 'latino', 'disco', 'jazz', 'reggae', 'acoustic', 'classical', 'persian pop', 'persian hip-hop'],
   rap: ['rap', 'trap', 'drill', 'uk drill', 'grime', 'boom bap', 'melodic rap', 'cloud rap', 'gangsta rap', 'persian rap'],
-  electronic: ['electronic', 'electro', 'edm', 'dance', 'house', 'deep house', 'tech house', 'techno', 'trance', 'dubstep', 'dnb', 'drum and bass', 'synthwave', 'future bass', 'lofi', 'lo-fi', 'ambient', 'chillwave', 'phonk house'],
-  rock: ['rock', 'metal', 'punk', 'alternative rock', 'alt rock', 'indie rock', 'psychedelic rock', 'neo-psychedelia', 'grunge', 'hard rock', 'alt metal', 'post-punk'],
+  electronic: ['electronic', 'electro', 'edm', 'dance', 'hardtekk', 'tekk', 'hardstyle', 'rawstyle', 'techno', 'house', 'deep house', 'tech house', 'trance', 'dubstep', 'dnb', 'drum and bass', 'drum & bass', 'synthwave', 'darkwave', 'future bass', 'lofi', 'lo-fi', 'ambient', 'chill', 'chillwave', 'garage', 'uk garage', 'phonk house'],
+  rock: ['rock', 'metal', 'punk', 'alternative', 'alt rock', 'alternative rock', 'indie', 'indie rock', 'psychedelic rock', 'neo-psychedelia', 'grunge', 'hard rock', 'alt metal', 'post-punk'],
 };
 
 export const GENRE_ORDER = ['funkphonk', 'hippoppop', 'rap', 'electronic', 'rock'];
@@ -1004,11 +1004,11 @@ export function createPlaylistRules() {
   var MAX_DESC_LEN = 400;
   var MAX_ARTWORK_LEN = 260000;
   var GENRE_ALIASES = {
-    funkphonk: ['phonk', 'funk', 'drift phonk', 'baile funk', 'brazilian funk', 'montagem', 'memphis funk', 'krushfunk', 'phonk house', 'super slowed', 'automotivo'],
-    hippoppop: ['hip-hop', 'hip hop', 'hiphop', 'pop', 'synthpop', 'synth-pop', 'indie pop', 'dance pop', 'dream pop', 'electropop', 'electro-pop', 'psychedelic pop', 'r&b', 'rnb', 'soul', 'afrobeats', 'afrobeat', 'persian pop', 'persian hip-hop'],
+    funkphonk: ['phonk', 'funk', 'drift phonk', 'brazilian phonk', 'baile funk', 'brazilian funk', 'montagem', 'memphis funk', 'krushfunk', 'phonk house', 'super slowed', 'automotivo'],
+    hippoppop: ['hip-hop', 'hip hop', 'hiphop', 'pop', 'hyperpop', 'synthpop', 'synth-pop', 'indie pop', 'dance pop', 'dream pop', 'electropop', 'electro-pop', 'psychedelic pop', 'r&b', 'rnb', 'soul', 'afrobeats', 'afrobeat', 'latin', 'latino', 'disco', 'jazz', 'reggae', 'acoustic', 'classical', 'persian pop', 'persian hip-hop'],
     rap: ['rap', 'trap', 'drill', 'uk drill', 'grime', 'boom bap', 'melodic rap', 'cloud rap', 'gangsta rap', 'persian rap'],
-    electronic: ['electronic', 'electro', 'edm', 'dance', 'house', 'deep house', 'tech house', 'techno', 'trance', 'dubstep', 'dnb', 'drum and bass', 'synthwave', 'future bass', 'lofi', 'lo-fi', 'ambient', 'chillwave', 'phonk house'],
-    rock: ['rock', 'metal', 'punk', 'alternative rock', 'alt rock', 'indie rock', 'psychedelic rock', 'neo-psychedelia', 'grunge', 'hard rock', 'alt metal', 'post-punk']
+    electronic: ['electronic', 'electro', 'edm', 'dance', 'hardtekk', 'tekk', 'hardstyle', 'rawstyle', 'techno', 'house', 'deep house', 'tech house', 'trance', 'dubstep', 'dnb', 'drum and bass', 'drum & bass', 'synthwave', 'darkwave', 'future bass', 'lofi', 'lo-fi', 'ambient', 'chill', 'chillwave', 'garage', 'uk garage', 'phonk house'],
+    rock: ['rock', 'metal', 'punk', 'alternative', 'alt rock', 'alternative rock', 'indie', 'indie rock', 'psychedelic rock', 'neo-psychedelia', 'grunge', 'hard rock', 'alt metal', 'post-punk']
   };
   var GENRE_KEYS = ['funkphonk', 'hippoppop', 'rap', 'electronic', 'rock'];
 

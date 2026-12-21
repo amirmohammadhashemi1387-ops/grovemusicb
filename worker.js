@@ -984,7 +984,20 @@ async function buildMiniAppUrl(origin, lang, userId, env, songId = null, tab = n
 export const UNCLASSIFIED_GENRE_TOKENS = new Set(['', 'other', 'trend', 'remix', 'bass', 'all', 'music', 'audio', 'unknown']);
 
 export const ALLOWED_GENRES = [
+  // Core genres
   'Phonk', 'Funk', 'Hip-Hop', 'Pop', 'Rap', 'Electronic', 'Rock', 'R&B', 'Lofi',
+  // Electronic sub-genres and styles
+  'Hardtekk', 'Tekk', 'Techno', 'Hardstyle', 'House', 'Deep House', 'Tech House',
+  'Trance', 'EDM', 'Dubstep', 'Drum & Bass', 'Synthwave', 'Darkwave', 'Ambient',
+  'Chill', 'Garage',
+  // Phonk sub-genres
+  'Drift Phonk', 'Brazilian Phonk',
+  // Hip-Hop / Rap sub-genres
+  'Trap', 'Drill',
+  // Pop / Rock / other real music genres
+  'Hyperpop', 'Indie', 'Alternative', 'Metal', 'Jazz', 'Classical', 'Soul',
+  'Reggae', 'Disco', 'Afrobeats', 'Latin', 'Acoustic', 'Instrumental',
+  // Persian genres
   'Persian Pop', 'Persian Rap', 'Persian Hip-Hop', 'Persian Traditional'
 ];
 const ALLOWED_GENRE_LOOKUP = new Map(ALLOWED_GENRES.map((g) => [g.toLowerCase(), g]));
@@ -1043,7 +1056,7 @@ export function pickUnusedAllowedGenres(genres, exclude = [], max = MAX_OUTPUT_G
 export const GENRE_NOISE_TAGS = new Set([
   'seen live', 'favorites', 'favorite', 'favourites', 'favourite', 'under 2000 listeners',
   'awesome', 'love', 'beautiful', 'party', 'usa', 'uk', 'u.s.a', 'american', 'british', 'canadian',
-  'album', 'single', 'track', 'songs', 'song', 'youtube', 'soundcloud', 'spotify', 'chill', 'summer',
+  'album', 'single', 'track', 'songs', 'song', 'youtube', 'soundcloud', 'spotify', 'summer',
   'happy', 'sad', 'melancholy', 'greatest hits', 'best', 'cover', 'live', 'top', 'good', 'cool',
   'amazing', 'epic', 'classic', 'oldies', 'swag', 'experimental', 'underground', 'female vocalists',
   'male vocalists', '00s', '80s', '90s', '10s', '2020s', 'english', 'french', 'german', 'korean',
@@ -1072,6 +1085,41 @@ const ELECTRONIC_RE = /electronic|electro|\bedm\b|\bdance\b|house|techno|trance|
 const ROCK_RE = /\brock\b|metal|punk|alternative\s*(?:rock|metal)|alt\s*(?:rock|metal)|indie\s*rock|hard\s*rock|grunge|psychedelic\s*rock|shoegaze|emo|screamo|metalcore|deathcore|post[\s-]?punk|راک/;
 const RNB_RE = /r\s*&\s*b|\brnb\b|\bsoul\b|neo[\s-]?soul|rhythm\s*and\s*blues/;
 const LOFI_RE = /lo-?fi|lofi/;
+// Specific sub-genre / style cues (never version modifiers like sped up/slowed/remix).
+const DRIFT_PHONK_RE = /\bdrift\s*phonk\b|\bdriftphonk\b/;
+const BRAZILIAN_PHONK_RE = /\bbrazilian\s*phonk\b|\bphonk\s*brasileiro\b/;
+const HARDTEKK_RE = /\bhardtekk\b|\bhard\s*tekk\b/;
+const TEKK_RE = /\btekk\b/;
+const TECHNO_RE = /\btechno\b|\bhypertechno\b/;
+const HARDSTYLE_RE = /\bhardstyle\b|\brawstyle\b/;
+const DEEP_HOUSE_RE = /\bdeep\s*house\b/;
+const TECH_HOUSE_RE = /\btech\s*house\b/;
+const HOUSE_RE = /\bhouse\b/;
+const TRANCE_RE = /\btrance\b|\bpsytrance\b|\bpsy\s*trance\b/;
+const EDM_RE = /\bedm\b/;
+const DUBSTEP_RE = /\bdubstep\b|\briddim\b|\btearout\b/;
+const DRUM_BASS_RE = /\bdrum\s*(?:and|&|n)\s*bass\b|\bdnb\b|\bd\s*&\s*b\b/;
+const SYNTHWAVE_RE = /\bsynthwave\b|\bretrowave\b|\boutrun\b/;
+const DARKWAVE_RE = /\bdarkwave\b|\bdark\s*wave\b/;
+const AMBIENT_RE = /\bambient\b/;
+const CHILL_RE = /\bchill\b|\bchillout\b|\bchill\s*out\b|\bchillhop\b|\bchillwave\b/;
+const GARAGE_RE = /\bgarage\b(?!\s*(?:rock|band|punk|revival))|\b2-?step\b|\bbassline\b/;
+const TRAP_RE = /\btrap\b/;
+const DRILL_RE = /\bdrill\b/;
+const HYPERPOP_RE = /\bhyperpop\b/;
+const INDIE_RE = /\bindie\b/;
+const ALTERNATIVE_RE = /\balternative\b/;
+const METAL_RE = /\bmetal\b|\bmetalcore\b|\bdeathcore\b|\bheavy\s*metal\b|\bthrash\b|\bnu[\s-]?metal\b/;
+const JAZZ_RE = /\bjazz\b|\bbebop\b/;
+const CLASSICAL_RE = /\bclassical\b|\borchestral\b|\bsymphon(?:y|ic)\b|\bconcerto\b|\bopera\b|\bchamber\s*music\b/;
+const SOUL_RE = /\bsoul\b|\bneo[\s-]?soul\b|\bmotown\b/;
+const REGGAE_RE = /\breggae\b|\bdancehall\b|\bska\b/;
+const DISCO_RE = /\bdisco\b|\bnu[\s-]?disco\b|\bitalo[\s-]?disco\b/;
+const AFROBEATS_RE = /\bafrobeats?\b|\bamapiano\b|\bafro\s*house\b|\bafro\s*fusion\b/;
+const LATIN_RE = /\blatin\b|\blatino\b|\breggaeton\b|\bbachata\b|\bsalsa\b|\bcumbia\b|\bmerengue\b/;
+const ACOUSTIC_RE = /\bacoustic\b|\bunplugged\b/;
+const INSTRUMENTAL_RE = /\binstrumental\b/;
+const GENRE_MODIFIER_ONLY_RE = /^(?:sped\s*up|speed\s*up|slowed(?:\s*(?:\+|&|and)\s*reverb)?|reverb|nightcore|remix|edit|mix|bass\s*boosted|8d(?:\s*audio)?|version|extended(?:\s*mix)?|radio\s*edit)$/i;
 const PERSIAN_EXPLICIT_RE = /persian|iranian|farsi|پارسی|فارسی|ایرانی/;
 const PERSIAN_TRAD_RE = /\bsonati\b|\btraditional\b|سنتی|کلاسیک|\bclassical\b/;
 const SONATI_RE = /\bsonati\b|سنتی/;
@@ -1087,17 +1135,51 @@ export function detectGenresFromText(value) {
   const text = String(value || '').toLowerCase();
   if (!text.trim()) return [];
   const out = [];
-  const add = (g) => { if (!out.includes(g)) out.push(g); };
+  const add = (g) => { if (g && !out.includes(g)) out.push(g); };
   const isPersianScript = /[\u0600-\u06FF]/.test(text);
   const explicitPersian = PERSIAN_EXPLICIT_RE.test(text);
   const persianCtx = isPersianScript || explicitPersian || SONATI_RE.test(text);
+  // Specific sub-genres are matched first so they rank before broader parent genres.
+  const hasDriftPhonk = DRIFT_PHONK_RE.test(text);
+  const hasBrazilianPhonk = BRAZILIAN_PHONK_RE.test(text);
+  const hasHardtekk = HARDTEKK_RE.test(text);
+  const hasTekk = !hasHardtekk && TEKK_RE.test(text);
+  const hasTechno = TECHNO_RE.test(text);
+  const hasHardstyle = HARDSTYLE_RE.test(text);
+  const hasDeepHouse = DEEP_HOUSE_RE.test(text);
+  const hasTechHouse = TECH_HOUSE_RE.test(text);
+  const hasHouse = !hasDeepHouse && !hasTechHouse && HOUSE_RE.test(text);
+  const hasTrance = TRANCE_RE.test(text);
+  const hasEdm = EDM_RE.test(text);
+  const hasDubstep = DUBSTEP_RE.test(text);
+  const hasDrumBass = DRUM_BASS_RE.test(text);
+  const hasSynthwave = SYNTHWAVE_RE.test(text);
+  const hasDarkwave = DARKWAVE_RE.test(text);
+  const hasAmbient = AMBIENT_RE.test(text);
+  const hasChill = CHILL_RE.test(text);
+  const hasGarage = GARAGE_RE.test(text);
+  const hasTrap = TRAP_RE.test(text);
+  const hasDrill = DRILL_RE.test(text);
+  const hasHyperpop = HYPERPOP_RE.test(text);
+  const hasIndie = INDIE_RE.test(text);
+  const hasAlternative = ALTERNATIVE_RE.test(text);
+  const hasMetal = METAL_RE.test(text);
+  const hasJazz = JAZZ_RE.test(text);
+  const hasClassical = CLASSICAL_RE.test(text);
+  const hasSoul = SOUL_RE.test(text);
+  const hasReggae = REGGAE_RE.test(text);
+  const hasDisco = DISCO_RE.test(text);
+  const hasAfrobeats = AFROBEATS_RE.test(text);
+  const hasLatin = LATIN_RE.test(text);
+  const hasAcoustic = ACOUSTIC_RE.test(text);
+  const hasInstrumental = INSTRUMENTAL_RE.test(text);
   const hasPhonk = PHONK_RE.test(text);
   const hasFunk = FUNK_RE.test(text);
   const hasRap = RAP_RE.test(text);
   const hasHipHop = HIPHOP_RE.test(text);
   const hasPop = POP_RE.test(text);
-  const hasElectronic = ELECTRONIC_RE.test(text);
-  const hasRock = ROCK_RE.test(text);
+  const hasElectronic = ELECTRONIC_RE.test(text) || hasHardtekk || hasTekk || hasTechno || hasHardstyle || hasDeepHouse || hasTechHouse || hasHouse || hasTrance || hasEdm || hasDubstep || hasDrumBass || hasSynthwave || hasDarkwave || hasAmbient || hasChill || hasGarage;
+  const hasRock = ROCK_RE.test(text) || hasMetal || hasIndie || hasAlternative;
   const hasRnb = RNB_RE.test(text);
   const hasLofi = LOFI_RE.test(text);
   const hasTrad = PERSIAN_TRAD_RE.test(text);
@@ -1110,6 +1192,41 @@ export function detectGenresFromText(value) {
     else if (explicitPersian) add('Persian Pop');
     else if (isPersianScript && baseCount === 0) add('Persian Pop');
   }
+  // Specific sub-genres first.
+  if (hasDriftPhonk) add('Drift Phonk');
+  if (hasBrazilianPhonk) add('Brazilian Phonk');
+  if (hasHardtekk) add('Hardtekk');
+  else if (hasTekk) add('Tekk');
+  if (hasTechno) add('Techno');
+  if (hasHardstyle) add('Hardstyle');
+  if (hasDeepHouse) add('Deep House');
+  if (hasTechHouse) add('Tech House');
+  if (hasHouse) add('House');
+  if (hasTrance) add('Trance');
+  if (hasEdm) add('EDM');
+  if (hasDubstep) add('Dubstep');
+  if (hasDrumBass) add('Drum & Bass');
+  if (hasSynthwave) add('Synthwave');
+  if (hasDarkwave) add('Darkwave');
+  if (hasAmbient) add('Ambient');
+  if (hasChill) add('Chill');
+  if (hasGarage) add('Garage');
+  if (hasTrap) add('Trap');
+  if (hasDrill) add('Drill');
+  if (hasHyperpop) add('Hyperpop');
+  if (hasIndie) add('Indie');
+  if (hasAlternative) add('Alternative');
+  if (hasMetal) add('Metal');
+  if (hasJazz) add('Jazz');
+  if (hasClassical && !(persianCtx && hasTrad)) add('Classical');
+  if (hasSoul) add('Soul');
+  if (hasReggae) add('Reggae');
+  if (hasDisco) add('Disco');
+  if (hasAfrobeats) add('Afrobeats');
+  if (hasLatin) add('Latin');
+  if (hasAcoustic) add('Acoustic');
+  if (hasInstrumental) add('Instrumental');
+  // Broader parent genres.
   if (hasPhonk) add('Phonk');
   if (hasFunk) add('Funk');
   if (hasRap && !out.includes('Persian Rap')) add('Rap');
@@ -1134,6 +1251,42 @@ function capitalizeGenrePart(part) {
   return String(part || '').split(/\s+/).map((w) => (w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : '')).join(' ').trim();
 }
 
+const LOCAL_STRONG_GENRE_RULES = [
+  [DRIFT_PHONK_RE, 'Drift Phonk'],
+  [BRAZILIAN_PHONK_RE, 'Brazilian Phonk'],
+  [HARDTEKK_RE, 'Hardtekk'],
+  [TEKK_RE, 'Tekk'],
+  [TECHNO_RE, 'Techno'],
+  [HARDSTYLE_RE, 'Hardstyle'],
+  [DEEP_HOUSE_RE, 'Deep House'],
+  [TECH_HOUSE_RE, 'Tech House'],
+  [HOUSE_RE, 'House'],
+  [TRANCE_RE, 'Trance'],
+  [EDM_RE, 'EDM'],
+  [DUBSTEP_RE, 'Dubstep'],
+  [DRUM_BASS_RE, 'Drum & Bass'],
+  [SYNTHWAVE_RE, 'Synthwave'],
+  [DARKWAVE_RE, 'Darkwave'],
+  [AMBIENT_RE, 'Ambient'],
+  [CHILL_RE, 'Chill'],
+  [GARAGE_RE, 'Garage'],
+  [TRAP_RE, 'Trap'],
+  [DRILL_RE, 'Drill'],
+  [HYPERPOP_RE, 'Hyperpop'],
+  [INDIE_RE, 'Indie'],
+  [ALTERNATIVE_RE, 'Alternative'],
+  [METAL_RE, 'Metal'],
+  [JAZZ_RE, 'Jazz'],
+  [CLASSICAL_RE, 'Classical'],
+  [REGGAE_RE, 'Reggae'],
+  [SOUL_RE, 'Soul'],
+  [DISCO_RE, 'Disco'],
+  [AFROBEATS_RE, 'Afrobeats'],
+  [LATIN_RE, 'Latin'],
+  [ACOUSTIC_RE, 'Acoustic'],
+  [INSTRUMENTAL_RE, 'Instrumental']
+];
+
 export function inferLocalStrongGenres(artist, title) {
   const text = (String(artist || '') + ' ' + String(title || '')).toLowerCase();
   const found = [];
@@ -1147,6 +1300,11 @@ export function inferLocalStrongGenres(artist, title) {
     else add('Persian Pop');
   }
   if (/\bsonati\b|سنتی|(?:persian|iranian)\s*traditional\b|traditional\s*(?:persian|iranian)\b/.test(text)) add('Persian Traditional');
+  for (const [re, label] of LOCAL_STRONG_GENRE_RULES) {
+    if (label === 'House' && (found.includes('Deep House') || found.includes('Tech House'))) continue;
+    if (label === 'Tekk' && found.includes('Hardtekk')) continue;
+    if (re.test(text)) add(label);
+  }
   return found.slice(0, MAX_OUTPUT_GENRES);
 }
 
@@ -1165,7 +1323,9 @@ export function inferMultiGenres(artist, title, rawGenres = []) {
     const matches = detectGenresFromText(lower);
     if (matches.length) {
       const bonus = EXACT_GENRE_TAGS.has(lower) ? 0.5 : 0;
-      for (const g of matches) addScore(g, weight + bonus);
+      // The first match is the specific genre; broader parent genres that follow
+      // get a reduced weight so the precise label always ranks above its parent.
+      matches.forEach((g, idx) => addScore(g, idx === 0 ? (weight + bonus) : (weight * 0.45)));
       return true;
     }
     if (!allowLegacyFallback) return false;
@@ -1553,6 +1713,25 @@ export async function fetchLastfmGenreSignals(cleanArtist, cleanTitle, C, opts =
   const out = { tags: [], requests: 0, source: '' };
   const apiKey = C && C.LASTFM;
   if (!apiKey || !budget.can(1)) return out;
+  let warnedForbidden = false;
+  const fetchLastfmJson = async (url) => {
+    try {
+      const r = await fetch(url, {
+        headers: { 'User-Agent': 'GroveMusicBot/1.0', Accept: 'application/json' },
+        signal: AbortSignal.timeout(4000)
+      });
+      if (!r || !r.ok) {
+        if (r && r.status === 403 && !warnedForbidden) {
+          warnedForbidden = true;
+          console.warn('Last.fm genre tags returned HTTP 403; continuing without Last.fm tags for this track.');
+        }
+        return null;
+      }
+      return await r.json();
+    } catch (e) {
+      return null;
+    }
+  };
   const addTags = (filtered, source) => {
     filtered.forEach((t, i) => {
       const weight = 0.6 + (Math.min(100, Math.max(0, t.count)) / 100) * 1.4;
@@ -1563,14 +1742,14 @@ export async function fetchLastfmGenreSignals(cleanArtist, cleanTitle, C, opts =
   if (cleanArtist && cleanTitle && budget.can(1)) {
     budget.spend(1);
     const url = 'https://ws.audioscrobbler.com/2.0/?method=track.getTopTags&api_key=' + encodeURIComponent(apiKey) + '&artist=' + encodeURIComponent(cleanArtist) + '&track=' + encodeURIComponent(cleanTitle) + '&autocorrect=1&format=json';
-    const ld = await fetchJsonSafe(url, { signal: AbortSignal.timeout(4000) });
+    const ld = await fetchLastfmJson(url);
     const filtered = filterLastfmTags(ld && ld.toptags && ld.toptags.tag);
     if (filtered.length) { addTags(filtered, 'lastfm-track'); out.requests = budget.count; return out; }
   }
   if (cleanArtist && budget.can(1)) {
     budget.spend(1);
     const url = 'https://ws.audioscrobbler.com/2.0/?method=artist.getTopTags&api_key=' + encodeURIComponent(apiKey) + '&artist=' + encodeURIComponent(cleanArtist) + '&autocorrect=1&format=json';
-    const ld = await fetchJsonSafe(url, { signal: AbortSignal.timeout(4000) });
+    const ld = await fetchLastfmJson(url);
     const filtered = filterLastfmTags(ld && ld.toptags && ld.toptags.tag);
     if (filtered.length) addTags(filtered, 'lastfm-artist');
   }
@@ -1584,11 +1763,54 @@ export function parseAiGenreResponse(text) {
   String(text || '').split(/[,\n;|]+/).forEach((raw) => {
     const cleaned = String(raw || '').replace(/^[\s\-*•\d.)]+/, '').replace(/[.!?:]+$/, '').trim();
     if (!cleaned || cleaned.length > 30) return;
+    // Version modifiers (sped up / slowed / remix / edit / mix …) are never genres.
+    if (GENRE_MODIFIER_ONLY_RE.test(cleaned)) return;
     const direct = ALLOWED_GENRE_LOOKUP.get(cleaned.toLowerCase());
     if (direct) { push(direct); return; }
     detectGenresFromText(cleaned).filter((g) => ALLOWED_GENRES.includes(g)).forEach(push);
   });
   return out.slice(0, MAX_OUTPUT_GENRES);
+}
+
+// Workers AI can answer with { response: '...' }, a plain string, or an array of
+// chunks depending on the binding/model. Normalise all shapes to a single string.
+export function extractAiGenreResponseText(ai) {
+  if (ai == null) return '';
+  if (typeof ai === 'string') return ai;
+  if (Array.isArray(ai)) {
+    return ai.map((item) => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object') {
+        if (typeof item.response === 'string') return item.response;
+        if (typeof item.text === 'string') return item.text;
+        if (typeof item.generated_text === 'string') return item.generated_text;
+      }
+      return '';
+    }).filter(Boolean).join(', ');
+  }
+  if (typeof ai === 'object') {
+    if (typeof ai.response === 'string') return ai.response;
+    if (ai.response && typeof ai.response === 'object') return extractAiGenreResponseText(ai.response);
+    if (typeof ai.generated_text === 'string') return ai.generated_text;
+    if (typeof ai.text === 'string') return ai.text;
+    try { return JSON.stringify(ai); } catch (e) { return ''; }
+  }
+  return String(ai);
+}
+
+// Build the caption genre hashtag line: #trend + up to max genre tags
+// (so with the 7-genre cap the line can hold #trend + 7 = 8 hashtags total).
+export function buildGenreHashtags(genres, max = MAX_OUTPUT_GENRES) {
+  const cap = Math.max(0, Number(max) || 0);
+  const list = (Array.isArray(genres) ? genres : []).slice(0, cap);
+  const tags = [];
+  list.forEach((g) => String(g).split(/[\/,]|\s+and\s+/i).forEach((p) => {
+    const c = p.toLowerCase().replace(/[^a-z0-9\u0600-\u06FF\u0400-\u04FF]+/g, '_').replace(/^_+|_+$/g, '');
+    if (c && c !== 'dance') tags.push('#' + c);
+  }));
+  if (list.some((g) => /phonk/.test(String(g).toLowerCase())) && !tags.some((h) => h.includes('phonk'))) tags.unshift('#phonk');
+  if (list.some((g) => /funk/.test(String(g).toLowerCase())) && !tags.some((h) => h.includes('funk'))) tags.unshift('#funk');
+  return [...new Set(['#trend', ...tags])].slice(0, 1 + cap).join(' ¦ ');
 }
 
 export async function askWorkersAiForGenres(context, opts = {}) {
@@ -1632,10 +1854,24 @@ export async function askWorkersAiForGenres(context, opts = {}) {
         { role: 'user', content: parts.join('\n') }
       ],
       temperature: 0.1,
-      max_tokens: 48
+      max_tokens: 80
     });
-    const parsed = parseAiGenreResponse(ai && ai.response);
-    return pickUnusedAllowedGenres(parsed, detectedGenres, MAX_OUTPUT_GENRES - detectedGenres.length);
+    const rawText = extractAiGenreResponseText(ai);
+    const parsed = parseAiGenreResponse(rawText);
+    const kept = pickUnusedAllowedGenres(parsed, detectedGenres, MAX_OUTPUT_GENRES - detectedGenres.length);
+    if (!rawText.trim() || rawText.trim().length < 2 || !parsed.length || !kept.length || kept.length < askRange.min) {
+      const rawSnippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 180);
+      console.warn('Workers AI genre response empty/short/unparseable: ' + JSON.stringify({
+        artist: artist || 'Unknown',
+        title: title || 'Unknown',
+        rawSnippet,
+        parsedCount: parsed.length,
+        keptCount: kept.length,
+        needed: askRange.min,
+        alreadyDetected: detectedGenres.join(', ')
+      }));
+    }
+    return kept;
   } catch (e) {
     console.warn('AI genre fallback failed:', e && e.message ? e.message : e);
     return [];
@@ -2721,7 +2957,14 @@ async function saveSongToIndex(fileId, title, artist, msgId, env, album, genre, 
   const ex = await env.MY_DB.prepare('SELECT rowid AS id,channel_msg_id,album,genre,artwork_url,source,owner_id,created_at,file_unique_id FROM songs WHERE file_id=?').bind(fileId).first();
   const al = (album && String(album).trim()) || ((ex && ex.album) || '');
   const rawG = (genre && String(genre).trim()) || ((ex && ex.genre) || '');
-  const inferred = inferMultiGenres(artist, title, rawG ? [rawG] : []);
+  // If the caller already handed us a curated list of canonical ALLOWED_GENRES,
+  // keep that exact order (specific/verified genres first) instead of re-scoring
+  // the joined string and letting broader parent genres bubble up.
+  const rawParts = rawG ? rawG.split(',').map((p) => p.trim()).filter(Boolean) : [];
+  const curated = rawParts.length > 0 && rawParts.every((p) => ALLOWED_GENRES.includes(p))
+    ? pickUnusedAllowedGenres(rawParts, [], MAX_OUTPUT_GENRES)
+    : null;
+  const inferred = curated || inferMultiGenres(artist, title, rawG ? [rawG] : []);
   const g = inferred.join(', ');
   const art = artwork || ((ex && ex.artwork_url) || '');
   const src = (opts && opts.source) || (ex && ex.source) || 'channel';
@@ -3895,14 +4138,7 @@ async function handleAudioMessage(m, origin, env) {
       }
     }
     const finalG = uniq.slice(0, MAX_OUTPUT_GENRES), genreToSave = finalG.join(', ');
-    let tags = [];
-    finalG.forEach(g => String(g).split(/[\/,]|\s+and\s+/i).forEach(p => {
-      const c = p.toLowerCase().replace(/[^a-z0-9\u0600-\u06FF\u0400-\u04FF]+/g, '_').replace(/^_+|_+$/g, '');
-      if (c && c !== 'dance') tags.push('#' + c);
-    }));
-    if (uniq.some(g => /phonk/.test(g.toLowerCase())) && !tags.some(h => h.includes('phonk'))) tags.unshift('#phonk');
-    if (uniq.some(g => /funk/.test(g.toLowerCase())) && !tags.some(h => h.includes('funk'))) tags.unshift('#funk');
-    const hashtags = [...new Set(['#trend', ...tags])].slice(0, 6).join(' ¦ ');
+    const hashtags = buildGenreHashtags(finalG);
 
     const sep = '━━━━━━━━━━━━━━━━━━━━';
     const albumLine = album ? '\n' + tCap.album_label + ' ' + escapeHtml(album) : '';
