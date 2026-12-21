@@ -2690,6 +2690,8 @@ const DUP_SONG_TEXT = {
     btn_view_channel: '📢 مشاهده در کانال',
     updated_ok: '✅ جزئیات آهنگ از فایل جدید آپدیت شد.',
     updated_nothing: 'ℹ️ تغییری در جزئیات پیدا نشد، اما ژانر/کاور بررسی شد.',
+    update_failed: '⚠️ آپدیت جزئیات آهنگ انجام نشد. لطفاً دوباره تلاش کنید.',
+    actions_unavailable: '⚠️ آماده‌سازی دکمه‌های ویرایش ممکن نشد. لطفاً فایل را دوباره ارسال کنید.',
     edit_prompt: '✏️ عنوان و خواننده جدید را در قالب <code>Artist - Title</code> بفرستید.\nبرای لغو /cancel را بزنید.',
     genre_prompt: '🎼 ژانر جدید را بفرستید (مثلاً <code>Phonk</code> یا <code>Persian Rap</code>).\nبرای لغو /cancel را بزنید.',
     edit_done: '✅ عنوان و خواننده آپدیت شد:',
@@ -2720,6 +2722,8 @@ const DUP_SONG_TEXT = {
     btn_view_channel: '📢 View in Channel',
     updated_ok: '✅ Song details updated from the new file.',
     updated_nothing: 'ℹ️ No detail changed, but genre/artwork was checked.',
+    update_failed: '⚠️ Failed to update song details. Please try again.',
+    actions_unavailable: '⚠️ Could not prepare the edit buttons. Please send the file again.',
     edit_prompt: '✏️ Send the new title and artist as <code>Artist - Title</code>.\nSend /cancel to abort.',
     genre_prompt: '🎼 Send the new genre (for example <code>Phonk</code> or <code>Persian Rap</code>).\nSend /cancel to abort.',
     edit_done: '✅ Title and artist updated:',
@@ -2750,6 +2754,8 @@ const DUP_SONG_TEXT = {
     btn_view_channel: '📢 Открыть в канале',
     updated_ok: '✅ Детали трека обновлены из нового файла.',
     updated_nothing: 'ℹ️ Детали не изменились, но жанр/обложка проверены.',
+    update_failed: '⚠️ Не удалось обновить детали трека. Попробуйте ещё раз.',
+    actions_unavailable: '⚠️ Не удалось подготовить кнопки редактирования. Отправьте файл ещё раз.',
     edit_prompt: '✏️ Отправьте новые название и исполнителя в формате <code>Artist - Title</code>.\nДля отмены отправьте /cancel.',
     genre_prompt: '🎼 Отправьте новый жанр (например <code>Phonk</code> или <code>Persian Rap</code>).\nДля отмены отправьте /cancel.',
     edit_done: '✅ Название и исполнитель обновлены:',
@@ -2780,6 +2786,8 @@ const DUP_SONG_TEXT = {
     btn_view_channel: '📢 عرض في القناة',
     updated_ok: '✅ تم تحديث تفاصيل الأغنية من الملف الجديد.',
     updated_nothing: 'ℹ️ لم يتغير شيء، لكن تم فحص النوع/الغلاف.',
+    update_failed: '⚠️ تعذّر تحديث تفاصيل الأغنية. حاول مرة أخرى.',
+    actions_unavailable: '⚠️ تعذّر تجهيز أزرار التعديل. أرسل الملف مرة أخرى.',
     edit_prompt: '✏️ أرسل العنوان والفنان الجديدين بالصيغة <code>Artist - Title</code>.\nأرسل /cancel للإلغاء.',
     genre_prompt: '🎼 أرسل النوع الجديد (مثل <code>Phonk</code> أو <code>Persian Rap</code>).\nأرسل /cancel للإلغاء.',
     edit_done: '✅ تم تحديث العنوان والفنان:',
@@ -2798,12 +2806,17 @@ function dupSongText(lang) {
 async function saveDupMetaToken(env, data) {
   const token = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   try {
-    await env.MY_DB.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    const res = await env.MY_DB.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
       .bind('dupmeta_' + token, JSON.stringify(Object.assign({ createdAt: Date.now() }, data))).run();
+    if (res && res.success === false) {
+      console.warn('Failed to save duplicate meta token: database returned failure');
+      return null;
+    }
+    return token;
   } catch (e) {
     console.warn('Failed to save duplicate meta token:', e && e.message ? e.message : e);
+    return null;
   }
-  return token;
 }
 
 async function getDupMetaToken(env, token) {
@@ -2862,11 +2875,15 @@ async function handleDuplicateAudioNotice(chatId, m, incomingMeta, duplicate, or
   if (hasChannel && CHANNEL_USERNAME) {
     kbRows.push([btn(tD.btn_view_channel, { url: buildChannelLink(Number(song.channel_msg_id)) }, 'success')]);
   }
-  kbRows.push([btn(tD.btn_update, { callback_data: 'dupupd-' + token }, 'success')]);
-  kbRows.push([
-    btn(tD.btn_edit, { callback_data: 'dupedit-' + token }, 'primary'),
-    btn(tD.btn_genre, { callback_data: 'dupgenre-' + token }, 'primary')
-  ]);
+  if (token) {
+    kbRows.push([btn(tD.btn_update, { callback_data: 'dupupd-' + token }, 'success')]);
+    kbRows.push([
+      btn(tD.btn_edit, { callback_data: 'dupedit-' + token }, 'primary'),
+      btn(tD.btn_genre, { callback_data: 'dupgenre-' + token }, 'primary')
+    ]);
+  } else {
+    lines.push('', tD.actions_unavailable);
+  }
   kbRows.push([btn(tD.btn_addver, { callback_data: 'addver-' + songKey }, 'primary')]);
   if (hasVersions) kbRows.push([btn(tD.btn_manver, { callback_data: 'manver-' + songKey }, 'danger')]);
   if (hasChannel) kbRows.push([btn(tD.btn_sync, { callback_data: 'syncver-' + songKey }, 'primary')]);
@@ -4278,7 +4295,6 @@ async function handleTextCommand(m, origin, env, ctx = null) {
     }
     if (Number(existing.channel_msg_id) > 0) await syncChannelVersionButton(newKey, env);
     await clearState(chatId, env);
-    if (stData.token) await deleteDupMetaToken(env, stData.token);
     return send(tD.edit_done + '\n<b>' + escapeHtml(newArtist) + ' - ' + escapeHtml(newTitle) + '</b>');
   }
 
@@ -4305,7 +4321,6 @@ async function handleTextCommand(m, origin, env, ctx = null) {
         .bind(String(Date.now())).run();
     } catch (e) {}
     await clearState(chatId, env);
-    if (stData.token) await deleteDupMetaToken(env, stData.token);
     return send(tD.genre_done + ' <b>' + escapeHtml(newGenre) + '</b>');
   }
 
@@ -4957,17 +4972,15 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
     try {
       existing = await env.MY_DB.prepare('SELECT rowid AS id, * FROM songs WHERE rowid=?').bind(Number(tokenData.songRowId)).first();
     } catch (e) {}
-    if (!existing) { await deleteDupMetaToken(env, uid); return ack(tD.expired, true); }
+    if (!existing) return ack(tD.expired, true);
     const result = await applyDuplicateMetadataUpdate(existing, tokenData, env);
-    if (result.ok) await deleteDupMetaToken(env, uid);
-    await ack(result.ok ? (result.changed ? tD.updated_ok : tD.updated_nothing) : tD.expired, !result.ok);
-    if (result.ok) {
-      await tgApi('sendMessage', {
-        chat_id: chatId,
-        text: '✅ <b>' + escapeHtml(result.song.artist) + ' - ' + escapeHtml(result.song.title) + '</b>\n' + tD.genre + ' <b>' + escapeHtml(result.song.genre || 'Other') + '</b>',
-        parse_mode: 'HTML'
-      }, env);
-    }
+    if (!result || !result.ok) return ack(tD.update_failed, true);
+    await ack(result.changed ? tD.updated_ok : tD.updated_nothing, false);
+    await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: '✅ <b>' + escapeHtml(result.song.artist) + ' - ' + escapeHtml(result.song.title) + '</b>\n' + tD.genre + ' <b>' + escapeHtml(result.song.genre || 'Other') + '</b>',
+      parse_mode: 'HTML'
+    }, env);
     return;
   }
 

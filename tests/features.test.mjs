@@ -755,3 +755,244 @@ test('duplicate upload omits View in Channel button when the song is not posted 
     mock.restore();
   }
 });
+
+test('duplicate action buttons remain usable after Update Details: dupedit, dupgenre, and repeated dupupd do not expire', async () => {
+  const db = new D1Adapter();
+  const env = { MY_DB: db, BOT_TOKEN: 'test-token' };
+  const adminId = 1113439693;
+  let itunesResults = [];
+  const mock = installFetch((u) => {
+    if (u.includes('itunes.apple.com')) return jsonResponse({ results: itunesResults });
+    if (u.includes('api.deezer.com')) return jsonResponse({ data: [] });
+    if (u.includes('ws.audioscrobbler.com')) return jsonResponse({ toptags: { tag: [] } });
+  });
+  const postJson = (payload) => W.handleBotRequest(new Request('https://grove.test/webhook', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+  }), env);
+  try {
+    const initRes = await postJson({});
+    assert.equal(initRes.status, 200);
+    insertSong(env, {
+      file_id: 'DUP-JSON-F', file_unique_id: 'DUP-JSON-U', title: 'Original Song', artist: 'Original Artist',
+      genre: 'Phonk', channel_msg_id: null, source: 'library'
+    });
+
+    mock.calls.length = 0;
+    const dupRes = await postJson({
+      message: {
+        message_id: 41, date: 1700000300,
+        chat: { id: adminId, type: 'private' },
+        from: { id: adminId },
+        audio: { file_id: 'DUP-JSON-NEW', file_unique_id: 'DUP-JSON-U', performer: 'Incoming Artist', title: 'Incoming Title', file_name: 'incoming.mp3' }
+      }
+    });
+    assert.equal(dupRes.status, 200);
+    const dupMsg = mock.calls.find((c) => c.url.endsWith('/sendMessage') && String(c.body && c.body.text || '').includes('از قبل در کتابخانه'));
+    assert.ok(dupMsg, 'duplicate notice sent');
+    const callbacks = dupMsg.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data).filter(Boolean);
+    const token = callbacks.find((d) => d.startsWith('dupupd-')).slice('dupupd-'.length);
+    assert.match(token, /^[a-z0-9]{4,24}$/i, 'token fits getDupMetaToken validation');
+    assert.ok(!token.includes('-'), 'token has no hyphen to break callback_data splitting');
+    assert.ok(Buffer.byteLength('dupupd-' + token, 'utf8') <= 64, 'callback_data fits Telegram limit');
+    const tokenKey = 'dupmeta_' + token;
+    assert.equal(db.db.prepare('SELECT COUNT(*) AS c FROM settings WHERE key=?').get(tokenKey).c, 1, 'token saved before buttons are sent');
+
+    let cbSeq = 0;
+    const tap = async (callbackData) => {
+      const id = 'cb-dup-' + (++cbSeq);
+      const before = mock.calls.length;
+      const res = await postJson({
+        callback_query: {
+          id,
+          from: { id: adminId },
+          message: { message_id: 812, chat: { id: adminId, type: 'private' } },
+          data: callbackData
+        }
+      });
+      assert.equal(res.status, 200);
+      const calls = mock.calls.slice(before);
+      const answer = calls.find((c) => c.url.endsWith('/answerCallbackQuery') && c.body.callback_query_id === id);
+      assert.ok(answer, 'callback answered');
+      return { answer, calls };
+    };
+
+    itunesResults = [{
+      artistName: 'Incoming Artist', trackName: 'Incoming Title', primaryGenreName: 'Funk',
+      collectionName: 'Incoming Album', artworkUrl100: 'https://img.test/100x100bb.jpg'
+    }];
+
+    // 1) First Update Details tap succeeds.
+    const upd1 = await tap('dupupd-' + token);
+    assert.ok(!String(upd1.answer.body.text || '').includes('منقضی'), 'first dupupd did not expire');
+    assert.equal(String(upd1.answer.body.text || ''), '✅ جزئیات آهنگ از فایل جدید آپدیت شد.');
+    let row = db.db.prepare('SELECT * FROM songs WHERE file_id=?').get('DUP-JSON-F');
+    assert.equal(row.artist, 'Incoming Artist');
+    assert.equal(row.title, 'Incoming Title');
+    assert.equal(row.genre, 'Funk');
+    assert.equal(db.db.prepare('SELECT COUNT(*) AS c FROM settings WHERE key=?').get(tokenKey).c, 1, 'token kept after dupupd');
+
+    // 2) Edit Title/Artist still opens, and completing the edit keeps the token.
+    const editTap = await tap('dupedit-' + token);
+    assert.ok(!String(editTap.answer.body.text || '').includes('منقضی'), 'dupedit did not expire after dupupd');
+    assert.equal(db.db.prepare('SELECT state_type FROM user_states WHERE chat_id=?').get(adminId).state_type, 'waiting_for_dup_edit');
+    assert.ok(editTap.calls.some((c) => c.url.endsWith('/sendMessage') && String(c.body && c.body.text || '').includes('Artist - Title')), 'edit prompt sent');
+
+    const editRes = await postJson({
+      message: {
+        message_id: 42, date: 1700000310,
+        chat: { id: adminId, type: 'private' },
+        from: { id: adminId },
+        text: 'Manual Artist - Manual Title'
+      }
+    });
+    assert.equal(editRes.status, 200);
+    row = db.db.prepare('SELECT * FROM songs WHERE file_id=?').get('DUP-JSON-F');
+    assert.equal(row.artist, 'Manual Artist');
+    assert.equal(row.title, 'Manual Title');
+    assert.equal(db.db.prepare('SELECT COUNT(*) AS c FROM settings WHERE key=?').get(tokenKey).c, 1, 'token kept after title/artist edit');
+
+    // 3) Change Genre still opens, and completing the change keeps the token.
+    const genreTap = await tap('dupgenre-' + token);
+    assert.ok(!String(genreTap.answer.body.text || '').includes('منقضی'), 'dupgenre did not expire after dupupd');
+    assert.equal(db.db.prepare('SELECT state_type FROM user_states WHERE chat_id=?').get(adminId).state_type, 'waiting_for_dup_genre');
+    assert.ok(genreTap.calls.some((c) => c.url.endsWith('/sendMessage') && String(c.body && c.body.text || '').includes('ژانر جدید')), 'genre prompt sent');
+
+    const genreRes = await postJson({
+      message: {
+        message_id: 43, date: 1700000320,
+        chat: { id: adminId, type: 'private' },
+        from: { id: adminId },
+        text: 'Ambient'
+      }
+    });
+    assert.equal(genreRes.status, 200);
+    row = db.db.prepare('SELECT * FROM songs WHERE file_id=?').get('DUP-JSON-F');
+    assert.equal(row.genre, 'Ambient');
+    assert.equal(db.db.prepare('SELECT COUNT(*) AS c FROM settings WHERE key=?').get(tokenKey).c, 1, 'token kept after genre change');
+
+    // 4) Update Details can be tapped again on the same card.
+    const upd2 = await tap('dupupd-' + token);
+    assert.ok(!String(upd2.answer.body.text || '').includes('منقضی'), 'second dupupd did not expire');
+    assert.notEqual(String(upd2.answer.body.text || ''), '⚠️ آپدیت جزئیات آهنگ انجام نشد. لطفاً دوباره تلاش کنید.');
+    row = db.db.prepare('SELECT * FROM songs WHERE file_id=?').get('DUP-JSON-F');
+    assert.equal(row.artist, 'Incoming Artist');
+    assert.equal(row.title, 'Incoming Title');
+    assert.equal(db.db.prepare('SELECT COUNT(*) AS c FROM settings WHERE key=?').get(tokenKey).c, 1, 'token kept after repeated dupupd');
+  } finally {
+    mock.restore();
+  }
+});
+
+test('dupupd reports an update failure instead of expired when applying metadata fails, and keeps the token usable', async () => {
+  const db = new D1Adapter();
+  const env = { MY_DB: db, BOT_TOKEN: 'test-token' };
+  const adminId = 1113439693;
+  const mock = installFetch((u) => {
+    if (u.includes('itunes.apple.com')) return jsonResponse({ results: [] });
+    if (u.includes('api.deezer.com')) return jsonResponse({ data: [] });
+    if (u.includes('ws.audioscrobbler.com')) return jsonResponse({ toptags: { tag: [] } });
+  });
+  const postJson = (payload) => W.handleBotRequest(new Request('https://grove.test/webhook', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+  }), env);
+  const originalWarn = console.warn;
+  try {
+    await postJson({});
+    insertSong(env, {
+      file_id: 'FAIL-F', file_unique_id: 'FAIL-U', title: 'Failure Song', artist: 'Failure Artist',
+      genre: 'Phonk', channel_msg_id: null, source: 'library'
+    });
+    mock.calls.length = 0;
+    await postJson({
+      message: {
+        message_id: 51, date: 1700000400,
+        chat: { id: adminId, type: 'private' },
+        from: { id: adminId },
+        audio: { file_id: 'FAIL-NEW', file_unique_id: 'FAIL-U', performer: 'Updated Artist', title: 'Updated Title', file_name: 'fail.mp3' }
+      }
+    });
+    const dupMsg = mock.calls.find((c) => c.url.endsWith('/sendMessage') && String(c.body && c.body.text || '').includes('از قبل در کتابخانه'));
+    assert.ok(dupMsg, 'duplicate notice sent');
+    const token = dupMsg.body.reply_markup.inline_keyboard.flat()
+      .map((b) => b.callback_data).filter(Boolean)
+      .find((d) => d.startsWith('dupupd-')).slice('dupupd-'.length);
+    const tokenKey = 'dupmeta_' + token;
+
+    db.db.exec("CREATE TRIGGER fail_song_update BEFORE UPDATE ON songs BEGIN SELECT RAISE(ABORT, 'forced update failure'); END;");
+    console.warn = () => {};
+    mock.calls.length = 0;
+    await postJson({
+      callback_query: {
+        id: 'cb-fail-1', from: { id: adminId },
+        message: { message_id: 813, chat: { id: adminId, type: 'private' } },
+        data: 'dupupd-' + token
+      }
+    });
+    const failAnswer = mock.calls.find((c) => c.url.endsWith('/answerCallbackQuery') && c.body.callback_query_id === 'cb-fail-1');
+    assert.ok(failAnswer, 'failure callback answered');
+    assert.equal(failAnswer.body.text, '⚠️ آپدیت جزئیات آهنگ انجام نشد. لطفاً دوباره تلاش کنید.');
+    assert.equal(failAnswer.body.show_alert, true);
+    assert.ok(!String(failAnswer.body.text || '').includes('منقضی'), 'apply failure is not reported as an expired button');
+    assert.equal(db.db.prepare('SELECT COUNT(*) AS c FROM settings WHERE key=?').get(tokenKey).c, 1, 'token survives apply failure');
+    assert.equal(db.db.prepare('SELECT artist FROM songs WHERE file_id=?').get('FAIL-F').artist, 'Failure Artist', 'failed update did not corrupt row');
+
+    db.db.exec('DROP TRIGGER fail_song_update;');
+    console.warn = originalWarn;
+    mock.calls.length = 0;
+    await postJson({
+      callback_query: {
+        id: 'cb-fail-2', from: { id: adminId },
+        message: { message_id: 813, chat: { id: adminId, type: 'private' } },
+        data: 'dupupd-' + token
+      }
+    });
+    const retryAnswer = mock.calls.find((c) => c.url.endsWith('/answerCallbackQuery') && c.body.callback_query_id === 'cb-fail-2');
+    assert.ok(!String(retryAnswer.body.text || '').includes('منقضی'), 'retry after failure works without expired error');
+    assert.equal(db.db.prepare('SELECT artist FROM songs WHERE file_id=?').get('FAIL-F').artist, 'Updated Artist');
+    assert.equal(db.db.prepare('SELECT COUNT(*) AS c FROM settings WHERE key=?').get(tokenKey).c, 1, 'token still kept after successful retry');
+  } finally {
+    console.warn = originalWarn;
+    mock.restore();
+  }
+});
+
+test('duplicate notice omits token-backed buttons when the metadata token cannot be saved', async () => {
+  const db = new D1Adapter();
+  const env = { MY_DB: db, BOT_TOKEN: 'test-token' };
+  const adminId = 1113439693;
+  const mock = installFetch((u) => {
+    if (u.includes('itunes.apple.com')) return jsonResponse({ results: [] });
+    if (u.includes('api.deezer.com')) return jsonResponse({ data: [] });
+    if (u.includes('ws.audioscrobbler.com')) return jsonResponse({ toptags: { tag: [] } });
+  });
+  const postJson = (payload) => W.handleBotRequest(new Request('https://grove.test/webhook', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+  }), env);
+  const originalWarn = console.warn;
+  try {
+    await postJson({});
+    insertSong(env, {
+      file_id: 'NOSAVE-F', file_unique_id: 'NOSAVE-U', title: 'No Token Song', artist: 'No Token Artist',
+      genre: 'Phonk', channel_msg_id: null, source: 'library'
+    });
+    db.db.exec("CREATE TRIGGER fail_dupmeta_insert BEFORE INSERT ON settings WHEN NEW.key LIKE 'dupmeta_%' BEGIN SELECT RAISE(ABORT, 'forced token save failure'); END;");
+    console.warn = () => {};
+    mock.calls.length = 0;
+    await postJson({
+      message: {
+        message_id: 61, date: 1700000500,
+        chat: { id: adminId, type: 'private' },
+        from: { id: adminId },
+        audio: { file_id: 'NOSAVE-NEW', file_unique_id: 'NOSAVE-U', performer: 'Incoming Artist', title: 'Incoming Title', file_name: 'nosave.mp3' }
+      }
+    });
+    const dupMsg = mock.calls.find((c) => c.url.endsWith('/sendMessage') && String(c.body && c.body.text || '').includes('از قبل در کتابخانه'));
+    assert.ok(dupMsg, 'duplicate notice still sent');
+    assert.ok(dupMsg.body.text.includes('آماده‌سازی دکمه‌های ویرایش ممکن نشد'), 'notice explains why edit buttons are missing');
+    const buttons = dupMsg.body.reply_markup.inline_keyboard.flat();
+    assert.ok(!buttons.some((b) => b.callback_data && (b.callback_data.startsWith('dupupd-') || b.callback_data.startsWith('dupedit-') || b.callback_data.startsWith('dupgenre-'))), 'no dead token-backed buttons are sent');
+  } finally {
+    console.warn = originalWarn;
+    mock.restore();
+  }
+});
