@@ -525,6 +525,104 @@ test('AI fallback receives partial context and output is strictly validated agai
   }
 });
 
+test('collectGenreSignals adds 2-3 AI genres on top of verified genres without capping total at 3', async () => {
+  let aiReply = 'Electronic, Hip-Hop, R&B, NotAGenre';
+  let capturedMessages = null;
+  const mock = installFetch((u) => {
+    const decoded = decodeURIComponent(u);
+    if (u.startsWith('https://itunes.apple.com/search')) {
+      if (decoded.includes('Solo Artist')) {
+        return jsonResponse({
+          results: [{ artistName: 'Solo Artist', trackName: 'Solo Song', primaryGenreName: 'Pop' }]
+        });
+      }
+      return jsonResponse({
+        results: [{ artistName: 'Dual Artist', trackName: 'Dual Song', primaryGenreName: 'Pop' }]
+      });
+    }
+    if (u.startsWith('https://api.deezer.com/search')) {
+      if (decoded.includes('Solo Artist')) return jsonResponse({ data: [] });
+      return jsonResponse({ data: [{ id: 1, title: 'Dual Song', artist: { name: 'Dual Artist' } }] });
+    }
+    if (u.startsWith('https://api.deezer.com/track/1')) {
+      return jsonResponse({ genres: { data: [{ name: 'Rock' }] } });
+    }
+    if (u.startsWith('https://api.deezer.com')) return jsonResponse({ data: [] });
+  });
+  try {
+    const env = {
+      AI: {
+        async run(model, input) {
+          capturedMessages = input.messages;
+          return { response: aiReply };
+        }
+      }
+    };
+
+    // 2 verified genres + 3 AI genres = 5 total (NOT truncated to 3), verified first.
+    const dual = await W.collectGenreSignals('Dual Artist', 'Dual Song', { env, C: {} });
+    assert.equal(dual.usedAI, true);
+    assert.deepEqual(dual.genres, ['Pop', 'Rock', 'Electronic', 'Hip-Hop', 'R&B']);
+    assert.equal(new Set(dual.genres).size, dual.genres.length, 'no duplicate genres');
+    assert.ok(dual.genres.every((g) => W.ALLOWED_GENRES.includes(g)), 'only ALLOWED_GENRES returned');
+    assert.ok(dual.genres.length > 3, 'verified + AI genres are not truncated to 3');
+    assert.equal(dual.genres[0], 'Pop', 'first verified genre stays first');
+    assert.equal(dual.genres[1], 'Rock', 'second verified genre stays second');
+    assert.ok(capturedMessages[0].content.includes('2-3'), 'prompt requests 2-3 genres');
+    assert.ok(capturedMessages[0].content.includes('additional'), 'prompt asks for additional genres');
+    assert.ok(capturedMessages[1].content.includes('Pop') && capturedMessages[1].content.includes('Rock'), 'verified genres sent as AI context');
+
+    // 1 verified genre + 3 AI genres = 4 total, verified stays first.
+    aiReply = 'Electronic, Rock, Lofi';
+    const solo = await W.collectGenreSignals('Solo Artist', 'Solo Song', { env, C: {} });
+    assert.equal(solo.usedAI, true);
+    assert.deepEqual(solo.genres, ['Pop', 'Electronic', 'Rock', 'Lofi']);
+  } finally {
+    mock.restore();
+  }
+});
+
+test('genre detection is cleanly capped at 7 when sources yield more genres', async () => {
+  const many = W.inferMultiGenres('Artist', 'Song', ['Rock', 'Pop', 'Hip-Hop', 'Electronic', 'R&B', 'Lofi', 'Phonk', 'Funk']);
+  assert.equal(many.length, 7);
+  assert.equal(new Set(many).size, 7);
+
+  const mock = installFetch((u) => {
+    if (u.startsWith('https://itunes.apple.com/search')) {
+      return jsonResponse({
+        results: [{ artistName: 'Cap Artist', trackName: 'Cap Song', primaryGenreName: 'Rock' }]
+      });
+    }
+    if (u.startsWith('https://api.deezer.com')) return jsonResponse({ data: [] });
+    if (u.includes('method=track.getTopTags')) {
+      return jsonResponse({
+        toptags: {
+          tag: [
+            { name: 'rock', count: 95 },
+            { name: 'pop', count: 90 },
+            { name: 'hip hop', count: 85 },
+            { name: 'electronic', count: 80 },
+            { name: 'r&b', count: 75 },
+            { name: 'lofi', count: 70 },
+            { name: 'phonk', count: 65 },
+            { name: 'funk', count: 60 }
+          ]
+        }
+      });
+    }
+  });
+  try {
+    const result = await W.collectGenreSignals('Cap Artist', 'Cap Song', { env: {}, C: { LASTFM: 'lf' } });
+    assert.equal(result.genres.length, 7, 'saved/displayed genres capped at 7: ' + result.genres.join(', '));
+    assert.equal(new Set(result.genres).size, 7);
+    assert.ok(result.genres.includes('Rock'));
+    const cappedExtra = W.inferMultiGenres('A', 'B', ['Rock', 'Pop', 'Hip-Hop', 'Electronic', 'R&B', 'Lofi', 'Phonk', 'Funk', 'Persian Pop']);
+    assert.equal(cappedExtra.length, 7);
+  } finally {
+    mock.restore();
+  }
+});
+
 test('processAutoGenreWave uses the verified multi-source pipeline end-to-end', async () => {
   const db = new D1Adapter();
   const env = { MY_DB: db, BOT_TOKEN: 'test-token', LASTFM_API_KEY: 'lf', SPOTIFY_CLIENT_ID: 'id', SPOTIFY_CLIENT_SECRET: 'sec' };
@@ -557,6 +655,50 @@ test('processAutoGenreWave uses the verified multi-source pipeline end-to-end', 
   } finally {
     mock.restore();
     W.resetSpotifyTokenCache();
+  }
+});
+
+test('processAutoGenreWave enriches a single verified genre with AI up to the 7-genre cap', async () => {
+  const db = new D1Adapter();
+  const aiCalls = [];
+  const env = {
+    MY_DB: db,
+    BOT_TOKEN: 'test-token',
+    AI: {
+      async run(model, input) {
+        aiCalls.push(input.messages);
+        return { response: 'Electronic, Rock, Funk, R&B, Hip-Hop, Lofi, NotAGenre' };
+      }
+    }
+  };
+  const mock = installFetch((u) => {
+    if (u.includes('itunes.apple.com')) {
+      return jsonResponse({
+        results: [{ artistName: 'Neon Artist', trackName: 'Night Drive', primaryGenreName: 'Pop' }]
+      });
+    }
+    if (u.includes('api.deezer.com')) return jsonResponse({ data: [] });
+  });
+  try {
+    await W.handleBotRequest(new Request('https://grove.test/webhook', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    }), env);
+    insertSong(env, { file_id: 'wave-ai-1', title: 'Night Drive', artist: 'Neon Artist', genre: 'Other' });
+    const job = {
+      chatId: 1113439693, messageId: 889, lang: 'fa', status: 'running',
+      processedTotal: 0, categorizedTotal: 0, localMatchedTotal: 0, otherTotal: 0,
+      remainingAfter: 1, startedAt: Date.now() - 1000, updatedAt: Date.now(), initialQueued: 1
+    };
+    await W.processAutoGenreWave(env, { job, lang: 'fa', maxWaveTracks: 10 });
+    const row = db.db.prepare('SELECT genre FROM songs WHERE file_id=?').get('wave-ai-1');
+    const parts = String(row.genre).split(',').map((g) => g.trim()).filter(Boolean);
+    assert.equal(parts.length, 7, 'saved up to the 7-genre cap: ' + row.genre);
+    assert.deepEqual(parts, ['Pop', 'Funk', 'Electronic', 'Rock', 'R&B', 'Hip-Hop', 'Lofi']);
+    assert.equal(parts[0], 'Pop', 'verified genre stays first');
+    assert.equal(aiCalls.length, 1, 'AI enrichment called once for the single verified genre');
+    assert.ok(aiCalls[0][1].content.includes('Pop'), 'verified genre passed as AI context');
+  } finally {
+    mock.restore();
   }
 });
 

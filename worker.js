@@ -988,6 +988,24 @@ export const ALLOWED_GENRES = [
   'Persian Pop', 'Persian Rap', 'Persian Hip-Hop', 'Persian Traditional'
 ];
 const ALLOWED_GENRE_LOOKUP = new Map(ALLOWED_GENRES.map((g) => [g.toLowerCase(), g]));
+export const MAX_OUTPUT_GENRES = 7;
+// Ask AI for 2-3 additional complementary genres while verified sources gave fewer than 4.
+export const AI_ENRICH_THRESHOLD = 4;
+
+export function mergeVerifiedAndAiGenres(verifiedGenres, inferredGenres, max = MAX_OUTPUT_GENRES) {
+  const out = [];
+  const seen = new Set();
+  const add = (g) => {
+    if (!g || !ALLOWED_GENRES.includes(g)) return;
+    const key = g.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(g);
+  };
+  for (const g of verifiedGenres || []) add(g);
+  for (const g of inferredGenres || []) add(g);
+  return out.slice(0, max);
+}
 
 export const GENRE_NOISE_TAGS = new Set([
   'seen live', 'favorites', 'favorite', 'favourites', 'favourite', 'under 2000 listeners',
@@ -1096,7 +1114,7 @@ export function inferLocalStrongGenres(artist, title) {
     else add('Persian Pop');
   }
   if (/\bsonati\b|سنتی|(?:persian|iranian)\s*traditional\b|traditional\s*(?:persian|iranian)\b/.test(text)) add('Persian Traditional');
-  return found.slice(0, 6);
+  return found.slice(0, MAX_OUTPUT_GENRES);
 }
 
 export function inferMultiGenres(artist, title, rawGenres = []) {
@@ -1178,7 +1196,7 @@ export function inferMultiGenres(artist, title, rawGenres = []) {
     if (pa !== pb) return pa - pb;
     return firstSeen.get(a[0]) - firstSeen.get(b[0]);
   });
-  return ranked.slice(0, 6).map(([g]) => g);
+  return ranked.slice(0, MAX_OUTPUT_GENRES).map(([g]) => g);
 }
 
 const VERSION_MARKER_WORDS = 'slowed|reverb|sped\\s*up|speed\\s*up|nightcore|remix|bass\\s*boosted|official\\s*(?:audio|video|lyrics?|music\\s*video)|lyrics?|audio|video|edit|version|ver\\.?|8d|instrumental|karaoke|cover|live|acoustic|extended|radio|bootleg|mashup|loop|tiktok|prod\\.?|deluxe|remaster(?:ed)?|explicit|clean|hd|4k';
@@ -1537,7 +1555,7 @@ export function parseAiGenreResponse(text) {
     if (direct) { push(direct); return; }
     detectGenresFromText(cleaned).filter((g) => ALLOWED_GENRES.includes(g)).forEach(push);
   });
-  return out.slice(0, 4);
+  return out.slice(0, MAX_OUTPUT_GENRES);
 }
 
 export async function askWorkersAiForGenres(context, opts = {}) {
@@ -1558,15 +1576,20 @@ export async function askWorkersAiForGenres(context, opts = {}) {
   if (album) parts.push('Album: ' + album);
   if (context && context.cleanArtist) parts.push('Clean artist: ' + context.cleanArtist);
   if (context && context.cleanTitle) parts.push('Clean title: ' + context.cleanTitle);
+  const verifiedGenres = [];
+  for (const g of (context && context.verifiedGenres) || []) {
+    if (ALLOWED_GENRES.includes(g) && !verifiedGenres.includes(g)) verifiedGenres.push(g);
+  }
+  if (verifiedGenres.length) parts.push('Verified genre(s) (already detected; do NOT repeat, suggest 2-3 additional distinct complementary genres): ' + verifiedGenres.join(', '));
   if (rawTags.length) parts.push('Other tags/signals: ' + [...new Set(rawTags)].slice(0, 12).join(', '));
   try {
     const ai = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
       messages: [
-        { role: 'system', content: 'You classify music genres. Reply ONLY with 1-3 comma-separated genres chosen from: ' + ALLOWED_GENRES.join(', ') + '. No explanations.' },
+        { role: 'system', content: 'You classify music genres. Reply ONLY with 2-3 distinct comma-separated genres ordered from most specific to broader, chosen from: ' + ALLOWED_GENRES.join(', ') + '. When verified genres are provided, do not repeat them: suggest 2-3 additional complementary genres instead. No explanations.' },
         { role: 'user', content: parts.join('\n') }
       ],
       temperature: 0.1,
-      max_tokens: 32
+      max_tokens: 48
     });
     return parseAiGenreResponse(ai && ai.response);
   } catch (e) {
@@ -1574,6 +1597,9 @@ export async function askWorkersAiForGenres(context, opts = {}) {
     return [];
   }
 }
+
+// Backwards-compatible alias for callers/tests that use the descriptive name.
+export const runAiGenreFallback = askWorkersAiForGenres;
 
 export async function collectGenreSignals(artist, title, opts = {}) {
   const env = opts.env || {};
@@ -1594,35 +1620,41 @@ export async function collectGenreSignals(artist, title, opts = {}) {
   }
   const validated = () => inferMultiGenres(artist, title, signals).filter((g) => g !== 'Other' && !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase()));
   const canonicalCount = () => validated().filter((g) => ALLOWED_GENRES.includes(g)).length;
-  if (!canonicalCount() && isRealArtist && meta.artist !== meta.query && budget.can(1)) {
+  // Keep checking each available source until we reach the 7-genre cap or run out of sources.
+  if (canonicalCount() < MAX_OUTPUT_GENRES && isRealArtist && meta.artist !== meta.query && budget.can(1)) {
     const r = await fetchItunesArtistGenreSignals(meta.artist, subOpts);
     signals.push(...r.tags);
   }
-  if (C.LASTFM && canonicalCount() < 3 && budget.can(1)) {
+  if (C.LASTFM && canonicalCount() < MAX_OUTPUT_GENRES && budget.can(1)) {
     const r = await fetchLastfmGenreSignals(meta.artist, meta.title, C, subOpts);
     signals.push(...r.tags);
   }
-  if (C.SP_ID && C.SP_SEC && !String(C.SP_ID).startsWith('MY_') && !String(C.SP_SEC).startsWith('MY_') && canonicalCount() < 3 && budget.can(1)) {
+  if (C.SP_ID && C.SP_SEC && !String(C.SP_ID).startsWith('MY_') && !String(C.SP_SEC).startsWith('MY_') && canonicalCount() < MAX_OUTPUT_GENRES && budget.can(1)) {
     const r = await fetchSpotifyGenreSignals(meta.artist, meta.title, C, subOpts);
     signals.push(...r.tags);
   }
   let genres = validated();
   let usedAI = false;
   let aiGenres = [];
-  const hasCanonical = genres.some((g) => ALLOWED_GENRES.includes(g));
-  if (!hasCanonical && env.AI && opts.allowAI !== false && budget.can(1)) {
+  // Enrich when verified sources gave 0-3 canonical genres: AI suggests 2-3 additional
+  // complementary genres appended after the verified source genres, capped at 7 total.
+  const verifiedBeforeAi = genres.filter((g) => ALLOWED_GENRES.includes(g)).slice(0, MAX_OUTPUT_GENRES);
+  if (verifiedBeforeAi.length < AI_ENRICH_THRESHOLD && env.AI && opts.allowAI !== false && budget.can(1)) {
     aiGenres = await askWorkersAiForGenres({
       artist,
       title,
       album: opts.album || '',
       cleanArtist: meta.artist,
       cleanTitle: meta.title,
+      verifiedGenres: verifiedBeforeAi,
       rawTags: signals.slice()
     }, { env, budget });
     if (aiGenres.length) {
       usedAI = true;
       aiGenres.forEach((g) => signals.push({ tag: g, weight: 1.2, source: 'ai' }));
-      genres = validated();
+      const inferredAfterAi = validated();
+      genres = mergeVerifiedAndAiGenres(verifiedBeforeAi, inferredAfterAi);
+      if (!genres.length) genres = inferredAfterAi;
     }
   }
   return { genres, rawGenres: signals, meta, usedAI, aiGenres, requests: budget.count };
@@ -2069,39 +2101,48 @@ export async function processAutoGenreWave(env, opts = {}) {
             resolvedViaLocal = true;
           }
 
-          if (!detected.length) {
+          // Keep gathering from available sources within the wave subrequest budget while
+          // verified genre coverage is still thin (including a single local/DB hit).
+          if (detected.length < AI_ENRICH_THRESHOLD) {
             if (quotaInfo.used >= quotaInfo.max) {
-              job.status = 'stopped_capacity';
-              job.stopReason = 'capacity_60_limit';
-              break;
-            }
-            const waveRequestLimit = MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS;
-            if (waveSubrequests + 2 > waveRequestLimit) {
-              job.status = 'continuing';
-              job.stopReason = 'wave_subrequest_cap';
-              break;
-            }
+              if (!detected.length) {
+                job.status = 'stopped_capacity';
+                job.stopReason = 'capacity_60_limit';
+                break;
+              }
+            } else {
+              const waveRequestLimit = MAX_WAVE_SUBREQUESTS - RESERVED_REPORT_SUBREQUESTS;
+              if (waveSubrequests + 2 > waveRequestLimit) {
+                if (!detected.length) {
+                  job.status = 'continuing';
+                  job.stopReason = 'wave_subrequest_cap';
+                  break;
+                }
+              } else {
+                quotaInfo.used = await incrementAutoGenreDailyUsage(env, 1);
+                job.apiCallsUsed = (Number(job.apiCallsUsed) || 0) + 1;
 
-            quotaInfo.used = await incrementAutoGenreDailyUsage(env, 1);
-            job.apiCallsUsed = (Number(job.apiCallsUsed) || 0) + 1;
-
-            const genreResult = await collectGenreSignals(artist, title, {
-              env,
-              C,
-              album: song.album || '',
-              canFetch: (cost = 1) => (waveSubrequests + cost) <= waveRequestLimit,
-              onFetch: (cost = 1) => { waveSubrequests += Math.max(0, Number(cost) || 0); }
-            });
-            detected = (genreResult.genres || []).filter(g => !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase()));
-            if (detected.length && isRealArtist) {
-              artistGenreCache.set(normArtistKey, detected.slice());
+                const genreResult = await collectGenreSignals(artist, title, {
+                  env,
+                  C,
+                  album: song.album || '',
+                  extraTags: detected.length ? detected.slice() : undefined,
+                  canFetch: (cost = 1) => (waveSubrequests + cost) <= waveRequestLimit,
+                  onFetch: (cost = 1) => { waveSubrequests += Math.max(0, Number(cost) || 0); }
+                });
+                const enriched = (genreResult.genres || []).filter(g => !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase())).slice(0, MAX_OUTPUT_GENRES);
+                if (enriched.length) detected = enriched;
+                if (detected.length && isRealArtist) {
+                  artistGenreCache.set(normArtistKey, detected.slice());
+                }
+              }
             }
           }
 
           let genreString = 'Other';
           let mappedTabs = [];
           if (detected.length > 0) {
-            genreString = detected.slice(0, 5).join(', ');
+            genreString = detected.slice(0, MAX_OUTPUT_GENRES).join(', ');
             await env.MY_DB.prepare('UPDATE songs SET genre=? WHERE rowid=?').bind(genreString, songRowId).run();
             anyGenresUpdated = true;
             job.categorizedTotal = (Number(job.categorizedTotal) || 0) + 1;
@@ -3045,7 +3086,7 @@ export async function applyDuplicateMetadataUpdate(existing, tokenData, env) {
         if (!album && detected.album) album = detected.album;
         if (detected.artworkUrl) artworkUrl = detected.artworkUrl;
         const detectedGenres = String(detected.genre || '').split(',').map((g) => g.trim()).filter((g) => g && g !== 'Other');
-        if (detectedGenres.length) genre = detectedGenres.slice(0, 5).join(', ');
+        if (detectedGenres.length) genre = detectedGenres.slice(0, MAX_OUTPUT_GENRES).join(', ');
       }
     } catch (e) {}
     if (!genre) genre = 'Other';
@@ -3545,6 +3586,7 @@ async function handleAudioMessage(m, origin, env) {
     const wasDirty = incomingMeta.wasDirty;
     inferLocalStrongGenres(artist, title).forEach((g) => rawGenres.push({ tag: g, weight: 1.2, source: 'local' }));
     const hasValidatedGenre = () => inferMultiGenres(artist, title, rawGenres).some((g) => g !== 'Other' && !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase()));
+    const hasEnoughGenres = () => inferMultiGenres(artist, title, rawGenres).filter((g) => ALLOWED_GENRES.includes(g)).length >= AI_ENRICH_THRESHOLD;
     const reliable = artist !== 'Unknown Artist' && !aF && title !== 'Unknown Title' && !tF && !wasDirty;
     const C = cfg(env);
     if (!reliable) {
@@ -3618,7 +3660,7 @@ async function handleAudioMessage(m, origin, env) {
         }
       } catch (e) {}
     }
-    if (!artworkUrl || !releaseDate || !album || !hasValidatedGenre()) {
+    if (!artworkUrl || !releaseDate || !album || !hasValidatedGenre() || !hasEnoughGenres()) {
       try {
         const spIdOk = C.SP_ID && C.SP_SEC && !String(C.SP_ID).startsWith('MY_') && !String(C.SP_SEC).startsWith('MY_');
         const spToken = spIdOk ? await getSpotifyAccessToken(C) : '';
@@ -3667,7 +3709,7 @@ async function handleAudioMessage(m, origin, env) {
         }
       } catch (e) {}
     }
-    if (!artworkUrl || !releaseDate || !album || !hasValidatedGenre()) {
+    if (!artworkUrl || !releaseDate || !album || !hasValidatedGenre() || !hasEnoughGenres()) {
       try {
         const searchMeta = buildGenreSearchMeta(artist, title);
         const dzQuery = searchMeta.query || (artist + ' ' + title);
@@ -3692,14 +3734,14 @@ async function handleAudioMessage(m, origin, env) {
         }
       } catch (e) {}
     }
-    if (C.LASTFM && (!artworkUrl || !hasValidatedGenre() || rawGenres.length < 4)) {
+    if (C.LASTFM && (!artworkUrl || !hasValidatedGenre() || !hasEnoughGenres() || rawGenres.length < 4)) {
       try {
         const searchMeta = buildGenreSearchMeta(artist, title);
         const lf = await fetchLastfmGenreSignals(searchMeta.artist || artist, searchMeta.title || title, C);
         if (lf && lf.tags) rawGenres.push(...lf.tags);
       } catch (e) {}
     }
-    if (!releaseDate || !artworkUrl || !album || !hasValidatedGenre()) {
+    if (!releaseDate || !artworkUrl || !album || !hasValidatedGenre() || !hasEnoughGenres()) {
       try {
         const searchMeta = buildGenreSearchMeta(artist, title);
         const itQuery = searchMeta.query || (artist + ' ' + title);
@@ -3719,26 +3761,30 @@ async function handleAudioMessage(m, origin, env) {
     if (!releaseDate) releaseDate = 'N/A';
 
     let uniq = inferMultiGenres(artist, title, rawGenres).filter(g => g !== 'Other');
-    const hasCanonicalGenre = uniq.some((g) => ALLOWED_GENRES.includes(g));
-    if (!hasCanonicalGenre && env.AI) {
+    const canonicalBeforeAi = uniq.filter((g) => ALLOWED_GENRES.includes(g)).slice(0, MAX_OUTPUT_GENRES);
+    // Enrich with AI when verified sources gave 0-3 genres; keep verified genres first,
+    // append 2-3 complementary allowed genres, capped at 7 total.
+    if (canonicalBeforeAi.length < AI_ENRICH_THRESHOLD && env.AI) {
       try {
         const aiMeta = buildGenreSearchMeta(artist, title);
         const aiGenres = await askWorkersAiForGenres({
           artist, title, album,
           cleanArtist: aiMeta.artist,
           cleanTitle: aiMeta.title,
+          verifiedGenres: canonicalBeforeAi,
           rawTags: rawGenres
         }, { env });
         if (aiGenres.length) {
           aiGenres.forEach((g) => rawGenres.push({ tag: g, weight: 1.2, source: 'ai' }));
-          uniq = inferMultiGenres(artist, title, rawGenres).filter(g => g !== 'Other');
+          const inferredAfterAi = inferMultiGenres(artist, title, rawGenres).filter(g => g !== 'Other');
+          uniq = mergeVerifiedAndAiGenres(canonicalBeforeAi, inferredAfterAi);
+          if (!uniq.length) uniq = inferredAfterAi;
         }
       } catch (e) {
         console.warn('Caption genre AI fallback failed:', e && e.message ? e.message : e);
       }
     }
-    uniq.sort((a, b) => ((/phonk|funk|drift/.test(b.toLowerCase()) ? 1 : 0) - (/phonk|funk|drift/.test(a.toLowerCase()) ? 1 : 0)));
-    const finalG = uniq.slice(0, 5), genreToSave = finalG.join(', ');
+    const finalG = uniq.slice(0, MAX_OUTPUT_GENRES), genreToSave = finalG.join(', ');
     let tags = [];
     finalG.forEach(g => String(g).split(/[\/,]|\s+and\s+/i).forEach(p => {
       const c = p.toLowerCase().replace(/[^a-z0-9\u0600-\u06FF\u0400-\u04FF]+/g, '_').replace(/^_+|_+$/g, '');
