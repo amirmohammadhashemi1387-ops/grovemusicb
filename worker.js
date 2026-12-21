@@ -1819,6 +1819,11 @@ export function buildGenreHashtags(genres, max = MAX_OUTPUT_GENRES) {
 export const INTERN_AI_DEFAULT_BASE_URL = 'https://discovery-api.intern-ai.org.cn/v1';
 export const INTERN_AI_DEFAULT_MODEL = 'deepseek-v4.1-flash-1214';
 export const INTERN_AI_FALLBACK_MODEL = 'qwen3.8-27b';
+export const INTERN_AI_ZRO_HOST = 'zro.moonmath.ai';
+export const INTERN_AI_ZRO_DEFAULT_MODEL = 'deepseek-v4.1-flash';
+export const INTERN_AI_ZRO_FALLBACK_MODELS = ['deepseek-v4-flash-0731', 'auto'];
+// Cloudflare rejects requests to zro.moonmath.ai without a User-Agent (HTTP 403).
+export const INTERN_AI_USER_AGENT = 'GroveMusicBot/1.0';
 export const INTERN_AI_QUOTA_COOLDOWN_MS = 5 * 60 * 1000;
 export const INTERN_AI_AUTH_COOLDOWN_MS = 10 * 60 * 1000;
 
@@ -1850,9 +1855,14 @@ export function getInternAiConfig(env) {
   if (!apiKey) return null;
   let baseUrl = String(env.INTERN_AI_BASE_URL || '').trim() || INTERN_AI_DEFAULT_BASE_URL;
   baseUrl = baseUrl.replace(/\/+$/, '');
-  const primary = String(env.INTERN_AI_MODEL || '').trim() || INTERN_AI_DEFAULT_MODEL;
+  const isZro = baseUrl.includes(INTERN_AI_ZRO_HOST);
+  const primary = String(env.INTERN_AI_MODEL || '').trim() || (isZro ? INTERN_AI_ZRO_DEFAULT_MODEL : INTERN_AI_DEFAULT_MODEL);
   const models = [primary];
-  if (primary !== INTERN_AI_FALLBACK_MODEL) models.push(INTERN_AI_FALLBACK_MODEL);
+  if (isZro) {
+    for (const m of INTERN_AI_ZRO_FALLBACK_MODELS) if (!models.includes(m)) models.push(m);
+  } else if (primary !== INTERN_AI_FALLBACK_MODEL) {
+    models.push(INTERN_AI_FALLBACK_MODEL);
+  }
   return { apiKey, baseUrl, models };
 }
 
@@ -1937,15 +1947,17 @@ export async function askOpenAiCompatibleForGenres(context, opts = {}) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + cfg.apiKey
+          'Authorization': 'Bearer ' + cfg.apiKey,
+          'User-Agent': INTERN_AI_USER_AGENT
         },
         body: JSON.stringify({
           model,
           messages: req.messages,
           temperature: 0.1,
-          max_tokens: 80
+          // Reasoning models (e.g. deepseek-v4.1-flash) spend tokens on reasoning before content.
+          max_tokens: 500
         }),
-        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined
       });
       if (res && (res.status === 429 || res.status === 401 || res.status === 403)) {
         let errCode = '';

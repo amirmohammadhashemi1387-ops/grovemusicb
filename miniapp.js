@@ -5289,7 +5289,7 @@ export async function handleMiniApp(req, env) {
         'Do not wrap translated lyric lines in parentheses or brackets; do not add decorative parentheses. Return ONLY valid JSON: {"translations":[...]} with exactly ' + items.length + ' strings in the same order.';
       const rawBase = String(env.INTERN_AI_BASE_URL || '').trim() || 'https://discovery-api.intern-ai.org.cn/v1';
       const baseUrl = rawBase.replace(/\/+$/, '');
-      const primaryModel = String(env.INTERN_AI_MODEL || '').trim() || 'deepseek-v4.1-flash-1214';
+      const primaryModel = String(env.INTERN_AI_MODEL || '').trim() || (baseUrl.includes('zro.moonmath.ai') ? 'deepseek-v4.1-flash' : 'deepseek-v4.1-flash-1214');
       const models = [primaryModel];
       if (primaryModel !== 'qwen3.8-27b') models.push('qwen3.8-27b');
       for (const model of models) {
@@ -5300,7 +5300,8 @@ export async function handleMiniApp(req, env) {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              'Authorization': 'Bearer ' + String(env.INTERN_AI_API_KEY).trim()
+              'Authorization': 'Bearer ' + String(env.INTERN_AI_API_KEY).trim(),
+              'User-Agent': 'GroveMusicBot/1.0'
             },
             body: JSON.stringify({
               model,
@@ -5309,7 +5310,8 @@ export async function handleMiniApp(req, env) {
                 { role: 'user', content: userPayload },
               ],
               temperature: 0.2,
-              max_tokens: 1800,
+              // Reasoning models spend tokens on reasoning before emitting the JSON translation.
+              max_tokens: 2000,
             }),
             signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined,
           });

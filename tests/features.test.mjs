@@ -1751,9 +1751,11 @@ test('Intern-AI provider supplies valid genres, keeps verified first, and skips 
     assert.ok(internCalls[0].url.endsWith('/v1/chat/completions'));
     assert.equal(internCalls[0].body.model, 'deepseek-v4.1-flash-1214');
     assert.equal(internCalls[0].body.temperature, 0.1);
-    assert.equal(internCalls[0].body.max_tokens, 80);
+    assert.equal(internCalls[0].body.max_tokens, 500);
     const auth = (internCalls[0].headers && (internCalls[0].headers.Authorization || internCalls[0].headers.authorization)) || '';
     assert.equal(auth, 'Bearer dummy-key-for-tests');
+    const ua = (internCalls[0].headers && (internCalls[0].headers['User-Agent'] || internCalls[0].headers['user-agent'])) || '';
+    assert.equal(ua, 'GroveMusicBot/1.0');
     assert.equal(workersAiCalls.length, 0, 'Workers AI skipped when Intern-AI fills the target');
     assert.equal(warns.filter((w) => w.includes('Intern-AI')).length, 0, 'no Intern-AI warning on a valid reply');
 
@@ -1765,6 +1767,44 @@ test('Intern-AI provider supplies valid genres, keeps verified first, and skips 
     assert.deepEqual(solo.genres, ['Pop', 'Electronic', 'Rock', 'Lofi']);
     assert.equal(internCalls.length, 2);
     assert.equal(workersAiCalls.length, 0);
+  } finally {
+    console.warn = origWarn;
+    mock.restore();
+    W.resetInternAiCooldown();
+  }
+});
+
+test('zro.moonmath.ai reasoning model gets User-Agent, max_tokens >= 500, and deepseek-v4.1-flash default', async () => {
+  W.resetInternAiCooldown();
+  const internCalls = [];
+  const mock = installFetch((u, body, init) => {
+    if (u.includes('zro.moonmath.ai/v1/chat/completions')) {
+      internCalls.push({ url: u, body, headers: init && init.headers });
+      return jsonResponse({ choices: [{ message: { role: 'assistant', content: 'Electronic, Rock, Lofi' } }] });
+    }
+    return jsonResponse({ ok: false }, 404);
+  });
+  const warns = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warns.push(args.map(String).join(' '));
+  try {
+    const env = {
+      INTERN_AI_API_KEY: 'dummy-key-for-tests',
+      INTERN_AI_BASE_URL: 'https://zro.moonmath.ai/v1',
+    };
+    const cfg = W.getInternAiConfig(env);
+    assert.deepEqual(cfg.models, ['deepseek-v4.1-flash', 'deepseek-v4-flash-0731', 'auto'], 'zro model list deduped in order');
+
+    const res = await W.collectGenreSignals('Neutral Singer', 'Quiet Night', { env, C: {}, extraTags: ['Pop'] });
+    assert.equal(res.usedAI, true);
+    assert.deepEqual(res.genres, ['Pop', 'Electronic', 'Rock', 'Lofi']);
+    assert.equal(internCalls.length, 1, 'one zro request');
+    assert.ok(internCalls[0].url === 'https://zro.moonmath.ai/v1/chat/completions', 'hits zro endpoint: ' + internCalls[0].url);
+    assert.equal(internCalls[0].body.model, 'deepseek-v4.1-flash', 'default model for zro');
+    assert.ok(internCalls[0].body.max_tokens >= 500, 'max_tokens leaves room for reasoning tokens: ' + internCalls[0].body.max_tokens);
+    const ua = internCalls[0].headers && (internCalls[0].headers['User-Agent'] || internCalls[0].headers['user-agent']);
+    assert.equal(ua, 'GroveMusicBot/1.0', 'User-Agent avoids Cloudflare 403');
+    assert.equal(warns.filter((w) => w.includes('Intern-AI')).length, 0, 'no Intern-AI warning on a valid reply');
   } finally {
     console.warn = origWarn;
     mock.restore();
