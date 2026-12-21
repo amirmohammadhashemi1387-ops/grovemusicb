@@ -1,0 +1,666 @@
+// Run with: node --experimental-sqlite --test tests/features.test.mjs
+// (Node 22.12 ships node:sqlite behind --experimental-sqlite.)
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import * as W from '../worker.js';
+
+class D1Adapter {
+  constructor() {
+    this.db = new DatabaseSync(':memory:');
+  }
+  prepare(sql) {
+    const db = this.db;
+    const bind = (binds) => ({
+      async first() {
+        const row = db.prepare(sql).get(...binds);
+        return row ? { ...row } : null;
+      },
+      async all() {
+        const rows = db.prepare(sql).all(...binds);
+        return { results: rows.map((r) => ({ ...r })) };
+      },
+      async run() {
+        const info = db.prepare(sql).run(...binds);
+        return {
+          success: true,
+          meta: { last_row_id: Number(info.lastInsertRowid || 0), changes: Number(info.changes || 0) }
+        };
+      },
+      bind(...args) {
+        return bind(args.map((b) => (b === undefined ? null : b)));
+      }
+    });
+    return bind([]);
+  }
+}
+
+function jsonResponse(obj, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => obj,
+    text: async () => JSON.stringify(obj)
+  };
+}
+
+function installFetch(handler) {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    let body = init && init.body;
+    if (typeof body === 'string') {
+      try { body = JSON.parse(body); } catch (e) {}
+    }
+    const call = { url: u, init, body };
+    calls.push(call);
+    if (handler) {
+      const custom = await handler(u, body, init, call);
+      if (custom !== undefined) return custom;
+    }
+    if (u.includes('api.telegram.org')) {
+      const method = u.split('/').pop().split('?')[0];
+      if (['sendMessage', 'sendAudio', 'sendPhoto', 'sendVideo'].includes(method)) {
+        return jsonResponse({ ok: true, result: { message_id: 700 + calls.length, chat: { id: (body && body.chat_id) || 1 } } });
+      }
+      return jsonResponse({ ok: true, result: true });
+    }
+    return jsonResponse({ ok: false, description: 'not mocked' }, 404);
+  };
+  return {
+    calls,
+    restore() { globalThis.fetch = original; }
+  };
+}
+
+function createSongsTables(env) {
+  env.MY_DB.db.exec(`
+    CREATE TABLE IF NOT EXISTS songs(
+      file_id TEXT PRIMARY KEY, title TEXT, artist TEXT, channel_msg_id INTEGER,
+      album TEXT, genre TEXT, artwork_url TEXT, source TEXT DEFAULT 'channel',
+      owner_id INTEGER, created_at INTEGER, file_unique_id TEXT
+    );
+    CREATE TABLE IF NOT EXISTS versions(version_id TEXT PRIMARY KEY, song_key TEXT, label TEXT, file_id TEXT);
+    CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+  `);
+}
+
+function insertSong(env, data) {
+  env.MY_DB.db.prepare(
+    'INSERT INTO songs(file_id,title,artist,channel_msg_id,album,genre,artwork_url,source,owner_id,created_at,file_unique_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)'
+  ).run(
+    data.file_id,
+    data.title || 'Unknown Title',
+    data.artist || 'Unknown Artist',
+    data.channel_msg_id ?? null,
+    data.album || '',
+    data.genre || '',
+    data.artwork_url || '',
+    data.source || 'channel',
+    data.owner_id ?? null,
+    data.created_at || Math.floor(Date.now() / 1000),
+    data.file_unique_id || null
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 1. syncChannelVersionButton
+// ---------------------------------------------------------------------------
+
+test('syncChannelVersionButton adds and removes the channel Other Versions button while keeping base buttons', async () => {
+  const db = new D1Adapter();
+  const env = { MY_DB: db, BOT_TOKEN: 'test-token' };
+  createSongsTables(env);
+  insertSong(env, {
+    file_id: 'parent-file',
+    title: 'Murder In My Mind',
+    artist: 'Kordhell',
+    channel_msg_id: 4242,
+    genre: 'Phonk'
+  });
+  const key = W.getSongKey('Kordhell', 'Murder In My Mind');
+  const mock = installFetch();
+  try {
+    // 0 versions: button must be absent
+    const updated0 = await W.syncChannelVersionButton(key, env);
+    assert.equal(updated0, 1);
+    const c0 = mock.calls.filter((c) => c.url.endsWith('/editMessageReplyMarkup'));
+    assert.equal(c0.length, 1);
+    assert.equal(c0[0].body.chat_id, '@Grove_street_music');
+    assert.equal(c0[0].body.message_id, 4242);
+    const flat0 = c0[0].body.reply_markup.inline_keyboard.flat();
+    assert.ok(flat0.some((b) => b.url === 'https://t.me/Grove_street_music'), 'Join button kept');
+    assert.ok(flat0.some((b) => b.url === 'https://t.me/grovemusicbot?startapp=song_1'), 'Mini Player button kept');
+    assert.ok(!flat0.some((b) => b.url && b.url.includes('start=ver_')), 'no Other Versions button when 0 versions');
+
+    // Add a version: button must appear
+    db.db.prepare('INSERT INTO versions(version_id,song_key,label,file_id) VALUES(?,?,?,?)')
+      .run('v1', key, 'Kordhell - Murder In My Mind (Slowed)', 'ver-file-1');
+    mock.calls.length = 0;
+    const updated1 = await W.syncChannelVersionButton(key, env);
+    assert.equal(updated1, 1);
+    const c1 = mock.calls.filter((c) => c.url.endsWith('/editMessageReplyMarkup'));
+    assert.equal(c1.length, 1);
+    const flat1 = c1[0].body.reply_markup.inline_keyboard.flat();
+    const other = flat1.find((b) => b.url && b.url.includes('start=ver_'));
+    assert.ok(other, 'Other Versions button exists');
+    assert.equal(other.url, 'https://t.me/grovemusicbot?start=ver_' + key);
+    assert.equal(other.text, '🎵 Other Versions');
+    assert.ok(flat1.some((b) => b.url === 'https://t.me/Grove_street_music'));
+    assert.ok(flat1.some((b) => b.url === 'https://t.me/grovemusicbot?startapp=song_1'));
+
+    // Remove the last version: button must be removed
+    db.db.prepare('DELETE FROM versions WHERE song_key=?').run(key);
+    mock.calls.length = 0;
+    const updated2 = await W.syncChannelVersionButton(key, env);
+    assert.equal(updated2, 1);
+    const c2 = mock.calls.filter((c) => c.url.endsWith('/editMessageReplyMarkup'));
+    const flat2 = c2[0].body.reply_markup.inline_keyboard.flat();
+    assert.ok(!flat2.some((b) => b.url && b.url.includes('start=ver_')));
+  } finally {
+    mock.restore();
+  }
+});
+
+test('syncChannelVersionButton ignores "message is not modified" and warns on other Telegram errors', async () => {
+  const db = new D1Adapter();
+  const env = { MY_DB: db, BOT_TOKEN: 'test-token' };
+  createSongsTables(env);
+  insertSong(env, { file_id: 'f1', title: 'Track', artist: 'Artist', channel_msg_id: 77 });
+  const key = W.getSongKey('Artist', 'Track');
+
+  let mode = 'not-modified';
+  const mock = installFetch((u) => {
+    if (u.endsWith('/editMessageReplyMarkup')) {
+      if (mode === 'not-modified') {
+        return jsonResponse({
+          ok: false, error_code: 400,
+          description: 'Bad Request: message is not modified: specified new message content and reply markup are exactly the same'
+        }, 400);
+      }
+      return jsonResponse({ ok: false, error_code: 400, description: 'Bad Request: chat not found' }, 400);
+    }
+  });
+  const warns = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warns.push(args.join(' '));
+  try {
+    const res1 = await W.syncChannelVersionButton(key, env);
+    assert.equal(res1, 0);
+    assert.equal(warns.length, 0, 'message is not modified should not warn');
+
+    mode = 'other-error';
+    const res2 = await W.syncChannelVersionButton(key, env);
+    assert.equal(res2, 0);
+    assert.ok(warns.some((w) => w.includes('syncChannelVersionButton warn')), 'other errors are warned, not thrown');
+  } finally {
+    console.warn = origWarn;
+    mock.restore();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 2. Genre detection upgrades
+// ---------------------------------------------------------------------------
+
+test('stripVersionMarkers and buildGenreSearchQuery clean markers for external queries', () => {
+  assert.equal(W.stripVersionMarkers('Song Name (Slowed + Reverb)'), 'Song Name');
+  assert.equal(W.stripVersionMarkers('Song Name (Remix)'), 'Song Name');
+  assert.equal(W.stripVersionMarkers('Song Name [Official Audio]'), 'Song Name');
+  assert.equal(W.stripVersionMarkers('Song Name - Nightcore'), 'Song Name');
+  assert.equal(W.stripVersionMarkers('Song Name (Bass Boosted)'), 'Song Name');
+  assert.equal(W.buildGenreSearchQuery('Kordhell', 'Murder In My Mind (Slowed + Reverb)'), 'Kordhell Murder In My Mind');
+  assert.equal(W.buildGenreSearchQuery('Unknown Artist', 'Artist - Track (Remix).mp3'), 'Artist Track');
+});
+
+test('match verification rejects wrong iTunes/Deezer/Spotify tracks and picks the verified candidate', () => {
+  assert.equal(W.verifyArtistTitleMatch('Kordhell', 'Murder In My Mind', 'Darude', 'Sandstorm').accepted, false);
+  assert.equal(W.verifyArtistTitleMatch('Kordhell', 'Murder In My Mind', 'Kordhell', 'Murder In My Mind').accepted, true);
+  assert.equal(W.verifyArtistTitleMatch('Kordhell', 'Murder In My Mind', 'Some Cover Band', 'Murder In My Mind').accepted, false, 'covers by wrong artists rejected');
+  assert.equal(W.verifyArtistTitleMatch('', 'Murder In My Mind', 'Kordhell', 'Murder In My Mind').accepted, true);
+
+  const itunes = [
+    { artistName: 'Darude', trackName: 'Sandstorm', primaryGenreName: 'Electronic' },
+    { artistName: 'Kordhell', trackName: 'Murder In My Mind', primaryGenreName: 'Electronic' }
+  ];
+  assert.equal(W.pickBestItunesResult(itunes, 'Kordhell', 'Murder In My Mind').primaryGenreName, 'Electronic');
+  assert.equal(W.pickBestItunesResult(itunes, 'Kordhell', 'Murder In My Mind').artistName, 'Kordhell');
+  assert.equal(W.pickBestItunesResult(itunes, 'Nobody', 'Nothing'), null);
+
+  const deezer = [
+    { id: 1, title: 'Sandstorm', artist: { name: 'Darude' } },
+    { id: 2, title: 'Murder In My Mind', artist: { name: 'Kordhell' } }
+  ];
+  assert.equal(W.pickBestDeezerResult(deezer, 'Kordhell', 'Murder In My Mind').id, 2);
+  assert.equal(W.pickBestDeezerResult(deezer, 'Nobody', 'Nothing'), null);
+
+  const spotifyTracks = [
+    { name: 'Sandstorm', artists: [{ id: 'x', name: 'Darude' }] },
+    { name: 'Murder In My Mind', artists: [{ id: 'y', name: 'Kordhell' }] }
+  ];
+  assert.equal(W.pickBestSpotifyTrackItem(spotifyTracks, 'Kordhell', 'Murder In My Mind').artists[0].id, 'y');
+  const spotifyArtists = [
+    { id: 'bad', name: 'Completely Different' },
+    { id: 'good', name: 'Kordhell' }
+  ];
+  assert.equal(W.pickBestSpotifyArtistItem(spotifyArtists, 'Kordhell').id, 'good');
+});
+
+test('Spotify OAuth token is cached and track search uses verified match -> artist genres', async () => {
+  W.resetSpotifyTokenCache();
+  let tokenCalls = 0;
+  let searchCalls = 0;
+  const mock = installFetch((u) => {
+    if (u.startsWith('https://accounts.spotify.com/api/token')) {
+      tokenCalls++;
+      return jsonResponse({ access_token: 'cached-token', expires_in: 3600 });
+    }
+    if (u.startsWith('https://api.spotify.com/v1/search') && u.includes('type=track')) {
+      searchCalls++;
+      assert.ok(u.includes('limit=5'));
+      assert.ok(!u.includes('Slowed'), 'version markers stripped from Spotify query');
+      return jsonResponse({
+        tracks: {
+          items: [
+            { name: 'Sandstorm', artists: [{ id: 'wrong', name: 'Darude' }] },
+            { name: 'Murder In My Mind', artists: [{ id: 'artist-1', name: 'Kordhell' }] }
+          ]
+        }
+      });
+    }
+    if (u.startsWith('https://api.spotify.com/v1/artists/artist-1')) {
+      return jsonResponse({ id: 'artist-1', name: 'Kordhell', genres: ['phonk', 'drift phonk', 'electronic'] });
+    }
+    if (u.startsWith('https://api.spotify.com/v1/artists/wrong')) {
+      return jsonResponse({ id: 'wrong', name: 'Darude', genres: ['trance'] });
+    }
+  });
+  try {
+    const C = { SP_ID: 'id', SP_SEC: 'sec' };
+    const first = await W.fetchSpotifyGenreSignals('Kordhell', 'Murder In My Mind', C);
+    assert.ok(first.tags.some((t) => t.tag === 'phonk'));
+    assert.ok(!first.tags.some((t) => t.tag === 'trance'), 'wrong first result never fetched');
+    assert.equal(tokenCalls, 1);
+    const second = await W.fetchSpotifyGenreSignals('Kordhell', 'Murder In My Mind', C);
+    assert.ok(second.tags.some((t) => t.tag === 'electronic'));
+    assert.equal(tokenCalls, 1, 'token endpoint called once across two songs');
+    assert.equal(searchCalls, 2);
+    assert.equal(W.hasCachedSpotifyToken(C), true);
+  } finally {
+    mock.restore();
+    W.resetSpotifyTokenCache();
+  }
+});
+
+test('Last.fm uses track.getTopTags first, filters noise, then falls back to artist tags', async () => {
+  const fetched = [];
+  const mock = installFetch((u) => {
+    fetched.push(u);
+    if (u.includes('method=track.getTopTags')) {
+      return jsonResponse({
+        toptags: {
+          tag: [
+            { name: 'seen live', count: 100 },
+            { name: 'favorites', count: 100 },
+            { name: 'favorite', count: 100 },
+            { name: 'under 2000 listeners', count: 50 },
+            { name: 'awesome', count: 100 },
+            { name: 'love', count: 90 },
+            { name: 'Phonk', count: 85 },
+            { name: 'electronic', count: 70 }
+          ]
+        }
+      });
+    }
+    if (u.includes('method=artist.getTopTags')) {
+      return jsonResponse({
+        toptags: { tag: [{ name: 'persian pop', count: 95 }, { name: 'seen live', count: 100 }] }
+      });
+    }
+  });
+  try {
+    const res = await W.fetchLastfmGenreSignals('Kordhell', 'Murder In My Mind', { LASTFM: 'key' });
+    assert.ok(fetched[0].includes('method=track.getTopTags'));
+    assert.ok(fetched[0].includes('artist=Kordhell'));
+    assert.ok(decodeURIComponent(fetched[0]).includes('track=Murder In My Mind'));
+    assert.ok(!fetched.some((u) => u.includes('method=artist.getTopTags')), 'artist tags not called when track tags exist');
+    const names = res.tags.map((t) => t.tag);
+    assert.ok(names.includes('Phonk'));
+    assert.ok(names.some((n) => /electronic/i.test(n)));
+    for (const noise of ['seen live', 'favorites', 'favorite', 'under 2000 listeners', 'awesome', 'love']) {
+      assert.ok(!names.includes(noise), 'noise tag removed: ' + noise);
+    }
+    assert.equal(res.source, 'lastfm-track');
+
+    // Filtered tags directly
+    const filtered = W.filterLastfmTags([
+      { name: 'seen live' }, { name: 'under 1000 listeners' }, { name: 'favorite' },
+      { name: 'Phonk', count: 10 }
+    ]);
+    assert.deepEqual(filtered.map((x) => x.name), ['Phonk']);
+
+    // Track tags only noise -> fall back to artist.getTopTags
+    fetched.length = 0;
+    mock.restore();
+    const mock2 = installFetch((u) => {
+      fetched.push(u);
+      if (u.includes('method=track.getTopTags')) {
+        return jsonResponse({ toptags: { tag: [{ name: 'seen live' }, { name: 'awesome' }] } });
+      }
+      if (u.includes('method=artist.getTopTags')) {
+        return jsonResponse({ toptags: { tag: [{ name: 'persian pop', count: 95 }, { name: 'seen live' }] } });
+      }
+    });
+    try {
+      const artistFallback = await W.fetchLastfmGenreSignals('Some Artist', 'Some Track', { LASTFM: 'key' });
+      assert.equal(fetched[0].includes('method=track.getTopTags'), true);
+      assert.equal(fetched[1].includes('method=artist.getTopTags'), true);
+      assert.equal(artistFallback.source, 'lastfm-artist');
+      assert.equal(artistFallback.tags[0].tag, 'persian pop');
+      assert.ok(W.inferMultiGenres('Some Artist', 'Some Track', artistFallback.tags).includes('Persian Pop'));
+    } finally {
+      mock2.restore();
+    }
+  } finally {
+    mock.restore();
+  }
+});
+
+test('inferMultiGenres scores sources by weight and handles Persian, Phonk, Remix/Electronic cases', () => {
+  // Weighted scoring: repeated/weighted Pop beats single Rock even if Rock appeared first
+  const weighted = W.inferMultiGenres('Artist', 'Song', [
+    { tag: 'Rock', weight: 1 },
+    { tag: 'Pop', weight: 2 }
+  ]);
+  assert.equal(weighted[0], 'Pop');
+
+  // Generic/unclassified source tags do not win
+  assert.deepEqual(W.inferMultiGenres('Artist', 'Song', ['Music', 'Other', 'Trend', 'Remix', 'Bass', 'All', 'Unknown']), ['Other']);
+
+  // Phonk + Remix/Slowed/Electronic keywords
+  const phonk = W.inferMultiGenres('Kordhell', 'Murder In My Mind (Slowed + Reverb)', ['Music', 'Other']);
+  assert.ok(phonk.includes('Phonk'));
+  assert.ok(phonk.includes('Electronic'));
+  const remix = W.inferMultiGenres('Some Artist', 'Some Song (Remix)', []);
+  assert.ok(remix.includes('Electronic'));
+  const funk = W.inferMultiGenres('MC GW', 'Montagem Coral (Baile Funk)', []);
+  assert.ok(funk.includes('Funk'));
+
+  // Persian terms/tags map to mini-app compatible labels
+  assert.deepEqual(W.inferMultiGenres('Hichkas', 'Ye Mosht Sarbaz', ['persian', 'rap farsi']), ['Persian Rap']);
+  assert.ok(W.inferMultiGenres('Artist', 'Track', ['persian pop', 'pop farsi']).includes('Persian Pop'));
+  assert.ok(W.inferMultiGenres('Artist', 'Track', ['sonati']).includes('Persian Traditional'));
+  assert.ok(W.inferMultiGenres('Artist', 'آهنگ فارسی', []).includes('Persian Pop'));
+  assert.ok(W.inferLocalStrongGenres('Kordhell', 'Murder In My Mind').includes('Phonk'));
+  assert.ok(!W.inferLocalStrongGenres('Artist', 'Song (Remix)').length, 'remix is weak cue so external APIs still run');
+});
+
+test('collectGenreSignals does not stop at a generic iTunes tag, verifies results, strips markers, and respects budget', async () => {
+  W.resetSpotifyTokenCache();
+  const fetched = [];
+  const mock = installFetch((u) => {
+    fetched.push(u);
+    if (u.startsWith('https://itunes.apple.com/search')) {
+      assert.ok(u.includes('limit=5'));
+      assert.ok(!/Slowed|Reverb/i.test(decodeURIComponent(u)), 'version markers stripped from iTunes query');
+      return jsonResponse({
+        results: [
+          { artistName: 'Wrong Person', trackName: 'Sandstorm', primaryGenreName: 'Rock' },
+          { artistName: 'Kordhell', trackName: 'Murder In My Mind', primaryGenreName: 'Music' }
+        ]
+      });
+    }
+    if (u.startsWith('https://api.deezer.com/search')) {
+      return jsonResponse({ data: [{ id: 999, title: 'Wrong Song', artist: { name: 'Nope' } }] });
+    }
+    if (u.startsWith('https://api.deezer.com/track/999')) {
+      throw new Error('wrong deezer result must not be fetched');
+    }
+    if (u.includes('method=track.getTopTags')) {
+      return jsonResponse({ toptags: { tag: [{ name: 'seen live', count: 100 }, { name: 'phonk', count: 90 }] } });
+    }
+    if (u.startsWith('https://accounts.spotify.com/api/token')) {
+      return jsonResponse({ access_token: 'tok', expires_in: 3600 });
+    }
+    if (u.startsWith('https://api.spotify.com/v1/search')) {
+      return jsonResponse({ tracks: { items: [] }, artists: { items: [] } });
+    }
+  });
+  try {
+    let spent = 0;
+    const result = await W.collectGenreSignals('Kordhell', 'Murder In My Mind (Slowed + Reverb)', {
+      env: {},
+      C: { LASTFM: 'lf', SP_ID: 'id', SP_SEC: 'sec' },
+      canFetch: (cost) => spent + cost <= 10,
+      onFetch: (cost) => { spent += cost; }
+    });
+    assert.ok(result.genres.includes('Phonk'), 'Found Phonk from later source after generic Music tag');
+    assert.ok(!result.genres.includes('Rock'), 'wrong first iTunes result rejected');
+    assert.ok(!result.genres.includes('Music'));
+    assert.ok(fetched.some((u) => u.includes('method=track.getTopTags')), 'continued to Last.fm after generic iTunes tag');
+    assert.ok(spent <= 10);
+    assert.equal(result.requests, spent);
+  } finally {
+    mock.restore();
+    W.resetSpotifyTokenCache();
+  }
+});
+
+test('AI fallback receives partial context and output is strictly validated against allowed genres', async () => {
+  assert.deepEqual(W.parseAiGenreResponse('Phonk, NotAGenre, hip hop, lo-fi'), ['Phonk', 'Hip-Hop', 'Lofi']);
+  assert.deepEqual(W.parseAiGenreResponse('<script>alert(1)</script>'), []);
+  let capturedMessages = null;
+  const mock = installFetch(() => jsonResponse({ ok: false }, 404));
+  try {
+    const env = {
+      AI: {
+        async run(model, input) {
+          capturedMessages = input.messages;
+          return { response: 'Persian Rap, not-a-genre, <script>' };
+        }
+      }
+    };
+    const result = await W.collectGenreSignals('Hichkas', 'Ye Mosht Sarbaz', {
+      env,
+      C: {},
+      album: 'Test Album',
+      extraTags: ['Music', 'seen live']
+    });
+    assert.ok(result.usedAI);
+    assert.deepEqual(result.genres, ['Persian Rap']);
+    assert.ok(capturedMessages);
+    assert.ok(capturedMessages[0].content.includes('Phonk'));
+    assert.ok(capturedMessages[0].content.includes('Persian Rap'));
+    const userMsg = capturedMessages[1].content;
+    assert.ok(userMsg.includes('Artist: Hichkas'));
+    assert.ok(userMsg.includes('Title: Ye Mosht Sarbaz'));
+    assert.ok(userMsg.includes('Album: Test Album'));
+    assert.ok(userMsg.includes('seen live'));
+  } finally {
+    mock.restore();
+  }
+});
+
+test('processAutoGenreWave uses the verified multi-source pipeline end-to-end', async () => {
+  const db = new D1Adapter();
+  const env = { MY_DB: db, BOT_TOKEN: 'test-token', LASTFM_API_KEY: 'lf', SPOTIFY_CLIENT_ID: 'id', SPOTIFY_CLIENT_SECRET: 'sec' };
+  const mock = installFetch((u) => {
+    if (u.includes('itunes.apple.com')) {
+      return jsonResponse({ results: [{ artistName: 'Kordhell', trackName: 'Murder In My Mind', primaryGenreName: 'Music' }] });
+    }
+    if (u.includes('api.deezer.com')) return jsonResponse({ data: [] });
+    if (u.includes('method=track.getTopTags')) {
+      return jsonResponse({ toptags: { tag: [{ name: 'seen live', count: 100 }, { name: 'phonk', count: 90 }] } });
+    }
+    if (u.includes('accounts.spotify.com')) return jsonResponse({ access_token: 't', expires_in: 3600 });
+    if (u.includes('api.spotify.com')) return jsonResponse({ tracks: { items: [] }, artists: { items: [] } });
+  });
+  try {
+    await W.handleBotRequest(new Request('https://grove.test/webhook', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    }), env);
+    insertSong(env, { file_id: 'wave-1', title: 'Murder In My Mind', artist: 'Kordhell', genre: 'Other' });
+    W.resetSpotifyTokenCache();
+    const job = {
+      chatId: 1113439693, messageId: 888, lang: 'fa', status: 'running',
+      processedTotal: 0, categorizedTotal: 0, localMatchedTotal: 0, otherTotal: 0,
+      remainingAfter: 1, startedAt: Date.now() - 1000, updatedAt: Date.now(), initialQueued: 1
+    };
+    await W.processAutoGenreWave(env, { job, lang: 'fa', maxWaveTracks: 10 });
+    const row = db.db.prepare('SELECT genre FROM songs WHERE file_id=?').get('wave-1');
+    assert.ok(String(row.genre).includes('Phonk'), 'wave should save Phonk from later source, got: ' + row.genre);
+    assert.notEqual(row.genre, 'Other');
+  } finally {
+    mock.restore();
+    W.resetSpotifyTokenCache();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 3. Duplicate audio detection & update flow
+// ---------------------------------------------------------------------------
+
+test('findExistingSongForAudio matches by file_id, file_unique_id, and songKey', async () => {
+  const env = { MY_DB: new D1Adapter(), BOT_TOKEN: 'test-token' };
+  createSongsTables(env);
+  insertSong(env, {
+    file_id: 'FILE-1', file_unique_id: 'UNIQ-1', title: 'Song One', artist: 'Artist One',
+    genre: 'Phonk', channel_msg_id: 900, album: 'Album One'
+  });
+
+  const byFile = await W.findExistingSongForAudio({ file_id: 'FILE-1', file_unique_id: 'OTHER', performer: 'X', title: 'Y' }, env);
+  assert.equal(byFile.matchType, 'file_id');
+  assert.equal(byFile.song.title, 'Song One');
+
+  const byUnique = await W.findExistingSongForAudio({ file_id: 'NEW-FILE', file_unique_id: 'UNIQ-1', performer: 'X', title: 'Y' }, env);
+  assert.equal(byUnique.matchType, 'file_unique_id');
+  assert.equal(byUnique.song.file_id, 'FILE-1');
+
+  const byKey = await W.findExistingSongForAudio({ file_id: 'NEW-2', file_unique_id: 'UNIQ-2', performer: 'artist one', title: 'song one' }, env);
+  assert.equal(byKey.matchType, 'song_key');
+  assert.equal(byKey.song.file_id, 'FILE-1');
+
+  const none = await W.findExistingSongForAudio({ file_id: 'NEW-3', file_unique_id: 'UNIQ-3', performer: 'Different', title: 'Different' }, env);
+  assert.equal(none, null);
+});
+
+test('normal duplicate upload shows existing-song actions without inserting a new row/post; version_add mode still adds a version', async () => {
+  const db = new D1Adapter();
+  const env = { MY_DB: db, BOT_TOKEN: 'test-token' };
+  const adminId = 1113439693;
+  const mock = installFetch((u, body) => {
+    if (u.includes('itunes.apple.com')) return jsonResponse({ results: [] });
+    if (u.includes('api.deezer.com')) return jsonResponse({ data: [] });
+    if (u.includes('ws.audioscrobbler.com')) return jsonResponse({ toptags: { tag: [] } });
+  });
+  try {
+    // Initialize full schema with an empty update
+    const initRes = await W.handleBotRequest(new Request('https://grove.test/webhook', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    }), env);
+    assert.equal(initRes.status, 200);
+
+    insertSong(env, {
+      file_id: 'PARENT-F', file_unique_id: 'PARENT-U', title: 'Parent Song', artist: 'Parent Artist',
+      genre: 'Phonk', channel_msg_id: 555, source: 'channel'
+    });
+    const parentKey = W.getSongKey('Parent Artist', 'Parent Song');
+
+    // Version-add mode must NOT be hijacked by duplicate detection (even with same file_id)
+    db.db.prepare('INSERT INTO user_states(chat_id,lang,state_type,payload) VALUES(?,?,?,?)').run(
+      adminId, 'fa', 'version',
+      JSON.stringify({ key: parentKey, origAudioMsgId: 321, origKeyboard: { inline_keyboard: [] }, parentSongId: 1, parentFileId: 'PARENT-F', channelMessageId: 555 })
+    );
+    mock.calls.length = 0;
+    const versionRes = await W.handleBotRequest(new Request('https://grove.test/webhook', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: {
+          message_id: 10, date: 1700000000,
+          chat: { id: adminId, type: 'private' },
+          from: { id: adminId },
+          audio: { file_id: 'PARENT-F', file_unique_id: 'PARENT-U', performer: 'Parent Artist', title: 'Parent Song', file_name: 'parent.mp3' }
+        }
+      })
+    }), env);
+    assert.equal(versionRes.status, 200);
+    const vCount = db.db.prepare('SELECT COUNT(*) AS c FROM versions WHERE song_key=?').get(parentKey).c;
+    assert.equal(vCount, 1, 'version inserted in version_add mode');
+    assert.equal(db.db.prepare('SELECT COUNT(*) AS c FROM songs').get().c, 1, 'no duplicate song row');
+    assert.ok(!mock.calls.some((c) => c.url.endsWith('/sendMessage') && String(c.body && c.body.text || '').includes('از قبل در کتابخانه')), 'no duplicate notice in version mode');
+    assert.ok(mock.calls.some((c) => c.url.endsWith('/editMessageReplyMarkup') && c.body.chat_id === '@Grove_street_music'), 'channel post synced after version add');
+
+    // Normal mode with same audio (matched by file_unique_id, fresh file_id) -> duplicate notice, no new row/post
+    db.db.prepare('DELETE FROM user_states WHERE chat_id=?').run(adminId);
+    mock.calls.length = 0;
+    const dupRes = await W.handleBotRequest(new Request('https://grove.test/webhook', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: {
+          message_id: 11, date: 1700000100,
+          chat: { id: adminId, type: 'private' },
+          from: { id: adminId },
+          audio: { file_id: 'FRESH-F', file_unique_id: 'PARENT-U', performer: 'Updated Artist', title: 'Updated Title', file_name: 'parent.mp3' }
+        }
+      })
+    }), env);
+    assert.equal(dupRes.status, 200);
+    assert.equal(db.db.prepare('SELECT COUNT(*) AS c FROM songs').get().c, 1, 'no new songs row inserted');
+    assert.equal(db.db.prepare('SELECT COUNT(*) AS c FROM pending_posts').get().c, 0, 'no pending post created');
+    const dupMsg = mock.calls.find((c) => c.url.endsWith('/sendMessage') && String(c.body && c.body.text || '').includes('از قبل در کتابخانه'));
+    assert.ok(dupMsg, 'duplicate notice sent');
+    assert.ok(dupMsg.body.text.includes('Parent Song'));
+    assert.ok(dupMsg.body.text.includes('Parent Artist'));
+    assert.ok(dupMsg.body.text.includes('Phonk'));
+    assert.ok(dupMsg.body.text.includes('در کانال پست شده'));
+    const buttons = dupMsg.body.reply_markup.inline_keyboard.flat();
+    const callbacks = buttons.map((b) => b.callback_data).filter(Boolean);
+    assert.ok(callbacks.some((d) => d.startsWith('dupupd-')));
+    assert.ok(callbacks.some((d) => d.startsWith('dupedit-')));
+    assert.ok(callbacks.some((d) => d.startsWith('dupgenre-')));
+    assert.ok(callbacks.includes('addver-' + parentKey));
+    assert.ok(callbacks.includes('manver-' + parentKey), 'manage versions shown because version exists');
+    assert.ok(callbacks.includes('syncver-' + parentKey));
+    assert.ok(!mock.calls.some((c) => c.url.endsWith('/sendAudio')), 'not treated as new audio post');
+
+    // Tapping "Update details from file" safely updates the existing row (no duplicate)
+    const token = callbacks.find((d) => d.startsWith('dupupd-')).slice('dupupd-'.length);
+    mock.restore();
+    const mock2 = installFetch((u) => {
+      if (u.includes('itunes.apple.com')) {
+        return jsonResponse({
+          results: [{ artistName: 'Updated Artist', trackName: 'Updated Title', primaryGenreName: 'Funk', collectionName: 'New Album', artworkUrl100: 'https://img.test/100x100bb.jpg' }]
+        });
+      }
+      if (u.includes('api.deezer.com')) return jsonResponse({ data: [] });
+    });
+    try {
+      mock2.calls.length = 0;
+      const cbRes = await W.handleBotRequest(new Request('https://grove.test/webhook', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          callback_query: {
+            id: 'cb-1',
+            from: { id: adminId },
+            message: { message_id: 812, chat: { id: adminId, type: 'private' } },
+            data: 'dupupd-' + token
+          }
+        })
+      }), env);
+      assert.equal(cbRes.status, 200);
+      const row = db.db.prepare('SELECT * FROM songs WHERE file_id=?').get('PARENT-F');
+      assert.equal(row.artist, 'Updated Artist');
+      assert.equal(row.title, 'Updated Title');
+      assert.equal(row.album, 'New Album');
+      assert.equal(row.genre, 'Funk');
+      assert.equal(row.file_unique_id, 'PARENT-U');
+      assert.equal(db.db.prepare('SELECT COUNT(*) AS c FROM songs').get().c, 1, 'still no duplicate row');
+      assert.ok(mock2.calls.some((c) => c.url.endsWith('/answerCallbackQuery') && c.body.callback_query_id === 'cb-1'));
+    } finally {
+      mock2.restore();
+    }
+  } finally {
+    mock.restore();
+  }
+});
