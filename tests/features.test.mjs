@@ -703,6 +703,213 @@ test('processAutoGenreWave enriches a single verified genre with AI up to the 7-
 });
 
 // ---------------------------------------------------------------------------
+// 2b. Minimum 4 genres target (max 7)
+// ---------------------------------------------------------------------------
+
+function genreEnvWithAi(replies) {
+  const calls = [];
+  const queue = Array.isArray(replies) ? replies.slice() : [replies];
+  return {
+    calls,
+    env: {
+      AI: {
+        async run(model, input) {
+          calls.push(input.messages);
+          const reply = queue.length > 1 ? queue.shift() : queue[0];
+          return { response: reply };
+        }
+      }
+    }
+  };
+}
+
+function assertGenreList(list, label) {
+  assert.ok(list.length >= 4 && list.length <= 7, label + ' has 4..7 genres: ' + list.join(', '));
+  assert.equal(new Set(list.map((g) => g.toLowerCase())).size, list.length, label + ' is deduplicated');
+  assert.ok(list.every((g) => W.ALLOWED_GENRES.includes(g)), label + ' uses only ALLOWED_GENRES: ' + list.join(', '));
+}
+
+test('genre target constants keep the 7-genre cap and set minimum target to 4', () => {
+  assert.equal(W.MAX_OUTPUT_GENRES, 7);
+  assert.equal(W.MIN_TARGET_GENRES, 4);
+  assert.equal(W.getAiGenreAskRange(0).min, 4);
+  assert.equal(W.getAiGenreAskRange(1).min, 3);
+  assert.equal(W.getAiGenreAskRange(2).min, 2);
+  assert.equal(W.getAiGenreAskRange(3).min, 1);
+  assert.equal(W.getAiGenreAskRange(4), null);
+  assert.equal(W.getAiGenreAskRange(7), null);
+});
+
+test('0 verified genres + AI reaches at least 4 genres and still caps at 7', async () => {
+  const mock = installFetch(() => jsonResponse({ ok: false }, 404));
+  try {
+    const full = genreEnvWithAi('Pop, Rock, Electronic, Hip-Hop, R&B, Lofi, Rap, Funk, Phonk');
+    const resFull = await W.collectGenreSignals('Neutral Singer', 'Quiet Night', { env: full.env, C: {} });
+    assert.equal(resFull.usedAI, true);
+    assertGenreList(resFull.genres, '0 verified + AI (full reply)');
+    assert.equal(resFull.genres.length, 7, 'capped at 7 even when AI returns more');
+    assert.equal(full.calls.length, 1, 'no retry needed when AI already filled the list');
+    const sysFull = full.calls[0][0].content;
+    assert.ok(sysFull.includes('4-5'), 'asks AI for 4-5 genres: ' + sysFull);
+    assert.ok(sysFull.includes('at least 4'), 'prompt states the minimum target');
+    assert.ok(!full.calls[0][1].content.includes('Already detected'), 'no verified context when 0 verified');
+
+    const exact = genreEnvWithAi('Pop, Rock, Electronic, Hip-Hop');
+    const resExact = await W.collectGenreSignals('Neutral Singer', 'Quiet Night', { env: exact.env, C: {} });
+    assert.equal(resExact.usedAI, true);
+    assert.equal(resExact.genres.length, 4, 'reaches exactly 4 when AI returns 4 valid genres');
+    assertGenreList(resExact.genres, '0 verified + AI (exact 4)');
+    assert.equal(exact.calls.length, 1);
+  } finally {
+    mock.restore();
+  }
+});
+
+test('1 verified genre + AI adds at least 3 AI genres to reach 4 (cap 7)', async () => {
+  const mock = installFetch(() => jsonResponse({ ok: false }, 404));
+  try {
+    const ai = genreEnvWithAi('Electronic, Rock, Lofi');
+    const res = await W.collectGenreSignals('Neutral Singer', 'Quiet Night', {
+      env: ai.env, C: {}, extraTags: ['Pop']
+    });
+    assert.equal(res.usedAI, true);
+    assertGenreList(res.genres, '1 verified + AI');
+    assert.equal(res.genres.length, 4);
+    assert.equal(res.genres[0], 'Pop', 'verified genre stays first');
+    assert.equal(res.aiGenres.length, 3, 'AI added 3 distinct genres');
+    assert.equal(ai.calls.length, 1);
+    assert.ok(ai.calls[0][0].content.includes('3-4'), 'asks AI for 3-4 genres when only 1 verified');
+    assert.ok(ai.calls[0][1].content.includes('Pop'), 'verified genre sent as excluded context');
+  } finally {
+    mock.restore();
+  }
+});
+
+test('2 verified genres + AI adds at least 2 AI genres to reach 4 (cap 7)', async () => {
+  const mock = installFetch(() => jsonResponse({ ok: false }, 404));
+  try {
+    const ai = genreEnvWithAi('Electronic, Hip-Hop');
+    const res = await W.collectGenreSignals('Neutral Singer', 'Quiet Night', {
+      env: ai.env, C: {}, extraTags: ['Pop', 'Rock']
+    });
+    assert.equal(res.usedAI, true);
+    assertGenreList(res.genres, '2 verified + AI');
+    assert.equal(res.genres.length, 4);
+    assert.deepEqual(res.genres.slice(0, 2), ['Pop', 'Rock'], 'verified genres stay first and intact');
+    assert.equal(res.aiGenres.length, 2, 'AI added 2 distinct genres');
+    assert.equal(ai.calls.length, 1);
+    assert.ok(ai.calls[0][0].content.includes('2-3'), 'asks AI for 2-3 genres when 2 verified');
+    assert.ok(ai.calls[0][1].content.includes('Pop') && ai.calls[0][1].content.includes('Rock'));
+  } finally {
+    mock.restore();
+  }
+});
+
+test('3 verified genres + AI adds at least 1 AI genre to reach 4 (cap 7)', async () => {
+  const mock = installFetch(() => jsonResponse({ ok: false }, 404));
+  try {
+    const ai = genreEnvWithAi('Hip-Hop');
+    const res = await W.collectGenreSignals('Neutral Singer', 'Quiet Night', {
+      env: ai.env, C: {}, extraTags: ['Pop', 'Rock', 'Electronic']
+    });
+    assert.equal(res.usedAI, true);
+    assertGenreList(res.genres, '3 verified + AI');
+    assert.equal(res.genres.length, 4);
+    assert.deepEqual(res.genres.slice(0, 3), ['Pop', 'Rock', 'Electronic'], 'verified genres stay first and intact');
+    assert.equal(res.aiGenres.length, 1, 'AI added 1 distinct genre');
+    assert.equal(ai.calls.length, 1);
+    assert.ok(ai.calls[0][0].content.includes('1-2'), 'asks AI for 1-2 genres when 3 verified');
+  } finally {
+    mock.restore();
+  }
+});
+
+test('4+ verified genres stay intact, skip AI, and remain capped at 7', async () => {
+  const mock = installFetch(() => jsonResponse({ ok: false }, 404));
+  try {
+    const verified = ['Phonk', 'Funk', 'Hip-Hop', 'Pop', 'Rap', 'Electronic', 'Rock', 'R&B', 'Lofi'];
+    const ai = genreEnvWithAi('Persian Pop, Persian Rap');
+    const res = await W.collectGenreSignals('Neutral Singer', 'Quiet Night', {
+      env: ai.env, C: {}, extraTags: verified
+    });
+    assert.equal(res.usedAI, false, 'AI not used once 4+ verified genres exist');
+    assert.equal(ai.calls.length, 0, 'AI is not called for 4+ verified genres');
+    assert.equal(res.genres.length, 7, 'still capped at 7');
+    assert.equal(new Set(res.genres).size, 7, 'deduplicated');
+    assert.ok(res.genres.every((g) => verified.includes(g)), 'keeps only verified genres intact');
+  } finally {
+    mock.restore();
+  }
+});
+
+test('AI enrichment retries once with remaining detected genres and never fabricates junk', async () => {
+  const mock = installFetch(() => jsonResponse({ ok: false }, 404));
+  try {
+    const ai = genreEnvWithAi(['Pop, Rock', 'Electronic, NotAGenre, Pop, Hip-Hop']);
+    const res = await W.collectGenreSignals('Neutral Singer', 'Quiet Night', { env: ai.env, C: {} });
+    assert.equal(ai.calls.length, 2, 'one deterministic retry after a short/invalid first reply');
+    assertGenreList(res.genres, 'retry enrichment');
+    assert.equal(res.genres.length, 4);
+    for (const g of ['Pop', 'Rock', 'Electronic', 'Hip-Hop']) {
+      assert.ok(res.genres.includes(g), 'expected ' + g + ', got ' + res.genres.join(', '));
+    }
+    assert.ok(!res.genres.includes('NotAGenre'), 'invalid token dropped');
+    const retryPrompt = ai.calls[1][1].content;
+    assert.ok(retryPrompt.includes('Pop') && retryPrompt.includes('Rock'), 'retry passes already-detected genres');
+    assert.ok(ai.calls[1][0].content.includes('2-3'), 'retry asks only for what is still needed (2-3)');
+
+    // Duplicate/invalid-only replies must not produce fabricated genres.
+    const dupAi = genreEnvWithAi('Pop, NotAGenre');
+    const dupRes = await W.collectGenreSignals('Neutral Singer', 'Quiet Night', {
+      env: dupAi.env, C: {}, extraTags: ['Pop']
+    });
+    assert.equal(dupAi.calls.length, 2, 'one retry then stops');
+    assert.equal(dupRes.usedAI, false, 'no new valid genre means AI not counted as used');
+    assert.deepEqual(dupRes.aiGenres, [], 'duplicate and invalid AI tokens are rejected');
+    assert.deepEqual(dupRes.genres, ['Pop'], 'keeps verified genre without random filler');
+  } finally {
+    mock.restore();
+  }
+});
+
+test('applyDuplicateMetadataUpdate applies the 4-genre minimum with AI and the 7 cap', async () => {
+  const db = new D1Adapter();
+  const ai = genreEnvWithAi('Electronic, Rock, Lofi');
+  const env = { MY_DB: db, BOT_TOKEN: 'test-token', AI: ai.env.AI };
+  createSongsTables(env);
+  insertSong(env, {
+    file_id: 'DUP-GENRE-F', file_unique_id: 'DUP-GENRE-U', title: 'Dup Track', artist: 'Dup Artist',
+    genre: 'Other', channel_msg_id: null, album: ''
+  });
+  const mock = installFetch((u) => {
+    if (u.includes('itunes.apple.com')) {
+      return jsonResponse({
+        results: [{ artistName: 'Dup Artist', trackName: 'Dup Track', primaryGenreName: 'Pop', collectionName: 'Dup Album', artworkUrl100: 'https://img.test/100x100bb.jpg' }]
+      });
+    }
+    if (u.includes('api.deezer.com')) return jsonResponse({ data: [] });
+  });
+  try {
+    const existing = db.db.prepare('SELECT rowid AS id, * FROM songs WHERE file_id=?').get('DUP-GENRE-F');
+    const result = await W.applyDuplicateMetadataUpdate(existing, {
+      incoming: { artist: 'Dup Artist', title: 'Dup Track' },
+      fileUniqueId: 'DUP-GENRE-U'
+    }, env);
+    assert.equal(result.ok, true);
+    const row = db.db.prepare('SELECT * FROM songs WHERE file_id=?').get('DUP-GENRE-F');
+    const parts = String(row.genre).split(',').map((g) => g.trim()).filter(Boolean);
+    assert.equal(ai.calls.length, 1, 'AI called when duplicate update finds only 1 verified genre');
+    assert.ok(ai.calls[0][0].content.includes('3-4'), 'duplicate path asks for 3-4 genres');
+    assertGenreList(parts, 'duplicate update genres');
+    assert.equal(parts.length, 4);
+    assert.equal(parts[0], 'Pop', 'verified iTunes genre stays first');
+    assert.ok(parts.includes('Electronic') && parts.includes('Rock') && parts.includes('Lofi'), 'AI genres saved');
+  } finally {
+    mock.restore();
+  }
+});
+
+// ---------------------------------------------------------------------------
 // 3. Duplicate audio detection & update flow
 // ---------------------------------------------------------------------------
 
