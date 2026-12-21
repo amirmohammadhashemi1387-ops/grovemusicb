@@ -133,6 +133,13 @@ test('syncChannelVersionButton adds and removes the channel Other Versions butto
     assert.ok(flat0.some((b) => b.url === 'https://t.me/Grove_street_music'), 'Join button kept');
     assert.ok(flat0.some((b) => b.url === 'https://t.me/grovemusicbot?startapp=song_1'), 'Mini Player button kept');
     assert.ok(!flat0.some((b) => b.url && b.url.includes('start=ver_')), 'no Other Versions button when 0 versions');
+    // editMessageReplyMarkup payload must carry the same styled buttons as channelKeyboard()
+    assert.deepEqual(c0[0].body.reply_markup, {
+      inline_keyboard: [[
+        { text: '📢 Join', url: 'https://t.me/Grove_street_music', style: 'success' },
+        { text: '🟣 Mini Player', url: 'https://t.me/grovemusicbot?startapp=song_1', style: 'primary' }
+      ]]
+    }, 'sync base buttons keep success/primary styles');
 
     // Add a version: button must appear
     db.db.prepare('INSERT INTO versions(version_id,song_key,label,file_id) VALUES(?,?,?,?)')
@@ -149,6 +156,16 @@ test('syncChannelVersionButton adds and removes the channel Other Versions butto
     assert.equal(other.text, '🎵 Other Versions');
     assert.ok(flat1.some((b) => b.url === 'https://t.me/Grove_street_music'));
     assert.ok(flat1.some((b) => b.url === 'https://t.me/grovemusicbot?startapp=song_1'));
+    assert.equal(other.style, 'success', 'Other Versions button keeps success style');
+    assert.deepEqual(c1[0].body.reply_markup, {
+      inline_keyboard: [
+        [
+          { text: '📢 Join', url: 'https://t.me/Grove_street_music', style: 'success' },
+          { text: '🟣 Mini Player', url: 'https://t.me/grovemusicbot?startapp=song_1', style: 'primary' }
+        ],
+        [{ text: '🎵 Other Versions', url: 'https://t.me/grovemusicbot?start=ver_' + key, style: 'success' }]
+      ]
+    }, 'sync payload matches channelKeyboard() with success/primary/success styles');
 
     // Remove the last version: button must be removed
     db.db.prepare('DELETE FROM versions WHERE song_key=?').run(key);
@@ -615,6 +632,11 @@ test('normal duplicate upload shows existing-song actions without inserting a ne
     assert.ok(dupMsg.body.text.includes('Phonk'));
     assert.ok(dupMsg.body.text.includes('در کانال پست شده'));
     const buttons = dupMsg.body.reply_markup.inline_keyboard.flat();
+    const viewBtn = buttons.find((b) => b.url === 'https://t.me/Grove_street_music/555');
+    assert.ok(viewBtn, 'View in Channel URL button points to the exact channel post');
+    assert.equal(viewBtn.text, '📢 مشاهده در کانال');
+    assert.equal(viewBtn.style, 'success');
+    assert.equal(dupMsg.body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/Grove_street_music/555', 'View in Channel button is placed first');
     const callbacks = buttons.map((b) => b.callback_data).filter(Boolean);
     assert.ok(callbacks.some((d) => d.startsWith('dupupd-')));
     assert.ok(callbacks.some((d) => d.startsWith('dupedit-')));
@@ -660,6 +682,49 @@ test('normal duplicate upload shows existing-song actions without inserting a ne
     } finally {
       mock2.restore();
     }
+  } finally {
+    mock.restore();
+  }
+});
+
+test('duplicate upload omits View in Channel button when the song is not posted to the channel', async () => {
+  const db = new D1Adapter();
+  const env = { MY_DB: db, BOT_TOKEN: 'test-token' };
+  const adminId = 1113439693;
+  const mock = installFetch((u) => {
+    if (u.includes('itunes.apple.com')) return jsonResponse({ results: [] });
+    if (u.includes('api.deezer.com')) return jsonResponse({ data: [] });
+    if (u.includes('ws.audioscrobbler.com')) return jsonResponse({ toptags: { tag: [] } });
+  });
+  try {
+    const initRes = await W.handleBotRequest(new Request('https://grove.test/webhook', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    }), env);
+    assert.equal(initRes.status, 200);
+    insertSong(env, {
+      file_id: 'UNPOSTED-F', file_unique_id: 'UNPOSTED-U', title: 'Unposted Song', artist: 'Unposted Artist',
+      genre: 'Phonk', channel_msg_id: null, source: 'library'
+    });
+    mock.calls.length = 0;
+    const dupRes = await W.handleBotRequest(new Request('https://grove.test/webhook', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: {
+          message_id: 21, date: 1700000200,
+          chat: { id: adminId, type: 'private' },
+          from: { id: adminId },
+          audio: { file_id: 'UNPOSTED-F', file_unique_id: 'UNPOSTED-U', performer: 'Unposted Artist', title: 'Unposted Song', file_name: 'unposted.mp3' }
+        }
+      })
+    }), env);
+    assert.equal(dupRes.status, 200);
+    const dupMsg = mock.calls.find((c) => c.url.endsWith('/sendMessage') && String(c.body && c.body.text || '').includes('از قبل در کتابخانه'));
+    assert.ok(dupMsg, 'duplicate notice sent');
+    assert.ok(dupMsg.body.text.includes('هنوز در کانال پست نشده'));
+    const buttons = dupMsg.body.reply_markup.inline_keyboard.flat();
+    assert.ok(!buttons.some((b) => b.url && b.url.startsWith('https://t.me/Grove_street_music/')), 'no View in Channel button for unposted song');
+    assert.ok(!buttons.some((b) => b.text && b.text.includes('مشاهده در کانال')), 'no View in Channel label');
+    assert.ok(!buttons.some((b) => b.callback_data === 'syncver-' + W.getSongKey('Unposted Artist', 'Unposted Song')), 'no sync channel button for unposted song');
   } finally {
     mock.restore();
   }

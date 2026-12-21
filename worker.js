@@ -2685,6 +2685,7 @@ const DUP_SONG_TEXT = {
     btn_addver: '➕ افزودن نسخه',
     btn_manver: '🗑 مدیریت نسخه‌ها',
     btn_sync: '🔄 سینک دکمه کانال',
+    btn_view_channel: '📢 مشاهده در کانال',
     updated_ok: '✅ جزئیات آهنگ از فایل جدید آپدیت شد.',
     updated_nothing: 'ℹ️ تغییری در جزئیات پیدا نشد، اما ژانر/کاور بررسی شد.',
     edit_prompt: '✏️ عنوان و خواننده جدید را در قالب <code>Artist - Title</code> بفرستید.\nبرای لغو /cancel را بزنید.',
@@ -2714,6 +2715,7 @@ const DUP_SONG_TEXT = {
     btn_addver: '➕ Add version',
     btn_manver: '🗑 Manage versions',
     btn_sync: '🔄 Sync channel button',
+    btn_view_channel: '📢 View in Channel',
     updated_ok: '✅ Song details updated from the new file.',
     updated_nothing: 'ℹ️ No detail changed, but genre/artwork was checked.',
     edit_prompt: '✏️ Send the new title and artist as <code>Artist - Title</code>.\nSend /cancel to abort.',
@@ -2743,6 +2745,7 @@ const DUP_SONG_TEXT = {
     btn_addver: '➕ Добавить версию',
     btn_manver: '🗑 Управлять версиями',
     btn_sync: '🔄 Синхронизировать кнопку канала',
+    btn_view_channel: '📢 Открыть в канале',
     updated_ok: '✅ Детали трека обновлены из нового файла.',
     updated_nothing: 'ℹ️ Детали не изменились, но жанр/обложка проверены.',
     edit_prompt: '✏️ Отправьте новые название и исполнителя в формате <code>Artist - Title</code>.\nДля отмены отправьте /cancel.',
@@ -2772,6 +2775,7 @@ const DUP_SONG_TEXT = {
     btn_addver: '➕ إضافة نسخة',
     btn_manver: '🗑 إدارة النسخ',
     btn_sync: '🔄 مزامنة زر القناة',
+    btn_view_channel: '📢 عرض في القناة',
     updated_ok: '✅ تم تحديث تفاصيل الأغنية من الملف الجديد.',
     updated_nothing: 'ℹ️ لم يتغير شيء، لكن تم فحص النوع/الغلاف.',
     edit_prompt: '✏️ أرسل العنوان والفنان الجديدين بالصيغة <code>Artist - Title</code>.\nأرسل /cancel للإلغاء.',
@@ -2853,6 +2857,9 @@ async function handleDuplicateAudioNotice(chatId, m, incomingMeta, duplicate, or
   if (changed) lines.push('', tD.meta_diff);
   lines.push('', tD.genre_hint, '<code>/setgenre #' + Number(song.id || 0) + ' | ' + (l === 'fa' ? 'ژانر' : 'Genre') + '</code>');
   const kbRows = [];
+  if (hasChannel && CHANNEL_USERNAME) {
+    kbRows.push([btn(tD.btn_view_channel, { url: buildChannelLink(Number(song.channel_msg_id)) }, 'success')]);
+  }
   kbRows.push([btn(tD.btn_update, { callback_data: 'dupupd-' + token }, 'success')]);
   kbRows.push([
     btn(tD.btn_edit, { callback_data: 'dupedit-' + token }, 'primary'),
