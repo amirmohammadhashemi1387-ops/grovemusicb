@@ -217,6 +217,32 @@ test('syncChannelVersionButton ignores "message is not modified" and warns on ot
   }
 });
 
+test('syncChannelVersionButton does not retry stripped styles when Telegram says message is not modified', async () => {
+  const db = new D1Adapter();
+  const env = { MY_DB: db, BOT_TOKEN: 'test-token' };
+  createSongsTables(env);
+  insertSong(env, { file_id: 'f-style', title: 'Styled Song', artist: 'Styled Artist', channel_msg_id: 88 });
+  const key = W.getSongKey('Styled Artist', 'Styled Song');
+  const mock = installFetch((u) => {
+    if (u.endsWith('/editMessageReplyMarkup')) {
+      return jsonResponse({
+        ok: false, error_code: 400,
+        description: 'Bad Request: message is not modified: specified new message content and reply markup are exactly the same'
+      }, 400);
+    }
+  });
+  try {
+    const updated = await W.syncChannelVersionButton(key, env);
+    assert.equal(updated, 0);
+    const calls = mock.calls.filter((c) => c.url.endsWith('/editMessageReplyMarkup'));
+    assert.equal(calls.length, 1, 'must not retry editMessageReplyMarkup with stripped styles');
+    const flat = calls[0].body.reply_markup.inline_keyboard.flat();
+    assert.deepEqual(flat.map((b) => b.style), ['success', 'primary'], 'button styles remain untouched');
+  } finally {
+    mock.restore();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // 2. Genre detection upgrades
 // ---------------------------------------------------------------------------

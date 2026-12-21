@@ -646,7 +646,9 @@ async function tgApi(m, p, env) {
   };
   let payload = applyActiveChatTopic(m, p);
   let res = await doCall(payload);
-  if (!res.data.ok && payload && payload.reply_markup && Array.isArray(payload.reply_markup.inline_keyboard)) {
+  const errDesc = String((res.data && res.data.description) || '');
+  const isStyleError = /\bstyle\b/i.test(errDesc) && !/message is not modified/i.test(errDesc);
+  if (!res.data.ok && isStyleError && payload && payload.reply_markup && Array.isArray(payload.reply_markup.inline_keyboard)) {
     const hasStyledBtn = payload.reply_markup.inline_keyboard.some(
       (row) => Array.isArray(row) && row.some((b) => b && typeof b === 'object' && 'style' in b)
     );
