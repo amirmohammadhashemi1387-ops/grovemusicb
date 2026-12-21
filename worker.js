@@ -989,8 +989,10 @@ export const ALLOWED_GENRES = [
 ];
 const ALLOWED_GENRE_LOOKUP = new Map(ALLOWED_GENRES.map((g) => [g.toLowerCase(), g]));
 export const MAX_OUTPUT_GENRES = 7;
-// Ask AI for 2-3 additional complementary genres while verified sources gave fewer than 4.
-export const AI_ENRICH_THRESHOLD = 4;
+// Always enrich up to at least 4 genres while never exceeding the 7-genre cap.
+export const MIN_TARGET_GENRES = 4;
+// Backwards-compatible alias for existing callers/tests.
+export const AI_ENRICH_THRESHOLD = MIN_TARGET_GENRES;
 
 export function mergeVerifiedAndAiGenres(verifiedGenres, inferredGenres, max = MAX_OUTPUT_GENRES) {
   const out = [];
@@ -1005,6 +1007,37 @@ export function mergeVerifiedAndAiGenres(verifiedGenres, inferredGenres, max = M
   for (const g of verifiedGenres || []) add(g);
   for (const g of inferredGenres || []) add(g);
   return out.slice(0, max);
+}
+
+// How many additional distinct complementary genres AI should be asked for so the
+// final list reaches at least MIN_TARGET_GENRES without exceeding max.
+export function getAiGenreAskRange(existingCount = 0, max = MAX_OUTPUT_GENRES) {
+  const have = Math.max(0, Math.min(Number(existingCount) || 0, max));
+  const room = max - have;
+  if (have >= MIN_TARGET_GENRES || room <= 0) return null;
+  const needed = Math.min(MIN_TARGET_GENRES - have, room);
+  return { have, room, needed, min: needed, max: Math.min(needed + 1, room) };
+}
+
+// Keep only canonical ALLOWED_GENRES that are not already present, deduplicated, capped at max.
+export function pickUnusedAllowedGenres(genres, exclude = [], max = MAX_OUTPUT_GENRES) {
+  if (!(max > 0)) return [];
+  const seen = new Set();
+  for (const g of exclude || []) {
+    const key = String(g || '').trim().toLowerCase();
+    if (key) seen.add(key);
+  }
+  const out = [];
+  for (const raw of genres || []) {
+    const key = String(raw || '').trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    const canonical = ALLOWED_GENRE_LOOKUP.get(key);
+    if (!canonical) continue;
+    seen.add(key);
+    out.push(canonical);
+    if (out.length >= max) break;
+  }
+  return out;
 }
 
 export const GENRE_NOISE_TAGS = new Set([
@@ -1562,8 +1595,6 @@ export async function askWorkersAiForGenres(context, opts = {}) {
   const env = opts.env || {};
   const budget = opts.budget || null;
   if (!env || !env.AI || typeof env.AI.run !== 'function') return [];
-  if (budget && !budget.can(1)) return [];
-  if (budget) budget.spend(1);
   const artist = String((context && context.artist) || '').trim();
   const title = String((context && context.title) || '').trim();
   const album = String((context && context.album) || '').trim();
@@ -1572,30 +1603,75 @@ export async function askWorkersAiForGenres(context, opts = {}) {
     const name = item && typeof item === 'object' ? (item.tag || item.name) : item;
     if (name && !UNCLASSIFIED_GENRE_TOKENS.has(String(name).toLowerCase())) rawTags.push(String(name));
   }
+  // Collect every canonical allowed genre already detected so AI never repeats one.
+  const detectedGenres = [];
+  for (const source of [
+    context && context.verifiedGenres,
+    context && context.detectedGenres,
+    context && context.excludeGenres
+  ]) {
+    for (const g of source || []) {
+      const canonical = ALLOWED_GENRE_LOOKUP.get(String(g || '').trim().toLowerCase());
+      if (canonical && !detectedGenres.includes(canonical)) detectedGenres.push(canonical);
+    }
+  }
+  const askRange = getAiGenreAskRange(detectedGenres.length, MAX_OUTPUT_GENRES);
+  if (!askRange) return [];
+  if (budget && !budget.can(1)) return [];
+  if (budget) budget.spend(1);
   const parts = ['Artist: ' + (artist || 'Unknown'), 'Title: ' + (title || 'Unknown')];
   if (album) parts.push('Album: ' + album);
   if (context && context.cleanArtist) parts.push('Clean artist: ' + context.cleanArtist);
   if (context && context.cleanTitle) parts.push('Clean title: ' + context.cleanTitle);
-  const verifiedGenres = [];
-  for (const g of (context && context.verifiedGenres) || []) {
-    if (ALLOWED_GENRES.includes(g) && !verifiedGenres.includes(g)) verifiedGenres.push(g);
-  }
-  if (verifiedGenres.length) parts.push('Verified genre(s) (already detected; do NOT repeat, suggest 2-3 additional distinct complementary genres): ' + verifiedGenres.join(', '));
+  if (detectedGenres.length) parts.push('Already detected genres (do NOT repeat; suggest ' + askRange.min + '-' + askRange.max + ' additional distinct complementary genres): ' + detectedGenres.join(', '));
   if (rawTags.length) parts.push('Other tags/signals: ' + [...new Set(rawTags)].slice(0, 12).join(', '));
   try {
     const ai = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
       messages: [
-        { role: 'system', content: 'You classify music genres. Reply ONLY with 2-3 distinct comma-separated genres ordered from most specific to broader, chosen from: ' + ALLOWED_GENRES.join(', ') + '. When verified genres are provided, do not repeat them: suggest 2-3 additional complementary genres instead. No explanations.' },
+        { role: 'system', content: 'You classify music genres. Reply ONLY with ' + askRange.min + '-' + askRange.max + ' distinct comma-separated genres ordered from most specific to broader, chosen from: ' + ALLOWED_GENRES.join(', ') + '. When genres are already detected, do not repeat them: suggest ' + askRange.min + '-' + askRange.max + ' additional distinct complementary genres instead, so the final list reaches at least ' + MIN_TARGET_GENRES + ' genres (never more than ' + MAX_OUTPUT_GENRES + ' total). No explanations.' },
         { role: 'user', content: parts.join('\n') }
       ],
       temperature: 0.1,
       max_tokens: 48
     });
-    return parseAiGenreResponse(ai && ai.response);
+    const parsed = parseAiGenreResponse(ai && ai.response);
+    return pickUnusedAllowedGenres(parsed, detectedGenres, MAX_OUTPUT_GENRES - detectedGenres.length);
   } catch (e) {
     console.warn('AI genre fallback failed:', e && e.message ? e.message : e);
     return [];
   }
+}
+
+// Ask AI for enough new complementary genres to reach MIN_TARGET_GENRES (max 2 attempts,
+// one deterministic retry when the first reply is short or repeats/invalid tokens).
+export async function enrichGenresWithAi(params = {}) {
+  const env = params.env || {};
+  const budget = params.budget || null;
+  const maxGenres = params.maxGenres || MAX_OUTPUT_GENRES;
+  const verifiedGenres = pickUnusedAllowedGenres(params.verifiedGenres, [], maxGenres);
+  const aiGenres = [];
+  let calls = 0;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const have = verifiedGenres.length + aiGenres.length;
+    if (have >= MIN_TARGET_GENRES || have >= maxGenres) break;
+    if (!env || !env.AI || typeof env.AI.run !== 'function') break;
+    if (budget && !budget.can(1)) break;
+    const detectedGenres = [...verifiedGenres, ...aiGenres].slice(0, maxGenres);
+    const got = await askWorkersAiForGenres({
+      artist: params.artist,
+      title: params.title,
+      album: params.album || '',
+      cleanArtist: params.cleanArtist || '',
+      cleanTitle: params.cleanTitle || '',
+      verifiedGenres,
+      detectedGenres,
+      rawTags: params.rawTags || []
+    }, { env, budget });
+    calls++;
+    const fresh = pickUnusedAllowedGenres(got, detectedGenres, maxGenres - have);
+    for (const g of fresh) if (!aiGenres.includes(g)) aiGenres.push(g);
+  }
+  return { aiGenres, usedAI: aiGenres.length > 0, calls };
 }
 
 // Backwards-compatible alias for callers/tests that use the descriptive name.
@@ -1636,19 +1712,22 @@ export async function collectGenreSignals(artist, title, opts = {}) {
   let genres = validated();
   let usedAI = false;
   let aiGenres = [];
-  // Enrich when verified sources gave 0-3 canonical genres: AI suggests 2-3 additional
-  // complementary genres appended after the verified source genres, capped at 7 total.
+  // Enrich when verified sources gave 0-3 canonical genres: AI must add enough distinct
+  // complementary genres to reach at least MIN_TARGET_GENRES (4), capped at 7 total.
   const verifiedBeforeAi = genres.filter((g) => ALLOWED_GENRES.includes(g)).slice(0, MAX_OUTPUT_GENRES);
-  if (verifiedBeforeAi.length < AI_ENRICH_THRESHOLD && env.AI && opts.allowAI !== false && budget.can(1)) {
-    aiGenres = await askWorkersAiForGenres({
+  if (verifiedBeforeAi.length < MIN_TARGET_GENRES && env.AI && opts.allowAI !== false) {
+    const enrichment = await enrichGenresWithAi({
       artist,
       title,
       album: opts.album || '',
       cleanArtist: meta.artist,
       cleanTitle: meta.title,
       verifiedGenres: verifiedBeforeAi,
-      rawTags: signals.slice()
-    }, { env, budget });
+      rawTags: signals.slice(),
+      env,
+      budget
+    });
+    aiGenres = enrichment.aiGenres;
     if (aiGenres.length) {
       usedAI = true;
       aiGenres.forEach((g) => signals.push({ tag: g, weight: 1.2, source: 'ai' }));
@@ -2101,9 +2180,10 @@ export async function processAutoGenreWave(env, opts = {}) {
             resolvedViaLocal = true;
           }
 
-          // Keep gathering from available sources within the wave subrequest budget while
-          // verified genre coverage is still thin (including a single local/DB hit).
-          if (detected.length < AI_ENRICH_THRESHOLD) {
+          // Keep gathering from available sources within the wave subrequest budget until
+          // at least MIN_TARGET_GENRES (4) canonical genres are covered, including AI enrichment.
+          const canonicalDetectedCount = () => detected.filter((g) => ALLOWED_GENRES.includes(g)).length;
+          if (canonicalDetectedCount() < MIN_TARGET_GENRES) {
             if (quotaInfo.used >= quotaInfo.max) {
               if (!detected.length) {
                 job.status = 'stopped_capacity';
@@ -2375,8 +2455,31 @@ async function detectSongMetadataFast(artist, title, env, batchCache = new Map()
       } catch (e) {}
     }
   }
-  const genres = inferMultiGenres(artist, title, rawGenres);
-  const res = { album, artworkUrl, genre: genres.join(', ') };
+  let genres = inferMultiGenres(artist, title, rawGenres).filter((g) => g !== 'Other' && !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase()));
+  const canonicalBeforeAi = genres.filter((g) => ALLOWED_GENRES.includes(g)).slice(0, MAX_OUTPUT_GENRES);
+  // Apply the same >= 4 target / <= 7 cap to duplicate updates, channel posts and My Songs uploads.
+  if (canonicalBeforeAi.length < MIN_TARGET_GENRES && env && env.AI && typeof env.AI.run === 'function') {
+    try {
+      const enrichment = await enrichGenresWithAi({
+        artist,
+        title,
+        album,
+        cleanArtist: meta.artist,
+        cleanTitle: meta.title,
+        verifiedGenres: canonicalBeforeAi,
+        rawTags: rawGenres,
+        env
+      });
+      if (enrichment.aiGenres.length) {
+        const aiSignals = enrichment.aiGenres.map((g) => ({ tag: g, weight: 1.2, source: 'ai' }));
+        const inferredAfterAi = inferMultiGenres(artist, title, [...rawGenres, ...aiSignals]).filter((g) => g !== 'Other' && !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase()));
+        genres = mergeVerifiedAndAiGenres(canonicalBeforeAi, inferredAfterAi);
+      }
+    } catch (e) {
+      console.warn('Song metadata genre AI enrichment failed:', e && e.message ? e.message : e);
+    }
+  }
+  const res = { album, artworkUrl, genre: genres.slice(0, MAX_OUTPUT_GENRES).join(', ') };
   batchCache.set(cacheKey, res);
   return res;
 }
@@ -3085,7 +3188,12 @@ export async function applyDuplicateMetadataUpdate(existing, tokenData, env) {
       if (detected) {
         if (!album && detected.album) album = detected.album;
         if (detected.artworkUrl) artworkUrl = detected.artworkUrl;
-        const detectedGenres = String(detected.genre || '').split(',').map((g) => g.trim()).filter((g) => g && g !== 'Other');
+        const detectedGenres = [];
+        for (const g of String(detected.genre || '').split(',').map((x) => x.trim())) {
+          if (!g || g === 'Other' || UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase())) continue;
+          if (detectedGenres.some((x) => x.toLowerCase() === g.toLowerCase())) continue;
+          detectedGenres.push(g);
+        }
         if (detectedGenres.length) genre = detectedGenres.slice(0, MAX_OUTPUT_GENRES).join(', ');
       }
     } catch (e) {}
@@ -3586,7 +3694,7 @@ async function handleAudioMessage(m, origin, env) {
     const wasDirty = incomingMeta.wasDirty;
     inferLocalStrongGenres(artist, title).forEach((g) => rawGenres.push({ tag: g, weight: 1.2, source: 'local' }));
     const hasValidatedGenre = () => inferMultiGenres(artist, title, rawGenres).some((g) => g !== 'Other' && !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase()));
-    const hasEnoughGenres = () => inferMultiGenres(artist, title, rawGenres).filter((g) => ALLOWED_GENRES.includes(g)).length >= AI_ENRICH_THRESHOLD;
+    const hasEnoughGenres = () => inferMultiGenres(artist, title, rawGenres).filter((g) => ALLOWED_GENRES.includes(g)).length >= MIN_TARGET_GENRES;
     const reliable = artist !== 'Unknown Artist' && !aF && title !== 'Unknown Title' && !tF && !wasDirty;
     const C = cfg(env);
     if (!reliable) {
@@ -3762,18 +3870,20 @@ async function handleAudioMessage(m, origin, env) {
 
     let uniq = inferMultiGenres(artist, title, rawGenres).filter(g => g !== 'Other');
     const canonicalBeforeAi = uniq.filter((g) => ALLOWED_GENRES.includes(g)).slice(0, MAX_OUTPUT_GENRES);
-    // Enrich with AI when verified sources gave 0-3 genres; keep verified genres first,
-    // append 2-3 complementary allowed genres, capped at 7 total.
-    if (canonicalBeforeAi.length < AI_ENRICH_THRESHOLD && env.AI) {
+    // Enrich with AI when verified sources gave 0-3 genres: ask for enough distinct
+    // complementary allowed genres to reach at least 4 total, keeping verified first and ≤ 7.
+    if (canonicalBeforeAi.length < MIN_TARGET_GENRES && env.AI) {
       try {
         const aiMeta = buildGenreSearchMeta(artist, title);
-        const aiGenres = await askWorkersAiForGenres({
+        const enrichment = await enrichGenresWithAi({
           artist, title, album,
           cleanArtist: aiMeta.artist,
           cleanTitle: aiMeta.title,
           verifiedGenres: canonicalBeforeAi,
-          rawTags: rawGenres
-        }, { env });
+          rawTags: rawGenres,
+          env
+        });
+        const aiGenres = enrichment.aiGenres;
         if (aiGenres.length) {
           aiGenres.forEach((g) => rawGenres.push({ tag: g, weight: 1.2, source: 'ai' }));
           const inferredAfterAi = inferMultiGenres(artist, title, rawGenres).filter(g => g !== 'Other');
