@@ -3440,27 +3440,87 @@ function buildDuplicateCardKeyboard(tD, song, songKey, hasVersions, hasChannel, 
   return sanitizeKeyboard({ inline_keyboard: kbRows }, false);
 }
 
-function buildSongChannelCaptions(song) {
+export function buildDuplicateCardText(tD, song, incomingMeta, l, token) {
+  const s = song || {};
+  const inc = incomingMeta || {};
+  const hasChannel = Number(s.channel_msg_id) > 0;
+  const lines = [tD.exists, ''];
+  lines.push(tD.artist + ' <b>' + escapeHtml(s.artist || 'Unknown Artist') + '</b>');
+  lines.push(tD.title + ' <b>' + escapeHtml(s.title || 'Unknown Title') + '</b>');
+  if (s.album) lines.push(tD.album + ' <b>' + escapeHtml(s.album) + '</b>');
+  lines.push(tD.genre + ' <b>' + escapeHtml(s.genre || 'Other') + '</b>');
+  lines.push(tD.channel + ' ' + (hasChannel ? tD.posted : tD.not_posted));
+  lines.push(tD.row + ' <code>#' + Number(s.id || 0) + '</code>');
+  const incA = inc.artist && inc.artist !== 'Unknown Artist' ? inc.artist : '';
+  const incT = inc.title && inc.title !== 'Unknown Title' ? inc.title : '';
+  const changed = (incA && incA !== (s.artist || '')) || (incT && incT !== (s.title || '')) || (inc.album && inc.album !== (s.album || ''));
+  if (changed) lines.push('', tD.meta_diff);
+  lines.push('', tD.genre_hint, '<code>/setgenre #' + Number(s.id || 0) + ' | ' + (l === 'fa' ? 'ژانر' : 'Genre') + '</code>');
+  if (!token) lines.push('', tD.actions_unavailable);
+  return lines.join('\n');
+}
+
+export function buildSongChannelCaptions(song, lyricsOverride = '') {
   const tCap = T.en;
   const artist = (song && song.artist) || 'Unknown Artist';
   const title = (song && song.title) || 'Unknown Title';
   const album = (song && song.album) || '';
   const genre = (song && song.genre) || '';
+  const lyrics = String((song && song.lyrics) || lyricsOverride || '').trim();
   const releaseDate = (song && song.releaseDate && String(song.releaseDate).trim()) || 'N/A';
   const sep = '━━━━━━━━━━━━━━━━━━━━';
   const albumLine = album ? '\n' + tCap.album_label + ' ' + escapeHtml(album) : '';
   const caption1 = tCap.now_playing + '\n' + sep + '\n' + tCap.artist + ' ' + escapeHtml(artist) + '\n' + tCap.title + ' <b><u>' + escapeHtml(title) + '</u></b>' + albumLine + '\n' + tCap.released + ' ' + escapeHtml(releaseDate) + '\n' + sep + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">@' + CHANNEL_USERNAME + '</a>';
-  const tags = [];
-  String(genre).split(/[\/,]|\s+and\s+/i).forEach((p) => {
-    const c = p.toLowerCase().replace(/[^a-z0-9\u0600-\u06FF\u0400-\u04FF]+/g, '_').replace(/^_+|_+$/g, '');
-    if (c && c !== 'dance') tags.push('#' + c);
-  });
-  if (/phonk/.test(genre.toLowerCase()) && !tags.some((h) => h.includes('phonk'))) tags.unshift('#phonk');
-  if (/funk/.test(genre.toLowerCase()) && !tags.some((h) => h.includes('funk'))) tags.unshift('#funk');
-  const hashtags = [...new Set(['#trend', ...tags])].slice(0, 6).join(' ¦ ');
+  const genreList = Array.isArray(song && song.genre)
+    ? song.genre
+    : String(genre).split(',').map((p) => p.trim()).filter(Boolean);
+  const hashtags = buildGenreHashtags(genreList);
+  const lyricBlock = lyrics ? '\n📜 Lyrics\n<blockquote expandable>' + escapeHtml(lyrics.slice(0, 350)) + '</blockquote>\n\n' : '';
   const genreBlock = '<blockquote>🎼 Genres: ' + hashtags + '</blockquote>\n';
-  const caption2 = genreBlock + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
+  let caption2 = lyricBlock + genreBlock + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
+  if (caption2.length > 1000) {
+    const shortLy = lyrics ? '\n📜 Lyrics\n<blockquote expandable>' + escapeHtml(lyrics.slice(0, 250)) + '</blockquote>\n\n' : '';
+    caption2 = shortLy + genreBlock + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">Share us with your friends</a>';
+  }
   return { caption1, caption2 };
+}
+
+export function isDuplicatePosted(duplicate) {
+  return !!(duplicate && duplicate.song && Number(duplicate.song.channel_msg_id) > 0);
+}
+
+async function fetchLyricsForSong(artist, title) {
+  let lyrics = '';
+  try {
+    const cleanMeta = normalizeArtistTitle(artist, title);
+    const lrcUrl =
+      'https://lrclib.net/api/get?artist_name=' +
+      encodeURIComponent(cleanMeta.artist || artist) +
+      '&track_name=' +
+      encodeURIComponent(cleanMeta.title || title);
+    const lr = await fetch(lrcUrl, { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'GroveMusicBot/7.0' } });
+    if (lr.ok) {
+      const ld = await lr.json();
+      if (ld && (ld.plainLyrics || ld.syncedLyrics)) {
+        const sc = scoreLyricsCandidate(cleanMeta.artist || artist, cleanMeta.title || title, 0, ld.artistName || '', ld.trackName || '', Number(ld.duration) || 0, { allowDurationShift: true });
+        if (sc >= 45) {
+          const rawTxt = ld.plainLyrics || String(ld.syncedLyrics).replace(/\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]/g, '');
+          lyrics = String(rawTxt).replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+        }
+      }
+    }
+  } catch (e) {}
+  if (!lyrics.trim()) {
+    try {
+      const cleanMeta = normalizeArtistTitle(artist, title);
+      const r = await fetch('https://api.lyrics.ovh/v1/' + encodeURIComponent(cleanMeta.artist || artist) + '/' + encodeURIComponent(cleanMeta.title || title), { signal: AbortSignal.timeout(5000) });
+      if (r.ok) {
+        const d = await r.json();
+        if (d.lyrics) lyrics = d.lyrics.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+      }
+    } catch (e) {}
+  }
+  return lyrics;
 }
 
 async function saveDupMetaToken(env, data) {
@@ -3519,23 +3579,11 @@ async function handleDuplicateAudioNotice(chatId, m, incomingMeta, duplicate, or
     },
     matchType: duplicate && duplicate.matchType || ''
   });
-  const lines = [tD.exists, ''];
-  lines.push(tD.artist + ' <b>' + escapeHtml(song.artist || 'Unknown Artist') + '</b>');
-  lines.push(tD.title + ' <b>' + escapeHtml(song.title || 'Unknown Title') + '</b>');
-  if (song.album) lines.push(tD.album + ' <b>' + escapeHtml(song.album) + '</b>');
-  lines.push(tD.genre + ' <b>' + escapeHtml(song.genre || 'Other') + '</b>');
-  lines.push(tD.channel + ' ' + (hasChannel ? tD.posted : tD.not_posted));
-  lines.push(tD.row + ' <code>#' + Number(song.id || 0) + '</code>');
-  const incA = incomingMeta.artist && incomingMeta.artist !== 'Unknown Artist' ? incomingMeta.artist : '';
-  const incT = incomingMeta.title && incomingMeta.title !== 'Unknown Title' ? incomingMeta.title : '';
-  const changed = (incA && incA !== (song.artist || '')) || (incT && incT !== (song.title || '')) || (incomingMeta.album && incomingMeta.album !== (song.album || ''));
-  if (changed) lines.push('', tD.meta_diff);
-  lines.push('', tD.genre_hint, '<code>/setgenre #' + Number(song.id || 0) + ' | ' + (l === 'fa' ? 'ژانر' : 'Genre') + '</code>');
-  if (!token) lines.push('', tD.actions_unavailable);
+  const cardText = buildDuplicateCardText(tD, song, incomingMeta, l, token);
   const dupKeyboard = buildDuplicateCardKeyboard(tD, song, songKey, hasVersions, hasChannel, token);
   return tgApi('sendMessage', {
     chat_id: chatId,
-    text: lines.join('\n'),
+    text: cardText,
     parse_mode: 'HTML',
     reply_to_message_id: m.message_id,
     reply_markup: dupKeyboard
@@ -4098,7 +4146,10 @@ async function handleAudioMessage(m, origin, env) {
 
   const incomingMeta = normalizeAudioMetadata(m.audio);
   const duplicateSong = await findExistingSongForAudio(m.audio, env, incomingMeta);
-  if (duplicateSong && duplicateSong.song) {
+  // Only treat the upload as a duplicate when the matched song is actually
+  // posted to the channel. An unposted catalog/library row should still open
+  // the normal new-song preview/post menu so the admin can finish posting it.
+  if (isDuplicatePosted(duplicateSong)) {
     await handleDuplicateAudioNotice(chatId, m, incomingMeta, duplicateSong, origin, env);
     return;
   }
@@ -4146,43 +4197,15 @@ async function handleAudioMessage(m, origin, env) {
         return tgApi('sendMessage', { chat_id: chatId, text: t.not_found, reply_to_message_id: m.message_id }, env);
       }
     }
-    if (!duplicateSong && (artist !== incomingMeta.artist || title !== incomingMeta.title)) {
+    if (!isDuplicatePosted(duplicateSong) && (artist !== incomingMeta.artist || title !== incomingMeta.title)) {
       const recognizedDup = await findExistingSongForAudio({ file_id: '', file_unique_id: '' }, env, { artist, title, album });
-      if (recognizedDup && recognizedDup.song) {
+      if (isDuplicatePosted(recognizedDup)) {
         await handleDuplicateAudioNotice(chatId, m, { artist, title, album, tF: false, aF: false, wasDirty: false }, recognizedDup, origin, env);
         return;
       }
     }
     if (!lyrics.trim()) {
-      try {
-        const cleanMeta = normalizeArtistTitle(artist, title);
-        const lrcUrl =
-          'https://lrclib.net/api/get?artist_name=' +
-          encodeURIComponent(cleanMeta.artist || artist) +
-          '&track_name=' +
-          encodeURIComponent(cleanMeta.title || title);
-        const lr = await fetch(lrcUrl, { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'GroveMusicBot/7.0' } });
-        if (lr.ok) {
-          const ld = await lr.json();
-          if (ld && (ld.plainLyrics || ld.syncedLyrics)) {
-            const sc = scoreLyricsCandidate(cleanMeta.artist || artist, cleanMeta.title || title, 0, ld.artistName || '', ld.trackName || '', Number(ld.duration) || 0, { allowDurationShift: true });
-            if (sc >= 45) {
-              const rawTxt = ld.plainLyrics || String(ld.syncedLyrics).replace(/\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]/g, '');
-              lyrics = String(rawTxt).replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-            }
-          }
-        }
-      } catch (e) {}
-    }
-    if (!lyrics.trim()) {
-      try {
-        const cleanMeta = normalizeArtistTitle(artist, title);
-        const r = await fetch('https://api.lyrics.ovh/v1/' + encodeURIComponent(cleanMeta.artist || artist) + '/' + encodeURIComponent(cleanMeta.title || title), { signal: AbortSignal.timeout(5000) });
-        if (r.ok) {
-          const d = await r.json();
-          if (d.lyrics) lyrics = d.lyrics.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-        }
-      } catch (e) {}
+      lyrics = await fetchLyricsForSong(artist, title);
     }
     if (!artworkUrl || !releaseDate || !album || !hasValidatedGenre() || !hasEnoughGenres()) {
       try {
@@ -5662,8 +5685,10 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
     try {
       const artist = existing.artist || 'Unknown Artist';
       const title = existing.title || 'Unknown Title';
+      let lyrics = '';
+      try { lyrics = await fetchLyricsForSong(artist, title); } catch (e) { lyrics = ''; }
       const { caption1, caption2 } = buildSongChannelCaptions({
-        artist, title, album: existing.album || '', genre: existing.genre || ''
+        artist, title, album: existing.album || '', genre: existing.genre || '', lyrics
       });
       const postData = {
         fileId: existing.file_id,
@@ -5673,6 +5698,7 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
         releaseDate: 'N/A',
         genre: existing.genre || '',
         artworkUrl: existing.artwork_url || '',
+        lyrics,
         caption1, caption2,
         origin,
         createdAt: Number(existing.created_at) > 0 ? Number(existing.created_at) : Math.floor(Date.now() / 1000),
@@ -5691,9 +5717,17 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
       } catch (e) {}
       const cardSong = Object.assign({}, (updated || existing), { channel_msg_id: postedMsgId });
       const kb = buildDuplicateCardKeyboard(tD, cardSong, songKey, hasVersions, true, uid);
+      const cardText = buildDuplicateCardText(tD, cardSong, tokenData.incoming || {}, l, uid);
       try {
-        await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: kb }, env);
-      } catch (e) {}
+        await tgApi('editMessageText', {
+          chat_id: chatId, message_id: msgId, text: cardText,
+          parse_mode: 'HTML', reply_markup: kb
+        }, env);
+      } catch (e) {
+        try {
+          await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: kb }, env);
+        } catch (e2) {}
+      }
       const viewKbNow = viewKb(postedMsgId);
       return tgApi('sendMessage', {
         chat_id: chatId,
