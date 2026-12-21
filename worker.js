@@ -1813,10 +1813,57 @@ export function buildGenreHashtags(genres, max = MAX_OUTPUT_GENRES) {
   return [...new Set(['#trend', ...tags])].slice(0, 1 + cap).join(' ¦ ');
 }
 
-export async function askWorkersAiForGenres(context, opts = {}) {
-  const env = opts.env || {};
-  const budget = opts.budget || null;
-  if (!env || !env.AI || typeof env.AI.run !== 'function') return [];
+// ---------------------------------------------------------------------------
+// Intern-AI (OpenAI-compatible) provider support
+// ---------------------------------------------------------------------------
+export const INTERN_AI_DEFAULT_BASE_URL = 'https://discovery-api.intern-ai.org.cn/v1';
+export const INTERN_AI_DEFAULT_MODEL = 'deepseek-v4.1-flash-1214';
+export const INTERN_AI_FALLBACK_MODEL = 'qwen3.8-27b';
+export const INTERN_AI_QUOTA_COOLDOWN_MS = 5 * 60 * 1000;
+export const INTERN_AI_AUTH_COOLDOWN_MS = 10 * 60 * 1000;
+
+// In-isolate cooldown timestamps keyed by base URL. When Intern-AI reports
+// quota_exceeded / 429 or an auth failure (401/403), skip it until the window
+// passes so requests go straight to Workers AI with zero wasted subrequests.
+const internAiCooldownUntil = new Map();
+
+export function resetInternAiCooldown() {
+  internAiCooldownUntil.clear();
+}
+
+export function getInternAiCooldown(baseUrl, now = Date.now()) {
+  if (!baseUrl) return 0;
+  const until = internAiCooldownUntil.get(String(baseUrl).replace(/\/+$/, '')) || 0;
+  return until > now ? until : 0;
+}
+
+function setInternAiCooldown(baseUrl, ms, now = Date.now()) {
+  const key = String(baseUrl || '').replace(/\/+$/, '');
+  if (!key) return;
+  const until = now + ms;
+  if (until > (internAiCooldownUntil.get(key) || 0)) internAiCooldownUntil.set(key, until);
+}
+
+export function getInternAiConfig(env) {
+  if (!env) return null;
+  const apiKey = String(env.INTERN_AI_API_KEY || '').trim();
+  if (!apiKey) return null;
+  let baseUrl = String(env.INTERN_AI_BASE_URL || '').trim() || INTERN_AI_DEFAULT_BASE_URL;
+  baseUrl = baseUrl.replace(/\/+$/, '');
+  const primary = String(env.INTERN_AI_MODEL || '').trim() || INTERN_AI_DEFAULT_MODEL;
+  const models = [primary];
+  if (primary !== INTERN_AI_FALLBACK_MODEL) models.push(INTERN_AI_FALLBACK_MODEL);
+  return { apiKey, baseUrl, models };
+}
+
+// True when either Intern-AI or the Workers AI binding can enrich genres.
+export function hasGenreAiProvider(env) {
+  if (!env) return false;
+  if (getInternAiConfig(env)) return true;
+  return Boolean(env.AI && typeof env.AI.run === 'function');
+}
+
+function buildGenreAiRequest(context) {
   const artist = String((context && context.artist) || '').trim();
   const title = String((context && context.title) || '').trim();
   const album = String((context && context.album) || '').trim();
@@ -1838,28 +1885,126 @@ export async function askWorkersAiForGenres(context, opts = {}) {
     }
   }
   const askRange = getAiGenreAskRange(detectedGenres.length, MAX_OUTPUT_GENRES);
-  if (!askRange) return [];
-  if (budget && !budget.can(1)) return [];
-  if (budget) budget.spend(1);
+  if (!askRange) return null;
   const parts = ['Artist: ' + (artist || 'Unknown'), 'Title: ' + (title || 'Unknown')];
   if (album) parts.push('Album: ' + album);
   if (context && context.cleanArtist) parts.push('Clean artist: ' + context.cleanArtist);
   if (context && context.cleanTitle) parts.push('Clean title: ' + context.cleanTitle);
   if (detectedGenres.length) parts.push('Already detected genres (do NOT repeat; suggest ' + askRange.min + '-' + askRange.max + ' additional distinct complementary genres): ' + detectedGenres.join(', '));
   if (rawTags.length) parts.push('Other tags/signals: ' + [...new Set(rawTags)].slice(0, 12).join(', '));
+  const messages = [
+    { role: 'system', content: 'You classify music genres. Reply ONLY with ' + askRange.min + '-' + askRange.max + ' distinct comma-separated genres ordered from most specific to broader, chosen from: ' + ALLOWED_GENRES.join(', ') + '. When genres are already detected, do not repeat them: suggest ' + askRange.min + '-' + askRange.max + ' additional distinct complementary genres instead, so the final list reaches at least ' + MIN_TARGET_GENRES + ' genres (never more than ' + MAX_OUTPUT_GENRES + ' total). No explanations.' },
+    { role: 'user', content: parts.join('\n') }
+  ];
+  return { artist, title, album, rawTags, detectedGenres, askRange, messages };
+}
+
+function extractOpenAiChatText(data) {
+  const choice = data && Array.isArray(data.choices) ? data.choices[0] : null;
+  const msg = choice && (choice.message || choice.delta);
+  if (msg) {
+    if (typeof msg.content === 'string') return msg.content;
+    if (Array.isArray(msg.content)) {
+      return msg.content.map((pt) => (typeof pt === 'string' ? pt : (pt && (pt.text || pt.content)) || '')).join('');
+    }
+  }
+  if (data && typeof data.output_text === 'string') return data.output_text;
+  return '';
+}
+
+// Preferred provider tier: Intern-AI OpenAI-compatible /chat/completions.
+// Falls back from env.INTERN_AI_MODEL (default deepseek-v4.1-flash-1214) to
+// qwen3.8-27b on non-fatal errors, and engages an in-isolate cooldown on
+// 429/quota_exceeded (5 min) and 401/403 (10 min) so exhausted keys never
+// waste subrequests or latency before Workers AI takes over.
+export async function askOpenAiCompatibleForGenres(context, opts = {}) {
+  const env = opts.env || {};
+  const budget = opts.budget || null;
+  const cfg = getInternAiConfig(env);
+  if (!cfg) return [];
+  const req = buildGenreAiRequest(context);
+  if (!req) return [];
+  if (getInternAiCooldown(cfg.baseUrl)) return [];
+  if (budget && !budget.can(1)) return [];
+  const endpoint = cfg.baseUrl + '/chat/completions';
+  let best = [];
+  for (const model of cfg.models) {
+    if (getInternAiCooldown(cfg.baseUrl)) break;
+    if (budget && !budget.can(1)) break;
+    if (budget) budget.spend(1);
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + cfg.apiKey
+        },
+        body: JSON.stringify({
+          model,
+          messages: req.messages,
+          temperature: 0.1,
+          max_tokens: 80
+        }),
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined
+      });
+      if (res && (res.status === 429 || res.status === 401 || res.status === 403)) {
+        let errCode = '';
+        try {
+          const errBody = await res.json();
+          errCode = String((errBody && errBody.error && (errBody.error.code || errBody.error.type || errBody.error.status)) || '').toLowerCase();
+        } catch (e) {}
+        const cooldownMs = (res.status === 401 || res.status === 403) ? INTERN_AI_AUTH_COOLDOWN_MS : INTERN_AI_QUOTA_COOLDOWN_MS;
+        setInternAiCooldown(cfg.baseUrl, cooldownMs);
+        console.warn('Intern-AI genre provider cooling down after HTTP ' + res.status + (errCode ? ' (' + errCode + ')' : ''));
+        break;
+      }
+      if (!res || !res.ok) {
+        console.warn('Intern-AI genre request failed on model ' + model + ': HTTP ' + (res && res.status));
+        continue;
+      }
+      const data = await res.json();
+      const rawText = extractOpenAiChatText(data);
+      const parsed = parseAiGenreResponse(rawText);
+      const kept = pickUnusedAllowedGenres(parsed, req.detectedGenres, MAX_OUTPUT_GENRES - req.detectedGenres.length);
+      if (kept.length > best.length) best = kept;
+      if (kept.length >= req.askRange.min) return kept;
+      const rawSnippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 180);
+      console.warn('Intern-AI genre response empty/short/unparseable: ' + JSON.stringify({
+        model,
+        artist: req.artist || 'Unknown',
+        title: req.title || 'Unknown',
+        rawSnippet,
+        parsedCount: parsed.length,
+        keptCount: kept.length,
+        needed: req.askRange.min,
+        alreadyDetected: req.detectedGenres.join(', ')
+      }));
+    } catch (e) {
+      console.warn('Intern-AI genre request failed on model ' + model + ':', e && e.message ? e.message : e);
+    }
+  }
+  return best;
+}
+
+export async function askWorkersAiForGenres(context, opts = {}) {
+  const env = opts.env || {};
+  const budget = opts.budget || null;
+  if (!env || !env.AI || typeof env.AI.run !== 'function') return [];
+  const req = buildGenreAiRequest(context);
+  if (!req) return [];
+  const { artist, title, detectedGenres, messages } = req;
+  if (budget && !budget.can(1)) return [];
+  if (budget) budget.spend(1);
   try {
     const ai = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
-      messages: [
-        { role: 'system', content: 'You classify music genres. Reply ONLY with ' + askRange.min + '-' + askRange.max + ' distinct comma-separated genres ordered from most specific to broader, chosen from: ' + ALLOWED_GENRES.join(', ') + '. When genres are already detected, do not repeat them: suggest ' + askRange.min + '-' + askRange.max + ' additional distinct complementary genres instead, so the final list reaches at least ' + MIN_TARGET_GENRES + ' genres (never more than ' + MAX_OUTPUT_GENRES + ' total). No explanations.' },
-        { role: 'user', content: parts.join('\n') }
-      ],
+      messages,
       temperature: 0.1,
       max_tokens: 80
     });
     const rawText = extractAiGenreResponseText(ai);
     const parsed = parseAiGenreResponse(rawText);
     const kept = pickUnusedAllowedGenres(parsed, detectedGenres, MAX_OUTPUT_GENRES - detectedGenres.length);
-    if (!rawText.trim() || rawText.trim().length < 2 || !parsed.length || !kept.length || kept.length < askRange.min) {
+    if (!rawText.trim() || rawText.trim().length < 2 || !parsed.length || !kept.length || kept.length < req.askRange.min) {
       const rawSnippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 180);
       console.warn('Workers AI genre response empty/short/unparseable: ' + JSON.stringify({
         artist: artist || 'Unknown',
@@ -1867,7 +2012,7 @@ export async function askWorkersAiForGenres(context, opts = {}) {
         rawSnippet,
         parsedCount: parsed.length,
         keptCount: kept.length,
-        needed: askRange.min,
+        needed: req.askRange.min,
         alreadyDetected: detectedGenres.join(', ')
       }));
     }
@@ -1887,13 +2032,15 @@ export async function enrichGenresWithAi(params = {}) {
   const verifiedGenres = pickUnusedAllowedGenres(params.verifiedGenres, [], maxGenres);
   const aiGenres = [];
   let calls = 0;
+  const internCfg = getInternAiConfig(env);
+  const hasWorkersAi = Boolean(env && env.AI && typeof env.AI.run === 'function');
+  if (!internCfg && !hasWorkersAi) return { aiGenres, usedAI: false, calls };
   for (let attempt = 0; attempt < 2; attempt++) {
     const have = verifiedGenres.length + aiGenres.length;
     if (have >= MIN_TARGET_GENRES || have >= maxGenres) break;
-    if (!env || !env.AI || typeof env.AI.run !== 'function') break;
     if (budget && !budget.can(1)) break;
     const detectedGenres = [...verifiedGenres, ...aiGenres].slice(0, maxGenres);
-    const got = await askWorkersAiForGenres({
+    const context = {
       artist: params.artist,
       title: params.title,
       album: params.album || '',
@@ -1902,10 +2049,24 @@ export async function enrichGenresWithAi(params = {}) {
       verifiedGenres,
       detectedGenres,
       rawTags: params.rawTags || []
-    }, { env, budget });
-    calls++;
-    const fresh = pickUnusedAllowedGenres(got, detectedGenres, maxGenres - have);
-    for (const g of fresh) if (!aiGenres.includes(g)) aiGenres.push(g);
+    };
+    // Preferred tier: Intern-AI when configured and not cooling down.
+    if (internCfg && !getInternAiCooldown(internCfg.baseUrl)) {
+      const got = await askOpenAiCompatibleForGenres(context, { env, budget });
+      calls++;
+      const fresh = pickUnusedAllowedGenres(got, detectedGenres, maxGenres - have);
+      for (const g of fresh) if (!aiGenres.includes(g)) aiGenres.push(g);
+    }
+    // Seamless fallback: Workers AI fills whatever Intern-AI could not provide.
+    const haveNow = verifiedGenres.length + aiGenres.length;
+    if (haveNow < MIN_TARGET_GENRES && haveNow < maxGenres && hasWorkersAi) {
+      if (budget && !budget.can(1)) break;
+      const retryDetected = [...verifiedGenres, ...aiGenres].slice(0, maxGenres);
+      const got = await askWorkersAiForGenres({ ...context, detectedGenres: retryDetected }, { env, budget });
+      calls++;
+      const fresh = pickUnusedAllowedGenres(got, retryDetected, maxGenres - haveNow);
+      for (const g of fresh) if (!aiGenres.includes(g)) aiGenres.push(g);
+    }
   }
   return { aiGenres, usedAI: aiGenres.length > 0, calls };
 }
@@ -1951,7 +2112,7 @@ export async function collectGenreSignals(artist, title, opts = {}) {
   // Enrich when verified sources gave 0-3 canonical genres: AI must add enough distinct
   // complementary genres to reach at least MIN_TARGET_GENRES (4), capped at 7 total.
   const verifiedBeforeAi = genres.filter((g) => ALLOWED_GENRES.includes(g)).slice(0, MAX_OUTPUT_GENRES);
-  if (verifiedBeforeAi.length < MIN_TARGET_GENRES && env.AI && opts.allowAI !== false) {
+  if (verifiedBeforeAi.length < MIN_TARGET_GENRES && hasGenreAiProvider(env) && opts.allowAI !== false) {
     const enrichment = await enrichGenresWithAi({
       artist,
       title,
@@ -2694,7 +2855,7 @@ async function detectSongMetadataFast(artist, title, env, batchCache = new Map()
   let genres = inferMultiGenres(artist, title, rawGenres).filter((g) => g !== 'Other' && !UNCLASSIFIED_GENRE_TOKENS.has(g.toLowerCase()));
   const canonicalBeforeAi = genres.filter((g) => ALLOWED_GENRES.includes(g)).slice(0, MAX_OUTPUT_GENRES);
   // Apply the same >= 4 target / <= 7 cap to duplicate updates, channel posts and My Songs uploads.
-  if (canonicalBeforeAi.length < MIN_TARGET_GENRES && env && env.AI && typeof env.AI.run === 'function') {
+  if (canonicalBeforeAi.length < MIN_TARGET_GENRES && hasGenreAiProvider(env)) {
     try {
       const enrichment = await enrichGenresWithAi({
         artist,
@@ -4115,7 +4276,7 @@ async function handleAudioMessage(m, origin, env) {
     const canonicalBeforeAi = uniq.filter((g) => ALLOWED_GENRES.includes(g)).slice(0, MAX_OUTPUT_GENRES);
     // Enrich with AI when verified sources gave 0-3 genres: ask for enough distinct
     // complementary allowed genres to reach at least 4 total, keeping verified first and ≤ 7.
-    if (canonicalBeforeAi.length < MIN_TARGET_GENRES && env.AI) {
+    if (canonicalBeforeAi.length < MIN_TARGET_GENRES && hasGenreAiProvider(env)) {
       try {
         const aiMeta = buildGenreSearchMeta(artist, title);
         const enrichment = await enrichGenresWithAi({

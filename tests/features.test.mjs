@@ -1723,6 +1723,114 @@ test('Workers AI genre response is parsed defensively (string/array/object), use
   }
 });
 
+test('Intern-AI provider supplies valid genres, keeps verified first, and skips Workers AI', async () => {
+  W.resetInternAiCooldown();
+  const internCalls = [];
+  const workersAiCalls = [];
+  const mock = installFetch((u, body, init) => {
+    if (u.includes('discovery-api.intern-ai.org.cn/v1/chat/completions')) {
+      internCalls.push({ url: u, body, headers: init && init.headers });
+      return jsonResponse({ choices: [{ message: { role: 'assistant', content: 'Electronic, Rock, Lofi' } }] });
+    }
+    return jsonResponse({ ok: false }, 404);
+  });
+  const warns = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warns.push(args.map(String).join(' '));
+  try {
+    const env = {
+      INTERN_AI_API_KEY: 'dummy-key-for-tests',
+      AI: { async run(model, input) { workersAiCalls.push({ model, input }); return { response: 'Jazz, Blues, Funk' }; } },
+    };
+    const res = await W.collectGenreSignals('Neutral Singer', 'Quiet Night', { env, C: {}, extraTags: ['Pop'] });
+    assert.equal(res.usedAI, true);
+    assert.deepEqual(res.genres, ['Pop', 'Electronic', 'Rock', 'Lofi'], 'verified first, then Intern-AI genres');
+    assert.equal(res.genres.length, 4);
+    assert.ok(res.genres.every((g) => W.ALLOWED_GENRES.includes(g)), 'only ALLOWED_GENRES returned');
+    assert.equal(internCalls.length, 1, 'one Intern-AI request');
+    assert.ok(internCalls[0].url.endsWith('/v1/chat/completions'));
+    assert.equal(internCalls[0].body.model, 'deepseek-v4.1-flash-1214');
+    assert.equal(internCalls[0].body.temperature, 0.1);
+    assert.equal(internCalls[0].body.max_tokens, 80);
+    const auth = (internCalls[0].headers && (internCalls[0].headers.Authorization || internCalls[0].headers.authorization)) || '';
+    assert.equal(auth, 'Bearer dummy-key-for-tests');
+    assert.equal(workersAiCalls.length, 0, 'Workers AI skipped when Intern-AI fills the target');
+    assert.equal(warns.filter((w) => w.includes('Intern-AI')).length, 0, 'no Intern-AI warning on a valid reply');
+
+    // Triggering works with INTERN_AI_API_KEY alone (no Workers AI binding present).
+    const solo = await W.collectGenreSignals('Neutral Singer', 'Quiet Night', {
+      env: { INTERN_AI_API_KEY: 'dummy-key-for-tests' }, C: {}, extraTags: ['Pop']
+    });
+    assert.equal(solo.usedAI, true);
+    assert.deepEqual(solo.genres, ['Pop', 'Electronic', 'Rock', 'Lofi']);
+    assert.equal(internCalls.length, 2);
+    assert.equal(workersAiCalls.length, 0);
+  } finally {
+    console.warn = origWarn;
+    mock.restore();
+    W.resetInternAiCooldown();
+  }
+});
+
+test('Intern-AI 429 quota_exceeded engages cooldown and falls back cleanly to Workers AI', async () => {
+  W.resetInternAiCooldown();
+  const internCalls = [];
+  const workersAiCalls = [];
+  const mock = installFetch((u, body) => {
+    if (u.includes('discovery-api.intern-ai.org.cn/v1/chat/completions')) {
+      internCalls.push({ url: u, body });
+      return jsonResponse({ error: { code: 'quota_exceeded', message: 'quota exceeded' } }, 429);
+    }
+    return jsonResponse({ ok: false }, 404);
+  });
+  const warns = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warns.push(args.map(String).join(' '));
+  try {
+    const env = {
+      INTERN_AI_API_KEY: 'dummy-key-for-tests',
+      AI: { async run(model, input) { workersAiCalls.push({ model, input }); return { response: 'Electronic, Rock, Lofi' }; } },
+    };
+    const first = await W.collectGenreSignals('Neutral Singer', 'Quiet Night', { env, C: {}, extraTags: ['Pop'] });
+    assert.equal(internCalls.length, 1, 'primary Intern-AI request attempted once');
+    assert.equal(first.usedAI, true);
+    assert.deepEqual(first.genres, ['Pop', 'Electronic', 'Rock', 'Lofi']);
+    assert.equal(workersAiCalls.length, 1, 'Workers AI filled in immediately on the same call');
+    const cooldownUntil = W.getInternAiCooldown(W.INTERN_AI_DEFAULT_BASE_URL);
+    assert.ok(cooldownUntil > Date.now(), 'cooldown recorded for the default base URL');
+    assert.ok(cooldownUntil <= Date.now() + W.INTERN_AI_QUOTA_COOLDOWN_MS + 1000, 'cooldown is ~5 minutes');
+    assert.ok(warns.some((w) => w.includes('Intern-AI') && w.includes('429') && w.includes('quota_exceeded')), 'cooldown warning logs status and quota code: ' + warns.join(' || '));
+
+    const second = await W.collectGenreSignals('Neutral Singer', 'Quiet Night', { env, C: {}, extraTags: ['Pop'] });
+    assert.equal(internCalls.length, 1, 'subsequent call skips the exhausted endpoint during cooldown');
+    assert.equal(workersAiCalls.length, 2, 'subsequent call goes straight to Workers AI');
+    assert.deepEqual(second.genres, ['Pop', 'Electronic', 'Rock', 'Lofi']);
+
+    // Auth failures cool down longer (10 minutes).
+    W.resetInternAiCooldown();
+    const authMock = installFetch((u) => {
+      if (u.includes('discovery-api.intern-ai.org.cn/v1/chat/completions')) {
+        return jsonResponse({ error: { code: 'invalid_api_key' } }, 401);
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+    try {
+      const authRes = await W.collectGenreSignals('Neutral Singer', 'Quiet Night', {
+        env: { INTERN_AI_API_KEY: 'dummy-bad-key-for-tests' }, C: {}, extraTags: ['Pop']
+      });
+      assert.equal(authRes.usedAI, false, 'no fake genres when both providers fail');
+      const until = W.getInternAiCooldown(W.INTERN_AI_DEFAULT_BASE_URL);
+      assert.ok(until > Date.now() + W.INTERN_AI_QUOTA_COOLDOWN_MS, '401 cooldown is longer than quota cooldown');
+    } finally {
+      authMock.restore();
+    }
+  } finally {
+    console.warn = origWarn;
+    mock.restore();
+    W.resetInternAiCooldown();
+  }
+});
+
 test('fetchLastfmGenreSignals sends a User-Agent header and logs one warning on HTTP 403 without failing', async () => {
   const urls = [];
   const headers = [];

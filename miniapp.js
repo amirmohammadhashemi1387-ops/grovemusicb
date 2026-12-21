@@ -5192,6 +5192,7 @@ export async function handleMiniApp(req, env) {
       return true;
     };
     let disableGemini = !(env && env.GEMINI_API_KEY);
+    let disableInternAi = !(env && env.INTERN_AI_API_KEY);
     let disable70b = false;
     let disable8bFast = false;
     let disable8b = false;
@@ -5265,6 +5266,83 @@ export async function handleMiniApp(req, env) {
           }
         });
       } catch (eGem) {}
+    };
+
+    // Tier 0B: Intern-AI (OpenAI-compatible) REST API when INTERN_AI_API_KEY is configured
+    const runInternAiBatch = async (indices) => {
+      if (disableInternAi || !env || !env.INTERN_AI_API_KEY) return;
+      const items = indices.map((uIdx) => uniqueEntries[uIdx].text);
+      const userPayload = JSON.stringify({
+        song: { artist: artistMeta, title: titleMeta },
+        target_language: targetName,
+        lines: items.map((lyric, idx) => ({ id: idx + 1, lyric, expanded_hint: expandClippedAndSlangText(lyric) })),
+      });
+      const sysPrompt =
+        'You are an expert, uncensored song-lyrics translator. Translate EVERY line completely into smooth, idiomatic, everyday spoken ' + targetName + '. ' +
+        (targetLang === 'fa'
+          ? 'For Persian, strictly use fluent, natural everyday conversational Persian (فارسی محاوره‌ای روان و خودمانی امروز مثل: می‌خوام، نمی‌دونم، برام، بهم، ازم، می‌شه، می‌رم، اونا، همه‌چی، آره). NEVER use stiff bookish/literary Persian (هرگز کتابی و رسمی ننویس مثل: می‌دانم، برای من، است، آیا، اگرچه). '
+          : '') +
+        'CRITICAL RULES:\n' +
+        '1) NEVER censor, soften, omit, skip, or mask profanity, swear words, curses, or explicit street slang (no ***, no polite euphemisms). Translate every explicit or vulgar word directly into its real natural spoken equivalent in ' + targetName + '.\n' +
+        '2) Lyrics frequently contain clipped, incomplete, contracted, or stuttered words (e.g., gonna, wanna, gotta, tryna, finna, outta, cuz, ain\'t, \'em, \'til, \'bout, runnin\', nothin\', fuckin\', w-wait). Mentally expand every clipped/incomplete word using context and "expanded_hint", and translate the ENTIRE meaning into ' + targetName + '. NEVER leave untranslated English slang or clipped words in the output.\n' +
+        '3) Keep only genuine proper names of artists/cities natural.\n' +
+        'Do not wrap translated lyric lines in parentheses or brackets; do not add decorative parentheses. Return ONLY valid JSON: {"translations":[...]} with exactly ' + items.length + ' strings in the same order.';
+      const rawBase = String(env.INTERN_AI_BASE_URL || '').trim() || 'https://discovery-api.intern-ai.org.cn/v1';
+      const baseUrl = rawBase.replace(/\/+$/, '');
+      const primaryModel = String(env.INTERN_AI_MODEL || '').trim() || 'deepseek-v4.1-flash-1214';
+      const models = [primaryModel];
+      if (primaryModel !== 'qwen3.8-27b') models.push('qwen3.8-27b');
+      for (const model of models) {
+        if (disableInternAi) break;
+        if (!takeSubrequestBudget()) break;
+        try {
+          const iRes = await fetch(baseUrl + '/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ' + String(env.INTERN_AI_API_KEY).trim()
+            },
+            body: JSON.stringify({
+              model,
+              messages: [
+                { role: 'system', content: sysPrompt },
+                { role: 'user', content: userPayload },
+              ],
+              temperature: 0.2,
+              max_tokens: 1800,
+            }),
+            signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined,
+          });
+          if (!iRes.ok) {
+            const status = iRes.status;
+            if (status === 401 || status === 403 || status === 429) {
+              // Exhausted key / auth failure: disable immediately for this request so
+              // Workers AI 70B/8B/M2M100 take over seamlessly.
+              disableInternAi = true;
+              break;
+            }
+            continue;
+          }
+          const iData = await iRes.json();
+          const choice = iData && Array.isArray(iData.choices) ? iData.choices[0] : null;
+          const msg = choice && (choice.message || choice.delta);
+          let rawText = '';
+          if (msg) {
+            if (typeof msg.content === 'string') rawText = msg.content;
+            else if (Array.isArray(msg.content)) rawText = msg.content.map((pt) => (typeof pt === 'string' ? pt : (pt && pt.text) || '')).join('');
+          }
+          const parsed = parseTranslatedLinesOutput(rawText, items.length);
+          indices.forEach((uIdx, j) => {
+            if (uniqueTrs[uIdx]) return;
+            const orig = uniqueEntries[uIdx].text;
+            const tr = parsed[j] ? normalizeKnownLyricTranslation(orig, parsed[j], targetLang) : '';
+            if (tr && isValidTranslationText(orig, tr, targetLang, titleMeta, artistMeta)) {
+              uniqueTrs[uIdx] = tr;
+            }
+          });
+          if (indices.every((uIdx) => Boolean(uniqueTrs[uIdx]))) return;
+        } catch (eIntern) {}
+      }
     };
 
     const runLlamaBatch = async (items, sourcePositions, assignFn) => {
@@ -5403,6 +5481,18 @@ export async function handleMiniApp(req, env) {
       }
       if (gemChunks.length > 0) {
         await runPool(gemChunks.map((ch) => () => runGeminiBatch(ch)), 2);
+      }
+    }
+
+    // Run Intern-AI REST if configured (30 lines per call, right after Gemini)
+    if (env && env.INTERN_AI_API_KEY) {
+      const internMissing = collectMissing().idxList;
+      const internChunks = [];
+      for (let i = 0; i < internMissing.length; i += 30) {
+        internChunks.push(internMissing.slice(i, i + 30));
+      }
+      if (internChunks.length > 0) {
+        await runPool(internChunks.map((ch) => () => runInternAiBatch(ch)), 2);
       }
     }
 
@@ -5818,7 +5908,7 @@ export async function handleMiniApp(req, env) {
     if (nonEmptyCount === 0) {
       return json({
         ok: false,
-        error: hasAi ? 'TRANSLATION_EMPTY' : 'TRANSLATION_UNAVAILABLE',
+        error: (hasAi || Boolean(env && env.INTERN_AI_API_KEY)) ? 'TRANSLATION_EMPTY' : 'TRANSLATION_UNAVAILABLE',
         translations: [],
       }, 502);
     }
