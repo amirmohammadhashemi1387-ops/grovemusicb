@@ -8390,7 +8390,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261117v44';
+      var base = '/app/app.js?v=20261225v45';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -20389,10 +20389,22 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function isPlaylistOwnedByMe(pl) {
     if (!pl) return false;
     if (pl.isFollowed || pl.isAvailable === false) return false;
-    if (pl.isOwner !== undefined) return Boolean(pl.isOwner);
     var currentUid = String(resolveClientUserId() || '').trim();
     var ownerIdStr = String(pl.ownerId || pl.owner_id || '').trim();
-    return !ownerIdStr || !currentUid || currentUid === 'guest' || ownerIdStr === currentUid || ownerIdStr === 'undefined';
+    if (ownerIdStr && ownerIdStr !== 'undefined' && currentUid && currentUid !== 'guest') {
+      return ownerIdStr === currentUid;
+    }
+    // state.playlists is the owned list. A stale cached isOwner=false
+    // (e.g. saved by an older client) must not hide owner actions such
+    // as the make-public confirmation on copy-link. The server still
+    // enforces real ownership on every write.
+    if (Array.isArray(state.playlists)) {
+      for (var i = 0; i < state.playlists.length; i++) {
+        if (state.playlists[i] && String(state.playlists[i].id) === String(pl.id)) return true;
+      }
+    }
+    if (pl.isOwner !== undefined) return Boolean(pl.isOwner);
+    return !ownerIdStr || !currentUid || currentUid === 'guest' || ownerIdStr === 'undefined';
   }
 
   function syncPlaylistSettingsMenu(pl) {
@@ -21008,7 +21020,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       syncSharePlaylistSheetUI(pl);
       var link = buildPlaylistDeepLink(pl.shareToken, pl.visibility === 'public' ? pl.id : '');
-      if (!link) return;
+      if (!link) { showToast(t('copyLinkErr'), '⚠️'); return; }
       try {
         if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
           await navigator.clipboard.writeText(link);
@@ -21040,7 +21052,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       syncSharePlaylistSheetUI(pl);
       var link = buildPlaylistDeepLink(pl.shareToken, pl.visibility === 'public' ? pl.id : '');
-      if (!link) return;
+      if (!link) { showToast(t('copyLinkErr'), '⚠️'); return; }
       var shareText = '🎶 ' + pl.name + ' (' + formatSongsCount(Array.isArray(pl.songs) ? pl.songs.length : 0) + ')\n' + t('shareCaption');
       var tgShareUrl = 'https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent(shareText);
       closeSheet('sharePlaylistSheet');
