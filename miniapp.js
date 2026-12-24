@@ -4,6 +4,36 @@
 
 export const ADMIN_IDS = [1113439693, 8480671643, 5719212691];
 export const isAdminUser = (id) => ADMIN_IDS.includes(Number(id));
+
+// Central song-visibility predicate: guests/anonymous see channel songs only,
+// an authenticated user also sees their own uploads, admins see everything.
+function songVisibilityWhere(alias, viewerId) {
+  const a = alias || '';
+  const vid = String(viewerId || '').trim();
+  if (vid && isAdminUser(vid)) return { sql: '1=1', params: [] };
+  if (vid && vid !== 'guest' && /^\d+$/.test(vid)) {
+    return { sql: '(' + a + 'channel_msg_id > 0 OR ' + a + 'owner_id = ?)', params: [Number(vid)] };
+  }
+  return { sql: a + 'channel_msg_id > 0', params: [] };
+}
+function isSongVisibleTo(row, viewerId) {
+  if (!row) return false;
+  const vid = String(viewerId || '').trim();
+  if (vid && isAdminUser(vid)) return true;
+  if (Number(row.channel_msg_id) > 0) return true;
+  return Boolean(vid && vid !== 'guest' && Number(row.owner_id) === Number(vid));
+}
+function stripSongRow(row) {
+  if (!row || typeof row !== 'object') return row;
+  const out = Object.assign({}, row);
+  delete out.file_id;
+  delete out.owner_id;
+  return out;
+}
+function stripSongRows(rows) {
+  return (Array.isArray(rows) ? rows : []).map(stripSongRow);
+}
+const MINIAPP_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; media-src 'self' blob: data:; connect-src 'self' https://translate.googleapis.com https://clients5.google.com; worker-src 'self' blob:; frame-ancestors https://web.telegram.org https://*.telegram.org; base-uri 'self'; form-action 'self'";
 const CHANNEL_ID = '@Grove_street_music';
 const CHANNEL_URL = 'https://t.me/Grove_street_music';
 
@@ -404,8 +434,8 @@ function buildGenreWhereClause(rawGenre, params) {
       const likeTerm = '%' + term + '%';
       params.push(likeTerm, likeTerm, likeTerm);
     }
-    // Genre tabs are an additional classification layer: include both channel
-    // tracks and user uploads without changing either source's main library tab.
+    // Genre tabs classify visible tracks only; the caller always ANDs the
+    // song-visibility predicate, so other users' uploads never appear here.
     return ' AND (' + conds.join(' OR ') + ')';
   }
   params.push('%' + slug + '%');
@@ -482,7 +512,10 @@ async function verifyTelegramInitData(initData, botToken) {
     const computedHex = Array.from(new Uint8Array(sigBuf))
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
-    if (computedHex.toLowerCase() !== hash.toLowerCase()) return null;
+    if (!timingSafeHexEqual(computedHex, hash)) return null;
+    const authDate = Number.parseInt(params.get('auth_date') || '0', 10) || 0;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!authDate || authDate < nowSec - 86400 || authDate > nowSec + 300) return null;
     const uid = extractUserIdFromInitData(initData);
     return uid || null;
   } catch (e) {
@@ -494,23 +527,17 @@ async function verifySignedUid(uid, sig, botToken) {
   const cleanUid = String(uid || '').trim();
   const cleanSig = String(sig || '').trim().toLowerCase();
   if (!cleanUid || !cleanSig || !botToken || botToken === 'mock-token') return false;
+  // Format: "<exp>.<hmac-hex>" where the HMAC covers "gm_uid:<uid>:<exp>".
+  // Legacy signatures without exp are rejected.
+  const dot = cleanSig.indexOf('.');
+  if (dot <= 0) return false;
+  const exp = Number.parseInt(cleanSig.slice(0, dot), 10) || 0;
+  const hex = cleanSig.slice(dot + 1);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!exp || exp <= nowSec || exp > nowSec + 8 * 86400 || !/^[a-f0-9]{64}$/.test(hex)) return false;
   try {
-    const enc = new TextEncoder();
-    const key = await crypto.subtle.importKey(
-      'raw',
-      enc.encode(String(botToken)),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['sign']
-    );
-    const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode('gm_uid:' + cleanUid));
-    const expected = Array.from(new Uint8Array(sigBuf))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-    if (expected.length !== cleanSig.length) return false;
-    let diff = 0;
-    for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ cleanSig.charCodeAt(i);
-    return diff === 0;
+    const expected = await signHmacHex('gm_uid:' + cleanUid + ':' + exp, String(botToken));
+    return timingSafeHexEqual(expected, hex);
   } catch (e) {
     return false;
   }
@@ -519,10 +546,11 @@ async function verifySignedUid(uid, sig, botToken) {
 function getSessionSecret(botToken) {
   const raw = String(botToken || '').trim();
   if (raw && raw !== 'mock-token') return raw;
-  return 'gm_preview_hmac_fallback_v1';
+  return ''; // fail closed: no hardcoded fallback secret
 }
 
 async function signHmacHex(message, secret) {
+  if (!secret) return '';
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey(
     'raw',
@@ -571,6 +599,7 @@ export async function verifyAudioStreamToken(fileId, uid, expSec, sig, botToken)
 export async function issueGuestSessionToken(guestId, botToken) {
   const gid = String(guestId || '').trim() || ('g_' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '').slice(0, 16) : Math.random().toString(36).slice(2, 12)));
   const sig = await signHmacHex('gm_guest:' + gid, getSessionSecret(botToken));
+  if (!sig) return '';
   return `${gid}.${sig}`;
 }
 
@@ -623,62 +652,79 @@ async function getGuestPreviewStatus(userKey, env) {
 
 async function consumeGuestPreviewTrack(userKey, songId, env) {
   const numSongId = Number(songId) || 0;
-  const status = await getGuestPreviewStatus(userKey, env);
-  if (numSongId > 0 && status.playedSongIds.includes(numSongId)) {
-    return { allowed: true, alreadyUnlocked: true, guestPreview: status };
+  const cleanKey = String(userKey || '').trim();
+  if (!cleanKey || !env || !env.MY_DB) {
+    // Fail closed: without durable counting the preview cap cannot be enforced.
+    return { allowed: false, alreadyUnlocked: false, guestPreview: await getGuestPreviewStatus(cleanKey, env) };
   }
-  if (status.used >= GUEST_DAILY_PREVIEW_LIMIT) {
-    return { allowed: false, alreadyUnlocked: false, guestPreview: status };
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const status = await getGuestPreviewStatus(cleanKey, env);
+    if (numSongId > 0 && status.playedSongIds.includes(numSongId)) {
+      return { allowed: true, alreadyUnlocked: true, guestPreview: status };
+    }
+    if (status.used >= GUEST_DAILY_PREVIEW_LIMIT) {
+      return { allowed: false, alreadyUnlocked: false, guestPreview: status };
+    }
+    const nextPlayed = numSongId > 0 ? Array.from(new Set([...status.playedSongIds, numSongId])) : status.playedSongIds.slice();
+    const nextUsed = Math.max(nextPlayed.length, status.used + 1);
+    const nowSec = Math.floor(Date.now() / 1000);
+    // Atomic compare-and-swap on the exact previous row state; a concurrent
+    // consume changes the row, this update matches 0 rows, and we retry.
+    const res = await env.MY_DB.prepare(
+      'INSERT INTO guest_preview_usage(user_id, day_key, used_count, played_song_ids_json, updated_at) VALUES(?,?,?,?,?) ' +
+      'ON CONFLICT(user_id, day_key) DO UPDATE SET used_count=excluded.used_count, played_song_ids_json=excluded.played_song_ids_json, updated_at=excluded.updated_at ' +
+      'WHERE guest_preview_usage.used_count=? AND guest_preview_usage.played_song_ids_json=?'
+    ).bind(cleanKey, status.dayKey, nextUsed, JSON.stringify(nextPlayed), nowSec,
+      status.used, JSON.stringify(status.playedSongIds)).run();
+    if (res && res.meta && Number(res.meta.changes) > 0) {
+      return {
+        allowed: true,
+        alreadyUnlocked: false,
+        guestPreview: {
+          used: nextUsed,
+          limit: GUEST_DAILY_PREVIEW_LIMIT,
+          remaining: Math.max(0, GUEST_DAILY_PREVIEW_LIMIT - nextUsed),
+          playedSongIds: nextPlayed,
+          dayKey: status.dayKey,
+        },
+      };
+    }
   }
-  const nextPlayed = numSongId > 0 ? Array.from(new Set([...status.playedSongIds, numSongId])) : status.playedSongIds.slice();
-  const nextUsed = Math.max(nextPlayed.length, status.used + 1);
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (env && env.MY_DB) {
-    await env.MY_DB.prepare(
-      'INSERT INTO guest_preview_usage(user_id, day_key, used_count, played_song_ids_json, updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id, day_key) DO UPDATE SET used_count=excluded.used_count, played_song_ids_json=excluded.played_song_ids_json, updated_at=excluded.updated_at'
-    ).bind(String(userKey), status.dayKey, nextUsed, JSON.stringify(nextPlayed), nowSec).run();
+  const finalStatus = await getGuestPreviewStatus(cleanKey, env);
+  const already = numSongId > 0 && finalStatus.playedSongIds.includes(numSongId);
+  return { allowed: already, alreadyUnlocked: already, guestPreview: finalStatus };
+}
+
+// Guest-cap identity: authenticated non-members count by uid; anonymous
+// visitors count by a salted hash of their IP (raw IP is never stored), so
+// clearing localStorage does not reset the daily preview allowance.
+async function guestCapKey(req, access, env) {
+  if (access && access.authId) return 'uid:' + String(access.authId);
+  const ip = String(
+    (req && req.headers && (req.headers.get('cf-connecting-ip') || '')) ||
+    String((req && req.headers && req.headers.get('x-forwarded-for')) || '').split(',')[0] ||
+    ''
+  ).trim();
+  const botToken = env && env.BOT_TOKEN ? String(env.BOT_TOKEN) : '';
+  if (ip && botToken && botToken !== 'mock-token') {
+    const digest = await signHmacHex('gm_guest_ip:' + ip, botToken);
+    if (digest) return 'ip:' + digest.slice(0, 32);
   }
-  return {
-    allowed: true,
-    alreadyUnlocked: false,
-    guestPreview: {
-      used: nextUsed,
-      limit: GUEST_DAILY_PREVIEW_LIMIT,
-      remaining: Math.max(0, GUEST_DAILY_PREVIEW_LIMIT - nextUsed),
-      playedSongIds: nextPlayed,
-      dayKey: status.dayKey,
-    },
-  };
+  return String((access && access.sessionKey) || 'guest:unknown');
 }
 
 async function resolveAuthenticatedUserId(req, bodyObj, urlObj, env) {
-  const initData =
-    (bodyObj && bodyObj.initData) ||
-    req.headers.get('x-telegram-init-data') ||
-    (urlObj && urlObj.searchParams.get('initData')) ||
-    '';
+  // Credentials are accepted ONLY via headers, never query string or body,
+  // so they cannot leak through URLs, logs, or shared links.
+  const initData = req.headers.get('x-telegram-init-data') || '';
   const botToken = env && env.BOT_TOKEN ? String(env.BOT_TOKEN) : '';
   if (initData && botToken && botToken !== 'mock-token') {
     const verifiedId = await verifyTelegramInitData(initData, botToken);
     if (verifiedId) return verifiedId;
   }
-  const claimedId = String(
-    (bodyObj && (bodyObj.uid || bodyObj.userId)) ||
-      (urlObj && (urlObj.searchParams.get('uid') || urlObj.searchParams.get('userId'))) ||
-      req.headers.get('x-gm-uid') ||
-      extractUserIdFromInitData(initData) ||
-      ''
-  ).trim();
-  const sig = String(
-    (bodyObj && bodyObj.sig) ||
-      (urlObj && urlObj.searchParams.get('sig')) ||
-      req.headers.get('x-gm-sig') ||
-      ''
-  ).trim();
+  const claimedId = String(req.headers.get('x-gm-uid') || '').trim();
+  const sig = String(req.headers.get('x-gm-sig') || '').trim();
   if (claimedId && claimedId !== 'guest' && sig && (await verifySignedUid(claimedId, sig, botToken))) {
-    return claimedId;
-  }
-  if (env && env.ALLOW_PREVIEW_ADMIN && claimedId && claimedId !== 'guest') {
     return claimedId;
   }
   return '';
@@ -752,11 +798,7 @@ async function resolveSessionAccess(req, bodyObj, urlObj, env, opts = {}) {
     };
   }
 
-  const rawGuestToken =
-    (bodyObj && bodyObj.guestToken) ||
-    req.headers.get('x-gm-guest') ||
-    (urlObj && urlObj.searchParams.get('guestToken')) ||
-    '';
+  const rawGuestToken = req.headers.get('x-gm-guest') || '';
   const verifiedGuestKey = await verifyGuestSessionToken(rawGuestToken, botToken);
   if (verifiedGuestKey) {
     return {
@@ -772,7 +814,7 @@ async function resolveSessionAccess(req, bodyObj, urlObj, env, opts = {}) {
   }
 
   const freshToken = await issueGuestSessionToken('', botToken);
-  const freshKey = 'guest:' + freshToken.split('.')[0];
+  const freshKey = freshToken ? ('guest:' + freshToken.split('.')[0]) : 'guest:nobot';
   return {
     authId: '',
     sessionKey: freshKey,
@@ -935,12 +977,7 @@ async function checkChannelMembership(userId, env, opts) {
 }
 
 function extractInitDataFromRequest(req, bodyObj, urlObj) {
-  return String(
-    (bodyObj && bodyObj.initData) ||
-    req.headers.get('x-telegram-init-data') ||
-    (urlObj && urlObj.searchParams.get('initData')) ||
-    ''
-  );
+  return String(req.headers.get('x-telegram-init-data') || '');
 }
 
 async function requireChannelMember(req, bodyObj, urlObj, env) {
@@ -1423,7 +1460,7 @@ function seededUnitHash(str) {
 }
 
 export function computeDailyMixPlan(tracks, events = [], favIds = [], seedKey = 'default', nowSec = Math.floor(Date.now() / 1000)) {
-  const catalog = Array.isArray(tracks) ? tracks.filter((t) => t && Number(t.id) > 0 && t.file_id) : [];
+  const catalog = Array.isArray(tracks) ? tracks.filter((t) => t && Number(t.id) > 0) : [];
   if (catalog.length === 0) {
     return {
       songs: [],
@@ -2844,6 +2881,7 @@ export async function handleMiniApp(req, env) {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-cache, no-store, must-revalidate',
         'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': MINIAPP_CSP,
       },
     });
   }
@@ -2853,8 +2891,9 @@ export async function handleMiniApp(req, env) {
     return new Response(buildMiniAppJS(), {
       headers: {
         'Content-Type': 'application/javascript; charset=utf-8',
-        'Cache-Control': 'public, max-age=31536000, immutable',
+        'Cache-Control': 'no-cache, must-revalidate',
         'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': MINIAPP_CSP,
       },
     });
   }
@@ -3030,9 +3069,11 @@ export async function handleMiniApp(req, env) {
 
   if (p === '/api/app/genres' && req.method === 'GET') {
     try {
+      const viewerId = await resolveAuthenticatedUserId(req, null, url, env);
+      const vis = songVisibilityWhere('', viewerId);
       const totalRow = await env.MY_DB.prepare(
-        'SELECT COUNT(*) AS c FROM songs WHERE file_id IS NOT NULL'
-      ).first();
+        'SELECT COUNT(*) AS c FROM songs WHERE file_id IS NOT NULL AND ' + vis.sql
+      ).bind(...vis.params).first();
       let genresVersion = '1';
       try {
         const verRow = await env.MY_DB.prepare("SELECT value FROM settings WHERE key='genres_version'").first();
@@ -3042,8 +3083,8 @@ export async function handleMiniApp(req, env) {
         const params = [];
         const where = buildGenreWhereClause(key, params);
         const row = await env.MY_DB.prepare(
-          'SELECT COUNT(*) AS c FROM songs WHERE file_id IS NOT NULL' + where
-        ).bind(...params).first();
+          'SELECT COUNT(*) AS c FROM songs WHERE file_id IS NOT NULL AND ' + vis.sql + where
+        ).bind(...vis.params, ...params).first();
         return { key, count: Number(row && row.c) || 0 };
       }));
       return json({ ok: true, total: Number(totalRow && totalRow.c) || 0, genres: genreResults, genresVersion });
@@ -3066,15 +3107,17 @@ export async function handleMiniApp(req, env) {
       params.push('%' + q.toLowerCase() + '%', '%' + q.toLowerCase() + '%');
     }
     try {
-      const where = ' WHERE file_id IS NOT NULL' + genreWhere + searchWhere;
-      const totalRow = await env.MY_DB.prepare('SELECT COUNT(*) AS c FROM songs' + where).bind(...params).first();
+      const viewerId = await resolveAuthenticatedUserId(req, null, url, env);
+      const vis = songVisibilityWhere('', viewerId);
+      const where = ' WHERE file_id IS NOT NULL AND ' + vis.sql + genreWhere + searchWhere;
+      const totalRow = await env.MY_DB.prepare('SELECT COUNT(*) AS c FROM songs' + where).bind(...vis.params, ...params).first();
       const { results } = await env.MY_DB.prepare(
-        'SELECT rowid AS id, file_id, title, artist, album, genre, channel_msg_id, artwork_url, created_at ' +
+        'SELECT rowid AS id, title, artist, album, genre, channel_msg_id, artwork_url, source, created_at ' +
         'FROM songs' + where + buildOrderByClause(sort) + ' LIMIT ? OFFSET ?'
-      ).bind(...params, limit, offset).all();
+      ).bind(...vis.params, ...params, limit, offset).all();
       return json({
         ok: true,
-        songs: results || [],
+        songs: stripSongRows(results || []),
         total: Number(totalRow && totalRow.c) || 0,
         offset,
         limit,
@@ -3095,10 +3138,12 @@ export async function handleMiniApp(req, env) {
       params.push('%' + q.toLowerCase() + '%', '%' + q.toLowerCase() + '%');
     }
     try {
-      const where = ' WHERE file_id IS NOT NULL' + genreWhere + searchWhere;
+      const viewerId = await resolveAuthenticatedUserId(req, null, url, env);
+      const vis = songVisibilityWhere('', viewerId);
+      const where = ' WHERE file_id IS NOT NULL AND ' + vis.sql + genreWhere + searchWhere;
       const { results } = await env.MY_DB.prepare(
         'SELECT rowid AS id, created_at FROM songs' + where + buildOrderByClause(sort)
-      ).bind(...params).all();
+      ).bind(...vis.params, ...params).all();
       const rows = results || [];
       const dates = resolveNewestAnchorDates(rows);
       const bulk = detectBulkMigrationBuckets(rows);
@@ -3120,11 +3165,12 @@ export async function handleMiniApp(req, env) {
     if (!id) return json({ ok: false, error: 'INVALID_ID' }, 400);
     const access = await resolveSessionAccess(req, null, url, env);
     try {
+      const vis = songVisibilityWhere('', access.authId);
       const song = await env.MY_DB.prepare(
-        'SELECT rowid AS id, * FROM songs WHERE rowid=? AND file_id IS NOT NULL'
-      ).bind(id).first();
+        'SELECT rowid AS id, title, artist, album, genre, channel_msg_id, artwork_url, source, created_at FROM songs WHERE rowid=? AND file_id IS NOT NULL AND ' + vis.sql
+      ).bind(id, ...vis.params).first();
       if (!song) return json({ ok: false, error: 'NOT_FOUND' }, 404);
-      return json({ ok: true, song, accessState: access.accessState, isMember: access.isMember });
+      return json({ ok: true, song: stripSongRow(song), accessState: access.accessState, isMember: access.isMember });
     } catch (e) {
       return json({ ok: false, error: 'SONG_QUERY_FAILED' }, 500);
     }
@@ -3133,21 +3179,10 @@ export async function handleMiniApp(req, env) {
   if (p === '/api/app/stream-token' && req.method === 'POST') {
     let body = {};
     try { body = await req.json(); } catch (e) {}
-    const songId = parseInt(String((body && body.songId) || url.searchParams.get('songId') || '0'), 10) || 0;
-    const rawFileId = String((body && body.fileId) || url.searchParams.get('fileId') || '').trim();
-    if (!songId && !rawFileId) return json({ ok: false, error: 'MISSING_SONG' }, 400);
+    const songId = parseInt(String((body && body.songId) || '0'), 10) || 0;
+    if (!songId) return json({ ok: false, error: 'MISSING_SONG' }, 400);
 
-    let song = null;
-    try {
-      if (songId > 0) {
-        song = await env.MY_DB.prepare('SELECT rowid AS id, file_id FROM songs WHERE rowid=? AND file_id IS NOT NULL').bind(songId).first();
-      } else if (rawFileId) {
-        song = await env.MY_DB.prepare('SELECT rowid AS id, file_id FROM songs WHERE file_id=?').bind(rawFileId).first();
-      }
-    } catch (e) {}
-    if (!song || !song.file_id) return json({ ok: false, error: 'NOT_FOUND' }, 404);
-
-    const access = await resolveSessionAccess(req, body, url, env, { skipMembership: true });
+    const access = await resolveSessionAccess(req, body, url, env);
     if (access.transient) {
       return json({
         ok: false,
@@ -3158,14 +3193,41 @@ export async function handleMiniApp(req, env) {
       }, 503);
     }
 
-    // Music playback is available to everyone. Guest status is reported for the
-    // UI only; it must never block stream-token issuance or audio playback.
-    const guestPreview = !access.isMember
-      ? await getGuestPreviewStatus(access.sessionKey, env)
-      : null;
+    let song = null;
+    try {
+      song = await env.MY_DB.prepare(
+        'SELECT rowid AS id, file_id, channel_msg_id, owner_id, source FROM songs WHERE rowid=? AND file_id IS NOT NULL'
+      ).bind(songId).first();
+    } catch (e) {}
+    // Private/unpublished songs are indistinguishable from missing ones.
+    if (!song || !song.file_id || !isSongVisibleTo(song, access.authId)) {
+      return json({ ok: false, error: 'NOT_FOUND' }, 404);
+    }
+
+    // Non-members (authenticated or anonymous) get a server-enforced preview
+    // allowance of 3 distinct tracks per Tehran day; members are unlimited.
+    let guestPreview = null;
+    if (!access.isMember) {
+      const capKey = await guestCapKey(req, access, env);
+      const consumed = await consumeGuestPreviewTrack(capKey, song.id, env);
+      guestPreview = consumed.guestPreview;
+      if (!consumed.allowed) {
+        return json({
+          ok: false,
+          error: 'GUEST_PREVIEW_LIMIT',
+          accessState: access.accessState,
+          isMember: false,
+          guestToken: access.guestToken || '',
+          guestPreview,
+          channelUsername: 'Grove_street_music',
+          channelUrl: CHANNEL_URL,
+        }, 403);
+      }
+    }
 
     const expSec = Math.floor(Date.now() / 1000) + 1800;
     const sig = await signAudioStreamToken(song.file_id, access.sessionKey, expSec, env && env.BOT_TOKEN);
+    if (!sig) return json({ ok: false, error: 'STREAM_UNAVAILABLE' }, 503);
     const streamUrl = '/audio/' + encodeURIComponent(song.file_id) +
       '?st=' + encodeURIComponent(sig) +
       '&exp=' + expSec +
@@ -3202,7 +3264,7 @@ export async function handleMiniApp(req, env) {
         channelUrl: CHANNEL_URL,
       }, 503);
     }
-    const guestPreview = !access.isMember ? await getGuestPreviewStatus(access.sessionKey, env) : null;
+    const guestPreview = !access.isMember ? await getGuestPreviewStatus(await guestCapKey(req, access, env), env) : null;
     if (isManual && !access.isMember) {
       return json({
         ok: false,
@@ -3298,11 +3360,12 @@ export async function handleMiniApp(req, env) {
     }
 
     for (const pl of playlistRows || []) {
+      const trackVis = songVisibilityWhere('s.', viewerStr);
       const trRes = await env.MY_DB.prepare(
-        'SELECT pt.position, pt.added_at, s.rowid AS id, s.file_id, s.title, s.artist, s.album, s.genre, s.channel_msg_id, s.artwork_url, s.source, s.owner_id, s.created_at ' +
-        'FROM playlist_tracks pt JOIN songs s ON s.rowid = pt.song_id WHERE pt.playlist_id=? AND s.file_id IS NOT NULL ORDER BY pt.position ASC, pt.added_at ASC'
-      ).bind(pl.id).all();
-      const songs = (trRes && trRes.results) || [];
+        'SELECT pt.position, pt.added_at, s.rowid AS id, s.title, s.artist, s.album, s.genre, s.channel_msg_id, s.artwork_url, s.source, s.created_at ' +
+        'FROM playlist_tracks pt JOIN songs s ON s.rowid = pt.song_id WHERE pt.playlist_id=? AND s.file_id IS NOT NULL AND ' + trackVis.sql + ' ORDER BY pt.position ASC, pt.added_at ASC'
+      ).bind(pl.id, ...trackVis.params).all();
+      const songs = stripSongRows((trRes && trRes.results) || []);
       let likeCount = 0;
       let isLiked = false;
       let saveCount = 0;
@@ -3374,7 +3437,7 @@ export async function handleMiniApp(req, env) {
         description: pl.description || '',
         artworkUrl: pl.artwork_url || '',
         visibility: isPublic ? 'public' : 'private',
-        shareToken: isPublic ? (pl.share_token || '') : '',
+        shareToken: isOwner ? (pl.share_token || '') : '',
         playCount: Number(pl.play_count) || 0,
         likeCount,
         isLiked,
@@ -3390,7 +3453,7 @@ export async function handleMiniApp(req, env) {
         publishedAt: Number(pl.published_at) || 0,
         songs,
       };
-      if (keepInternalOwner) item._ownerId = rawOwnerId;
+      if (keepInternalOwner) { item._ownerId = rawOwnerId; item._shareToken = pl.share_token || ''; }
       out.push(item);
     }
     return out;
@@ -3451,6 +3514,8 @@ export async function handleMiniApp(req, env) {
       const isFollowed = Boolean(pf);
       const cloned = Object.assign({}, it);
       delete cloned._ownerId;
+      delete cloned._shareToken;
+      cloned.shareToken = isOwner ? (it._shareToken || '') : '';
       cloned.ownerId = isOwner ? it._ownerId : '';
       cloned.isOwner = isOwner;
       cloned.isFollowed = isFollowed;
@@ -3548,7 +3613,8 @@ export async function handleMiniApp(req, env) {
       for (const rawSid of initialSongIds.slice(0, 200)) {
         const sid = parseInt(String(rawSid), 10);
         if (!Number.isSafeInteger(sid) || sid <= 0 || seenSongs.has(sid)) continue;
-        const validSong = await env.MY_DB.prepare('SELECT rowid AS id FROM songs WHERE rowid=? AND file_id IS NOT NULL').bind(sid).first();
+        const songVis = songVisibilityWhere('', ownerId);
+        const validSong = await env.MY_DB.prepare('SELECT rowid AS id FROM songs WHERE rowid=? AND file_id IS NOT NULL AND ' + songVis.sql).bind(sid, ...songVis.params).first();
         if (!validSong) continue;
         seenSongs.add(sid);
         await env.MY_DB.prepare(
@@ -3646,9 +3712,10 @@ export async function handleMiniApp(req, env) {
       'INSERT INTO playlists(id, client_ref, owner_id, owner_name, name, description, artwork_url, visibility, share_token, play_count, is_featured, custom_position, created_at, updated_at, published_at) VALUES(?,?,?,?,?,?,?,?,NULL,0,0,?,?,?,0)'
     ).bind(newId, newId, ownerId, ownerName, copyName, src.description || '', src.artwork_url || '', 'private', nextCustomPos, nowSec, nowSec).run();
 
+    const copyVis = songVisibilityWhere('s.', ownerId);
     const tracksRes = await env.MY_DB.prepare(
-      'SELECT pt.song_id FROM playlist_tracks pt JOIN songs s ON s.rowid = pt.song_id WHERE pt.playlist_id=? AND s.file_id IS NOT NULL ORDER BY pt.position ASC, pt.added_at ASC'
-    ).bind(src.id).all();
+      'SELECT pt.song_id FROM playlist_tracks pt JOIN songs s ON s.rowid = pt.song_id WHERE pt.playlist_id=? AND s.file_id IS NOT NULL AND ' + copyVis.sql + ' ORDER BY pt.position ASC, pt.added_at ASC'
+    ).bind(src.id, ...copyVis.params).all();
     let pos = 0;
     for (const tr of (tracksRes && tracksRes.results) || []) {
       await env.MY_DB.prepare(
@@ -3691,7 +3758,8 @@ export async function handleMiniApp(req, env) {
       for (const rawSid of rawList.slice(0, 200)) {
         const sid = parseInt(String(rawSid), 10);
         if (!Number.isSafeInteger(sid) || sid <= 0) continue;
-        const validSong = await env.MY_DB.prepare('SELECT rowid AS id FROM songs WHERE rowid=? AND file_id IS NOT NULL').bind(sid).first();
+        const songVis = songVisibilityWhere('', ownerId);
+        const validSong = await env.MY_DB.prepare('SELECT rowid AS id FROM songs WHERE rowid=? AND file_id IS NOT NULL AND ' + songVis.sql).bind(sid, ...songVis.params).first();
         if (!validSong) continue;
         const ins = await env.MY_DB.prepare(
           'INSERT OR IGNORE INTO playlist_tracks(playlist_id, song_id, position, added_at) VALUES(?,?,?,?)'
@@ -3924,7 +3992,8 @@ export async function handleMiniApp(req, env) {
         for (const rawSid of (item.songIds || []).slice(0, 300)) {
           const sid = parseInt(String(rawSid), 10);
           if (!Number.isSafeInteger(sid) || sid <= 0 || seen.has(sid)) continue;
-          const validSong = await env.MY_DB.prepare('SELECT rowid AS id FROM songs WHERE rowid=? AND file_id IS NOT NULL').bind(sid).first();
+          const songVis = songVisibilityWhere('', ownerId);
+        const validSong = await env.MY_DB.prepare('SELECT rowid AS id FROM songs WHERE rowid=? AND file_id IS NOT NULL AND ' + songVis.sql).bind(sid, ...songVis.params).first();
           if (!validSong) continue;
           seen.add(sid);
           await env.MY_DB.prepare(
@@ -3944,7 +4013,8 @@ export async function handleMiniApp(req, env) {
         for (const rawSid of (mergeItem.songIds || []).slice(0, 300)) {
           const sid = parseInt(String(rawSid), 10);
           if (!Number.isSafeInteger(sid) || sid <= 0) continue;
-          const validSong = await env.MY_DB.prepare('SELECT rowid AS id FROM songs WHERE rowid=? AND file_id IS NOT NULL').bind(sid).first();
+          const songVis = songVisibilityWhere('', ownerId);
+        const validSong = await env.MY_DB.prepare('SELECT rowid AS id FROM songs WHERE rowid=? AND file_id IS NOT NULL AND ' + songVis.sql).bind(sid, ...songVis.params).first();
           if (!validSong) continue;
           const ins = await env.MY_DB.prepare(
             'INSERT OR IGNORE INTO playlist_tracks(playlist_id, song_id, position, added_at) VALUES(?,?,?,?)'
@@ -4029,12 +4099,21 @@ export async function handleMiniApp(req, env) {
     if (String(existing.owner_id) !== ownerId) return json({ ok: false, error: 'FORBIDDEN' }, 403);
     const nextToken = generateShareToken();
     const nowSec = Math.floor(Date.now() / 1000);
-    const publishedAt = Number(existing.published_at) || nowSec;
+    // Rotating the token must not change visibility: a private playlist
+    // stays private (and undiscoverable) until the owner explicitly
+    // confirms making it public via the share endpoint.
     await env.MY_DB.prepare(
-      "UPDATE playlists SET visibility='public', share_token=?, updated_at=?, published_at=? WHERE id=? AND owner_id=?"
-    ).bind(nextToken, nowSec, publishedAt, plId, ownerId).run();
+      'UPDATE playlists SET share_token=?, updated_at=? WHERE id=? AND owner_id=?'
+    ).bind(nextToken, nowSec, plId, ownerId).run();
     clearPlaylistDiscoveryCache();
-    return json({ ok: true, id: plId, shareToken: nextToken, shareUrl: 'https://t.me/grovemusicbot?startapp=playlist_' + nextToken });
+    const isPublicNow = existing.visibility === 'public';
+    return json({
+      ok: true,
+      id: plId,
+      shareToken: nextToken,
+      visibility: isPublicNow ? 'public' : 'private',
+      shareUrl: isPublicNow ? ('https://t.me/grovemusicbot?startapp=playlist_' + nextToken) : '',
+    });
   }
 
   if (p === '/api/app/playlists/delete' && req.method === 'POST') {
@@ -4329,12 +4408,21 @@ export async function handleMiniApp(req, env) {
       if (String(existing.owner_id) !== ownerId) return json({ ok: false, error: 'FORBIDDEN' }, 403);
 
       const forceRegen = sub === 'regenerate-token' || Boolean(body && body.regenerate);
+      const wasPublic = existing.visibility === 'public';
+      // Regenerating a token never publishes a private playlist. Making a
+      // private playlist public requires explicit confirmPublic from the UI.
+      if (sub === 'share' && !wasPublic && !(body && body.confirmPublic === true)) {
+        return json({ ok: false, error: 'CONFIRM_PUBLIC_REQUIRED', visibility: 'private' }, 409);
+      }
+      const nextVisibility = (sub === 'share' || wasPublic) ? 'public' : 'private';
       const nextToken = (forceRegen || !existing.share_token) ? generateShareToken() : existing.share_token;
       const nowSec = Math.floor(Date.now() / 1000);
-      const publishedAt = Number(existing.published_at) || nowSec;
+      const publishedAt = nextVisibility === 'public'
+        ? (Number(existing.published_at) || nowSec)
+        : (Number(existing.published_at) || 0);
       await env.MY_DB.prepare(
-        "UPDATE playlists SET visibility='public', share_token=?, owner_name=COALESCE(NULLIF(?, ''), owner_name), updated_at=?, published_at=? WHERE id=? AND owner_id=?"
-      ).bind(nextToken, gate.displayName || '', nowSec, publishedAt, plId, ownerId).run();
+        'UPDATE playlists SET visibility=?, share_token=?, owner_name=CASE WHEN ? != \'\' THEN ? ELSE owner_name END, updated_at=?, published_at=? WHERE id=? AND owner_id=?'
+      ).bind(nextVisibility, nextToken, gate.displayName || '', gate.displayName || '', nowSec, publishedAt, plId, ownerId).run();
       if (body && body.recordEvent) {
         try {
           await env.MY_DB.prepare(
@@ -4349,7 +4437,8 @@ export async function handleMiniApp(req, env) {
         ok: true,
         id: plId,
         shareToken: nextToken,
-        shareUrl: 'https://t.me/grovemusicbot?startapp=playlist_' + nextToken,
+        visibility: nextVisibility,
+        shareUrl: nextVisibility === 'public' ? ('https://t.me/grovemusicbot?startapp=playlist_' + nextToken) : '',
         playlist,
       });
     }
@@ -4458,11 +4547,12 @@ export async function handleMiniApp(req, env) {
   if (p === '/api/app/favorites' && req.method === 'GET') {
     const gate = await requireChannelMember(req, null, url, env);
     if (!gate.ok) return gate.response;
+    const favVis = songVisibilityWhere('s.', String(gate.authId));
     const favRes = await env.MY_DB.prepare(
-      'SELECT s.rowid AS id, s.file_id, s.title, s.artist, s.album, s.genre, s.channel_msg_id, s.artwork_url, s.source, s.owner_id, s.created_at ' +
-      'FROM user_favorites uf JOIN songs s ON s.rowid = uf.song_id WHERE uf.user_id=? AND s.file_id IS NOT NULL ORDER BY uf.added_at DESC'
-    ).bind(String(gate.authId)).all();
-    return json({ ok: true, favorites: (favRes && favRes.results) || [] });
+      'SELECT s.rowid AS id, s.title, s.artist, s.album, s.genre, s.channel_msg_id, s.artwork_url, s.source, s.created_at ' +
+      'FROM user_favorites uf JOIN songs s ON s.rowid = uf.song_id WHERE uf.user_id=? AND s.file_id IS NOT NULL AND ' + favVis.sql + ' ORDER BY uf.added_at DESC'
+    ).bind(String(gate.authId), ...favVis.params).all();
+    return json({ ok: true, favorites: stripSongRows((favRes && favRes.results) || []) });
   }
 
   if (p === '/api/app/favorites/sync' && req.method === 'POST') {
@@ -4473,18 +4563,20 @@ export async function handleMiniApp(req, env) {
     const uid = String(gate.authId);
     const rawIds = Array.isArray(body && body.songIds) ? body.songIds : [];
     const nowSec = Math.floor(Date.now() / 1000);
+    const favVis = songVisibilityWhere('', uid);
     for (const rawSid of rawIds.slice(0, 300)) {
       const sid = parseInt(String(rawSid), 10);
       if (!Number.isSafeInteger(sid) || sid <= 0) continue;
       await env.MY_DB.prepare(
-        'INSERT OR IGNORE INTO user_favorites(user_id, song_id, added_at) VALUES(?,?,?)'
-      ).bind(uid, sid, nowSec).run();
+        'INSERT OR IGNORE INTO user_favorites(user_id, song_id, added_at) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM songs WHERE rowid=? AND file_id IS NOT NULL AND ' + favVis.sql + ')'
+      ).bind(uid, sid, nowSec, sid, ...favVis.params).run();
     }
+    const favReadVis = songVisibilityWhere('s.', uid);
     const favRes = await env.MY_DB.prepare(
-      'SELECT s.rowid AS id, s.file_id, s.title, s.artist, s.album, s.genre, s.channel_msg_id, s.artwork_url, s.source, s.owner_id, s.created_at ' +
-      'FROM user_favorites uf JOIN songs s ON s.rowid = uf.song_id WHERE uf.user_id=? AND s.file_id IS NOT NULL ORDER BY uf.added_at DESC'
-    ).bind(uid).all();
-    return json({ ok: true, favorites: (favRes && favRes.results) || [] });
+      'SELECT s.rowid AS id, s.title, s.artist, s.album, s.genre, s.channel_msg_id, s.artwork_url, s.source, s.created_at ' +
+      'FROM user_favorites uf JOIN songs s ON s.rowid = uf.song_id WHERE uf.user_id=? AND s.file_id IS NOT NULL AND ' + favReadVis.sql + ' ORDER BY uf.added_at DESC'
+    ).bind(uid, ...favReadVis.params).all();
+    return json({ ok: true, favorites: stripSongRows((favRes && favRes.results) || []) });
   }
 
   if (p === '/api/app/favorites/toggle' && req.method === 'POST') {
@@ -4498,7 +4590,14 @@ export async function handleMiniApp(req, env) {
     const liked = Boolean(body && body.liked);
     const nowSec = Math.floor(Date.now() / 1000);
     if (liked) {
-      await env.MY_DB.prepare('INSERT OR IGNORE INTO user_favorites(user_id, song_id, added_at) VALUES(?,?,?)').bind(uid, sid, nowSec).run();
+      const favVis = songVisibilityWhere('', uid);
+      const ins = await env.MY_DB.prepare(
+        'INSERT OR IGNORE INTO user_favorites(user_id, song_id, added_at) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM songs WHERE rowid=? AND file_id IS NOT NULL AND ' + favVis.sql + ')'
+      ).bind(uid, sid, nowSec, sid, ...favVis.params).run();
+      if (!ins || !ins.meta || Number(ins.meta.changes) === 0) {
+        const already = await env.MY_DB.prepare('SELECT 1 AS hit FROM user_favorites WHERE user_id=? AND song_id=?').bind(uid, sid).first();
+        if (!already) return json({ ok: false, error: 'NOT_FOUND' }, 404);
+      }
     } else {
       await env.MY_DB.prepare('DELETE FROM user_favorites WHERE user_id=? AND song_id=?').bind(uid, sid).run();
     }
@@ -4532,7 +4631,7 @@ export async function handleMiniApp(req, env) {
     ).bind(sessionKey, dayKey).first();
 
     const catalogRes = await envRef.MY_DB.prepare(
-      "SELECT rowid AS id, file_id, title, artist, album, genre, channel_msg_id, artwork_url, source, owner_id, created_at FROM songs WHERE file_id IS NOT NULL AND lower(COALESCE(source, 'channel')) != 'user' ORDER BY rowid DESC LIMIT 600"
+      "SELECT rowid AS id, title, artist, album, genre, channel_msg_id, artwork_url, source, created_at FROM songs WHERE file_id IS NOT NULL AND channel_msg_id > 0 AND lower(COALESCE(source, 'channel')) != 'user' ORDER BY rowid DESC LIMIT 600"
     ).all();
     const catalog = (catalogRes && catalogRes.results) || [];
     const byId = new Map(catalog.map((s) => [Number(s.id), s]));
@@ -4588,7 +4687,7 @@ export async function handleMiniApp(req, env) {
       return json({
         ok: true,
         dayKey: mix.dayKey,
-        songs: mix.songs,
+        songs: stripSongRows(mix.songs),
         breakdown: mix.breakdown,
         refreshedCount: mix.refreshedCount,
         notifyEnabled,
@@ -4608,7 +4707,7 @@ export async function handleMiniApp(req, env) {
       return json({
         ok: true,
         dayKey: mix.dayKey,
-        songs: mix.songs,
+        songs: stripSongRows(mix.songs),
         breakdown: mix.breakdown,
         refreshedCount: mix.refreshedCount,
         guestToken: access.guestToken || '',
@@ -4686,11 +4785,9 @@ export async function handleMiniApp(req, env) {
       }
 
       try {
-        if (row.file_id) {
-          await env.MY_DB.prepare('DELETE FROM songs WHERE file_id=? OR rowid=?').bind(row.file_id, rowId).run();
-        } else {
-          await env.MY_DB.prepare('DELETE FROM songs WHERE rowid=?').bind(rowId).run();
-        }
+        // Delete exactly this row; the same file may also exist as a channel
+        // row or another user's upload and must survive.
+        await env.MY_DB.prepare('DELETE FROM songs WHERE rowid=?').bind(rowId).run();
         deletedIds.push(rowId);
 
         try {
@@ -4738,12 +4835,12 @@ export async function handleMiniApp(req, env) {
     try {
       const [songRows, quota] = await Promise.all([
         env.MY_DB.prepare(
-          "SELECT rowid AS id, file_id, title, artist, album, genre, artwork_url, source, owner_id, created_at " +
+          "SELECT rowid AS id, title, artist, album, genre, channel_msg_id, artwork_url, source, created_at " +
           "FROM songs WHERE lower(COALESCE(source, ''))='user' AND owner_id=? AND file_id IS NOT NULL ORDER BY rowid DESC"
         ).bind(ownerId).all(),
         getUserDailyQuota(ownerId, env),
       ]);
-      const songs = (songRows && songRows.results) || [];
+      const songs = stripSongRows((songRows && songRows.results) || []);
       return json({ ok: true, songs, total: songs.length, quota });
     } catch (e) {
       console.error('My Songs query failed:', e && e.message ? e.message : e);
@@ -5938,38 +6035,28 @@ export async function handleMiniApp(req, env) {
   }
 
   if (p === '/api/app/lang') {
+    // Identity comes only from verified auth headers; any userId/chatId in
+    // body or query is ignored for both read and write.
+    const authId = await resolveAuthenticatedUserId(req, null, url, env);
+    if (!authId) return json({ ok: false, error: 'AUTH_REQUIRED' }, 401);
+    const dbUid = /^\d+$/.test(authId) ? Number(authId) : authId;
     if (req.method === 'POST') {
       try {
         const b = await req.json();
-        const rawUid = String(b.userId || b.chatId || extractUserIdFromInitData(b.initData) || '').trim();
-        const validUid = rawUid && rawUid !== 'guest' && rawUid !== 'undefined' && rawUid !== 'null' ? rawUid : '';
-        const lang = sanitizeLang(b.lang, 'fa');
-        if (validUid) {
-          const dbUid = /^\d+$/.test(validUid) ? Number(validUid) : validUid;
-          await env.MY_DB.prepare(
-            'INSERT INTO user_states(chat_id,lang) VALUES(?,?) ON CONFLICT(chat_id) DO UPDATE SET lang=excluded.lang'
-          )
-            .bind(dbUid, lang)
-            .run();
-        }
-        return json({ ok: true, lang, synced: Boolean(validUid) });
+        const lang = sanitizeLang(b && b.lang, 'fa');
+        await env.MY_DB.prepare(
+          'INSERT INTO user_states(chat_id,lang) VALUES(?,?) ON CONFLICT(chat_id) DO UPDATE SET lang=excluded.lang'
+        ).bind(dbUid, lang).run();
+        return json({ ok: true, lang, synced: true });
       } catch (e) {
         return json({ ok: false }, 400);
       }
     }
-    const qUid = String(url.searchParams.get('userId') || '').trim();
-    const initUid = extractUserIdFromInitData(
-      url.searchParams.get('initData') || req.headers.get('x-telegram-init-data') || ''
-    );
-    const rawUid = qUid && qUid !== 'guest' && qUid !== 'undefined' && qUid !== 'null' ? qUid : initUid;
     let lang = null;
-    if (rawUid && rawUid !== 'guest') {
-      try {
-        const dbUid = /^\d+$/.test(rawUid) ? Number(rawUid) : rawUid;
-        const r = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id=?').bind(dbUid).first();
-        if (r && r.lang) lang = sanitizeLang(r.lang, 'fa');
-      } catch (e) {}
-    }
+    try {
+      const r = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id=?').bind(dbUid).first();
+      if (r && r.lang) lang = sanitizeLang(r.lang, 'fa');
+    } catch (e) {}
     return json({ ok: true, lang: lang || 'fa', exists: Boolean(lang) });
   }
 
@@ -5979,11 +6066,14 @@ export async function handleMiniApp(req, env) {
       const gate = await requireChannelMember(req, b, url, env);
       if (!gate.ok) return gate.response;
       const chatId = /^-?\d+$/.test(gate.authId) ? Number(gate.authId) : gate.authId;
-      const fileId = b.fileId;
+      const songId = parseInt(String((b && b.songId) || '0'), 10) || 0;
       if (!chatId) return json({ ok: false, error: 'NO_USER_ID' }, 400);
-      if (!fileId) return json({ ok: false, error: 'Missing fileId' }, 400);
-      const s = await env.MY_DB.prepare('SELECT * FROM songs WHERE file_id=?').bind(fileId).first();
-      if (!s) return json({ ok: false, error: 'Song not found' }, 404);
+      if (!songId) return json({ ok: false, error: 'Missing songId' }, 400);
+      const s = await env.MY_DB.prepare(
+        'SELECT rowid AS id, file_id, title, artist, channel_msg_id, source, owner_id FROM songs WHERE rowid=? AND file_id IS NOT NULL'
+      ).bind(songId).first();
+      if (!s || !isSongVisibleTo(s, gate.authId)) return json({ ok: false, error: 'Song not found' }, 404);
+      const fileId = s.file_id;
       const isUserSong = String(s.source || '').toLowerCase() === 'user';
       const kb = [];
       if (!isUserSong && Number(s.channel_msg_id) > 0) kb.push([btn('🎵 View in Channel', { url: buildChannelLink(s.channel_msg_id) }, 'primary')]);
@@ -6019,10 +6109,10 @@ export async function handleMiniApp(req, env) {
             return json({ ok: true });
           } catch (copyErr) {}
         }
-        return json({ ok: false, error: audioErr && audioErr.message ? audioErr.message : 'Telegram send failed' }, 500);
+        return json({ ok: false, error: 'Telegram send failed' }, 500);
       }
     } catch (e) {
-      return json({ ok: false, error: e && e.message ? e.message : 'Send failed' }, 500);
+      return json({ ok: false, error: 'Send failed' }, 500);
     }
   }
 
@@ -8600,12 +8690,8 @@ export function createAudioCacheRules() {
 
   function getAudioCacheKey(song) {
     if (!song || typeof song !== 'object') return '';
-    var fid = String(song.file_id || '').trim();
-    if (fid) return 'fid:' + fid;
-    var stream = String(song.stream_url || '').trim();
-    if (stream) return 'url:' + stream;
     var id = song.id != null ? String(song.id).trim() : '';
-    return id ? ('id:' + id) : '';
+    return id ? ('sid:' + id) : '';
   }
 
   function isCacheableContentType(contentType) {
@@ -8918,7 +9004,6 @@ export function createPlaybackQueueRules() {
   function sameSong(a, b) {
     if (!a || !b) return false;
     if (a.id != null && b.id != null && String(a.id) === String(b.id)) return true;
-    if (a.file_id && b.file_id && String(a.file_id) === String(b.file_id)) return true;
     return false;
   }
 
@@ -9996,7 +10081,46 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var initialLang = urlLangParam || storedLang || (I18N[tgUserLang.slice(0, 2)] ? tgUserLang.slice(0, 2) : 'fa');
   if (!I18N[initialLang]) initialLang = 'fa';
   var currentLang = initialLang;
+  function parseSigExp(sig) {
+    var m = /^(\d+)\.[a-f0-9]{64}$/i.exec(String(sig || '').trim());
+    return m ? (parseInt(m[1], 10) || 0) : 0;
+  }
+  function isSigCurrentlyValid(sig) {
+    var exp = parseSigExp(sig);
+    return exp > Math.floor(Date.now() / 1000);
+  }
+  function storeUserSig(sig) {
+    var clean = String(sig || '').trim();
+    if (clean && isSigCurrentlyValid(clean)) {
+      safeStore.set('gm_sig', clean);
+      safeStore.set('gm_sig_exp', String(parseSigExp(clean)));
+    } else {
+      safeStore.remove('gm_sig');
+      safeStore.remove('gm_sig_exp');
+    }
+  }
   var currentUserSig = String(urlParamsInit.get('sig') || safeStore.get('gm_sig', '') || '').trim();
+  if (!isSigCurrentlyValid(currentUserSig)) {
+    // Expired or legacy (no-exp) signature: drop it; initData/guest applies.
+    currentUserSig = '';
+    safeStore.remove('gm_sig');
+    safeStore.remove('gm_sig_exp');
+  } else {
+    storeUserSig(currentUserSig);
+  }
+  // Read deep-link credentials once, then strip them from the visible URL so
+  // they cannot leak via screenshots, history, or copied links.
+  try {
+    if (window.history && typeof window.history.replaceState === 'function' &&
+        (urlParamsInit.has('uid') || urlParamsInit.has('userId') || urlParamsInit.has('sig'))) {
+      var cleanParams = new URLSearchParams(window.location.search || '');
+      cleanParams.delete('uid');
+      cleanParams.delete('userId');
+      cleanParams.delete('sig');
+      var cleanQs = cleanParams.toString();
+      window.history.replaceState(null, '', window.location.pathname + (cleanQs ? '?' + cleanQs : '') + (window.location.hash || ''));
+    }
+  } catch (eStrip) {}
   function getTgInitDataString() {
     var initStr = (TG && typeof TG.initData === 'string') ? TG.initData : '';
     if (!initStr && window.location && window.location.hash && window.location.hash.indexOf('tgWebAppData=') !== -1) {
@@ -10024,9 +10148,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var qSig = String(urlParamsInit.get('sig') || '').trim();
     if (qUid && qUid !== 'guest') {
       safeStore.set('gm_uid', qUid);
-      if (qSig) {
+      if (qSig && isSigCurrentlyValid(qSig)) {
         currentUserSig = qSig;
-        safeStore.set('gm_sig', qSig);
+        storeUserSig(qSig);
       }
       if (!uid) uid = qUid;
     }
@@ -10050,6 +10174,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var h = Object.assign({}, extra || {});
     var initStr = getTgInitDataString();
     if (initStr) h['x-telegram-init-data'] = initStr;
+    if (currentUserSig && !isSigCurrentlyValid(currentUserSig)) {
+      currentUserSig = '';
+      storeUserSig('');
+    }
     if (currentUserId && currentUserId !== 'guest') h['x-gm-uid'] = currentUserId;
     if (currentUserSig) h['x-gm-sig'] = currentUserSig;
     if (currentGuestToken) h['x-gm-guest'] = currentGuestToken;
@@ -10556,38 +10684,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       safeSession.remove(LYRICS_STYLE_PENDING_KEY);
     }
   }
-  function lyricsStyleApiUrl(includeInitDataQuery) {
-    var base = '/api/app/prefs/lyrics-style';
-    try {
-      var params = new URLSearchParams();
-      currentUserId = resolveClientUserId();
-      var uid = String(currentUserId || '').trim();
-      var sig = String(currentUserSig || safeStore.get('gm_sig', '') || '').trim();
-      if (uid && uid !== 'guest') params.set('uid', uid);
-      if (sig) params.set('sig', sig);
-      if (includeInitDataQuery && !sig) {
-        var initStr = getTgInitDataString();
-        if (initStr) params.set('initData', initStr);
-      }
-      var query = params.toString();
-      return query ? base + '?' + query : base;
-    } catch (e) { return base; }
+  // Identity travels only in auth headers (buildAuthHeaders); never in the
+  // query string or body.
+  function lyricsStyleApiUrl() {
+    return '/api/app/prefs/lyrics-style';
   }
+  function lyricsStyleApiUrlUnused() {}
   function lyricsStyleAuthHeaders(jsonBody) {
-    // Keep both authenticated headers and signed URL parameters. A few
-    // alternate Telegram WebViews do not consistently forward custom headers,
-    // while the signed uid/sig query fallback is already supported server-side.
-    var headers = jsonBody ? { 'Content-Type': 'application/json' } : {};
-    return buildAuthHeaders(headers);
+    return buildAuthHeaders(jsonBody ? { 'Content-Type': 'application/json' } : {});
   }
   function lyricsStyleAuthBody(style) {
-    currentUserId = resolveClientUserId();
-    return {
-      lyricsViewStyle: style,
-      initData: getTgInitDataString(),
-      uid: currentUserId && currentUserId !== 'guest' ? currentUserId : '',
-      sig: String(currentUserSig || safeStore.get('gm_sig', '') || '')
-    };
+    return style ? { lyricsViewStyle: style } : {};
   }
   function normalizeLyricsStyle(value) {
     if (value === 'old' || value === 'classic') return 'classic';
@@ -10815,10 +10922,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var initStr = (TG && typeof TG.initData === 'string') ? TG.initData : '';
     if ((!currentUserId || currentUserId === 'guest') && !initStr) return;
     try {
-      var q = '/api/app/lang?userId=' + encodeURIComponent(currentUserId) +
-        (currentUserSig ? ('&sig=' + encodeURIComponent(currentUserSig)) : '') +
-        (initStr ? ('&initData=' + encodeURIComponent(initStr)) : '');
-      var res = await fetch(q, { cache: 'no-store', headers: buildAuthHeaders() });
+      var res = await fetch('/api/app/lang', { cache: 'no-store', headers: buildAuthHeaders() });
       if (!res.ok) return;
       var data = await res.json();
       if (data && data.exists && data.lang && I18N[data.lang] && data.lang !== currentLang) {
@@ -10834,13 +10938,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       await fetch('/api/app/lang', {
         method: 'POST',
         headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          userId: currentUserId,
-          uid: currentUserId,
-          sig: currentUserSig,
-          initData: (TG && TG.initData) || '',
-          lang: langCode
-        })
+        body: JSON.stringify({ lang: langCode })
       });
     } catch (e) {}
   }
@@ -12036,22 +12134,26 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       yesBtn.textContent = opts.confirmLabel || t('delete');
     }
     state.dialogCallback = onConfirm;
+    state.dialogCancelCallback = (opts && typeof opts.onCancel === 'function') ? opts.onCancel : null;
     document.getElementById('confirmDialog').classList.add('open');
     pushOverlay('confirmDialog', closeConfirmDialog);
   }
-  function closeConfirmDialog() {
+  function closeConfirmDialog(confirmed) {
     document.getElementById('confirmDialog').classList.remove('open');
     var yesBtn = document.getElementById('confirmBtnYes');
     if (yesBtn) {
       yesBtn.className = 'confirm-btn-danger';
       yesBtn.textContent = t('delete');
     }
+    var cancelCb = state.dialogCancelCallback;
     state.dialogCallback = null;
+    state.dialogCancelCallback = null;
     popOverlay('confirmDialog');
+    if (!confirmed && cancelCb) cancelCb();
   }
   document.getElementById('confirmBtnYes').addEventListener('click', function () {
     var cb = state.dialogCallback;
-    closeConfirmDialog();
+    closeConfirmDialog(true);
     if (cb) cb();
   });
   document.getElementById('confirmBtnCancel').addEventListener('click', closeConfirmDialog);
@@ -12139,7 +12241,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (!(opts && opts.silent)) showToast(t('accessError'), '⚠️');
       return true;
     }
-    if (res && res.status === 403 && data && (data.error === 'NOT_CHANNEL_MEMBER' || data.error === 'PREVIEW_LIMIT_REACHED' || data.error === 'STREAM_AUTH_REQUIRED')) {
+    if (res && res.status === 403 && data && (data.error === 'NOT_CHANNEL_MEMBER' || data.error === 'PREVIEW_LIMIT_REACHED' || data.error === 'GUEST_PREVIEW_LIMIT' || data.error === 'STREAM_AUTH_REQUIRED')) {
       var wasMember = Boolean(state.isMember);
       if (data.error === 'NOT_CHANNEL_MEMBER') {
         clearMemberVerification(currentUserId || resolveClientUserId());
@@ -12150,7 +12252,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         updateAccessStatusPill();
       }
       if (!(opts && opts.silent)) {
-        var rk = reasonKey || (data.error === 'PREVIEW_LIMIT_REACHED' ? 'previewLimitGateReason' : (wasMember && data.error === 'NOT_CHANNEL_MEMBER' ? 'membershipLostGateReason' : 'featureGateReason'));
+        var rk = reasonKey || ((data.error === 'PREVIEW_LIMIT_REACHED' || data.error === 'GUEST_PREVIEW_LIMIT') ? 'previewLimitGateReason' : (wasMember && data.error === 'NOT_CHANNEL_MEMBER' ? 'membershipLostGateReason' : 'featureGateReason'));
         openContextualGate(rk, pendingAction || null);
       } else if (wasMember && data.error === 'NOT_CHANNEL_MEMBER') {
         showMembershipLostNoticeOnce();
@@ -13001,7 +13103,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function isSameSong(a, b) {
     if (!a || !b) return false;
     if (a.id != null && b.id != null && String(a.id) === String(b.id)) return true;
-    if (a.file_id && b.file_id && String(a.file_id) === String(b.file_id)) return true;
     return false;
   }
 
@@ -13023,7 +13124,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function songCacheId(song) {
     if (!song) return '';
     if (song.id != null) return 'id:' + String(song.id);
-    if (song.file_id) return 'fid:' + String(song.file_id);
     return (song.artist || '') + '|' + (song.title || '');
   }
   function resolveSongCoverRawSrc(song, variant) {
@@ -13373,13 +13473,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var res = await fetch('/api/app/songs/delete', {
         method: 'POST',
         headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          ids: cleanIds,
-          uid: currentUserId,
-          userId: currentUserId,
-          sig: currentUserSig,
-          initData: initStr
-        })
+        body: JSON.stringify({ ids: cleanIds })
       });
       var d = await res.json();
       if (handleApiMembershipDenied(res, d)) return false;
@@ -14205,7 +14299,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var now = Date.now();
         metaStore.put({
           key: cacheKey,
-          fileId: song && song.file_id ? String(song.file_id) : '',
+          songId: song && song.id != null ? String(song.id) : '',
           title: song && song.title ? String(song.title) : '',
           artist: song && song.artist ? String(song.artist) : '',
           mime: mime || 'audio/mpeg',
@@ -14627,7 +14721,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     if (typeof activeStreamCleanup === 'function') { activeStreamCleanup(); activeStreamCleanup = null; }
-    var hasSource = Boolean(song.stream_url || song.file_id);
+    var hasSource = Boolean(song.stream_url || song.id != null);
     if (!hasSource) {
       isMediaSourceTransitioning = false;
       setPlayingVisuals(false);
@@ -14635,7 +14729,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (typeof showToast === 'function') showToast(t('audioLoadFailed'), '⚠️');
       return;
     }
-    var streamUrl = song.stream_url || ('/audio/' + encodeURIComponent(song.file_id));
+    var streamUrl = song.stream_url || '';
     var cacheKey = audioCacheRules ? audioCacheRules.getAudioCacheKey(song) : '';
     audio.preload = 'auto';
     try {
@@ -14675,13 +14769,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
     }
 
-    if (!usingCachedAudioBlob && !song.stream_url && song.file_id) {
+    if (!usingCachedAudioBlob && !song.stream_url && song.id != null) {
       try {
         var stRes = await fetch('/api/app/stream-token', {
           method: 'POST',
           cache: 'no-store',
           headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ songId: song.id, fileId: song.file_id })
+          body: JSON.stringify({ songId: song.id })
         });
         if (reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(intentToken, song)) return;
         var stData = await stRes.json().catch(function () { return null; });
@@ -14695,6 +14789,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           playbackStartPending = false;
           playbackWanted = false;
           setPlayingVisuals(false);
+          if (stData && stData.error === 'GUEST_PREVIEW_LIMIT') {
+            if (prevSongRef && !isSameSong(prevSongRef, song)) {
+              state.currentSong = prevSongRef;
+              updatePlayerUI(prevSongRef);
+            }
+            updateAccessStatusPill();
+            openContextualGate('previewLimitGateReason', function () { playSong(song, { queueList: state.queue, sectionSource: state.sectionSource }); });
+            return;
+          }
           if (prevSongRef && !isSameSong(prevSongRef, song)) {
             state.currentSong = prevSongRef;
             updatePlayerUI(prevSongRef);
@@ -14994,7 +15097,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (!nextSong || isSameSong(nextSong, currentPlayingSong)) return;
       var nextCacheKey = audioCacheRules ? audioCacheRules.getAudioCacheKey(nextSong) : '';
       if (nextCacheKey && cachedAudioKeys.has(nextCacheKey)) return;
-      var nextStreamUrl = nextSong.stream_url || ('/audio/' + encodeURIComponent(nextSong.file_id));
+      var nextStreamUrl = nextSong.stream_url || '';
       if (nextStreamUrl && typeof fetch === 'function') {
         fetch(appendStreamUrlParam(nextStreamUrl, 'prewarm', '1'), {
           headers: buildAuthHeaders({ Range: 'bytes=0-16383' }),
@@ -15136,7 +15239,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   function getPlaybackSongKey(song) {
     if (!song) return '';
-    var stable = [song.id != null ? String(song.id) : '', song.file_id || '', song.stream_url || ''].filter(Boolean).join('|');
+    var stable = song.id != null ? String(song.id) : '';
     return stable || (String(song.title || '') + '|' + String(song.artist || '')) || 'unknown';
   }
   function getFallbackNextSong(endedSong) {
@@ -18908,10 +19011,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (!forceNet && state.mySongsLoaded && (nowMs - _lastMySongsNetworkSyncAt) < 3000) {
         return;
       }
-      var u = '/api/app/mysongs?userId=' + encodeURIComponent(currentUserId) +
-        (currentUserSig ? ('&sig=' + encodeURIComponent(currentUserSig)) : '') +
-        (initStr ? ('&initData=' + encodeURIComponent(initStr)) : '');
-      var res = await fetch(u, { cache: 'no-store', headers: buildAuthHeaders() });
+      var res = await fetch('/api/app/mysongs', { cache: 'no-store', headers: buildAuthHeaders() });
       if (res.status === 403) {
         var errMy = await res.json().catch(function () { return null; });
         if (handleApiMembershipDenied(res, errMy, function () { switchTab('tabMySongs'); }, 'memberGateReason', { silent: silent })) return;
@@ -19118,8 +19218,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (state.sharedPlaylist && String(state.sharedPlaylist.id) === needle) return state.sharedPlaylist;
     return null;
   }
-  function buildPlaylistDeepLink(shareToken) {
-    return 'https://t.me/grovemusicbot?startapp=playlist_' + encodeURIComponent(String(shareToken || ''));
+  function buildPlaylistDeepLink(shareToken, playlistId) {
+    if (shareToken) {
+      return 'https://t.me/grovemusicbot?startapp=playlist_' + encodeURIComponent(String(shareToken));
+    }
+    if (playlistId) {
+      return 'https://t.me/grovemusicbot?startapp=playlistid_' + encodeURIComponent(String(playlistId));
+    }
+    return '';
   }
   function formatPlaylistUpdatedDate(tsSec) {
     var ts = Number(tsSec) || 0;
@@ -20655,9 +20761,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var linkBox = document.getElementById('spShareLinkBox');
     var linkText = document.getElementById('spShareLinkText');
     if (linkBox && linkText) {
-      if (isPub && pl.shareToken) {
+      if (isPub && (pl.shareToken || pl.id)) {
         linkBox.style.display = 'flex';
-        linkText.textContent = buildPlaylistDeepLink(pl.shareToken);
+        linkText.textContent = buildPlaylistDeepLink(pl.shareToken, pl.id);
       } else {
         linkBox.style.display = 'none';
         linkText.textContent = '';
@@ -20677,11 +20783,24 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   async function ensurePlaylistPublicAndToken(pl) {
     if (!pl) return null;
     if (pl.visibility === 'public' && pl.shareToken) return pl;
+    if (pl.visibility !== 'public') {
+      // Copying/sharing a link must never silently publish a private
+      // playlist: ask first, and cancelling leaves it private.
+      var confirmed = await new Promise(function (resolve) {
+        showConfirmDialog(
+          t('confirmMakePublicTitle'),
+          t('confirmMakePublicDesc'),
+          function () { resolve(true); },
+          { danger: false, confirmLabel: t('makePublic'), onCancel: function () { resolve(false); } }
+        );
+      });
+      if (!confirmed) return null;
+    }
     try {
       var res = await fetch('/api/app/playlists/' + encodeURIComponent(pl.id) + '/share', {
         method: 'POST',
         headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ recordEvent: true })
+        body: JSON.stringify({ recordEvent: true, confirmPublic: true })
       });
       var d = await res.json().catch(function () { return null; });
       if (res.ok && d && d.ok && d.playlist) {
@@ -20693,7 +20812,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         return d.playlist;
       }
     } catch (e) {}
-    return pl;
+    return null;
   }
 
   var plDetailShareBtnEl = document.getElementById('plDetailShareBtn');
@@ -20883,9 +21002,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     spCopyLinkBtnEl.addEventListener('click', async function () {
       var pl = findAnyPlaylistById(state.shareTargetPlaylistId);
       if (!pl) return;
-      if (isPlaylistOwnedByMe(pl)) pl = await ensurePlaylistPublicAndToken(pl);
+      if (isPlaylistOwnedByMe(pl)) {
+        pl = await ensurePlaylistPublicAndToken(pl);
+        if (!pl) return;
+      }
       syncSharePlaylistSheetUI(pl);
-      var link = buildPlaylistDeepLink(pl.shareToken);
+      var link = buildPlaylistDeepLink(pl.shareToken, pl.visibility === 'public' ? pl.id : '');
+      if (!link) return;
       try {
         if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
           await navigator.clipboard.writeText(link);
@@ -20911,9 +21034,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     spShareTgBtnEl.addEventListener('click', async function () {
       var pl = findAnyPlaylistById(state.shareTargetPlaylistId);
       if (!pl) return;
-      if (isPlaylistOwnedByMe(pl)) pl = await ensurePlaylistPublicAndToken(pl);
+      if (isPlaylistOwnedByMe(pl)) {
+        pl = await ensurePlaylistPublicAndToken(pl);
+        if (!pl) return;
+      }
       syncSharePlaylistSheetUI(pl);
-      var link = buildPlaylistDeepLink(pl.shareToken);
+      var link = buildPlaylistDeepLink(pl.shareToken, pl.visibility === 'public' ? pl.id : '');
+      if (!link) return;
       var shareText = '🎶 ' + pl.name + ' (' + formatSongsCount(Array.isArray(pl.songs) ? pl.songs.length : 0) + ')\n' + t('shareCaption');
       var tgShareUrl = 'https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent(shareText);
       closeSheet('sharePlaylistSheet');
@@ -20936,7 +21063,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (res.status === 403 && handleApiMembershipDenied(res, d)) return;
         if (res.ok && d && d.ok && d.shareToken) {
           pl.shareToken = d.shareToken;
-          pl.visibility = 'public';
+          if (d.visibility) pl.visibility = d.visibility;
           savePlaylistsLocal();
           syncSharePlaylistSheetUI(pl);
           renderPlaylistsTab();
@@ -21457,7 +21584,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   async function openSharedPlaylistByToken(token) {
     if (!token) return;
     try {
-      var res = await fetch('/api/app/public-playlists/' + encodeURIComponent(token), { cache: 'no-store', headers: buildAuthHeaders() });
+      var isIdLink = String(token).indexOf('id:') === 0;
+      var fetchUrl = isIdLink
+        ? ('/api/app/playlists/' + encodeURIComponent(String(token).slice(3)))
+        : ('/api/app/public-playlists/' + encodeURIComponent(token));
+      var res = await fetch(fetchUrl, { cache: 'no-store', headers: buildAuthHeaders() });
       var d = await res.json().catch(function () { return null; });
       if (res.ok && d && d.ok && d.playlist) {
         openSharedPlaylistView(d.playlist);
@@ -21530,8 +21661,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   if (sharedPlShareEl) {
     sharedPlShareEl.addEventListener('click', async function () {
       var pl = state.sharedPlaylist;
-      if (!pl || !pl.shareToken) return;
-      var link = buildPlaylistDeepLink(pl.shareToken);
+      if (!pl || (!pl.shareToken && pl.visibility !== 'public')) return;
+      var link = buildPlaylistDeepLink(pl.shareToken, pl.id);
+      if (!link) return;
       try {
         if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
           await navigator.clipboard.writeText(link);
@@ -22245,27 +22377,31 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return fallbackName;
   }
   async function saveSongToDevice(song) {
-    if (!song || !song.file_id) return;
+    if (!song || song.id == null) return;
     if (!state.isMember && !state.isAdmin) {
       openContextualGate('featureGateReason', function () { saveSongToDevice(song); });
       return;
     }
     var fileName = buildSongDownloadFileName(song);
     var baseNoExt = fileName.replace(/\.(mp3|m4a|aac|ogg|opus|flac|wav|webm)$/i, '');
-    var dlPath = '/audio/' + encodeURIComponent(song.file_id);
+    var dlPath = '';
     try {
       var stRes = await fetch('/api/app/stream-token', {
         method: 'POST',
         headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ songId: song.id, fileId: song.file_id })
+        body: JSON.stringify({ songId: song.id })
       });
       var stD = await stRes.json().catch(function () { return null; });
       if (!stRes.ok || !stD || !stD.ok || !stD.streamUrl) {
         if (handleApiMembershipDenied(stRes, stD, function () { saveSongToDevice(song); })) return;
-      } else {
-        dlPath = stD.streamUrl;
+        showToast(t('connErr'), '⚠️');
+        return;
       }
-    } catch (eSt) {}
+      dlPath = stD.streamUrl;
+    } catch (eSt) {
+      showToast(t('connErr'), '⚠️');
+      return;
+    }
     var dlUrl = window.location.origin + appendStreamUrlParam(appendStreamUrlParam(dlPath, 'download', '1'), 'name', baseNoExt);
     if (TG && typeof TG.downloadFile === 'function' && (!TG.isVersionAtLeast || TG.isVersionAtLeast('8.0'))) {
       try {
@@ -22420,7 +22556,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var res = await fetch('/api/app/send', {
         method: 'POST',
         headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ userId: currentUserId, uid: currentUserId, sig: currentUserSig, initData: initStr, fileId: song.file_id })
+        body: JSON.stringify({ songId: song.id })
       });
       var d = await res.json();
       if (handleApiMembershipDenied(res, d, function () { sendSongToTelegram(song); })) return;
@@ -22943,10 +23079,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           cache: 'no-store',
           headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
-            uid: currentUserId,
-            userId: currentUserId,
-            sig: currentUserSig,
-            initData: initStr,
             manual: isManual,
             forceVerify: forceVerify
           })
@@ -23095,8 +23227,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
       }
       var directPlaylistParam = String(qp.get('playlist') || '').trim();
-      var plMatch = startParam.match(/^playlist_([a-zA-Z0-9_-]{6,64})$/i);
-      var sharedPlToken = directPlaylistParam || (plMatch ? plMatch[1] : '');
+      var plIdMatch = startParam.match(/^playlistid_([a-zA-Z0-9_-]{4,64})$/i);
+      var plMatch = plIdMatch ? null : startParam.match(/^playlist_([a-zA-Z0-9_-]{6,64})$/i);
+      var sharedPlToken = directPlaylistParam || (plIdMatch ? ('id:' + plIdMatch[1]) : (plMatch ? plMatch[1] : ''));
       if (sharedPlToken) {
         window.__groveDeepLinkActive = true;
         switchTab('tabPlaylists');
@@ -23602,7 +23735,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       if (!raw) return;
       var parsed = JSON.parse(raw);
-      if (!parsed || !parsed.song || !parsed.song.file_id) return;
+      if (!parsed || !parsed.song || parsed.song.id == null) return;
       var ageMs = Date.now() - (Number(parsed.updatedAt) || 0);
       if (!fromSessionStorage && ageMs > 5 * 60 * 1000) return;
       if (ageMs > 30 * 60 * 1000) return;

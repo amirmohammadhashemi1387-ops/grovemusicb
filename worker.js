@@ -944,10 +944,13 @@ async function signMiniAppUid(uid, botToken) {
       false,
       ['sign']
     );
-    const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode('gm_uid:' + cleanUid));
-    return Array.from(new Uint8Array(sigBuf))
+    // Signed mini-app link: "<exp>.<hmac>" over "gm_uid:<uid>:<exp>", 7-day TTL.
+    const exp = Math.floor(Date.now() / 1000) + 7 * 86400;
+    const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode('gm_uid:' + cleanUid + ':' + exp));
+    const hex = Array.from(new Uint8Array(sigBuf))
       .map(b => b.toString(16).padStart(2, '0'))
       .join('');
+    return exp + '.' + hex;
   } catch (e) {
     return '';
   }
