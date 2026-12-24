@@ -3128,6 +3128,20 @@ function resolveMessageTimestamp(msg) {
 
 async function saveSongToIndex(fileId, title, artist, msgId, env, album, genre, artwork, opts = {}) {
   const ex = await env.MY_DB.prepare('SELECT rowid AS id,channel_msg_id,album,genre,artwork_url,source,owner_id,created_at,file_unique_id FROM songs WHERE file_id=?').bind(fileId).first();
+  // Security: only trusted callers (channel indexing, admin publish/version
+  // flows) may overwrite an existing row, via opts.allowOverwrite. A normal
+  // user upload («آهنگ‌های من») must never rewrite a channel song or another
+  // user's private song just by sending the same Telegram file; it may only
+  // update its own previous upload. When blocked, return the existing row id
+  // so duplicate handling keeps working.
+  if (ex && !(opts && opts.allowOverwrite)) {
+    const incomingSource = String((opts && opts.source) || '').toLowerCase();
+    const existingSource = String(ex.source || 'channel').toLowerCase();
+    const sameOwnerUserUpload = incomingSource === 'user' && existingSource === 'user'
+      && opts.ownerId != null && ex.owner_id != null
+      && Number(ex.owner_id) === Number(opts.ownerId);
+    if (!sameOwnerUserUpload) return Number(ex.id) || null;
+  }
   const al = (album && String(album).trim()) || ((ex && ex.album) || '');
   const rawG = (genre && String(genre).trim()) || ((ex && ex.genre) || '');
   // If the caller already handed us a curated list of canonical ALLOWED_GENRES,
@@ -3955,7 +3969,7 @@ const sendLanguageMenu = async (id, env) => tgApi('sendMessage', {
   }, false)
 }, env);
 
-async function performSearch(chatId, q, env, t, lang = 'fa', origin = '', isPrivateChat = true) {
+async function performSearch(chatId, q, env, t, lang = 'fa', origin = '', isPrivateChat = true, requesterId = 0) {
   const s = String(q || '').slice(0, 50).toLowerCase().trim();
   if (!s) {
     return tgApi('sendMessage', {
@@ -3964,9 +3978,11 @@ async function performSearch(chatId, q, env, t, lang = 'fa', origin = '', isPriv
       reply_markup: origin ? await welcomeKeyboard(lang, origin, chatId, env) : undefined
     }, env);
   }
+  // Privacy: search only exposes channel songs and the requester's own
+  // uploads — never other users' private or unpublished songs.
   const { results } = await env.MY_DB.prepare(
-    'SELECT rowid AS id,* FROM songs WHERE (instr(lower(title),?)>0 OR instr(lower(artist),?)>0) AND file_id IS NOT NULL ORDER BY CASE WHEN channel_msg_id IS NOT NULL AND channel_msg_id > 0 THEN 0 ELSE 1 END, rowid DESC LIMIT 10'
-  ).bind(s, s).all();
+    'SELECT rowid AS id,* FROM songs WHERE (instr(lower(title),?)>0 OR instr(lower(artist),?)>0) AND file_id IS NOT NULL AND (channel_msg_id > 0 OR owner_id = ?) ORDER BY CASE WHEN channel_msg_id IS NOT NULL AND channel_msg_id > 0 THEN 0 ELSE 1 END, rowid DESC LIMIT 10'
+  ).bind(s, s, Number(requesterId) || 0).all();
   if (!results || !results.length) {
     return tgApi('sendMessage', {
       chat_id: chatId,
@@ -4033,7 +4049,7 @@ async function mirrorVersionToMiniApp(version, parentSong, env, audioMeta = {}) 
   const artwork = (parentSong && parentSong.artwork_url) || '';
   return saveSongToIndex(
     fileId, title, artist, linkedChannelMessageId, env, album, genre, artwork,
-    { source: 'version', createdAt: Math.floor(Date.now() / 1000), fileUniqueId: audioMeta.fileUniqueId || '' }
+    { source: 'version', allowOverwrite: true, createdAt: Math.floor(Date.now() / 1000), fileUniqueId: audioMeta.fileUniqueId || '' }
   );
 }
 
@@ -4391,7 +4407,7 @@ async function handleAudioMessage(m, origin, env) {
       }, false)
     }, env);
 
-    const rowId = await saveSongToIndex(fileId, title, artist, null, env, album, genreToSave, artworkUrl, { createdAt: msgCreatedAt, fileUniqueId: m.audio.file_unique_id || '' });
+    const rowId = await saveSongToIndex(fileId, title, artist, null, env, album, genreToSave, artworkUrl, { allowOverwrite: true, createdAt: msgCreatedAt, fileUniqueId: m.audio.file_unique_id || '' });
     postData.rowId = rowId;
     postData.origAudioMsgId = audRes.result && audRes.result.message_id;
     await env.MY_DB.prepare('UPDATE pending_posts SET data=? WHERE post_id=?').bind(JSON.stringify(postData), pid).run();
@@ -4423,7 +4439,7 @@ async function publishPending(postData, env) {
   const postFileUniqueId = postData.fileUniqueId || '';
   if (!songRowId) {
     const existing = await env.MY_DB.prepare('SELECT rowid AS id FROM songs WHERE file_id=?').bind(fileId).first();
-    songRowId = (existing && existing.id) || await saveSongToIndex(fileId, title, artist, null, env, album, genre, artworkUrl, { createdAt: fallbackCreatedAt, fileUniqueId: postFileUniqueId });
+    songRowId = (existing && existing.id) || await saveSongToIndex(fileId, title, artist, null, env, album, genre, artworkUrl, { allowOverwrite: true, createdAt: fallbackCreatedAt, fileUniqueId: postFileUniqueId });
   }
 
   const coverMsgId = await sendCoverPhoto(CHANNEL_ID, artist, title, artworkUrl, caption1, env, targetMsgId);
@@ -4440,7 +4456,7 @@ async function publishPending(postData, env) {
   
   const ar = await tgApi('sendAudio', ap, env);
   if (ar.result && ar.result.message_id) {
-    await saveSongToIndex(fileId, title, artist, ar.result.message_id, env, album, genre, artworkUrl, { createdAt: fallbackCreatedAt, fileUniqueId: postFileUniqueId });
+    await saveSongToIndex(fileId, title, artist, ar.result.message_id, env, album, genre, artworkUrl, { allowOverwrite: true, createdAt: fallbackCreatedAt, fileUniqueId: postFileUniqueId });
     const parentSong = await env.MY_DB.prepare('SELECT rowid AS id,* FROM songs WHERE file_id=?').bind(fileId).first();
     // Versions may have been attached before the original upload was posted
     // to the channel. Link them now so they appear in the Channel tab as well.
@@ -4714,9 +4730,15 @@ async function handleTextCommand(m, origin, env, ctx = null) {
     const l = await getUserLang(chatId, env);
     const t = T[l] || T.fa;
     const song = songId > 0
-      ? await env.MY_DB.prepare('SELECT rowid AS id, artist, title FROM songs WHERE rowid=?').bind(songId).first()
+      ? await env.MY_DB.prepare('SELECT rowid AS id, artist, title, channel_msg_id, owner_id FROM songs WHERE rowid=?').bind(songId).first()
       : null;
-    if (!song) {
+    // Privacy: a guessable song id must not reveal other users' private or
+    // unpublished songs. Channel songs, own songs, and admins only; anything
+    // else looks exactly like "not found".
+    const canSeeSong = !!song && (Number(song.channel_msg_id) > 0
+      || (song.owner_id != null && Number(song.owner_id) === senderId)
+      || isAdmin);
+    if (!canSeeSong) {
       return tgApi('sendMessage', { chat_id: chatId, text: t.song_not_found_db }, env);
     }
     return sendMiniAppLaunchMessage(chatId, l, origin, env, {
@@ -4824,7 +4846,7 @@ async function handleTextCommand(m, origin, env, ctx = null) {
         parse_mode: 'HTML'
       }, env);
     } else if (text.startsWith('/')) return;
-    else return performSearch(chatId, text, env, t, l, origin, m.chat.type === 'private');
+    else return performSearch(chatId, text, env, t, l, origin, m.chat.type === 'private', senderId);
   }
 
   const st = await getState(chatId, env);
@@ -5374,7 +5396,7 @@ async function handleTextCommand(m, origin, env, ctx = null) {
     return send(`✅ آهنگ <b>${escapeHtml(songToDelete.artist)} - ${escapeHtml(songToDelete.title)}</b> با موفقیت کامل از دیتابیس حذف شد.`);
   }
 
-  return performSearch(chatId, text, env, t, l, origin, m.chat.type === 'private');
+  return performSearch(chatId, text, env, t, l, origin, m.chat.type === 'private', senderId);
 }
 
 /**
@@ -5515,7 +5537,11 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
     const rowid = parseInt(data.slice(5), 10);
     const s = await env.MY_DB.prepare('SELECT rowid AS id, * FROM songs WHERE rowid=?').bind(rowid).first();
     await ack();
-    if (!s) return tgApi('sendMessage', { chat_id: chatId, text: t.no_results, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
+    // Same privacy rule as search: channel songs, own songs, and admins only.
+    const canSeeSong = !!s && (Number(s.channel_msg_id) > 0
+      || (s.owner_id != null && Number(s.owner_id) === Number(actorId))
+      || isAdminActor);
+    if (!canSeeSong) return tgApi('sendMessage', { chat_id: chatId, text: t.no_results, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
     const isUserSong = String(s.source || '').toLowerCase() === 'user';
     const hasLink = !isUserSong && Number(s.channel_msg_id) > 0;
     const kb = [];
@@ -5980,7 +6006,7 @@ export async function handleBotRequest(req, env, ctx = null) {
             if (!cpArt) cpArt = await findArtworkFallback(cpArtist, cpTitle);
           }
         }
-        await saveSongToIndex(cp.audio.file_id, cpTitle, cpArtist, cp.message_id, env, cpAlbum, cpGenre, cpArt, { createdAt: resolveMessageTimestamp(cp), fileUniqueId: cp.audio.file_unique_id || '' });
+        await saveSongToIndex(cp.audio.file_id, cpTitle, cpArtist, cp.message_id, env, cpAlbum, cpGenre, cpArt, { allowOverwrite: true, createdAt: resolveMessageTimestamp(cp), fileUniqueId: cp.audio.file_unique_id || '' });
       }
       return new Response('OK', { status: 200 });
     }
@@ -6329,9 +6355,21 @@ export const groveMusicWorker = {
     }
 
     if (req.method === 'POST') {
-      const expectedSecret = env.TELEGRAM_WEBHOOK_SECRET;
-      const receivedSecret = req.headers.get('X-Telegram-Bot-Api-Secret-Token');
-      if (expectedSecret && receivedSecret !== expectedSecret) {
+      // Telegram webhook (mini-app routes were handled above). Fail closed:
+      // without a configured secret anyone could POST a forged update and
+      // impersonate an admin, so refuse updates until it is set. Deploying
+      // this requires TELEGRAM_WEBHOOK_SECRET in Cloudflare AND setWebhook
+      // with the same secret_token, otherwise the bot receives nothing.
+      const expectedSecret = String(env.TELEGRAM_WEBHOOK_SECRET || '');
+      if (!expectedSecret) {
+        return new Response('Webhook secret not configured', { status: 503 });
+      }
+      const receivedSecret = String(req.headers.get('X-Telegram-Bot-Api-Secret-Token') || '');
+      let secretDiff = receivedSecret.length ^ expectedSecret.length;
+      for (let i = 0; i < Math.max(receivedSecret.length, expectedSecret.length); i++) {
+        secretDiff |= (receivedSecret.charCodeAt(i) || 0) ^ (expectedSecret.charCodeAt(i) || 0);
+      }
+      if (secretDiff !== 0) {
         return new Response('Unauthorized', { status: 401 });
       }
     }
