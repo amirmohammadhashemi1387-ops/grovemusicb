@@ -51,6 +51,29 @@ export function deterministicDailyPicks(trending, newest, dayKey, limit) {
   // Keep the strongest trending/new entries in the pool, order deterministically by day.
   return pool.slice().sort((a, b) => hash(String(dayKey) + ':' + a.id) - hash(String(dayKey) + ':' + b.id)).slice(0, limit || 12);
 }
+export function computeSimilarSongs(target, catalog, excludeIds, limit) {
+  if (!target) return [];
+  const exclude = new Set((Array.isArray(excludeIds) ? excludeIds : []).map((n) => Number(n)).filter((n) => n > 0));
+  exclude.add(Number(target.id));
+  const tArtist = String(target.artist || '').trim().toLowerCase();
+  const tTabs = new Set(mapGenresToMiniAppTabs(target.genre || '', target.title || '', target.artist || ''));
+  const tGenre = String(target.genre || '').trim().toLowerCase();
+  const hash = (str) => { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967295; };
+  return (Array.isArray(catalog) ? catalog : [])
+    .filter((row) => row && Number(row.id) > 0 && !exclude.has(Number(row.id)))
+    .map((row) => {
+      let score = hash('sim:' + target.id + ':' + row.id) * 2;
+      if (tArtist && String(row.artist || '').trim().toLowerCase() === tArtist) score += 60;
+      const tabs = mapGenresToMiniAppTabs(row.genre || '', row.title || '', row.artist || '');
+      score += tabs.filter((t) => tTabs.has(t)).length * 18;
+      if (tGenre && String(row.genre || '').trim().toLowerCase() === tGenre) score += 10;
+      score += Math.min(6, Math.max(0, (Number(row.created_at) || 0) / 1e9));
+      return { row, score };
+    })
+    .sort((a, b) => b.score - a.score || Number(b.row.id) - Number(a.row.id))
+    .slice(0, limit || 20)
+    .map((x) => x.row);
+}
 const jsonPrivateCached = (d) => new Response(JSON.stringify(d), {
   status: 200,
   headers: {
@@ -3212,6 +3235,107 @@ export async function handleMiniApp(req, env) {
     } catch (e) {
       console.warn('Home sections failed:', e && e.message ? e.message : e);
       return json({ ok: false, newest: [], trending: [], today: [], error: 'HOME_QUERY_FAILED' }, 500);
+    }
+  }
+
+
+  if (p === '/api/app/similar' && req.method === 'GET') {
+    try {
+      const id = parseInt(url.searchParams.get('id') || '0', 10);
+      if (!id) return json({ ok: false, error: 'INVALID_ID' }, 400);
+      const viewerId = await resolveAuthenticatedUserId(req, null, url, env);
+      const vis = songVisibilityWhere('', viewerId);
+      const cols = 'rowid AS id, title, artist, album, genre, channel_msg_id, artwork_url, source, created_at';
+      const target = await env.MY_DB.prepare(
+        'SELECT ' + cols + ' FROM songs WHERE rowid=? AND file_id IS NOT NULL AND ' + vis.sql
+      ).bind(id, ...vis.params).first();
+      if (!target) return json({ ok: false, error: 'NOT_FOUND' }, 404);
+      const exclude = String(url.searchParams.get('exclude') || '').split(',').map((n) => parseInt(n, 10)).filter((n) => n > 0).slice(0, 60);
+      const [catalogRes, artistRes] = await Promise.all([
+        env.MY_DB.prepare('SELECT ' + cols + ' FROM songs WHERE file_id IS NOT NULL AND ' + vis.sql + ' ORDER BY created_at DESC, rowid DESC LIMIT 1000').bind(...vis.params).all(),
+        env.MY_DB.prepare('SELECT ' + cols + ' FROM songs WHERE file_id IS NOT NULL AND ' + vis.sql + ' AND lower(COALESCE(artist,\'\')) = lower(?) LIMIT 100').bind(...vis.params, String(target.artist || '')).all().catch(() => ({ results: [] })),
+      ]);
+      const catalog = mergeUniqueSongs([(artistRes && artistRes.results) || [], (catalogRes && catalogRes.results) || []], 1100);
+      const songs = computeSimilarSongs(target, catalog, exclude, 20);
+      return jsonPrivateCached({ ok: true, seed: stripSongRow(target), songs: stripSongRows(songs) });
+    } catch (e) {
+      return json({ ok: false, songs: [], error: 'SIMILAR_FAILED' }, 500);
+    }
+  }
+
+  if (p === '/api/app/artist' && req.method === 'GET') {
+    try {
+      const name = String(url.searchParams.get('name') || '').trim().slice(0, 180);
+      if (!name) return json({ ok: false, error: 'INVALID_ARTIST' }, 400);
+      const viewerId = await resolveAuthenticatedUserId(req, null, url, env);
+      const vis = songVisibilityWhere('', viewerId);
+      const cols = 'rowid AS id, title, artist, album, genre, channel_msg_id, artwork_url, source, created_at';
+      let res = await env.MY_DB.prepare(
+        'SELECT ' + cols + ' FROM songs WHERE file_id IS NOT NULL AND ' + vis.sql + ' AND lower(COALESCE(artist,\'\')) = lower(?) ORDER BY created_at DESC, rowid DESC LIMIT 200'
+      ).bind(...vis.params, name).all();
+      let rows = (res && res.results) || [];
+      let exact = rows.length > 0;
+      if (!rows.length) {
+        res = await env.MY_DB.prepare(
+          'SELECT ' + cols + ' FROM songs WHERE file_id IS NOT NULL AND ' + vis.sql + " AND lower(COALESCE(artist,'')) LIKE ? ESCAPE '\\' ORDER BY created_at DESC, rowid DESC LIMIT 200"
+        ).bind(...vis.params, '%' + escapeLikeTerm(name.toLowerCase()) + '%').all();
+        rows = (res && res.results) || [];
+      }
+      return jsonPrivateCached({
+        ok: true,
+        artist: rows.length ? String(rows[0].artist || name) : name,
+        exact,
+        total: rows.length,
+        songs: stripSongRows(rows),
+      });
+    } catch (e) {
+      return json({ ok: false, songs: [], error: 'ARTIST_FAILED' }, 500);
+    }
+  }
+
+  if (p === '/api/app/my-stats' && req.method === 'GET') {
+    try {
+      const viewerId = await resolveAuthenticatedUserId(req, null, url, env);
+      if (!viewerId) return json({ ok: false, error: 'AUTH_REQUIRED' }, 401);
+      const uid = String(viewerId);
+      const since = Math.floor(Date.now() / 1000) - 7 * 86400;
+      const vis = songVisibilityWhere('s.', viewerId);
+      const [agg, artistRes, genreRes] = await Promise.all([
+        env.MY_DB.prepare(
+          "SELECT COUNT(CASE WHEN event_type='play_start' THEN 1 END) AS plays, " +
+          "COUNT(DISTINCT CASE WHEN event_type='play_start' THEN song_id END) AS distinct_tracks, " +
+          "COALESCE(SUM(CASE WHEN event_type='complete' THEN played_seconds " +
+          "WHEN event_type='meaningful_listen' AND NOT EXISTS (SELECT 1 FROM listening_events c WHERE c.user_id=listening_events.user_id AND c.song_id=listening_events.song_id AND c.event_type='complete' AND CAST(c.created_at/86400 AS INTEGER)=CAST(listening_events.created_at/86400 AS INTEGER)) THEN played_seconds ELSE 0 END),0) AS seconds " +
+          'FROM listening_events WHERE user_id=? AND created_at>=?'
+        ).bind(uid, since).first(),
+        env.MY_DB.prepare(
+          'SELECT s.artist AS artist, COUNT(*) AS c FROM listening_events le JOIN songs s ON s.rowid=le.song_id ' +
+          "WHERE le.user_id=? AND le.created_at>=? AND le.event_type IN ('play_start','meaningful_listen','complete') AND s.file_id IS NOT NULL AND " + vis.sql +
+          ' GROUP BY lower(COALESCE(s.artist,\'\')) ORDER BY c DESC, s.artist ASC LIMIT 1'
+        ).bind(uid, since, ...vis.params).first().catch(() => null),
+        env.MY_DB.prepare(
+          'SELECT s.genre AS genre, s.title AS title, s.artist AS artist, COUNT(*) AS c FROM listening_events le JOIN songs s ON s.rowid=le.song_id ' +
+          "WHERE le.user_id=? AND le.created_at>=? AND le.event_type IN ('play_start','meaningful_listen','complete') AND s.file_id IS NOT NULL AND " + vis.sql +
+          ' GROUP BY s.genre ORDER BY c DESC LIMIT 40'
+        ).bind(uid, since, ...vis.params).all().catch(() => ({ results: [] })),
+      ]);
+      const tabCounts = {};
+      for (const row of ((genreRes && genreRes.results) || [])) {
+        for (const tab of mapGenresToMiniAppTabs(row.genre || '', row.title || '', row.artist || '')) {
+          tabCounts[tab] = (tabCounts[tab] || 0) + (Number(row.c) || 0);
+        }
+      }
+      const topGenre = Object.keys(tabCounts).sort((a, b) => tabCounts[b] - tabCounts[a])[0] || '';
+      return json({
+        ok: true,
+        weekMinutes: Math.round((Number(agg && agg.seconds) || 0) / 60),
+        tracksPlayed: Number(agg && agg.plays) || 0,
+        distinctTracks: Number(agg && agg.distinct_tracks) || 0,
+        topArtist: artistRes && artistRes.artist ? String(artistRes.artist) : '',
+        topGenre,
+      });
+    } catch (e) {
+      return json({ ok: false, error: 'STATS_FAILED' }, 500);
     }
   }
 
@@ -7852,6 +7976,36 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .home-card-artist{margin-top:2px;font-size:11.5px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     @media(prefers-reduced-motion:reduce){.home-row{scroll-behavior:auto}}
 
+    /* v51 daily utility */
+    .player-tools-row{display:flex;align-items:center;gap:8px;margin:-6px 0 14px;flex-wrap:wrap}
+    .player-tool-btn{min-height:40px;padding:8px 14px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border);color:var(--text);font-size:12.5px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+    .player-tool-btn.active{background:color-mix(in srgb,var(--primary) 24%,transparent);border-color:color-mix(in srgb,var(--primary) 55%,transparent)}
+    .song-artist{cursor:pointer}
+    #playerArtist{cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+    .search-panel{position:absolute;top:calc(100% + 8px);inset-inline:0;z-index:60;background:var(--popup-bg);border:1px solid var(--border-light);border-radius:16px;padding:10px;box-shadow:0 18px 44px rgba(0,0,0,.45);display:none;max-height:46vh;overflow-y:auto}
+    .search-panel.open{display:block}
+    .search-panel-head{display:flex;align-items:center;justify-content:space-between;padding:2px 6px 8px;font-size:12px;font-weight:800;color:var(--text-dim)}
+    .search-panel-clear{background:none;border:0;color:var(--accent);font-size:12px;font-weight:700;cursor:pointer;min-height:32px}
+    .search-suggest-item{display:flex;width:100%;align-items:center;gap:10px;padding:11px 8px;border-radius:12px;background:none;border:0;color:var(--text);font-size:14px;text-align:start;cursor:pointer;min-height:44px}
+    .search-suggest-item:active{background:var(--surface-2)}
+    .artist-view{position:fixed;inset:0;z-index:190;background:var(--bg);display:none;flex-direction:column}
+    .artist-view.open{display:flex}
+    .artist-view-head{padding:calc(var(--safe-top) + 14px) 16px 12px;border-bottom:1px solid var(--border);background:var(--header-bg)}
+    .artist-back-btn{min-height:40px;padding:8px 14px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border);color:var(--text);font-weight:700;cursor:pointer}
+    .artist-name{font-size:24px;font-weight:900;margin-top:12px;line-height:1.25;overflow-wrap:anywhere}
+    .artist-meta{color:var(--text-dim);font-size:13px;margin-top:4px}
+    .artist-actions{display:flex;gap:8px;margin-top:12px}
+    .artist-list{flex:1;overflow-y:auto;padding:10px 12px calc(var(--safe-bottom) + 150px);scrollbar-width:none}
+    .artist-list::-webkit-scrollbar{display:none}
+    .stats-card{flex-direction:column;align-items:stretch;gap:8px;cursor:default}
+    .stats-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+    .stats-cell{background:var(--surface-2);border:1px solid var(--border);border-radius:14px;padding:10px 12px}
+    .stats-cell b{display:block;font-size:16px;line-height:1.3;overflow-wrap:anywhere}
+    .stats-cell span{font-size:11.5px;color:var(--text-dim)}
+    .sleep-options{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:4px 0 8px}
+    .sleep-option{min-height:48px;border-radius:14px;background:var(--surface-2);border:1px solid var(--border);color:var(--text);font-weight:700;cursor:pointer}
+    .sleep-option.active{background:color-mix(in srgb,var(--primary) 24%,transparent);border-color:var(--primary)}
+
   </style>
 </head>
 <body>
@@ -7879,6 +8033,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
       <span class="search-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span>
       <input type="text" id="searchInput" class="search-input" data-i18n-ph="searchPlaceholder" placeholder="Search song, artist or genre...">
       <button id="searchClear" class="search-clear" type="button" aria-label="Clear search">✕</button>
+      <div id="searchPanel" class="search-panel" role="listbox"></div>
     </div>
   </header>
 
@@ -8327,6 +8482,11 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
           <button id="playerFavToggle" class="p-action-btn" type="button"><span id="playerFavIcon" style="display:inline-flex;align-items:center;"></span><span data-i18n="fav">Favorite</span></button>
           <button id="playerSendTgBtn" class="p-action-btn" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg><span data-i18n="sendTg">Telegram</span></button>
         </div>
+        <div class="player-tools-row">
+          <button id="playerRadioBtn" class="player-tool-btn" type="button">📻 <span data-i18n="radio">Radio</span></button>
+          <button id="playerSleepBtn" class="player-tool-btn" type="button">🌙 <span id="sleepBtnLabel" data-i18n="sleepTimer">Sleep timer</span></button>
+          <button id="playerSpeedBtn" class="player-tool-btn" type="button" data-i18n-title="playbackSpeed">1x</button>
+        </div>
         <div class="player-seeker">
           <div class="wavy-seeker" id="playerWavyHost">
             <input type="range" id="seekSlider" class="wavy-input" min="0" max="100" step="0.1" value="0" aria-label="Seek">
@@ -8347,6 +8507,25 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     </div>
   </div>
 
+  <div id="artistView" class="artist-view" aria-hidden="true">
+    <div class="artist-view-head">
+      <button id="artistBackBtn" class="artist-back-btn" type="button">‹ <span data-i18n="navLib">Library</span></button>
+      <div id="artistName" class="artist-name">—</div>
+      <div id="artistMeta" class="artist-meta"></div>
+      <div class="artist-actions">
+        <button id="artistPlayAllBtn" class="home-play-all" type="button">▶ <span data-i18n="playAll">Play All</span></button>
+        <button id="artistShuffleBtn" class="home-play-all" type="button">🔀 <span data-i18n="shuffle">Shuffle</span></button>
+      </div>
+    </div>
+    <div id="artistList" class="artist-list"></div>
+  </div>
+  <div id="sleepSheet" class="sheet-overlay">
+    <div class="sheet-body">
+      <div class="sheet-handle-zone"><div class="sheet-handle"></div></div>
+      <div class="sheet-header-row"><div class="sheet-title" data-i18n="sleepTimer">Sleep timer</div><button id="sleepCloseBtn" class="sheet-close-btn" type="button">✕</button></div>
+      <div id="sleepOptions" class="sleep-options"></div>
+    </div>
+  </div>
   <div id="lyricsView" class="lyrics-view">
     <div class="lyrics-backdrop" aria-hidden="true">
       <img id="lyricsBackdropImg" class="lyrics-backdrop-img" src="" alt="">
@@ -8506,6 +8685,8 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
       <div id="actionPlayNext" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg></span><span data-i18n="playNext">Play Next</span></div>
       <div id="actionAddToQueue" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h10M3 18h6"/><path d="M18 14v6M15 17h6"/></svg></span><span data-i18n="addToQueueAction">Add to Queue</span></div>
       <div id="actionToggleFav" class="sheet-menu-item"><span id="sheetFavIcon" class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21.2l7.8-7.8 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg></span><span id="sheetFavLabel">Add to Favorites</span></div>
+      <div id="actionRadio" class="sheet-menu-item"><span class="sheet-menu-icon">📻</span><span data-i18n="radio">Radio</span></div>
+      <div id="actionViewArtist" class="sheet-menu-item"><span class="sheet-menu-icon">🎤</span><span data-i18n="viewArtist">View artist</span></div>
       <div id="actionAddToPlaylist" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span><span data-i18n="addToPlaylist">Add to Playlist...</span></div>
       <div id="actionSaveToMusic" class="sheet-menu-item" role="button" tabindex="0"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span><span data-i18n="saveToMusic">Save to Music</span></div>
       <div id="actionRemoveFromPlaylist" class="sheet-menu-item danger" style="display:none;"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></span><span data-i18n="removeFromPlaylist">Remove from Playlist</span></div>
@@ -8687,6 +8868,12 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
           </button>
         </div>
         <div class="settings-row-card" id="optClearAudioCache" role="button" tabindex="0"><span data-i18n="optClearCache">Cached Audio Storage</span><span id="audioCacheStats" class="settings-status-val">0 MB</span></div>
+        <div class="settings-row-card stats-card" id="statsCard">
+          <span data-i18n="statsTitle">My listening (7 days)</span>
+          <div id="statsBody" class="stats-grid"></div>
+        </div>
+        <div class="settings-row-card" id="optClearHistory" role="button" tabindex="0"><span data-i18n="clearHistory">Clear listening history</span><span>🗑</span></div>
+        <div class="settings-row-card" id="optClearSearchHistory" role="button" tabindex="0"><span data-i18n="clearSearchHistory">Clear searches</span><span>🗑</span></div>
         <div class="settings-row-card lyrics-trans-card" id="optLyricsTranslateCard">
           <div class="lyrics-trans-head" id="optLyricsTranslate" role="button" tabindex="0">
             <span data-i18n="optLyricsTranslate">Lyrics Subtitle Translation</span>
@@ -8956,7 +9143,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261225v50';
+      var base = '/app/app.js?v=20261225v51';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -10327,7 +10514,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       favTitle: 'آهنگ‌های مورد علاقه', plTitle: 'پلی‌لیست‌ها', plPlaceholder: 'نام پلی‌لیست جدید...', plCreate: 'ساخت',
       queueTitle: 'صف پخش جاری', queueSearchPlaceholder: 'جستجو در صف پخش...', clearQueue: 'پاکسازی صف', selectAll: 'انتخاب همه', addToQueue: '+ صف', cancel: 'انصراف', save: 'ذخیره', delete: 'حذف', remove: 'حذف از صف',
       noTrack: 'آهنگی انتخاب نشده', nowPlaying: 'در حال پخش', lyrics: 'متن ترانه', rhythmGame: 'بازی ریتمیک', fav: 'علاقه‌مندی', sendTg: 'تلگرام',
-      shareSongTitle: 'اشتراک‌گذاری آهنگ', copyLink: 'کپی لینک', linkCopied: 'لینک آهنگ کپی شد', copyLinkErr: 'کپی لینک ناموفق بود', forwardTelegram: 'ارسال به...', shareCaption: 'گوش دادن در Grove Music', homeNewest: 'تازه‌ترین‌ها', homeTrending: 'ترند هفته', homeToday: 'پیشنهاد امروز', sharePrivateBlocked: 'این آهنگ خصوصی است و لینک اشتراک عمومی ندارد',
+      shareSongTitle: 'اشتراک‌گذاری آهنگ', copyLink: 'کپی لینک', linkCopied: 'لینک آهنگ کپی شد', copyLinkErr: 'کپی لینک ناموفق بود', forwardTelegram: 'ارسال به...', shareCaption: 'گوش دادن در Grove Music', homeNewest: 'تازه‌ترین‌ها', homeTrending: 'ترند هفته', homeToday: 'پیشنهاد امروز', sharePrivateBlocked: 'این آهنگ خصوصی است و لینک اشتراک عمومی ندارد', continueListening: 'ادامهٔ گوش دادن', clearHistory: 'پاک کردن تاریخچهٔ پخش', historyCleared: 'تاریخچهٔ پخش پاک شد', radio: 'رادیو', radioStarted: 'رادیو شروع شد؛ آهنگ‌های مشابه در صف‌اند', radioEmpty: 'آهنگ مشابهی پیدا نشد', sleepTimer: 'تایمر خواب', sleepOff: 'خاموش', sleepEndOfTrack: 'پایان این آهنگ', sleepSet: 'تایمر خواب تنظیم شد', sleepCancelled: 'تایمر خواب لغو شد', sleepDone: 'تایمر خواب: پخش متوقف شد', minutesShort: '{n} دقیقه', recentSearches: 'جستجوهای اخیر', clearSearchHistory: 'پاک کردن جستجوها', searchSuggestions: 'پیشنهادها', playbackSpeed: 'سرعت پخش', statsTitle: 'آمار شنیدن من (۷ روز)', statsWeekMinutes: '{n} دقیقه', statsTracks: '{n} پخش', statsTopGenre: 'سبک محبوب', statsTopArtist: 'خوانندهٔ محبوب', statsGuestNote: 'بر اساس تاریخچهٔ همین دستگاه', statsEmpty: 'هنوز آماری نیست؛ چند آهنگ گوش بده', viewArtist: 'مشاهدهٔ خواننده',
       loading: 'در حال بارگذاری...', loadingLyrics: 'در حال بارگذاری متن...', lyricsNotFound: 'متن آهنگ پیدا نشد 🖤', lyricsError: 'خطا در دریافت متن ترانه', lyricsTranslateError: 'خطا در ترجمه متن ترانه', lyricsUnsynced: 'زمان‌بندی دقیق این متن در دسترس نیست؛ متن به‌صورت ثابت نمایش داده می‌شود.',
       optLyricsTranslate: 'ترجمه زیرنویس متن ترانه', lyrSkipLabel: 'ترجمه نکن', lyrTargetLabel: 'ترجمه کن به',
       langNone: 'هیچکدام (همیشه)', langFa: 'فارسی', langEn: 'انگلیسی', langRu: 'روسی', langAr: 'عربی',
@@ -10399,7 +10586,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       favTitle: 'Favorite Songs', plTitle: 'Playlists', plPlaceholder: 'New playlist name...', plCreate: 'Create',
       queueTitle: 'Current Queue', queueSearchPlaceholder: 'Search in queue...', clearQueue: 'Clear Queue', selectAll: 'Select All', addToQueue: '+ Queue', cancel: 'Cancel', save: 'Save', delete: 'Delete', remove: 'Remove Queue',
       noTrack: 'No track selected', nowPlaying: 'Now Playing', lyrics: 'Lyrics', rhythmGame: 'Rhythm Game', fav: 'Favorite', sendTg: 'Telegram',
-      shareSongTitle: 'Share Track', copyLink: 'Copy Link', linkCopied: 'Link copied', copyLinkErr: 'Could not copy link', forwardTelegram: 'Send to...', shareCaption: 'Listen on Grove Music', homeNewest: 'Newest', homeTrending: 'Trending this week', homeToday: "Today's picks", sharePrivateBlocked: 'This is a private track, so it has no public share link',
+      shareSongTitle: 'Share Track', copyLink: 'Copy Link', linkCopied: 'Link copied', copyLinkErr: 'Could not copy link', forwardTelegram: 'Send to...', shareCaption: 'Listen on Grove Music', homeNewest: 'Newest', homeTrending: 'Trending this week', homeToday: "Today's picks", sharePrivateBlocked: 'This is a private track, so it has no public share link', continueListening: 'Continue listening', clearHistory: 'Clear listening history', historyCleared: 'Listening history cleared', radio: 'Radio', radioStarted: 'Radio on: similar tracks queued', radioEmpty: 'No similar tracks found', sleepTimer: 'Sleep timer', sleepOff: 'Off', sleepEndOfTrack: 'End of this track', sleepSet: 'Sleep timer set', sleepCancelled: 'Sleep timer cancelled', sleepDone: 'Sleep timer: playback stopped', minutesShort: '{n} min', recentSearches: 'Recent searches', clearSearchHistory: 'Clear searches', searchSuggestions: 'Suggestions', playbackSpeed: 'Playback speed', statsTitle: 'My listening (7 days)', statsWeekMinutes: '{n} min', statsTracks: '{n} plays', statsTopGenre: 'Top genre', statsTopArtist: 'Top artist', statsGuestNote: 'Based on this device history', statsEmpty: 'No stats yet; play a few tracks', viewArtist: 'View artist',
       loading: 'Loading...', loadingLyrics: 'Loading lyrics...', lyricsNotFound: 'Lyrics not found 🖤', lyricsError: 'Error loading lyrics', lyricsTranslateError: 'Error translating lyrics', lyricsUnsynced: 'Timing data is unavailable for this track; lyrics are shown as plain text.',
       optLyricsTranslate: 'Lyrics Subtitle Translation', lyrSkipLabel: 'Do not translate', lyrTargetLabel: 'Translate to',
       langNone: 'None (Always)', langFa: 'Persian', langEn: 'English', langRu: 'Russian', langAr: 'Arabic',
@@ -10471,7 +10658,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       favTitle: 'Любимые треки', plTitle: 'Плейлисты', plPlaceholder: 'Название плейлиста...', plCreate: 'Создать',
       queueTitle: 'Текущая очередь', queueSearchPlaceholder: 'Поиск в очереди...', clearQueue: 'Очистить', selectAll: 'Выбрать все', addToQueue: '+ В очередь', cancel: 'Отмена', save: 'Сохранить', delete: 'Удалить', remove: 'Убрать',
       noTrack: 'Трек не выбран', nowPlaying: 'Сейчас играет', lyrics: 'Текст', rhythmGame: 'Ритм-игра', fav: 'Избранное', sendTg: 'Telegram',
-      shareSongTitle: 'Поделиться треком', copyLink: 'Копировать ссылку', linkCopied: 'Ссылка скопирована', copyLinkErr: 'Не удалось скопировать', forwardTelegram: 'Отправить в...', shareCaption: 'Слушать в Grove Music', homeNewest: 'Новинки', homeTrending: 'Тренды недели', homeToday: 'Выбор дня', sharePrivateBlocked: 'Это приватный трек, публичной ссылки нет',
+      shareSongTitle: 'Поделиться треком', copyLink: 'Копировать ссылку', linkCopied: 'Ссылка скопирована', copyLinkErr: 'Не удалось скопировать', forwardTelegram: 'Отправить в...', shareCaption: 'Слушать в Grove Music', homeNewest: 'Новинки', homeTrending: 'Тренды недели', homeToday: 'Выбор дня', sharePrivateBlocked: 'Это приватный трек, публичной ссылки нет', continueListening: 'Продолжить слушать', clearHistory: 'Очистить историю', historyCleared: 'История очищена', radio: 'Радио', radioStarted: 'Радио включено: похожие треки в очереди', radioEmpty: 'Похожих треков нет', sleepTimer: 'Таймер сна', sleepOff: 'Выкл', sleepEndOfTrack: 'Конец этого трека', sleepSet: 'Таймер сна установлен', sleepCancelled: 'Таймер сна отменён', sleepDone: 'Таймер сна: воспроизведение остановлено', minutesShort: '{n} мин', recentSearches: 'Недавние поиски', clearSearchHistory: 'Очистить поиски', searchSuggestions: 'Подсказки', playbackSpeed: 'Скорость', statsTitle: 'Моя статистика (7 дней)', statsWeekMinutes: '{n} мин', statsTracks: '{n} прослушиваний', statsTopGenre: 'Любимый жанр', statsTopArtist: 'Любимый исполнитель', statsGuestNote: 'По истории этого устройства', statsEmpty: 'Статистики пока нет', viewArtist: 'Открыть исполнителя',
       loading: 'Загрузка...', loadingLyrics: 'Загрузка текста...', lyricsNotFound: 'Текст не найден 🖤', lyricsError: 'Ошибка загрузки текста', lyricsTranslateError: 'Ошибка перевода текста', lyricsUnsynced: 'Синхронизация текста недоступна; показан обычный текст.',
       optLyricsTranslate: 'Перевод субтитров текста', lyrSkipLabel: 'Не переводить', lyrTargetLabel: 'Перевести на',
       langNone: 'Нет (всегда)', langFa: 'Персидский', langEn: 'Английский', langRu: 'Русский', langAr: 'Арабский',
@@ -10543,7 +10730,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       favTitle: 'الأغاني المفضلة', plTitle: 'قوائم التشغيل', plPlaceholder: 'اسم القائمة الجديدة...', plCreate: 'إنشاء',
       queueTitle: 'قائمة الانتظار', queueSearchPlaceholder: 'ابحث في قائمة الانتظار...', clearQueue: 'مسح القائمة', selectAll: 'تحديد الكل', addToQueue: '+ انتظار', cancel: 'إلغاء', save: 'حفظ', delete: 'حذف', remove: 'إزالة',
       noTrack: 'لم يتم اختيار أغنية', nowPlaying: 'قيد التشغيل', lyrics: 'الكلمات', rhythmGame: 'لعبة الإيقاع', fav: 'المفضلة', sendTg: 'تيليغرام',
-      shareSongTitle: 'مشاركة الأغنية', copyLink: 'نسخ الرابط', linkCopied: 'تم نسخ الرابط', copyLinkErr: 'تعذر نسخ الرابط', forwardTelegram: 'إرسال إلى...', shareCaption: 'استمع على Grove Music', homeNewest: 'الأحدث', homeTrending: 'رائج هذا الأسبوع', homeToday: 'اختيارات اليوم', sharePrivateBlocked: 'هذه أغنية خاصة وليس لها رابط مشاركة عام',
+      shareSongTitle: 'مشاركة الأغنية', copyLink: 'نسخ الرابط', linkCopied: 'تم نسخ الرابط', copyLinkErr: 'تعذر نسخ الرابط', forwardTelegram: 'إرسال إلى...', shareCaption: 'استمع على Grove Music', homeNewest: 'الأحدث', homeTrending: 'رائج هذا الأسبوع', homeToday: 'اختيارات اليوم', sharePrivateBlocked: 'هذه أغنية خاصة وليس لها رابط مشاركة عام', continueListening: 'متابعة الاستماع', clearHistory: 'مسح سجل الاستماع', historyCleared: 'تم مسح سجل الاستماع', radio: 'راديو', radioStarted: 'بدأ الراديو: أغانٍ مشابهة في القائمة', radioEmpty: 'لا أغانٍ مشابهة', sleepTimer: 'مؤقّت النوم', sleepOff: 'إيقاف', sleepEndOfTrack: 'نهاية هذه الأغنية', sleepSet: 'تم ضبط مؤقّت النوم', sleepCancelled: 'أُلغي مؤقّت النوم', sleepDone: 'مؤقّت النوم: توقّف التشغيل', minutesShort: '{n} دقيقة', recentSearches: 'عمليات بحث أخيرة', clearSearchHistory: 'مسح عمليات البحث', searchSuggestions: 'اقتراحات', playbackSpeed: 'سرعة التشغيل', statsTitle: 'إحصائياتي (7 أيام)', statsWeekMinutes: '{n} دقيقة', statsTracks: '{n} تشغيل', statsTopGenre: 'النوع المفضل', statsTopArtist: 'الفنان المفضل', statsGuestNote: 'حسب سجل هذا الجهاز', statsEmpty: 'لا إحصائيات بعد', viewArtist: 'عرض الفنان',
       loading: 'جارٍ التحميل...', loadingLyrics: 'جارٍ تحميل الكلمات...', lyricsNotFound: 'لم يتم العثور على الكلمات 🖤', lyricsError: 'خطأ في تحميل الكلمات', lyricsTranslateError: 'خطأ في ترجمة الكلمات', lyricsUnsynced: 'بيانات التوقيت غير متاحة؛ يتم عرض الكلمات كنص عادي.',
       optLyricsTranslate: 'ترجمة كلمات الأغنية', lyrSkipLabel: 'لا تترجم', lyrTargetLabel: 'ترجم إلى',
       langNone: 'لا شيء (دائماً)', langFa: 'الفارسية', langEn: 'الإنجليزية', langRu: 'الروسية', langAr: 'العربية',
@@ -11763,7 +11950,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
     });
   }
-  ['dwSheet', 'settingsModal', 'cacheLimitSheet', 'playlistPickerSheet', 'playlistFormSheet', 'plTrackCoverSheet', 'addTracksSheet', 'sharePlaylistSheet', 'promptSheet', 'plSettingsSheet', 'queueSheet', 'shareSongSheet', 'lyricsLangPickerSheet'].forEach(bindSheetDragToClose);
+  ['dwSheet', 'settingsModal', 'cacheLimitSheet', 'playlistPickerSheet', 'playlistFormSheet', 'plTrackCoverSheet', 'addTracksSheet', 'sharePlaylistSheet', 'promptSheet', 'plSettingsSheet', 'queueSheet', 'shareSongSheet', 'lyricsLangPickerSheet', 'sleepSheet'].forEach(bindSheetDragToClose);
 
   /* Toast with horizontal-only swipe dismiss + optional Undo button & custom Shuffle banner (Req #4 & #23) */
   var toastSwipeRules = typeof __createToastSwipeRules === 'function'
@@ -14117,7 +14304,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     };
     var startPressX = 0, startPressY = 0;
     var startPress = function (e) {
-      if (e.target.closest('.song-fav-btn, .song-dots-btn, .drag-handle')) return;
+      if (e.target.closest('.song-fav-btn, .song-dots-btn, .drag-handle, .song-artist')) return;
       isLongPress = false;
       startPressX = e.clientX;
       startPressY = e.clientY;
@@ -14149,6 +14336,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (e.target.closest('.song-dots-btn')) {
         e.stopPropagation();
         openSongActionsSheet(song, opts.playlistId || null);
+        return;
+      }
+      if (!state.selectMode && e.target.closest('.song-artist') && song.artist) {
+        e.stopPropagation();
+        if (typeof openArtistView === 'function') openArtistView(song.artist);
         return;
       }
       if (state.selectMode) {
@@ -16211,6 +16403,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       emitListeningEvent(endedSong, 'complete', { playedSeconds: Math.round(audio.duration || audio.currentTime || 0) });
     }
 
+    if (typeof consumeSleepEndOfTrack === 'function' && consumeSleepEndOfTrack()) {
+      beginPlaybackIntent(false);
+      try { audio.pause(); } catch (eSleep) {}
+      audio.volume = 1;
+      setPlayingVisuals(false);
+      showToast(t('sleepDone'), '🌙');
+      return;
+    }
     if (state.repeat === 'one') {
       try { audio.currentTime = 0; } catch (e) {}
       var repeatPromise = audio.play();
@@ -16245,8 +16445,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       setPlayingVisuals(false);
       return;
     }
-    audio.volume = 1;
+    if (!(typeof sleepFadeActive === 'function' && sleepFadeActive())) audio.volume = 1;
     audio.muted = false;
+    if (typeof applyPlaybackSpeed === 'function') applyPlaybackSpeed();
     initAudioContext(false);
     setPlayingVisuals(true);
   });
@@ -22702,13 +22903,29 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var mount = document.getElementById('homeSectionsMount');
     if (!mount) return;
     var data = state.homeSections;
-    if (!data || !isDefaultLibraryView()) { mount.innerHTML = ''; mount.style.display = 'none'; return; }
+    var history = (typeof loadListeningHistory === 'function') ? loadListeningHistory() : [];
+    if ((!data && !history.length) || !isDefaultLibraryView()) { mount.innerHTML = ''; mount.style.display = 'none'; return; }
+    data = data || {};
     var defs = [
       { key: 'today', title: t('homeToday') },
       { key: 'trending', title: t('homeTrending') },
       { key: 'newest', title: t('homeNewest') }
     ];
     var html = '';
+    if (history.length) {
+      html += '<section class="home-section"><div class="home-section-head"><div class="home-section-title">' +
+        escapeHtmlLocal(t('continueListening')) + '</div>' +
+        '<button type="button" class="home-play-all" data-history-play-all="1">▶ ' + escapeHtmlLocal(t('playAll')) + '</button></div><div class="home-row">';
+      history.slice(0, 12).forEach(function (entry) {
+        var song = entry.song || {};
+        var playing = state.currentSong && String(state.currentSong.id) === String(song.id);
+        html += '<button type="button" class="home-card' + (playing ? ' playing' : '') + '" data-history-song="' + escapeHtmlLocal(String(song.id)) + '">' +
+          '<span class="home-card-cover"><img src="' + escapeHtmlLocal(resolveSongCoverSrc(song)) + '" alt="" width="128" height="128" loading="lazy" decoding="async" onerror="this.onerror=null;this.src=\'' + escapeHtmlLocal(DEFAULT_COVER) + '\'"></span>' +
+          '<span class="home-card-title">' + escapeHtmlLocal(song.title || '') + '</span>' +
+          '<span class="home-card-artist">' + escapeHtmlLocal(song.artist || '') + '</span></button>';
+      });
+      html += '</div></section>';
+    }
     defs.forEach(function (def) {
       var songs = Array.isArray(data[def.key]) ? data[def.key] : [];
       if (!songs.length) return;
@@ -22727,6 +22944,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
     mount.innerHTML = html;
     mount.style.display = html ? '' : 'none';
+    mount.querySelectorAll('[data-history-song]').forEach(function (card) {
+      card.addEventListener('click', function () {
+        var entries = loadListeningHistory();
+        var entry = entries.find(function (x) { return String(x.song && x.song.id) === card.getAttribute('data-history-song'); });
+        if (!entry) return;
+        var songs = entries.map(function (x) { return x.song; });
+        playSong(entry.song, { queueList: songs, sectionSource: 'history' });
+        if (typeof resumeAtPosition === 'function') resumeAtPosition(entry.song, entry.position || 0);
+      });
+    });
+    var histAll = mount.querySelector('[data-history-play-all]');
+    if (histAll) histAll.addEventListener('click', function () {
+      var entries = loadListeningHistory();
+      if (entries.length) playSong(entries[0].song, { queueList: entries.map(function (x) { return x.song; }), sectionSource: 'history', clearPriorityQueue: true });
+    });
     mount.querySelectorAll('[data-home-play-all]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var songs = (state.homeSections && state.homeSections[btn.getAttribute('data-home-play-all')]) || [];
@@ -22777,6 +23009,393 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     state._lyricsRequestedForId = String(song.id);
     loadLyricsForSong(song);
   }
+
+  /* ---- v51 daily utility: history, radio, sleep, search, artist, speed, stats ---- */
+  function loadListeningHistory() {
+    try {
+      var raw = safeParse(safeStore.get(getPersonalCacheKey('gm_history_v1'), ''), []);
+      return (Array.isArray(raw) ? raw : []).filter(function (e) { return e && e.song && e.song.id != null; }).slice(0, 50);
+    } catch (e) { return []; }
+  }
+  function saveListeningHistory(list) {
+    try { safeStore.set(getPersonalCacheKey('gm_history_v1'), JSON.stringify((list || []).slice(0, 50))); } catch (e) {}
+  }
+  function recordListeningHistory(song) {
+    if (!song || song.id == null) return;
+    var list = loadListeningHistory().filter(function (e) { return String(e.song.id) !== String(song.id); });
+    var clean = { id: song.id, title: song.title || '', artist: song.artist || '', album: song.album || '',
+      genre: song.genre || '', channel_msg_id: song.channel_msg_id || 0, artwork_url: song.artwork_url || '',
+      source: song.source || '', created_at: song.created_at || 0 };
+    list.unshift({ song: clean, at: Date.now(), position: 0 });
+    saveListeningHistory(list);
+    if (typeof renderHomeSections === 'function') renderHomeSections();
+  }
+  function resumeAtPosition(song, pos) {
+    var target = Number(pos) || 0;
+    if (target < 5) return;
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries++;
+      if (!state.currentSong || !isSameSong(state.currentSong, song) || tries > 40) { clearInterval(timer); return; }
+      if (Number.isFinite(audio.duration) && audio.duration > target + 10 && audio.currentTime < target - 2) {
+        try { audio.currentTime = target; } catch (e) {}
+        clearInterval(timer);
+      }
+    }, 250);
+  }
+  if (audio) {
+    audio.addEventListener('play', function () {
+      if (state.currentSong) recordListeningHistory(state.currentSong);
+    });
+    setInterval(function () {
+      if (!state.currentSong || audio.paused || !(audio.currentTime > 3)) return;
+      var list = loadListeningHistory();
+      if (list.length && String(list[0].song.id) === String(state.currentSong.id)) {
+        list[0].position = Math.floor(audio.currentTime);
+        saveListeningHistory(list);
+      }
+    }, 5000);
+  }
+
+  async function startRadio(seed) {
+    if (!seed || seed.id == null) return;
+    try {
+      var exclude = loadListeningHistory().slice(0, 20).map(function (e) { return e.song.id; });
+      var res = await fetch('/api/app/similar?id=' + encodeURIComponent(String(seed.id)) +
+        '&exclude=' + encodeURIComponent(exclude.join(',')), { headers: buildAuthHeaders() });
+      var d = await res.json().catch(function () { return null; });
+      var similar = (d && d.ok && Array.isArray(d.songs)) ? d.songs : [];
+      if (!similar.length) { showToast(t('radioEmpty'), '📻'); return; }
+      var queue = [seed].concat(similar);
+      if (state.currentSong && isSameSong(state.currentSong, seed) && !audio.paused) {
+        if (playbackQueueRules) playbackQueueRules.setSectionContext(state, queue, seed, 'radio', { clearPriorityQueue: true });
+        else { state.sectionQueue = queue; state.sectionIndex = 0; state.queue = queue; state.queueIndex = 0; }
+        state.shuffle = false; syncShuffleUI(); renderQueueTab();
+      } else {
+        state.shuffle = false; syncShuffleUI();
+        playSong(seed, { queueList: queue, sectionSource: 'radio', clearPriorityQueue: true });
+      }
+      showToast(t('radioStarted'), '📻');
+    } catch (e) { showToast(t('radioEmpty'), '📻'); }
+  }
+  var playerRadioBtn = document.getElementById('playerRadioBtn');
+  if (playerRadioBtn) playerRadioBtn.addEventListener('click', function () { if (state.currentSong) startRadio(state.currentSong); });
+  var actionRadioEl = document.getElementById('actionRadio');
+  if (actionRadioEl) actionRadioEl.addEventListener('click', function () {
+    var target = state.sheetTargetSong; closeSheet('dwSheet'); if (target) startRadio(target);
+  });
+  var actionArtistEl = document.getElementById('actionViewArtist');
+  if (actionArtistEl) actionArtistEl.addEventListener('click', function () {
+    var target = state.sheetTargetSong; closeSheet('dwSheet');
+    if (target && target.artist) openArtistView(target.artist);
+  });
+
+  /* Sleep timer */
+  var sleepEndsAt = 0, sleepEndOfTrack = false, sleepTickTimer = 0;
+  function sleepFadeActive() { return sleepEndsAt > 0 && sleepEndsAt - Date.now() <= 10000; }
+  function consumeSleepEndOfTrack() {
+    if (!sleepEndOfTrack) return false;
+    sleepEndOfTrack = false; updateSleepUI(); return true;
+  }
+  function updateSleepUI() {
+    var btn = document.getElementById('playerSleepBtn');
+    var lbl = document.getElementById('sleepBtnLabel');
+    if (!btn || !lbl) return;
+    var active = sleepEndsAt > 0 || sleepEndOfTrack;
+    btn.classList.toggle('active', active);
+    if (sleepEndOfTrack) lbl.textContent = t('sleepTimer') + ' · ⏭';
+    else if (sleepEndsAt > 0) {
+      var remain = Math.max(0, Math.ceil((sleepEndsAt - Date.now()) / 1000));
+      lbl.textContent = t('sleepTimer') + ' · ' + Math.floor(remain / 60) + ':' + (remain % 60 < 10 ? '0' : '') + (remain % 60);
+    } else lbl.textContent = t('sleepTimer');
+  }
+  function clearSleepTimer(notify) {
+    sleepEndsAt = 0; sleepEndOfTrack = false;
+    if (sleepTickTimer) { clearInterval(sleepTickTimer); sleepTickTimer = 0; }
+    if (audio) audio.volume = 1;
+    updateSleepUI();
+    if (notify) showToast(t('sleepCancelled'), '🌙');
+  }
+  function setSleepTimer(minutes) {
+    clearSleepTimer(false);
+    if (minutes === 'end') { sleepEndOfTrack = true; }
+    else if (minutes > 0) {
+      sleepEndsAt = Date.now() + minutes * 60000;
+      sleepTickTimer = setInterval(function () {
+        var remainMs = sleepEndsAt - Date.now();
+        if (remainMs <= 0) {
+          clearSleepTimer(false);
+          beginPlaybackIntent(false);
+          try { audio.pause(); } catch (e) {}
+          if (audio) audio.volume = 1;
+          setPlayingVisuals(false);
+          showToast(t('sleepDone'), '🌙');
+          return;
+        }
+        if (remainMs <= 10000 && audio && !audio.paused) {
+          audio.volume = Math.max(0.05, remainMs / 10000);
+        }
+        updateSleepUI();
+      }, 500);
+    }
+    updateSleepUI();
+    showToast(t('sleepSet'), '🌙');
+  }
+  function renderSleepOptions() {
+    var wrap = document.getElementById('sleepOptions');
+    if (!wrap) return;
+    var opts = [5, 10, 15, 30, 45, 60];
+    var html = opts.map(function (m) {
+      var active = sleepEndsAt > 0 && Math.abs(sleepEndsAt - Date.now() - m * 60000) < 30000;
+      return '<button type="button" class="sleep-option' + (active ? ' active' : '') + '" data-sleep-min="' + m + '">' +
+        escapeHtmlLocal(t('minutesShort', { n: m })) + '</button>';
+    }).join('');
+    html += '<button type="button" class="sleep-option' + (sleepEndOfTrack ? ' active' : '') + '" data-sleep-min="end">' +
+      escapeHtmlLocal(t('sleepEndOfTrack')) + '</button>';
+    html += '<button type="button" class="sleep-option" data-sleep-min="0">' + escapeHtmlLocal(t('sleepOff')) + '</button>';
+    wrap.innerHTML = html;
+    wrap.querySelectorAll('[data-sleep-min]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var v = btn.getAttribute('data-sleep-min');
+        closeSheet('sleepSheet');
+        if (v === '0') clearSleepTimer(true);
+        else setSleepTimer(v === 'end' ? 'end' : parseInt(v, 10));
+      });
+    });
+  }
+  var playerSleepBtn = document.getElementById('playerSleepBtn');
+  if (playerSleepBtn) playerSleepBtn.addEventListener('click', function () { renderSleepOptions(); openSheet('sleepSheet'); });
+  var sleepCloseBtn = document.getElementById('sleepCloseBtn');
+  if (sleepCloseBtn) sleepCloseBtn.addEventListener('click', function () { closeSheet('sleepSheet'); });
+
+  /* Playback speed */
+  var SPEED_STEPS = [0.75, 1, 1.25, 1.5, 2];
+  function currentPlaybackSpeed() {
+    var v = parseFloat(safeStore.get(getPersonalCacheKey('gm_speed'), '1')) || 1;
+    return SPEED_STEPS.indexOf(v) >= 0 ? v : 1;
+  }
+  function applyPlaybackSpeed() {
+    var v = currentPlaybackSpeed();
+    try {
+      audio.playbackRate = v;
+      audio.preservesPitch = true;
+      audio.webkitPreservesPitch = true;
+      audio.mozPreservesPitch = true;
+    } catch (e) {}
+    var btn = document.getElementById('playerSpeedBtn');
+    if (btn) {
+      btn.textContent = (v === 1 ? '1x' : String(v).replace(/0$/, '') + 'x');
+      btn.classList.toggle('active', v !== 1);
+    }
+  }
+  var playerSpeedBtn = document.getElementById('playerSpeedBtn');
+  if (playerSpeedBtn) playerSpeedBtn.addEventListener('click', function () {
+    var idx = SPEED_STEPS.indexOf(currentPlaybackSpeed());
+    var next = SPEED_STEPS[(idx + 1) % SPEED_STEPS.length];
+    safeStore.set(getPersonalCacheKey('gm_speed'), String(next));
+    applyPlaybackSpeed();
+    haptic('light');
+  });
+  applyPlaybackSpeed();
+
+  /* Recent searches + suggestions (device-local only) */
+  function loadRecentSearches() {
+    try {
+      var raw = safeParse(safeStore.get(getPersonalCacheKey('gm_recent_searches'), ''), []);
+      return (Array.isArray(raw) ? raw : []).filter(function (x) { return typeof x === 'string' && x.trim(); }).slice(0, 10);
+    } catch (e) { return []; }
+  }
+  function saveRecentSearch(val) {
+    var q = String(val || '').trim();
+    if (q.length < 2) return;
+    var list = loadRecentSearches().filter(function (x) { return x.toLowerCase() !== q.toLowerCase(); });
+    list.unshift(q);
+    try { safeStore.set(getPersonalCacheKey('gm_recent_searches'), JSON.stringify(list.slice(0, 10))); } catch (e) {}
+  }
+  function searchSuggestionsFor(q) {
+    var needle = String(q || '').trim().toLowerCase();
+    if (!needle) return [];
+    var seen = {}, out = [];
+    var pools = [state.songs || [], state.favorites || [],
+      (state.homeSections && state.homeSections.today) || [],
+      (state.homeSections && state.homeSections.trending) || [],
+      (state.homeSections && state.homeSections.newest) || [],
+      loadListeningHistory().map(function (e) { return e.song; })];
+    pools.forEach(function (pool) {
+      pool.forEach(function (song) {
+        [song && song.title, song && song.artist, song && song.genre].forEach(function (cand) {
+          var text = String(cand || '').trim();
+          var key = text.toLowerCase();
+          if (text && key.indexOf(needle) !== -1 && key !== needle && !seen[key] && out.length < 8) {
+            seen[key] = 1; out.push(text);
+          }
+        });
+      });
+    });
+    return out;
+  }
+  function renderSearchPanel() {
+    var panel = document.getElementById('searchPanel');
+    var input = document.getElementById('searchInput');
+    if (!panel || !input) return;
+    var q = input.value.trim();
+    var items = q ? searchSuggestionsFor(q) : loadRecentSearches();
+    if (!items.length) { panel.classList.remove('open'); panel.innerHTML = ''; return; }
+    var head = q ? t('searchSuggestions') : t('recentSearches');
+    var html = '<div class="search-panel-head"><span>' + escapeHtmlLocal(head) + '</span>' +
+      (q ? '' : '<button type="button" class="search-panel-clear" id="searchPanelClear">' + escapeHtmlLocal(t('clearSearchHistory')) + '</button>') + '</div>';
+    html += items.map(function (item) {
+      return '<button type="button" class="search-suggest-item" data-search-pick="' + escapeHtmlLocal(item) + '"><span aria-hidden="true">' +
+        (q ? '🔎' : '🕘') + '</span><span>' + escapeHtmlLocal(item) + '</span></button>';
+    }).join('');
+    panel.innerHTML = html;
+    panel.classList.add('open');
+    panel.querySelectorAll('[data-search-pick]').forEach(function (btn) {
+      btn.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        var pick = btn.getAttribute('data-search-pick');
+        input.value = pick;
+        var clearBtn = document.getElementById('searchClear');
+        if (clearBtn) clearBtn.style.display = 'flex';
+        panel.classList.remove('open');
+        applyGlobalSearchUpdate(pick);
+      });
+    });
+    var clearAll = document.getElementById('searchPanelClear');
+    if (clearAll) clearAll.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      try { safeStore.remove(getPersonalCacheKey('gm_recent_searches')); } catch (err) {}
+      renderSearchPanel();
+    });
+  }
+  (function bindSearchPanel() {
+    var input = document.getElementById('searchInput');
+    var panel = document.getElementById('searchPanel');
+    if (!input || !panel) return;
+    input.addEventListener('focus', renderSearchPanel);
+    input.addEventListener('input', function () { setTimeout(renderSearchPanel, 60); });
+    input.addEventListener('blur', function () { setTimeout(function () { panel.classList.remove('open'); }, 180); });
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') panel.classList.remove('open');
+      if (e.key === 'Enter') { saveRecentSearch(input.value); panel.classList.remove('open'); }
+    });
+  })();
+
+  /* Artist view */
+  var artistSongsCache = [], artistReturnScrollY = 0;
+  async function openArtistView(name) {
+    var artist = String(name || '').trim();
+    if (!artist) return;
+    var view = document.getElementById('artistView');
+    if (!view) return;
+    artistReturnScrollY = Math.max(0, window.scrollY || window.pageYOffset || 0);
+    document.getElementById('artistName').textContent = artist;
+    document.getElementById('artistMeta').textContent = t('loading');
+    document.getElementById('artistList').innerHTML = '';
+    view.classList.add('open');
+    view.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('overlay-scroll-lock');
+    pushOverlay('artistView', closeArtistView);
+    try {
+      var res = await fetch('/api/app/artist?name=' + encodeURIComponent(artist), { headers: buildAuthHeaders() });
+      var d = await res.json().catch(function () { return null; });
+      artistSongsCache = (d && d.ok && Array.isArray(d.songs)) ? d.songs : [];
+      if (d && d.artist) document.getElementById('artistName').textContent = d.artist;
+      document.getElementById('artistMeta').textContent = artistSongsCache.length
+        ? formatSongsCount(artistSongsCache.length) : t('noSongs');
+      var listEl = document.getElementById('artistList');
+      listEl.innerHTML = '';
+      var frag = document.createDocumentFragment();
+      artistSongsCache.forEach(function (song, idx) {
+        frag.appendChild(createSongElement(song, {
+          itemIndex: idx,
+          onPlay: function (track) { playSong(track, { queueList: artistSongsCache, sectionSource: 'artist' }); }
+        }));
+      });
+      listEl.appendChild(frag);
+    } catch (e) {
+      document.getElementById('artistMeta').textContent = t('loadError');
+    }
+  }
+  function closeArtistView() {
+    var view = document.getElementById('artistView');
+    if (!view || !view.classList.contains('open')) return;
+    view.classList.remove('open');
+    view.setAttribute('aria-hidden', 'true');
+    popOverlay('artistView');
+    if (overlayStack.length === 0) document.body.classList.remove('overlay-scroll-lock');
+    requestAnimationFrame(function () { window.scrollTo(0, artistReturnScrollY); });
+  }
+  var artistBackBtn = document.getElementById('artistBackBtn');
+  if (artistBackBtn) artistBackBtn.addEventListener('click', closeArtistView);
+  var artistPlayAllBtn = document.getElementById('artistPlayAllBtn');
+  if (artistPlayAllBtn) artistPlayAllBtn.addEventListener('click', function () {
+    if (artistSongsCache.length) {
+      state.shuffle = false; syncShuffleUI();
+      playSong(artistSongsCache[0], { queueList: artistSongsCache, sectionSource: 'artist', clearPriorityQueue: true });
+    }
+  });
+  var artistShuffleBtn = document.getElementById('artistShuffleBtn');
+  if (artistShuffleBtn) artistShuffleBtn.addEventListener('click', function () {
+    if (!artistSongsCache.length) return;
+    var shuffled = fisherYatesShuffle(artistSongsCache.slice());
+    state.shuffle = false; syncShuffleUI();
+    playSong(shuffled[0], { queueList: shuffled, sectionSource: 'artist', clearPriorityQueue: true });
+  });
+  var playerArtistEl = document.getElementById('playerArtist');
+  if (playerArtistEl) playerArtistEl.addEventListener('click', function () {
+    if (state.currentSong && state.currentSong.artist) openArtistView(state.currentSong.artist);
+  });
+
+  /* Personal stats + clear actions */
+  function genreTabLabel(key) {
+    var map = { funkphonk: 'chipFunkPhonk', hippoppop: 'chipHipHopPop', rap: 'chipRap', electronic: 'chipElectronic', rock: 'chipRock' };
+    return map[key] ? t(map[key]) : (key || '—');
+  }
+  async function renderListeningStats() {
+    var body = document.getElementById('statsBody');
+    if (!body) return;
+    var uid = resolveClientUserId();
+    if (!uid || uid === 'guest') {
+      var hist = loadListeningHistory();
+      if (!hist.length) { body.innerHTML = '<div class="stats-cell"><b>—</b><span>' + escapeHtmlLocal(t('statsEmpty')) + '</span></div>'; return; }
+      var artists = {};
+      hist.forEach(function (e) { if (e.song.artist) artists[e.song.artist] = (artists[e.song.artist] || 0) + 1; });
+      var topArtist = Object.keys(artists).sort(function (a, b) { return artists[b] - artists[a]; })[0] || '—';
+      body.innerHTML =
+        '<div class="stats-cell"><b>' + hist.length + '</b><span>' + escapeHtmlLocal(t('statsTracks', { n: hist.length })) + '</span></div>' +
+        '<div class="stats-cell"><b>' + escapeHtmlLocal(topArtist) + '</b><span>' + escapeHtmlLocal(t('statsTopArtist')) + '</span></div>' +
+        '<div class="stats-cell"><b>—</b><span>' + escapeHtmlLocal(t('statsGuestNote')) + '</span></div>';
+      return;
+    }
+    try {
+      var res = await fetch('/api/app/my-stats', { headers: buildAuthHeaders() });
+      var d = await res.json().catch(function () { return null; });
+      if (!res.ok || !d || !d.ok) throw new Error('stats');
+      if (!d.tracksPlayed) { body.innerHTML = '<div class="stats-cell"><b>—</b><span>' + escapeHtmlLocal(t('statsEmpty')) + '</span></div>'; return; }
+      body.innerHTML =
+        '<div class="stats-cell"><b>' + escapeHtmlLocal(t('statsWeekMinutes', { n: d.weekMinutes })) + '</b><span>' + escapeHtmlLocal(t('statsTitle')) + '</span></div>' +
+        '<div class="stats-cell"><b>' + escapeHtmlLocal(t('statsTracks', { n: d.tracksPlayed })) + '</b><span>' + escapeHtmlLocal(formatSongsCount(d.distinctTracks || 0)) + '</span></div>' +
+        '<div class="stats-cell"><b>' + escapeHtmlLocal(genreTabLabel(d.topGenre)) + '</b><span>' + escapeHtmlLocal(t('statsTopGenre')) + '</span></div>' +
+        '<div class="stats-cell"><b>' + escapeHtmlLocal(d.topArtist || '—') + '</b><span>' + escapeHtmlLocal(t('statsTopArtist')) + '</span></div>';
+    } catch (e) {
+      body.innerHTML = '<div class="stats-cell"><b>—</b><span>' + escapeHtmlLocal(t('statsEmpty')) + '</span></div>';
+    }
+  }
+  var settingsBtnForStats = document.getElementById('settingsBtn');
+  if (settingsBtnForStats) settingsBtnForStats.addEventListener('click', function () { renderListeningStats(); });
+  var clearHistBtn = document.getElementById('optClearHistory');
+  if (clearHistBtn) clearHistBtn.addEventListener('click', function () {
+    saveListeningHistory([]);
+    renderHomeSections(); renderListeningStats();
+    showToast(t('historyCleared'), '🗑');
+  });
+  var clearSearchBtn = document.getElementById('optClearSearchHistory');
+  if (clearSearchBtn) clearSearchBtn.addEventListener('click', function () {
+    try { safeStore.remove(getPersonalCacheKey('gm_recent_searches')); } catch (e) {}
+    showToast(t('historyCleared'), '🗑');
+  });
+
   function renderDailyMixHeroCard() {
     var mount = document.getElementById('dailyMixHeroMount');
     if (!mount) return;
@@ -24043,6 +24662,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   function applyGlobalSearchUpdate(val) {
     state.query = val;
+    if (typeof saveRecentSearch === 'function') saveRecentSearch(val);
     if (typeof renderHomeSections === 'function') renderHomeSections();
     renderFavoritesTab();
     renderPlaylistsTab();
