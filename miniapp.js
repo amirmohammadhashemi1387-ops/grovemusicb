@@ -3344,6 +3344,7 @@ export async function handleMiniApp(req, env) {
     const cutoff7d = Math.floor(Date.now() / 1000) - 7 * 86400;
     const nowSec = Math.floor(Date.now() / 1000);
     const keepInternalOwner = Boolean(opts && opts.keepInternalOwner);
+    const sharedAccess = Boolean(opts && opts.sharedAccess);
     const followMetaMap = new Map();
     if (viewerStr) {
       try {
@@ -3428,7 +3429,7 @@ export async function handleMiniApp(req, env) {
         isFollowed,
         isFollowing: isFollowed,
         isReadOnly: !isOwner,
-        isAvailable: Boolean(isOwner || isPublic),
+        isAvailable: Boolean(isOwner || isPublic || sharedAccess),
         followedAt,
         lastSeenUpdatedAt,
         hasUpdated,
@@ -3658,8 +3659,10 @@ export async function handleMiniApp(req, env) {
     if (willBePublic) {
       if (!nextToken) nextToken = generateShareToken();
       if (!wasPublic || !nextPublishedAt) nextPublishedAt = nowSec;
-    } else {
-      // Strictly revoke public access token when switching back to private
+    } else if (wasPublic) {
+      // Switching public -> private revokes the share token. A playlist
+      // that stays private keeps its unlisted link token, so editing its
+      // name/description does not break a link already shared.
       nextToken = null;
       nextFeatured = 0;
     }
@@ -4100,8 +4103,8 @@ export async function handleMiniApp(req, env) {
     const nextToken = generateShareToken();
     const nowSec = Math.floor(Date.now() / 1000);
     // Rotating the token must not change visibility: a private playlist
-    // stays private (and undiscoverable) until the owner explicitly
-    // confirms making it public via the share endpoint.
+    // stays private and undiscoverable; the token link is unlisted and
+    // only works for whoever the owner gives it to.
     await env.MY_DB.prepare(
       'UPDATE playlists SET share_token=?, updated_at=? WHERE id=? AND owner_id=?'
     ).bind(nextToken, nowSec, plId, ownerId).run();
@@ -4112,7 +4115,7 @@ export async function handleMiniApp(req, env) {
       id: plId,
       shareToken: nextToken,
       visibility: isPublicNow ? 'public' : 'private',
-      shareUrl: isPublicNow ? ('https://t.me/grovemusicbot?startapp=playlist_' + nextToken) : '',
+      shareUrl: 'https://t.me/grovemusicbot?startapp=playlist_' + nextToken,
     });
   }
 
@@ -4141,10 +4144,12 @@ export async function handleMiniApp(req, env) {
     const rlResp = enforcePlaylistRateLimit('discover', viewerId || req.headers.get('cf-connecting-ip') || 'anon', 100, 60000);
     if (rlResp) return rlResp;
     try {
-      // Strictly reject non-public playlists and revoked/null tokens
-      const row = await env.MY_DB.prepare("SELECT * FROM playlists WHERE share_token=? AND visibility='public'").bind(token).first();
+      // The share token itself is the capability: a private playlist is
+      // readable only by whoever holds its unlisted link, and never
+      // appears in discovery. Revoked/null tokens match nothing.
+      const row = await env.MY_DB.prepare('SELECT * FROM playlists WHERE share_token=?').bind(token).first();
       if (!row) return json({ ok: false, error: 'PLAYLIST_NOT_FOUND_OR_PRIVATE' }, 404);
-      const [playlist] = await hydratePlaylistsForRows([row], viewerId || '');
+      const [playlist] = await hydratePlaylistsForRows([row], viewerId || '', { sharedAccess: true });
       return json({ ok: true, playlist });
     } catch (e) {
       return json({ ok: false, error: 'SHARED_PLAYLIST_FAILED' }, 500);
@@ -4409,12 +4414,10 @@ export async function handleMiniApp(req, env) {
 
       const forceRegen = sub === 'regenerate-token' || Boolean(body && body.regenerate);
       const wasPublic = existing.visibility === 'public';
-      // Regenerating a token never publishes a private playlist. Making a
-      // private playlist public requires explicit confirmPublic from the UI.
-      if (sub === 'share' && !wasPublic && !(body && body.confirmPublic === true)) {
-        return json({ ok: false, error: 'CONFIRM_PUBLIC_REQUIRED', visibility: 'private' }, 409);
-      }
-      const nextVisibility = (sub === 'share' || wasPublic) ? 'public' : 'private';
+      // Sharing never changes visibility: a private playlist stays private
+      // and undiscoverable, and its token link works only for link holders.
+      // Publishing is a separate explicit visibility action.
+      const nextVisibility = wasPublic ? 'public' : 'private';
       const nextToken = (forceRegen || !existing.share_token) ? generateShareToken() : existing.share_token;
       const nowSec = Math.floor(Date.now() / 1000);
       const publishedAt = nextVisibility === 'public'
@@ -4438,7 +4441,7 @@ export async function handleMiniApp(req, env) {
         id: plId,
         shareToken: nextToken,
         visibility: nextVisibility,
-        shareUrl: nextVisibility === 'public' ? ('https://t.me/grovemusicbot?startapp=playlist_' + nextToken) : '',
+        shareUrl: 'https://t.me/grovemusicbot?startapp=playlist_' + nextToken,
         playlist,
       });
     }
@@ -8390,7 +8393,7 @@ export function buildMiniAppHTML() {
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261225v45';
+      var base = '/app/app.js?v=20261225v46';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -20773,7 +20776,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var linkBox = document.getElementById('spShareLinkBox');
     var linkText = document.getElementById('spShareLinkText');
     if (linkBox && linkText) {
-      if (isPub && (pl.shareToken || pl.id)) {
+      if (pl.shareToken || (isPub && pl.id)) {
         linkBox.style.display = 'flex';
         linkText.textContent = buildPlaylistDeepLink(pl.shareToken, pl.id);
       } else {
@@ -20786,44 +20789,41 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var pl = findAnyPlaylistById(plId);
     if (!pl || pl.isAvailable === false) return;
     if (!isPlaylistOwnedByMe(pl) && pl.visibility !== 'public') return;
-    requireMemberOrGate('featureGateReason', function () {
+    requireMemberOrGate('featureGateReason', async function () {
       state.shareTargetPlaylistId = pl.id;
       syncSharePlaylistSheetUI(pl);
       openSheet('sharePlaylistSheet');
+      if (isPlaylistOwnedByMe(pl) && !pl.shareToken) {
+        var updated = await ensurePlaylistShareToken(pl);
+        if (updated && String(state.shareTargetPlaylistId) === String(updated.id)) {
+          syncSharePlaylistSheetUI(updated);
+        }
+      }
     });
   }
-  async function ensurePlaylistPublicAndToken(pl) {
+  async function ensurePlaylistShareToken(pl) {
     if (!pl) return null;
-    if (pl.visibility === 'public' && pl.shareToken) return pl;
-    if (pl.visibility !== 'public') {
-      // Copying/sharing a link must never silently publish a private
-      // playlist: ask first, and cancelling leaves it private.
-      var confirmed = await new Promise(function (resolve) {
-        showConfirmDialog(
-          t('confirmMakePublicTitle'),
-          t('confirmMakePublicDesc'),
-          function () { resolve(true); },
-          { danger: false, confirmLabel: t('makePublic'), onCancel: function () { resolve(false); } }
-        );
-      });
-      if (!confirmed) return null;
-    }
+    if (pl.shareToken) return pl;
+    // Copying/sharing a link never publishes the playlist: the server
+    // mints an unlisted token and visibility stays exactly as it was.
     try {
       var res = await fetch('/api/app/playlists/' + encodeURIComponent(pl.id) + '/share', {
         method: 'POST',
         headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ recordEvent: true, confirmPublic: true })
+        body: JSON.stringify({ recordEvent: true })
       });
       var d = await res.json().catch(function () { return null; });
+      if (res.status === 403 && handleApiMembershipDenied(res, d)) return null;
       if (res.ok && d && d.ok && d.playlist) {
         mergePlaylistsInState(d.playlist);
         savePlaylistsLocal();
         renderPlaylistsTab();
         if (state.openPlaylistId === pl.id) renderPlaylistDetail();
-        fetchDiscoverPlaylists({ force: true });
+        if (d.playlist.visibility === 'public') fetchDiscoverPlaylists({ force: true });
         return d.playlist;
       }
     } catch (e) {}
+    showToast(t('copyLinkErr'), '⚠️');
     return null;
   }
 
@@ -21015,7 +21015,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var pl = findAnyPlaylistById(state.shareTargetPlaylistId);
       if (!pl) return;
       if (isPlaylistOwnedByMe(pl)) {
-        pl = await ensurePlaylistPublicAndToken(pl);
+        pl = await ensurePlaylistShareToken(pl);
         if (!pl) return;
       }
       syncSharePlaylistSheetUI(pl);
@@ -21047,7 +21047,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var pl = findAnyPlaylistById(state.shareTargetPlaylistId);
       if (!pl) return;
       if (isPlaylistOwnedByMe(pl)) {
-        pl = await ensurePlaylistPublicAndToken(pl);
+        pl = await ensurePlaylistShareToken(pl);
         if (!pl) return;
       }
       syncSharePlaylistSheetUI(pl);
@@ -21509,6 +21509,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     if (playsEl) playsEl.textContent = '· ▶ ' + String(Number(pl.playCount) || 0);
     if (likeBtn) {
+      likeBtn.style.display = pl.visibility === 'public' ? '' : 'none';
       likeBtn.classList.toggle('liked', Boolean(pl.isLiked));
       if (likeIcon) likeIcon.textContent = pl.isLiked ? '❤️' : '♡';
       if (likeCount) likeCount.textContent = String(Number(pl.likeCount) || 0);
@@ -21516,12 +21517,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var isOwner = isPlaylistOwnedByMe(pl);
     var isFollowing = Boolean(pl.isFollowing || pl.isFollowed || isFollowingPlaylistId(pl.id));
     if (copyBtn) {
-      copyBtn.style.display = isOwner ? 'none' : 'inline-flex';
+      copyBtn.style.display = (!isOwner && pl.visibility === 'public') ? 'inline-flex' : 'none';
       copyBtn.classList.toggle('is-following', isFollowing);
       copyBtn.textContent = t(isFollowing ? 'addedToLibraryBtn' : 'copyToLibrary');
     }
     if (unfollowBtn) {
-      unfollowBtn.style.display = (!isOwner && isFollowing) ? 'inline-flex' : 'none';
+      unfollowBtn.style.display = (!isOwner && isFollowing && pl.visibility === 'public') ? 'inline-flex' : 'none';
     }
     if (coverEl) {
       coverEl.style.background = getPlaylistGradient(pl.name);
@@ -21569,7 +21570,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         .then(function (r) { return r.json().catch(function () { return null; }); })
         .then(function (d) {
           if (d && d.ok && d.playlist && state.sharedPlaylist && String(state.sharedPlaylist.id) === String(d.playlist.id)) {
+            var prevShareToken = state.sharedPlaylist.shareToken;
             state.sharedPlaylist = d.playlist;
+            if (prevShareToken && !state.sharedPlaylist.shareToken) state.sharedPlaylist.shareToken = prevShareToken;
             renderSharedPlaylistView();
           }
         }).catch(function () {});
@@ -21603,6 +21606,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var res = await fetch(fetchUrl, { cache: 'no-store', headers: buildAuthHeaders() });
       var d = await res.json().catch(function () { return null; });
       if (res.ok && d && d.ok && d.playlist) {
+        if (!isIdLink && !d.playlist.shareToken) d.playlist.shareToken = token;
         openSharedPlaylistView(d.playlist);
       } else {
         showToast(t('notFoundPl'), '⚠️');
