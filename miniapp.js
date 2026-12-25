@@ -7684,6 +7684,85 @@ button.lyrics-line.active{background:color-mix(in srgb,var(--primary) 17%,rgba(2
 *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 .liquid-blob,.song-cover-wave,.wave-bar{animation:none!important}
 }
+/* ===== v49 scrollbar + animation fixes ===== */
+/* Native scrollbars: hide everywhere so only the custom scrubber shows.
+   Covers html/body vertical bar in Telegram Android WebView, sheet bodies,
+   full player, channel gate, inline cover/add-tracks lists, chip rows. */
+*,*::before,*::after{scrollbar-width:none!important}
+*::-webkit-scrollbar{width:0!important;height:0!important;display:none!important}
+html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scroll,.queue-scroll-area,.chips-row,.pl-disc-tabs,.pl-disc-genre-row,#plTrackCoverList,#addTracksList,.lyrics-lang-list{scrollbar-width:none!important;-ms-overflow-style:none}
+.sheet-body,.full-player.open,.channel-gate{overscroll-behavior:contain}
+/* Reserve a real gutter for the 36px hit area; row buttons stay clear. */
+.list-scrub-wrap{padding-right:36px}
+#tabPlaylists{padding-right:36px}
+.pl-detail-scroll,.queue-scroll-area{padding-right:38px}
+.tab-head-row{padding-right:36px}
+.library-toolbar{padding-right:36px}
+/* Scrubber: viewport hosts are fixed (fav/my-songs were absolute inside a
+   full-document-height wrap, so the track stretched over the whole page).
+   Top/bottom are set from JS to sit below sticky chrome and above
+   mini-player + bottom nav; defaults below are pre-JS fallbacks. */
+.fast-scrubber{position:fixed;right:0;top:calc(var(--top-header-h,114px) + 126px);bottom:calc(var(--safe-bottom) + 166px);width:36px;z-index:41;transition:top .24s cubic-bezier(.22,1,.36,1),bottom .24s cubic-bezier(.22,1,.36,1)}
+.fast-scrubber.viewport-scrubber{position:fixed}
+.fast-scrubber.contained{position:absolute;top:10px;bottom:14px;right:0;width:36px;z-index:40;transition:none}
+#queueScrubHost{top:8px;bottom:8px;z-index:45}
+.fast-scrubber-track{width:5px;height:calc(100% - 8px);background:rgba(255,255,255,.14);transition:background-color .18s ease}
+.fast-scrubber.active .fast-scrubber-track{width:5px;background:rgba(255,255,255,.30)}
+/* Thumb: JS positions centre with a half-thumb inset at both ends, so the
+   whole thumb stays inside the track (was clipped in half at the top).
+   No transition on top/width: position follows scroll/drag 1:1, only the
+   active press scale animates, centred on the track. */
+.fast-scrubber-thumb{width:14px;height:42px;transition:transform .16s cubic-bezier(.22,1,.36,1),box-shadow .18s ease;will-change:auto}
+.fast-scrubber.active .fast-scrubber-thumb{width:14px;transform:translate3d(-50%,-50%,0) scaleX(1.3) scaleY(1.06)}
+.fast-scrub-bubble{right:44px;transition:opacity .14s ease,transform .16s cubic-bezier(.22,1,.36,1);will-change:auto}
+/* Sticky chrome: header-bg is already ~95% opaque; backdrop blur over a
+   scrolling list is the expensive part on Android WebView. Drop the blur,
+   keep the glass look via the translucent background. */
+.library-controls-sticky,.tab-head-row.section-scroll-chrome{background:var(--header-bg);backdrop-filter:none;-webkit-backdrop-filter:none;transition:transform .24s cubic-bezier(.22,1,.36,1),opacity .18s ease;will-change:transform}
+.sort-popup{backdrop-filter:none;-webkit-backdrop-filter:none;transform:translateX(var(--sort-shift-x,0px)) translateY(-4px) scale(.94);transition:transform .18s cubic-bezier(.22,1,.36,1),opacity .15s ease}
+.sort-popup.open{transform:translateX(var(--sort-shift-x,0px)) translateY(0) scale(1)}
+/* Chips: no edge-fade mask (it faded/clipped the first chip, worse in RTL),
+   scoped transitions instead of all, press feedback without size change. */
+.chips-row{-webkit-mask-image:none;mask-image:none;padding-inline:14px;scroll-padding-inline:14px;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+.pl-disc-tabs,.pl-disc-genre-row{overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+.chip{flex:0 0 auto;transition:background-color .18s ease,color .18s ease,border-color .18s ease,transform .14s ease}
+.chip:active{transform:scale(.97)}
+.pl-disc-tab,.pl-disc-genre-chip{transition:background-color .16s ease,color .16s ease,border-color .16s ease,transform .14s ease}
+.pl-disc-tab:active,.pl-disc-genre-chip:active{transform:scale(.97)}
+.sort-btn,.lib-shuffle-btn{transition:transform .16s ease,background-color .18s ease,border-color .18s ease,color .18s ease}
+.sort-btn:active,.lib-shuffle-btn:active{transform:scale(.97)}
+/* Daily Mix hero: text must not be squeezed by mosaic + play button.
+   Eyebrow one line (title ellipsizes, count stays), title up to 2 lines,
+   cheaper press feedback (transform only, no backdrop blur/shadow anim). */
+.daily-mix-hero{gap:11px;padding:14px;margin-inline:2px;backdrop-filter:none;-webkit-backdrop-filter:none;transition:transform .16s ease,border-color .18s ease}
+.daily-mix-hero::before{filter:none}
+.daily-mix-hero:active{transform:scale(.99)}
+.dm-mosaic{width:64px;height:64px;flex:0 0 auto}
+.dm-hero-meta{min-width:0;flex:1 1 auto}
+.dm-hero-kicker{display:flex;align-items:center;gap:4px;white-space:nowrap;overflow:hidden;font-size:9.5px;letter-spacing:.25px;line-height:1.35}
+.dm-hero-kicker>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.dm-hero-kicker>span:not(:first-child){flex:0 0 auto}
+.dm-hero-title{font-size:clamp(15px,4.3vw,17px);line-height:1.28;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.dm-hero-sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;-webkit-line-clamp:1}
+.dm-hero-play{width:44px;height:44px;flex:0 0 auto;transition:transform .14s ease}
+.dm-hero-play:active{transform:scale(.94)}
+/* Library list: keep previous rows until new data lands (JS), and do not
+   dim/flash the list while a scrub fetch is in flight. */
+#songList{transition:opacity .2s ease}
+#songList.scrub-loading{opacity:.96}
+@media(max-width:380px){
+.list-scrub-wrap{padding-right:34px}
+#tabPlaylists{padding-right:34px}
+.pl-detail-scroll,.queue-scroll-area{padding-right:36px}
+.fast-scrubber,.fast-scrubber.contained{width:34px}
+.daily-mix-hero{padding:12px;gap:10px}
+.dm-mosaic{width:58px;height:58px}
+.dm-hero-play{width:42px;height:42px}
+}
+@media(prefers-reduced-motion:reduce){
+.fast-scrubber,.library-controls-sticky,.tab-head-row.section-scroll-chrome,.chip,.sort-btn,.lib-shuffle-btn,.daily-mix-hero,.dm-hero-play,.fast-scrubber-thumb,.fast-scrub-bubble{transition:none!important}
+}
+
   </style>
 </head>
 <body>
@@ -7746,7 +7825,7 @@ button.lyrics-line.active{background:color-mix(in srgb,var(--primary) 17%,rgba(2
       <div id="songList"></div>
       <div id="loadingIndicator" data-i18n="loading" style="text-align: center; padding: 20px; color: var(--text-dim); font-size: 13px;">Loading...</div>
     </div>
-    <div id="libScrubHost" class="fast-scrubber" aria-hidden="true"><div class="fast-scrubber-track"><div class="fast-scrubber-thumb"></div></div></div>
+    <div id="libScrubHost" class="fast-scrubber viewport-scrubber" aria-hidden="true"><div class="fast-scrubber-track"><div class="fast-scrubber-thumb"></div></div></div>
   </main>
 
   <section id="tabFavorites" class="tab-view">
@@ -7772,7 +7851,7 @@ button.lyrics-line.active{background:color-mix(in srgb,var(--primary) 17%,rgba(2
     </div>
     <div class="list-scrub-wrap">
       <div id="favSongList"></div>
-      <div id="favScrubHost" class="fast-scrubber contained" aria-hidden="true"><div class="fast-scrubber-track"><div class="fast-scrubber-thumb"></div></div></div>
+      <div id="favScrubHost" class="fast-scrubber viewport-scrubber" aria-hidden="true"><div class="fast-scrubber-track"><div class="fast-scrubber-thumb"></div></div></div>
     </div>
   </section>
 
@@ -7849,6 +7928,7 @@ button.lyrics-line.active{background:color-mix(in srgb,var(--primary) 17%,rgba(2
         <button id="plDiscLoadMoreBtn" class="pl-load-more-btn" type="button" data-i18n="loadMore">Load More</button>
       </div>
     </div>
+    <div id="playlistsScrubHost" class="fast-scrubber viewport-scrubber" aria-hidden="true"><div class="fast-scrubber-track"><div class="fast-scrubber-thumb"></div></div></div>
   </section>
 
   <section id="tabMySongs" class="tab-view">
@@ -7885,7 +7965,7 @@ button.lyrics-line.active{background:color-mix(in srgb,var(--primary) 17%,rgba(2
       </div>
       <div class="list-scrub-wrap">
         <div id="mySongsList"></div>
-        <div id="mySongsScrubHost" class="fast-scrubber contained" aria-hidden="true"><div class="fast-scrubber-track"><div class="fast-scrubber-thumb"></div></div></div>
+        <div id="mySongsScrubHost" class="fast-scrubber viewport-scrubber" aria-hidden="true"><div class="fast-scrubber-track"><div class="fast-scrubber-thumb"></div></div></div>
       </div>
     </div>
   </section>
@@ -7971,7 +8051,7 @@ button.lyrics-line.active{background:color-mix(in srgb,var(--primary) 17%,rgba(2
       <button id="sharedPlShareBtn" class="icon-btn" type="button" aria-label="Share"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>
     </div>
     <div class="pl-detail-body-wrap">
-      <div class="pl-detail-scroll">
+      <div id="sharedPlScroll" class="pl-detail-scroll">
         <div class="pl-detail-hero">
           <div id="sharedPlCover" class="pl-detail-cover">♪</div>
           <div>
@@ -7998,6 +8078,7 @@ button.lyrics-line.active{background:color-mix(in srgb,var(--primary) 17%,rgba(2
         </div>
         <div id="sharedPlTracks" class="pl-detail-tracks"></div>
       </div>
+      <div id="sharedPlScrubHost" class="fast-scrubber contained" aria-hidden="true"><div class="fast-scrubber-track"><div class="fast-scrubber-thumb"></div></div></div>
     </div>
   </div>
 
@@ -8008,7 +8089,7 @@ button.lyrics-line.active{background:color-mix(in srgb,var(--primary) 17%,rgba(2
       <button id="dmRefreshBtn" class="icon-btn" type="button" data-i18n-title="dailyMixRefresh" aria-label="Refresh Daily Mix">↻</button>
     </div>
     <div class="pl-detail-body-wrap">
-      <div class="pl-detail-scroll">
+      <div id="dmScroll" class="pl-detail-scroll">
         <div class="pl-detail-hero">
           <div id="dmCoverMosaic" class="dm-mosaic is-lg"></div>
           <div>
@@ -8025,6 +8106,7 @@ button.lyrics-line.active{background:color-mix(in srgb,var(--primary) 17%,rgba(2
         </div>
         <div id="dmTracksList" class="pl-detail-tracks"></div>
       </div>
+      <div id="dmScrubHost" class="fast-scrubber contained" aria-hidden="true"><div class="fast-scrubber-track"><div class="fast-scrubber-thumb"></div></div></div>
     </div>
   </div>
 
@@ -8777,7 +8859,7 @@ button.lyrics-line.active{background:color-mix(in srgb,var(--primary) 17%,rgba(2
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261225v48';
+      var base = '/app/app.js?v=20261225v49';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -12852,6 +12934,112 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return formatClientSongAnchor(fallbackSong, state.sort, offset);
   }
 
+  var SCRUB_THUMB_INSET = 23; // half of 42px thumb + active-scale headroom
+  function scrubClamp01(v) { return Math.max(0, Math.min(1, Number(v) || 0)); }
+  // Pure mapping helpers (mirrored by test-v49.mjs):
+  // ratio -> thumb centre px inside a track, inset at both ends.
+  function scrubThumbCenterPx(ratio, trackHeight) {
+    var h = Math.max(0, Number(trackHeight) || 0);
+    var inset = Math.min(SCRUB_THUMB_INSET, h / 2);
+    return inset + scrubClamp01(ratio) * Math.max(0, h - inset * 2);
+  }
+  function scrubRatioFromPointer(clientY, trackTop, trackHeight) {
+    var h = Math.max(1, Number(trackHeight) || 1);
+    var inset = Math.min(SCRUB_THUMB_INSET, h / 2);
+    return scrubClamp01((clientY - trackTop - inset) / Math.max(1, h - inset * 2));
+  }
+  function scrubOverlayBlocked(allowQueue) {
+    if (state.playerOpen) return true;
+    if (document.body.classList.contains('select-mode') ||
+        document.body.classList.contains('pl-select-mode')) return true;
+    if (document.body.classList.contains('channel-locked') ||
+        document.body.classList.contains('channel-checking')) return true;
+    var lyr = document.getElementById('lyricsView');
+    if (lyr && lyr.classList.contains('open')) return true;
+    var confirmEl = document.getElementById('confirmDialog');
+    if (confirmEl && confirmEl.classList.contains('open')) return true;
+    var gameEl = document.getElementById('rhythmGameView');
+    if (gameEl && gameEl.classList.contains('open')) return true;
+    var guideEl = document.getElementById('guideModal');
+    if (guideEl && guideEl.classList.contains('open')) return true;
+    var sheets = document.querySelectorAll('.sheet-overlay.open');
+    for (var i = 0; i < sheets.length; i++) {
+      if (allowQueue && sheets[i].id === 'queueSheet') continue;
+      return true;
+    }
+    return false;
+  }
+  function scrubDetailViewOpen() {
+    return Boolean(document.body.classList.contains('pl-detail-open') ||
+      document.body.classList.contains('shared-pl-open') ||
+      document.body.classList.contains('daily-mix-open'));
+  }
+  var scrubChromeTopCache = null;
+  var scrubBottomTopCache = null;
+  function getScrubChromeTopPx(force) {
+    if (!force && scrubChromeTopCache != null) return scrubChromeTopCache;
+    var top = 0;
+    var hdr = document.querySelector('.top-header');
+    if (hdr) top = Math.max(top, hdr.getBoundingClientRect().bottom);
+    if (state.activeTab === 'tabLibrary') {
+      var controls = document.getElementById('libraryControlsSticky');
+      if (controls && controls.style.display !== 'none' &&
+          !controls.classList.contains('controls-hidden')) {
+        top = Math.max(top, controls.getBoundingClientRect().bottom);
+      }
+    } else {
+      var head = document.querySelector('.tab-view.active .section-scroll-chrome');
+      if (head && !head.classList.contains('section-chrome-hidden')) {
+        top = Math.max(top, head.getBoundingClientRect().bottom);
+      }
+    }
+    scrubChromeTopCache = Math.round(top + 10);
+    return scrubChromeTopCache;
+  }
+  function getScrubBottomChromeTopPx(force) {
+    if (!force && scrubBottomTopCache != null) return scrubBottomTopCache;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 700;
+    var top = vh;
+    var nav = document.querySelector('.bottom-nav');
+    if (nav) top = Math.min(top, nav.getBoundingClientRect().top);
+    var mini = document.getElementById('miniPlayer');
+    if (mini && mini.classList.contains('active') &&
+        !document.body.classList.contains('select-mode') &&
+        !document.body.classList.contains('pl-select-mode')) {
+      var mr = mini.getBoundingClientRect();
+      if (mr.height > 0 && mr.top > 0 && mr.top < vh) top = Math.min(top, mr.top);
+    }
+    scrubBottomTopCache = top;
+    return top;
+  }
+  function layoutScrubberHost(host, cfg) {
+    if (!host || state.scrubbingActive) return;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 700;
+    if (cfg.viewport) {
+      var topPx = getScrubChromeTopPx(true);
+      var bottomPx = Math.max(8, Math.round(vh - getScrubBottomChromeTopPx(true) + 10));
+      host.style.top = topPx + 'px';
+      host.style.bottom = bottomPx + 'px';
+      host._scrubUsableH = vh - topPx - bottomPx;
+    } else if (cfg.containedMiniAware) {
+      var parent = host.parentElement;
+      var mini = document.getElementById('miniPlayer');
+      var bottom = 14;
+      if (parent && mini && mini.classList.contains('active')) {
+        var pr = parent.getBoundingClientRect();
+        var mr = mini.getBoundingClientRect();
+        if (mr.height > 0 && mr.top < pr.bottom && mr.bottom > pr.top) {
+          bottom = Math.round(pr.bottom - mr.top + 10);
+          bottom = Math.max(14, Math.min(bottom, Math.max(14, pr.height - 140)));
+        }
+      }
+      host.style.bottom = bottom + 'px';
+      host._scrubUsableH = parent ? parent.clientHeight - 10 - bottom : 0;
+    } else {
+      host._scrubUsableH = host.parentElement ? host.parentElement.clientHeight - 16 : 0;
+    }
+  }
+
   function bindFastScrubber(cfg) {
     var host = document.getElementById(cfg.hostId);
     if (!host) return;
@@ -12860,26 +13048,38 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var dragging = false;
     var minItems = cfg.minItems || 7;
     var rafId = 0;
+    var settleRafId = 0;
     var lastFrameAt = 0;
-    var holdEdgeAt = 0;
-    var dragStartPtrRatio = 0;
-    var dragAnchorFloatIdx = 0;
     var currentPtrRatio = 0;
     var displayFloatIdx = 0;
     var desiredFloatIdx = 0;
     var visualThumbRatio = 0;
-    var settleRafId = 0;
+    var scrubPointerId = null;
 
     function getTotalCount() {
       return typeof cfg.getTotal === 'function' ? cfg.getTotal() : 0;
+    }
+    function setThumbRatio(ratio) {
+      visualThumbRatio = scrubClamp01(ratio);
+      if (!thumb) return;
+      var inset = SCRUB_THUMB_INSET;
+      thumb.style.top = 'calc(' + inset + 'px + ' + visualThumbRatio.toFixed(4) +
+        ' * (100% - ' + (inset * 2) + 'px))';
     }
     function syncVisibility() {
       var active = typeof cfg.isActive === 'function' ? cfg.isActive() : true;
       var total = getTotalCount();
       var se = typeof cfg.getScrollEl === 'function' ? cfg.getScrollEl() : null;
-      var show = Boolean(active && (total >= minItems || (se && total > 1 && se.scrollHeight > se.clientHeight + 8)));
+      var scrollable;
+      if (typeof cfg.isScrollable === 'function') scrollable = cfg.isScrollable();
+      else if (se) scrollable = se.scrollHeight > se.clientHeight + 8;
+      else scrollable = true;
+      var tallEnough = host._scrubUsableH == null || host._scrubUsableH >= 110;
+      var show = Boolean(active && !scrubOverlayBlocked(cfg.allowQueue) &&
+        total >= minItems && scrollable && tallEnough);
       host.classList.toggle('visible', show);
       host.setAttribute('aria-hidden', show ? 'false' : 'true');
+      if (!show && dragging) cancelDrag();
       return show;
     }
     function readGlobalRatio() {
@@ -12889,18 +13089,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       } else {
         var se = typeof cfg.getScrollEl === 'function' ? cfg.getScrollEl() : null;
         if (se) {
-          var maxS = Math.max(1, se.scrollHeight - se.clientHeight);
-          ratio = se.scrollTop / maxS;
+          var maxS = se.scrollHeight - se.clientHeight;
+          ratio = maxS > 0 ? se.scrollTop / maxS : 0;
         }
       }
-      return Math.max(0, Math.min(1, ratio || 0));
+      return scrubClamp01(ratio);
     }
     function syncThumbFromScroll() {
       if (dragging || settleRafId || !thumb) return;
-      if (!syncVisibility()) return;
-      var ratio = readGlobalRatio();
-      visualThumbRatio = ratio;
-      thumb.style.top = (ratio * 100).toFixed(2) + '%';
+      if (!host.classList.contains('visible')) return;
+      setThumbRatio(readGlobalRatio());
+    }
+    function refresh() {
+      layoutScrubberHost(host, cfg);
+      if (syncVisibility()) syncThumbFromScroll();
     }
     function stopLoops() {
       if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
@@ -12909,71 +13111,111 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     function syncBubbleToThumb(label) {
       if (!label) return;
       var tr = track.getBoundingClientRect();
-      var clampedRatio = Math.max(0, Math.min(1, visualThumbRatio));
-      var bubbleY = tr.top + clampedRatio * tr.height;
-      var bubbleRight = Math.max(28, (window.innerWidth || 390) - tr.left + 12);
+      var bubbleY = tr.top + scrubThumbCenterPx(visualThumbRatio, tr.height);
+      var bubbleRight = Math.max(44, (window.innerWidth || 390) - tr.left + 22);
       showScrubBubble(label, bubbleY, bubbleRight);
     }
     function runDragFrame(now) {
       if (!dragging) { rafId = 0; return; }
       var dtSec = lastFrameAt ? Math.min(0.05, Math.max(0.004, (now - lastFrameAt) / 1000)) : 0.016;
       lastFrameAt = now;
-
       var total = Math.max(1, getTotalCount());
       var maxIdx = Math.max(0, total - 1);
-      var spanTracks = maxIdx <= 36 ? maxIdx : 36;
-      var deltaRatio = currentPtrRatio - dragStartPtrRatio;
-
-      // Edge-hold auto-scroll when thumb reaches top or bottom while songs still remain
-      var edgeThreshold = 0.11;
-      if (maxIdx > 0 && currentPtrRatio >= (1 - edgeThreshold)) {
-        var curEst = dragAnchorFloatIdx + deltaRatio * spanTracks;
-        if (curEst < maxIdx) {
-          if (!holdEdgeAt) holdEdgeAt = now;
-          var holdSec = Math.max(0, (now - holdEdgeAt) / 1000);
-          var pressure = Math.max(0.25, Math.min(1, (currentPtrRatio - (1 - edgeThreshold)) / edgeThreshold));
-          var speed = (8 + 26 * Math.min(1, holdSec * 0.95)) * pressure;
-          dragAnchorFloatIdx = Math.min(maxIdx - deltaRatio * spanTracks, dragAnchorFloatIdx + speed * dtSec);
-        }
-      } else if (maxIdx > 0 && currentPtrRatio <= edgeThreshold) {
-        var curEstUp = dragAnchorFloatIdx + deltaRatio * spanTracks;
-        if (curEstUp > 0) {
-          if (!holdEdgeAt) holdEdgeAt = now;
-          var holdSecUp = Math.max(0, (now - holdEdgeAt) / 1000);
-          var pressureUp = Math.max(0.25, Math.min(1, (edgeThreshold - currentPtrRatio) / edgeThreshold));
-          var speedUp = (8 + 26 * Math.min(1, holdSecUp * 0.95)) * pressureUp;
-          dragAnchorFloatIdx = Math.max(-deltaRatio * spanTracks, dragAnchorFloatIdx - speedUp * dtSec);
-        }
-      } else {
-        holdEdgeAt = 0;
-      }
-
-      desiredFloatIdx = Math.max(0, Math.min(maxIdx, dragAnchorFloatIdx + deltaRatio * spanTracks));
-      var alpha = 1 - Math.exp(-16 * dtSec);
+      // True scrollbar: pointer ratio maps proportionally to the whole list.
+      desiredFloatIdx = currentPtrRatio * maxIdx;
+      var alpha = 1 - Math.exp(-22 * dtSec);
       displayFloatIdx += (desiredFloatIdx - displayFloatIdx) * alpha;
-      if (Math.abs(desiredFloatIdx - displayFloatIdx) < 0.01) displayFloatIdx = desiredFloatIdx;
-
-      visualThumbRatio += (currentPtrRatio - visualThumbRatio) * (1 - Math.exp(-26 * dtSec));
-      var clampedRatio = Math.max(0, Math.min(1, visualThumbRatio));
-      if (thumb) thumb.style.top = (clampedRatio * 100).toFixed(2) + '%';
-
+      if (Math.abs(desiredFloatIdx - displayFloatIdx) < 0.02 ||
+          currentPtrRatio <= 0 || currentPtrRatio >= 1) {
+        if (currentPtrRatio <= 0 || currentPtrRatio >= 1) {
+          displayFloatIdx += (desiredFloatIdx - displayFloatIdx) * Math.min(1, alpha * 2.2);
+          if (Math.abs(desiredFloatIdx - displayFloatIdx) < 0.5) displayFloatIdx = desiredFloatIdx;
+        } else {
+          displayFloatIdx = desiredFloatIdx;
+        }
+      }
+      var vAlpha = 1 - Math.exp(-30 * dtSec);
+      var nextVisual = visualThumbRatio + (currentPtrRatio - visualThumbRatio) * vAlpha;
+      if (Math.abs(currentPtrRatio - nextVisual) < 0.0015) nextVisual = currentPtrRatio;
+      setThumbRatio(nextVisual);
       var info = cfg.onScrub(displayFloatIdx, false, total);
       if (info && info.label) syncBubbleToThumb(info.label);
-
       rafId = requestAnimationFrame(runDragFrame);
     }
-
     function updatePointerCoords(clientY) {
       var rect = track.getBoundingClientRect();
-      var h = Math.max(24, rect.height || 1);
-      currentPtrRatio = Math.max(0, Math.min(1, (clientY - rect.top) / h));
+      currentPtrRatio = scrubRatioFromPointer(clientY, rect.top, rect.height);
     }
-
-    var scrubPointerId = null;
+    function detachDragListeners() {
+      window.removeEventListener('pointermove', onScrubPointerMove, true);
+      window.removeEventListener('pointerup', onScrubPointerUp, true);
+      window.removeEventListener('pointercancel', onScrubPointerCancel, true);
+      window.removeEventListener('touchmove', onScrubTouchMove, true);
+      window.removeEventListener('blur', onScrubPointerCancel, true);
+      host.removeEventListener('lostpointercapture', onScrubPointerCancel);
+    }
+    function endDrag(commit) {
+      var prevId = scrubPointerId;
+      detachDragListeners();
+      safeReleasePointerCapture(host, prevId);
+      scrubPointerId = null;
+      if (!dragging) return;
+      dragging = false;
+      state.scrubbingActive = false;
+      host.classList.remove('active');
+      hideScrubBubble();
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      var total = Math.max(1, getTotalCount());
+      var maxIdx = Math.max(0, total - 1);
+      if (commit) {
+        // Commit the exact pointer position, not the interpolated display
+        // value, so track ends always reach first/last item.
+        displayFloatIdx = currentPtrRatio * maxIdx;
+        setThumbRatio(currentPtrRatio);
+        cfg.onScrub(displayFloatIdx, true, total);
+      }
+      var startThumb = visualThumbRatio;
+      var targetThumb = readGlobalRatio();
+      if (Math.abs(targetThumb - startThumb) < 0.002) {
+        setThumbRatio(targetThumb);
+        refresh();
+        return;
+      }
+      var settleStart = performance.now();
+      function settleStep(ts) {
+        var p = Math.min(1, (ts - settleStart) / 200);
+        var ease = 1 - Math.pow(1 - p, 3);
+        setThumbRatio(startThumb + (targetThumb - startThumb) * ease);
+        if (p < 1 && !dragging) {
+          settleRafId = requestAnimationFrame(settleStep);
+        } else {
+          settleRafId = 0;
+          refresh();
+        }
+      }
+      settleRafId = requestAnimationFrame(settleStep);
+    }
+    function cancelDrag() {
+      if (!dragging) { stopLoops(); hideScrubBubble(); return; }
+      endDrag(false);
+    }
     function onScrubTouchMove(e) {
       if (dragging && e.cancelable) e.preventDefault();
     }
+    function onScrubPointerMove(e) {
+      if (!dragging) return;
+      if (scrubPointerId != null && e.pointerId != null && e.pointerId !== scrubPointerId) return;
+      if (e.cancelable) e.preventDefault();
+      updatePointerCoords(e.clientY);
+    }
+    function onScrubPointerUp(e) {
+      if (scrubPointerId != null && e.pointerId != null && e.pointerId !== scrubPointerId) return;
+      if (e && typeof e.clientY === 'number' && e.clientY > 0) updatePointerCoords(e.clientY);
+      endDrag(true);
+    }
+    function onScrubPointerCancel() { endDrag(false); }
     host.addEventListener('pointerdown', function (e) {
+      if (e.isPrimary === false) return;
       if (!syncVisibility()) return;
       e.preventDefault();
       e.stopPropagation();
@@ -12984,102 +13226,85 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       scrubPointerId = e.pointerId != null ? e.pointerId : null;
       safeSetPointerCapture(host, scrubPointerId);
       window.addEventListener('pointermove', onScrubPointerMove, { capture: true, passive: false });
-      window.addEventListener('pointerup', finishDrag, { capture: true });
-      window.addEventListener('pointercancel', finishDrag, { capture: true });
+      window.addEventListener('pointerup', onScrubPointerUp, { capture: true });
+      window.addEventListener('pointercancel', onScrubPointerCancel, { capture: true });
       window.addEventListener('touchmove', onScrubTouchMove, { capture: true, passive: false });
-      window.addEventListener('blur', finishDrag, { capture: true });
-      host.addEventListener('lostpointercapture', finishDrag);
+      window.addEventListener('blur', onScrubPointerCancel, { capture: true });
+      host.addEventListener('lostpointercapture', onScrubPointerCancel);
       var total = Math.max(1, getTotalCount());
       var maxIdx = Math.max(0, total - 1);
-      var startGlobalRatio = readGlobalRatio();
-      var startFloatIdx = typeof cfg.getCurrentFloatIndex === 'function'
-        ? Math.max(0, Math.min(maxIdx, cfg.getCurrentFloatIndex()))
-        : startGlobalRatio * maxIdx;
-
       updatePointerCoords(e.clientY);
-      dragStartPtrRatio = currentPtrRatio;
-      dragAnchorFloatIdx = startFloatIdx;
-      displayFloatIdx = startFloatIdx;
-      desiredFloatIdx = startFloatIdx;
-      visualThumbRatio = currentPtrRatio;
-      if (thumb) thumb.style.top = (visualThumbRatio * 100).toFixed(2) + '%';
-      holdEdgeAt = 0;
+      // Tap/drag to absolute position on the track.
+      displayFloatIdx = desiredFloatIdx = currentPtrRatio * maxIdx;
+      setThumbRatio(currentPtrRatio);
       lastFrameAt = performance.now();
       var initInfo = cfg.onScrub(displayFloatIdx, false, total);
       if (initInfo && initInfo.label) syncBubbleToThumb(initInfo.label);
       rafId = requestAnimationFrame(runDragFrame);
     });
-    function onScrubPointerMove(e) {
-      if (!dragging) return;
-      if (scrubPointerId != null && e.pointerId != null && e.pointerId !== scrubPointerId) return;
-      if (e.cancelable) e.preventDefault();
-      updatePointerCoords(e.clientY);
-    }
-    function finishDrag(e) {
-      var prevId = scrubPointerId;
-      window.removeEventListener('pointermove', onScrubPointerMove, true);
-      window.removeEventListener('pointerup', finishDrag, true);
-      window.removeEventListener('pointercancel', finishDrag, true);
-      window.removeEventListener('touchmove', onScrubTouchMove, true);
-      window.removeEventListener('blur', finishDrag, true);
-      host.removeEventListener('lostpointercapture', finishDrag);
-      safeReleasePointerCapture(host, prevId);
-      scrubPointerId = null;
-      if (!dragging) return;
-      dragging = false;
-      state.scrubbingActive = false;
-      host.classList.remove('active');
-      hideScrubBubble();
-      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
-      if (e && typeof e.clientY === 'number' && e.clientY > 0) {
-        updatePointerCoords(e.clientY);
-      }
-      var total = Math.max(1, getTotalCount());
-      var finalIdx = Math.max(0, Math.min(Math.max(0, total - 1), displayFloatIdx));
-      cfg.onScrub(finalIdx, true, total);
-
-      var startThumb = visualThumbRatio;
-      var targetThumb = readGlobalRatio();
-      var settleStart = performance.now();
-      function settleStep(ts) {
-        var p = Math.min(1, (ts - settleStart) / 240);
-        var ease = 1 - Math.pow(1 - p, 3);
-        var cur = startThumb + (targetThumb - startThumb) * ease;
-        if (thumb) thumb.style.top = (Math.max(0, Math.min(1, cur)) * 100).toFixed(2) + '%';
-        if (p < 1 && !dragging) {
-          settleRafId = requestAnimationFrame(settleStep);
-        } else {
-          settleRafId = 0;
-          syncThumbFromScroll();
-        }
-      }
-      settleRafId = requestAnimationFrame(settleStep);
-    }
-
     var se = typeof cfg.getScrollEl === 'function' ? cfg.getScrollEl() : null;
-    if (se) {
-      se.addEventListener('scroll', syncThumbFromScroll, { passive: true });
-    }
-    scrubControllers.push({ syncVisibility: syncVisibility, syncThumbFromScroll: syncThumbFromScroll });
+    if (se) se.addEventListener('scroll', syncThumbFromScroll, { passive: true });
+    scrubControllers.push({
+      syncVisibility: syncVisibility,
+      syncThumbFromScroll: syncThumbFromScroll,
+      refresh: refresh,
+      cancelDrag: cancelDrag,
+      isDragging: function () { return dragging; }
+    });
+  }
+  function cancelAllScrubDrags() {
+    scrubControllers.forEach(function (ctrl) { ctrl.cancelDrag(); });
+    hideScrubBubble();
   }
 
+  function getScrubAnchorY() {
+    return getScrubChromeTopPx() + 2;
+  }
   function getFirstVisibleSongFloatIndex(containerEl) {
     if (!containerEl) return 0;
     var rows = containerEl.querySelectorAll('.song-item');
     if (!rows || rows.length === 0) return 0;
-    var anchorY = 148;
-    for (var i = 0; i < rows.length; i++) {
-      var r = rows[i].getBoundingClientRect();
-      if (r.bottom >= anchorY) {
-        var frac = Math.max(0, Math.min(0.999, (anchorY - r.top) / Math.max(1, r.height)));
-        return i + frac;
-      }
+    var anchorY = getScrubAnchorY();
+    var cRect = containerEl.getBoundingClientRect();
+    // Row offsetTop is relative to the positioned wrap; normalise to the
+    // container so the Daily Mix hero height is not double-counted.
+    var baseOff = containerEl.offsetTop || 0;
+    var targetLocal = anchorY - cRect.top;
+    var lo = 0, hi = rows.length - 1, found = rows.length - 1;
+    while (lo <= hi) {
+      var mid = (lo + hi) >> 1;
+      var rowTop = (rows[mid].offsetTop || 0) - baseOff;
+      var rowH = rows[mid].offsetHeight || 64;
+      if (rowTop + rowH >= targetLocal) { found = mid; hi = mid - 1; }
+      else lo = mid + 1;
     }
-    return Math.max(0, rows.length - 1);
+    var rTop = (rows[found].offsetTop || 0) - baseOff;
+    var rH = Math.max(1, rows[found].offsetHeight || 64);
+    var frac = Math.max(0, Math.min(0.999, (targetLocal - rTop) / rH));
+    return found + frac;
   }
-
+  function getWindowListScrollRatio(listEl) {
+    if (!listEl) return 0;
+    var rect = listEl.getBoundingClientRect();
+    var scrollY = window.scrollY || window.pageYOffset || 0;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 700;
+    var listDocTop = rect.top + scrollY;
+    var listDocBottom = rect.bottom + scrollY;
+    var start = Math.max(0, listDocTop - getScrubAnchorY());
+    var end = Math.max(start + 1, listDocBottom - getScrubBottomChromeTopPx());
+    if (scrollY <= start) return 0;
+    if (scrollY >= end) return 1;
+    return (scrollY - start) / (end - start);
+  }
+  function isWindowListScrollable(listEl) {
+    if (!listEl) return false;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 700;
+    var usable = getScrubBottomChromeTopPx() - getScrubChromeTopPx();
+    return listEl.offsetHeight > Math.max(160, usable) + 24;
+  }
   function scrollWindowToFloatIndex(containerEl, floatIdx) {
     if (!containerEl) return;
+    if (floatIdx <= 0.01) { window.scrollTo({ top: 0, behavior: 'auto' }); return; }
     var rows = containerEl.querySelectorAll('.song-item');
     if (!rows || rows.length === 0) return;
     var clamped = Math.max(0, Math.min(rows.length - 1, floatIdx));
@@ -13088,14 +13313,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var rowA = rows[baseIdx];
     var rowB = rows[Math.min(rows.length - 1, baseIdx + 1)];
     if (!rowA) return;
-    var listDocTop = containerEl.getBoundingClientRect().top + (window.scrollY || window.pageYOffset || 0);
-    var rowSpan = (rowB && rowB !== rowA) ? (rowB.offsetTop - rowA.offsetTop) : (rowA.offsetHeight || 64);
-    var targetY = listDocTop + rowA.offsetTop + rowSpan * frac - 148;
+    var rowSpan = (rowB && rowB !== rowA)
+      ? ((rowB.offsetTop || 0) - (rowA.offsetTop || 0))
+      : (rowA.offsetHeight || 64);
+    var rowDocTop = rowA.getBoundingClientRect().top + (window.scrollY || window.pageYOffset || 0);
+    var targetY = rowDocTop + rowSpan * frac - getScrubAnchorY();
     window.scrollTo({ top: Math.max(0, targetY), behavior: 'auto' });
   }
-
-  function scrollBoxToFloatIndex(scrollBox, containerEl, floatIdx) {
+  function scrollBoxToFloatIndex(scrollBox, containerEl, floatIdx, totalCount) {
     if (!scrollBox) return;
+    var maxScroll = Math.max(0, scrollBox.scrollHeight - scrollBox.clientHeight);
+    if (typeof totalCount === 'number' && totalCount > 0 && floatIdx >= totalCount - 1) {
+      scrollBox.scrollTop = maxScroll;
+      return;
+    }
+    if (floatIdx <= 0.01) { scrollBox.scrollTop = 0; return; }
     var rows = containerEl ? containerEl.querySelectorAll('.song-item') : null;
     if (rows && rows.length > 0) {
       var clamped = Math.max(0, Math.min(rows.length - 1, floatIdx));
@@ -13104,13 +13336,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var rowA = rows[baseIdx];
       var rowB = rows[Math.min(rows.length - 1, baseIdx + 1)];
       if (rowA) {
-        var rowSpan = (rowB && rowB !== rowA) ? (rowB.offsetTop - rowA.offsetTop) : (rowA.offsetHeight || 60);
-        scrollBox.scrollTop = Math.max(0, rowA.offsetTop + rowSpan * frac - 8);
+        var rowSpan = (rowB && rowB !== rowA)
+          ? ((rowB.offsetTop || 0) - (rowA.offsetTop || 0))
+          : (rowA.offsetHeight || 60);
+        var boxRect = scrollBox.getBoundingClientRect();
+        var rowTopInBox = rowA.getBoundingClientRect().top - boxRect.top + scrollBox.scrollTop;
+        scrollBox.scrollTop = Math.max(0, Math.min(maxScroll, rowTopInBox + rowSpan * frac - 8));
         return;
       }
     }
-    var maxScroll = Math.max(0, scrollBox.scrollHeight - scrollBox.clientHeight);
-    scrollBox.scrollTop = Math.round(Math.max(0, Math.min(1, floatIdx)) * maxScroll);
+    scrollBox.scrollTop = Math.round(scrubClamp01(floatIdx) * maxScroll);
   }
 
   var scrubJumpTimer = 0;
@@ -13221,18 +13456,27 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   bindFastScrubber({
     hostId: 'libScrubHost',
+    viewport: true,
     minItems: 8,
-    isActive: function () { return state.activeTab === 'tabLibrary'; },
+    isActive: function () { return state.activeTab === 'tabLibrary' && !scrubDetailViewOpen(); },
     getTotal: function () { return Math.max(state.libraryTotal || 0, state.songs ? state.songs.length : 0); },
     getCurrentFloatIndex: function () {
-      var localFloat = getFirstVisibleSongFloatIndex(document.getElementById('songList'));
-      return state.libraryOffset + localFloat;
+      return state.libraryOffset + getFirstVisibleSongFloatIndex(document.getElementById('songList'));
     },
     getScrollRatio: function () {
       var total = Math.max(1, Math.max(state.libraryTotal || 0, state.songs.length));
-      var localFloat = getFirstVisibleSongFloatIndex(document.getElementById('songList'));
-      var globalFloat = state.libraryOffset + localFloat;
-      return Math.max(0, Math.min(1, globalFloat / Math.max(1, total - 1)));
+      var globalFloat = state.libraryOffset +
+        getFirstVisibleSongFloatIndex(document.getElementById('songList'));
+      // Denominator excludes the visible window so the thumb reaches the
+      // bottom when the last screenful is showing, not only at the last row.
+      var rows = document.querySelectorAll('#songList .song-item');
+      var rowH = rows.length > 1
+        ? Math.max(40, (rows[1].offsetTop || 0) - (rows[0].offsetTop || 0)) : 68;
+      var usable = Math.max(200, getScrubBottomChromeTopPx() - getScrubChromeTopPx());
+      var visibleCount = Math.max(1, usable / rowH);
+      var maxFloat = Math.max(1, total - visibleCount);
+      if ((window.scrollY || 0) <= 2 && state.libraryOffset === 0) return 0;
+      return scrubClamp01(globalFloat / maxFloat);
     },
     onScrub: function (floatIdx, commit, totalCount) {
       var total = Math.max(totalCount || 0, state.libraryTotal || 0, state.songs.length);
@@ -13243,7 +13487,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var localRounded = Math.max(0, Math.min(state.songs.length - 1, Math.round(clampedFloat - state.libraryOffset)));
       var loadedSong = inLoaded ? state.songs[localRounded] : null;
       var label = lookupAnchorLabelForOffset(state.libraryIndex, targetOffset, loadedSong);
-      if (inLoaded) {
+      if (clampedFloat <= 0.01) {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      } else if (inLoaded) {
         scrollWindowToFloatIndex(document.getElementById('songList'), clampedFloat - state.libraryOffset);
       }
       scheduleLiveScrubFetch(clampedFloat, Boolean(commit));
@@ -13253,92 +13499,160 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   bindFastScrubber({
     hostId: 'favScrubHost',
+    viewport: true,
     minItems: 7,
-    isActive: function () { return state.activeTab === 'tabFavorites'; },
-    getTotal: function () {
-      return state.favorites.filter(function (s) { return songMatchesQuery(s, state.query); }).length;
-    },
-    getCurrentFloatIndex: function () {
-      return getFirstVisibleSongFloatIndex(document.getElementById('favSongList'));
-    },
-    getScrollRatio: function () {
-      var listLen = Math.max(1, state.favorites.filter(function (s) { return songMatchesQuery(s, state.query); }).length);
-      return Math.max(0, Math.min(1, getFirstVisibleSongFloatIndex(document.getElementById('favSongList')) / Math.max(1, listLen - 1)));
-    },
+    isActive: function () { return state.activeTab === 'tabFavorites' && !scrubDetailViewOpen(); },
+    isScrollable: function () { return isWindowListScrollable(document.getElementById('favSongList')); },
+    getTotal: function () { return getSortedFavorites(false).length; },
+    getScrollRatio: function () { return getWindowListScrollRatio(document.getElementById('favSongList')); },
     onScrub: function (floatIdx) {
-      var list = state.favorites.filter(function (s) { return songMatchesQuery(s, state.query); });
+      var list = getSortedFavorites(false);
       if (list.length === 0) return null;
       var idx = Math.max(0, Math.min(list.length - 1, Math.round(floatIdx)));
       scrollWindowToFloatIndex(document.getElementById('favSongList'), floatIdx);
-      return { label: formatClientSongAnchor(list[idx], state.sort, idx) };
+      return { label: formatClientSongAnchor(list[idx], state.favSort, idx) };
     }
   });
 
   bindFastScrubber({
     hostId: 'mySongsScrubHost',
+    viewport: true,
     minItems: 7,
-    isActive: function () { return state.activeTab === 'tabMySongs'; },
-    getTotal: function () {
-      return (state.mySongs || []).filter(function (s) { return songMatchesQuery(s, state.query); }).length;
-    },
-    getCurrentFloatIndex: function () {
-      return getFirstVisibleSongFloatIndex(document.getElementById('mySongsList'));
-    },
-    getScrollRatio: function () {
-      var listLen = Math.max(1, (state.mySongs || []).filter(function (s) { return songMatchesQuery(s, state.query); }).length);
-      return Math.max(0, Math.min(1, getFirstVisibleSongFloatIndex(document.getElementById('mySongsList')) / Math.max(1, listLen - 1)));
-    },
+    isActive: function () { return state.activeTab === 'tabMySongs' && !scrubDetailViewOpen(); },
+    isScrollable: function () { return isWindowListScrollable(document.getElementById('mySongsList')); },
+    getTotal: function () { return getSortedMySongs(false).length; },
+    getScrollRatio: function () { return getWindowListScrollRatio(document.getElementById('mySongsList')); },
     onScrub: function (floatIdx) {
-      var list = (state.mySongs || []).filter(function (s) { return songMatchesQuery(s, state.query); });
+      var list = getSortedMySongs(false);
       if (list.length === 0) return null;
       var idx = Math.max(0, Math.min(list.length - 1, Math.round(floatIdx)));
       scrollWindowToFloatIndex(document.getElementById('mySongsList'), floatIdx);
-      return { label: formatClientSongAnchor(list[idx], state.sort, idx) };
+      return { label: formatClientSongAnchor(list[idx], state.mySongsSort, idx) };
+    }
+  });
+
+  bindFastScrubber({
+    hostId: 'playlistsScrubHost',
+    viewport: true,
+    minItems: 2,
+    isActive: function () { return state.activeTab === 'tabPlaylists' && !scrubDetailViewOpen(); },
+    isScrollable: function () { return isWindowListScrollable(document.getElementById('tabPlaylists')); },
+    getTotal: function () { return 101; },
+    getScrollRatio: function () { return getWindowListScrollRatio(document.getElementById('tabPlaylists')); },
+    onScrub: function (floatIdx) {
+      var tab = document.getElementById('tabPlaylists');
+      if (!tab) return null;
+      var ratio = scrubClamp01(floatIdx / 100);
+      var rect = tab.getBoundingClientRect();
+      var scrollY = window.scrollY || window.pageYOffset || 0;
+      var end = Math.max(0, rect.bottom + scrollY - getScrubBottomChromeTopPx());
+      window.scrollTo({ top: Math.round(ratio * end), behavior: 'auto' });
+      return { label: Math.round(ratio * 100) + '%' };
     }
   });
 
   bindFastScrubber({
     hostId: 'plDetailScrubHost',
+    containedMiniAware: true,
     minItems: 7,
     isActive: function () {
-      return Boolean(state.openPlaylistId && document.getElementById('playlistDetailView').classList.contains('open'));
+      var view = document.getElementById('playlistDetailView');
+      return Boolean(state.openPlaylistId && view && view.classList.contains('open'));
     },
     getTotal: function () {
-      var pl = state.playlists.find(function (p) { return p.id === state.openPlaylistId; });
-      if (!pl || !Array.isArray(pl.songs)) return 0;
-      return pl.songs.filter(function (s) { return songMatchesQuery(s, state.query); }).length;
+      var pl = findAnyPlaylistById(state.openPlaylistId);
+      if (!pl) return 0;
+      return getSortedPlaylistSongs(pl, false).length;
     },
     getScrollEl: function () { return document.getElementById('plDetailScroll'); },
     onScrub: function (floatIdx) {
-      var pl = state.playlists.find(function (p) { return p.id === state.openPlaylistId; });
-      if (!pl || !Array.isArray(pl.songs)) return null;
-      var list = pl.songs.filter(function (s) { return songMatchesQuery(s, state.query); });
+      var pl = findAnyPlaylistById(state.openPlaylistId);
+      if (!pl) return null;
+      var list = getSortedPlaylistSongs(pl, false);
       if (list.length === 0) return null;
       var idx = Math.max(0, Math.min(list.length - 1, Math.round(floatIdx)));
-      scrollBoxToFloatIndex(document.getElementById('plDetailScroll'), document.getElementById('plDetailTracks'), floatIdx);
+      // v47 renders 80 rows + «نمایش بیشتر»: expand the render window when
+      // scrubbing past it so the thumb can reach the true last track.
+      if (floatIdx >= _plDetailRenderLimit - 4 && _plDetailRenderLimit < list.length) {
+        _plDetailRenderLimit = Math.min(list.length,
+          Math.max(_plDetailRenderLimit + 80, Math.ceil(floatIdx) + 40));
+        renderPlaylistDetail();
+      }
+      scrollBoxToFloatIndex(document.getElementById('plDetailScroll'),
+        document.getElementById('plDetailTracks'), floatIdx, list.length);
+      return { label: formatClientSongAnchor(list[idx], state.plDetailSort, idx) };
+    }
+  });
+
+  bindFastScrubber({
+    hostId: 'sharedPlScrubHost',
+    containedMiniAware: true,
+    minItems: 7,
+    isActive: function () {
+      var view = document.getElementById('sharedPlaylistView');
+      return Boolean(state.sharedPlaylist && view && view.classList.contains('open'));
+    },
+    getTotal: function () {
+      var pl = state.sharedPlaylist;
+      return (pl && Array.isArray(pl.songs)) ? pl.songs.length : 0;
+    },
+    getScrollEl: function () { return document.getElementById('sharedPlScroll'); },
+    onScrub: function (floatIdx) {
+      var pl = state.sharedPlaylist;
+      var list = (pl && Array.isArray(pl.songs)) ? pl.songs : [];
+      if (list.length === 0) return null;
+      var idx = Math.max(0, Math.min(list.length - 1, Math.round(floatIdx)));
+      scrollBoxToFloatIndex(document.getElementById('sharedPlScroll'),
+        document.getElementById('sharedPlTracks'), floatIdx, list.length);
       return { label: formatClientSongAnchor(list[idx], state.sort, idx) };
     }
   });
 
   bindFastScrubber({
+    hostId: 'dmScrubHost',
+    containedMiniAware: true,
+    minItems: 7,
+    isActive: function () {
+      var view = document.getElementById('dailyMixView');
+      return Boolean(state.dailyMix && view && view.classList.contains('open'));
+    },
+    getTotal: function () {
+      var mix = state.dailyMix;
+      return (mix && Array.isArray(mix.songs)) ? mix.songs.length : 0;
+    },
+    getScrollEl: function () { return document.getElementById('dmScroll'); },
+    onScrub: function (floatIdx) {
+      var mix = state.dailyMix;
+      var list = (mix && Array.isArray(mix.songs)) ? mix.songs : [];
+      if (list.length === 0) return null;
+      var idx = Math.max(0, Math.min(list.length - 1, Math.round(floatIdx)));
+      scrollBoxToFloatIndex(document.getElementById('dmScroll'),
+        document.getElementById('dmTracksList'), floatIdx, list.length);
+      return { label: '#' + String(idx + 1) + (list[idx] && list[idx].title ? ' · ' + String(list[idx].title).slice(0, 18) : '') };
+    }
+  });
+
+  bindFastScrubber({
     hostId: 'queueScrubHost',
+    allowQueue: true,
     minItems: 5,
     isActive: function () {
       var qs = document.getElementById('queueSheet');
       return Boolean(qs && qs.classList.contains('open'));
     },
     getTotal: function () {
-      var qStr = (state.queueSearch || state.query || '').trim();
+      var qStr = (state.queueSearch || '').trim();
       var list = qStr ? state.queue.filter(function (s) { return songMatchesQuery(s, qStr); }) : state.queue;
       return list.length;
     },
     getScrollEl: function () { return document.getElementById('queueScrollWrap'); },
     onScrub: function (floatIdx) {
-      var qStr = (state.queueSearch || state.query || '').trim();
+      var qStr = (state.queueSearch || '').trim();
       var list = qStr ? state.queue.filter(function (s) { return songMatchesQuery(s, qStr); }) : state.queue;
       if (list.length === 0) return null;
       var idx = Math.max(0, Math.min(list.length - 1, Math.round(floatIdx)));
-      scrollBoxToFloatIndex(document.getElementById('queueScrollWrap'), document.getElementById('queueList'), floatIdx);
+      scrollBoxToFloatIndex(document.getElementById('queueScrollWrap'),
+        document.getElementById('queueList'), floatIdx, list.length);
       var track = list[idx];
       var lbl = '#' + String(idx + 1) + (track && track.title ? ' · ' + String(track.title).slice(0, 18) : '');
       return { label: lbl };
@@ -13346,14 +13660,70 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   });
 
   function refreshAllScrubbers() {
-    scrubControllers.forEach(function (ctrl) {
-      ctrl.syncVisibility();
-      ctrl.syncThumbFromScroll();
+    scrubControllers.forEach(function (ctrl) { ctrl.refresh(); });
+  }
+  var scrubScrollRaf = 0;
+  window.addEventListener('scroll', function () {
+    if (scrubScrollRaf) return;
+    scrubScrollRaf = requestAnimationFrame(function () {
+      scrubScrollRaf = 0;
+      scrubControllers.forEach(function (ctrl) { ctrl.syncThumbFromScroll(); });
+    });
+  }, { passive: true });
+  var scrubRefreshRaf = 0;
+  function scheduleScrubberRefresh() {
+    if (scrubRefreshRaf) return;
+    scrubRefreshRaf = requestAnimationFrame(function () {
+      scrubRefreshRaf = 0;
+      refreshAllScrubbers();
     });
   }
-  window.addEventListener('scroll', function () {
-    scrubControllers.forEach(function (ctrl) { ctrl.syncThumbFromScroll(); });
+  window.addEventListener('resize', scheduleScrubberRefresh, { passive: true });
+  window.addEventListener('orientationchange', function () {
+    cancelAllScrubDrags();
+    scheduleScrubberRefresh();
+    setTimeout(scheduleScrubberRefresh, 280);
   }, { passive: true });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', scheduleScrubberRefresh, { passive: true });
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) cancelAllScrubDrags();
+    else scheduleScrubberRefresh();
+  });
+  // Overlay / mini-player / chrome state changes move the scrubber bounds
+  // or must hide it; observe class changes instead of polling.
+  try {
+    var scrubStateObserver = new MutationObserver(scheduleScrubberRefresh);
+    var scrubObserved = [document.body, document.getElementById('miniPlayer'),
+      document.getElementById('libraryControlsSticky'),
+      document.getElementById('lyricsView'), document.getElementById('fullPlayer'),
+      document.getElementById('playlistDetailView'),
+      document.getElementById('sharedPlaylistView'),
+      document.getElementById('dailyMixView'),
+      document.getElementById('confirmDialog'),
+      document.getElementById('rhythmGameView'),
+      document.getElementById('guideModal')];
+    document.querySelectorAll('.sheet-overlay, .section-scroll-chrome').forEach(function (el) {
+      scrubObserved.push(el);
+    });
+    scrubObserved.forEach(function (el) {
+      if (el) scrubStateObserver.observe(el, { attributes: true, attributeFilter: ['class'] });
+    });
+    // Content-height changes (renders, discovery load, pagination) change
+    // whether a section is scrollable at all.
+    if (typeof ResizeObserver === 'function') {
+      var scrubSizeObserver = new ResizeObserver(scheduleScrubberRefresh);
+      ['tabPlaylists', 'songList', 'favSongList', 'mySongsList',
+       'plDetailTracks', 'sharedPlTracks', 'dmTracksList', 'queueList']
+        .forEach(function (id) {
+          var el = document.getElementById(id);
+          if (el) scrubSizeObserver.observe(el);
+        });
+    }
+  } catch (eScrubObs) {}
+  refreshAllScrubbers();
+  requestAnimationFrame(scheduleScrubberRefresh);
 
   var libLoadNewerBtn = document.getElementById('libLoadNewerBtn');
   var libraryLoadCheckTimer = 0;
@@ -13424,7 +13794,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var libraryBlocked = false;
     var songListEl = document.getElementById('songList');
     if (reset) {
-      var keepExistingDuringRefresh = Boolean(opts && opts.keepExistingDuringRefresh && state.songs.length > 0);
+      var keepExistingDuringRefresh = Boolean(state.songs.length > 0 && !fromScrub);
       state.page = keepExistingDuringRefresh ? Math.max(1, state.page) : 0;
       if (!fromScrub) {
         state.libraryOffset = nextOffset;
@@ -13510,6 +13880,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       songListEl.classList.remove('scrub-loading');
       renderSongList(items, reset, baseIdx);
+      if (reset && !fromScrub && reqOffset === 0) window.scrollTo(0, 0);
       if (fromScrub) {
         var focusFloat = state.scrubbingActive
           ? activeScrubFloatIdx
@@ -13536,7 +13907,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       libraryRetryNotBefore = Date.now() + libraryRetryDelay;
       libraryRetryDelay = Math.min(15000, Math.max(1200, libraryRetryDelay * 2));
       songListEl.classList.remove('scrub-loading');
-      if (reset && !fromScrub && !(opts && opts.keepExistingDuringRefresh && state.songs.length > 0)) {
+      if (reset && !fromScrub && !(typeof keepExistingDuringRefresh !== 'undefined' && keepExistingDuringRefresh)) {
         songListEl.innerHTML =
           '<div class="library-error-state"><div>' + t('loadError') + '</div>' +
           '<button type="button" id="libraryRetryBtn" class="pl-retry-btn">' + t('retry') + '</button></div>';
@@ -23478,6 +23849,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       });
       return;
     }
+    if (typeof cancelAllScrubDrags === 'function') cancelAllScrubDrags();
+    smartChromeAccum = 0;
     var previousTabId = state.activeTab;
     if (previousTabId) {
       tabScrollPositions[previousTabId] = Math.max(0, window.scrollY || window.pageYOffset || 0);
@@ -23578,6 +23951,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       document.querySelectorAll('.chip').forEach(function (c) { c.classList.remove('active'); });
       ch.classList.add('active');
       state.genre = ch.getAttribute('data-genre') || 'channel';
+      try {
+        var bar = document.getElementById('chipsBar');
+        var chipRect = ch.getBoundingClientRect();
+        var barRect = bar ? bar.getBoundingClientRect() : null;
+        if (barRect && (chipRect.left < barRect.left + 8 || chipRect.right > barRect.right - 8)) {
+          var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          ch.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', inline: 'nearest', block: 'nearest' });
+        }
+      } catch (eChip) {}
       fetchSongs(true);
     });
   });
@@ -23601,6 +23983,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var smartLibLastScrollY = window.scrollY || window.pageYOffset || 0;
   var smartLibHidden = false;
   var smartSectionChromeHidden = false;
+  var smartChromeAccum = 0;
+  var smartChromeRaf = 0;
+  var smartChromeCooldownUntil = 0;
+  var smartChromeRetryTimer = 0;
   function setLibraryControlsHidden(nextHidden) {
     if (smartLibHidden === Boolean(nextHidden)) return;
     smartLibHidden = Boolean(nextHidden);
@@ -23613,29 +23999,63 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       el.classList.toggle('section-chrome-hidden', smartSectionChromeHidden && el.closest('.tab-view.active'));
     });
   }
+  function smartChromeIsHidden() {
+    return state.activeTab === 'tabLibrary' ? smartLibHidden : smartSectionChromeHidden;
+  }
+  function applySmartChromeHidden(nextHidden) {
+    if (smartChromeIsHidden() === Boolean(nextHidden)) return;
+    if (state.activeTab === 'tabLibrary') setLibraryControlsHidden(nextHidden);
+    else setOtherSectionChromeHidden(nextHidden);
+    smartChromeCooldownUntil = performance.now() + 260;
+    smartChromeAccum = 0;
+    if (typeof scheduleScrubberRefresh === 'function') {
+      scheduleScrubberRefresh();
+      setTimeout(scheduleScrubberRefresh, 270);
+    }
+  }
   function handleSmartLibraryScrollChrome() {
     var curY = Math.max(0, window.scrollY || window.pageYOffset || 0);
     var delta = curY - smartLibLastScrollY;
     smartLibLastScrollY = curY;
+    // Scrubbing scrolls the window programmatically; the chrome (and with
+    // it the scrubber track bounds) must not move under the user's finger.
+    if (state.scrubbingActive) { smartChromeAccum = 0; return; }
     if (state.playerOpen || document.body.classList.contains('overlay-scroll-lock')) return;
-    var sortOpen = Boolean(document.querySelector('.tab-view.active .sort-popup.open'));
+    if (state.activeTab === 'tabPlaylists') { smartChromeAccum = 0; return; }
+    var sortOpen = Boolean(document.querySelector('.tab-view.active .sort-popup.open, #libraryControlsSticky .sort-popup.open'));
     var searchFocused = document.activeElement && document.activeElement.id === 'searchInput';
     if (sortOpen || searchFocused || curY <= 14) {
-      setLibraryControlsHidden(false);
-      setOtherSectionChromeHidden(false);
+      smartChromeAccum = 0;
+      if (smartChromeIsHidden()) applySmartChromeHidden(false);
       return;
     }
-    if (delta > 6 && curY > 56) {
-      if (state.activeTab === 'tabLibrary') setLibraryControlsHidden(true);
-      else setOtherSectionChromeHidden(true);
-    } else if (delta < -3) {
-      setLibraryControlsHidden(false);
-      setOtherSectionChromeHidden(false);
+    if (delta > 0) smartChromeAccum = smartChromeAccum > 0 ? smartChromeAccum + delta : delta;
+    else if (delta < 0) smartChromeAccum = smartChromeAccum < 0 ? smartChromeAccum + delta : delta;
+    var wantHidden = null;
+    if (!smartChromeIsHidden() && smartChromeAccum >= 48 && curY > 120) wantHidden = true;
+    else if (smartChromeIsHidden() && smartChromeAccum <= -24) wantHidden = false;
+    if (wantHidden === null) return;
+    var waitMs = smartChromeCooldownUntil - performance.now();
+    if (waitMs > 0) {
+      // Do not re-toggle mid-transition; re-check once it has finished.
+      if (!smartChromeRetryTimer) {
+        smartChromeRetryTimer = setTimeout(function () {
+          smartChromeRetryTimer = 0;
+          handleSmartLibraryScrollChrome();
+        }, waitMs + 20);
+      }
+      return;
     }
+    applySmartChromeHidden(wantHidden);
   }
   window.addEventListener('scroll', function () {
     if (state.activeTab) tabScrollPositions[state.activeTab] = Math.max(0, window.scrollY || window.pageYOffset || 0);
-    handleSmartLibraryScrollChrome();
+    if (!smartChromeRaf) {
+      smartChromeRaf = requestAnimationFrame(function () {
+        smartChromeRaf = 0;
+        handleSmartLibraryScrollChrome();
+      });
+    }
     if (state.activeTab !== 'tabLibrary' || state.loading || !state.hasMore) return;
     scheduleLibraryLoadCheck(0);
   }, { passive: true });
