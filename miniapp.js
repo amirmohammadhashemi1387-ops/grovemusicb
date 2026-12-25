@@ -33,7 +33,34 @@ function stripSongRow(row) {
 function stripSongRows(rows) {
   return (Array.isArray(rows) ? rows : []).map(stripSongRow);
 }
-const MINIAPP_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; media-src 'self' blob: data:; connect-src 'self' https://translate.googleapis.com https://clients5.google.com; worker-src 'self' blob:; frame-ancestors https://web.telegram.org https://*.telegram.org; base-uri 'self'; form-action 'self'";
+export function mergeUniqueSongs(lists, limit) {
+  const seen = new Set(); const out = [];
+  for (const list of (Array.isArray(lists) ? lists : [])) {
+    for (const row of (Array.isArray(list) ? list : [])) {
+      const id = Number(row && row.id);
+      if (!id || seen.has(id)) continue;
+      seen.add(id); out.push(row);
+      if (out.length >= (limit || 12)) return out;
+    }
+  }
+  return out;
+}
+export function deterministicDailyPicks(trending, newest, dayKey, limit) {
+  const pool = mergeUniqueSongs([trending, newest], 60);
+  const hash = (str) => { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967295; };
+  // Keep the strongest trending/new entries in the pool, order deterministically by day.
+  return pool.slice().sort((a, b) => hash(String(dayKey) + ':' + a.id) - hash(String(dayKey) + ':' + b.id)).slice(0, limit || 12);
+}
+const jsonPrivateCached = (d) => new Response(JSON.stringify(d), {
+  status: 200,
+  headers: {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': 'private, max-age=60, stale-while-revalidate=300',
+    'Vary': 'x-gm-uid, x-gm-sig, x-telegram-init-data',
+  },
+});
+const MINIAPP_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' https: data: blob:; media-src 'self' blob: data:; connect-src 'self' https://translate.googleapis.com https://clients5.google.com; worker-src 'self' blob:; frame-ancestors https://web.telegram.org https://*.telegram.org; base-uri 'self'; form-action 'self'";
 const CHANNEL_ID = '@Grove_street_music';
 const CHANNEL_URL = 'https://t.me/Grove_street_music';
 
@@ -622,7 +649,7 @@ export async function verifyGuestSessionToken(token, botToken) {
   }
 }
 
-export const GUEST_DAILY_PREVIEW_LIMIT = 3;
+export const GUEST_DAILY_PREVIEW_LIMIT = 10;
 
 async function getGuestPreviewStatus(userKey, env) {
   const dayKey = getTehranDayKey();
@@ -2951,7 +2978,9 @@ export async function handleMiniApp(req, env) {
     return new Response(buildMiniAppHTML(), {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        // Short cache + SWR: reopening on a flaky direct route can paint from
+        // cache while revalidating; the shell only points at a versioned bundle.
+        'Cache-Control': 'public, max-age=120, stale-while-revalidate=600',
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': MINIAPP_CSP,
       },
@@ -2960,10 +2989,11 @@ export async function handleMiniApp(req, env) {
 
   // The HTML shell loads the actual client bundle from this path.
   if (p === '/app/app.js') {
+    const versioned = /^\d{8}v\d+$/.test(String(url.searchParams.get('v') || ''));
     return new Response(buildMiniAppJS(), {
       headers: {
         'Content-Type': 'application/javascript; charset=utf-8',
-        'Cache-Control': 'no-cache, must-revalidate',
+        'Cache-Control': versioned ? 'public, max-age=31536000, immutable' : 'no-cache, must-revalidate',
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': MINIAPP_CSP,
       },
@@ -3139,6 +3169,52 @@ export async function handleMiniApp(req, env) {
     }
   }
 
+
+  if (p === '/api/app/home' && req.method === 'GET') {
+    try {
+      const viewerId = await resolveAuthenticatedUserId(req, null, url, env);
+      const vis = songVisibilityWhere('', viewerId);
+      const cols = 'rowid AS id, title, artist, album, genre, channel_msg_id, artwork_url, source, created_at';
+      const nowSec = Math.floor(Date.now() / 1000);
+      const [newestRes, trendRes, favRes] = await Promise.all([
+        env.MY_DB.prepare('SELECT ' + cols + ' FROM songs WHERE file_id IS NOT NULL AND channel_msg_id > 0 ORDER BY created_at DESC, rowid DESC LIMIT 12').all(),
+        env.MY_DB.prepare(
+          'SELECT s.rowid AS id, s.title, s.artist, s.album, s.genre, s.channel_msg_id, s.artwork_url, s.source, s.created_at, ' +
+          "SUM(CASE le.event_type WHEN 'complete' THEN 4 WHEN 'meaningful_listen' THEN 3 WHEN 'favorite' THEN 3 WHEN 'play_start' THEN 1 WHEN 'skip' THEN -2 ELSE 0 END) AS trend_score, MAX(le.created_at) AS last_event_at " +
+          'FROM listening_events le JOIN songs s ON s.rowid = le.song_id ' +
+          'WHERE le.created_at >= ? AND s.file_id IS NOT NULL AND s.channel_msg_id > 0 ' +
+          'GROUP BY s.rowid HAVING trend_score > 0 ORDER BY trend_score DESC, last_event_at DESC, s.rowid DESC LIMIT 12'
+        ).bind(nowSec - 7 * 86400).all().catch(() => ({ results: [] })),
+        env.MY_DB.prepare(
+          'SELECT s.rowid AS id, s.title, s.artist, s.album, s.genre, s.channel_msg_id, s.artwork_url, s.source, s.created_at, COUNT(uf.song_id) AS fav_count ' +
+          'FROM songs s LEFT JOIN user_favorites uf ON uf.song_id = s.rowid ' +
+          'WHERE s.file_id IS NOT NULL AND s.channel_msg_id > 0 GROUP BY s.rowid ' +
+          'ORDER BY fav_count DESC, s.created_at DESC, s.rowid DESC LIMIT 12'
+        ).all().catch(() => ({ results: [] })),
+      ]);
+      const newest = stripSongRows((newestRes && newestRes.results) || []);
+      const cleanAgg = (rows) => stripSongRows(rows || []).map((r) => { const o = Object.assign({}, r); delete o.trend_score; delete o.last_event_at; delete o.fav_count; return o; });
+      const trending = mergeUniqueSongs([cleanAgg(trendRes && trendRes.results), cleanAgg(favRes && favRes.results), newest], 12);
+      let today = [];
+      if (viewerId) {
+        const [catalogRes, evRes, favIdsRes] = await Promise.all([
+          env.MY_DB.prepare('SELECT ' + cols + ' FROM songs WHERE file_id IS NOT NULL AND ' + vis.sql + ' ORDER BY created_at DESC, rowid DESC LIMIT 600').bind(...vis.params).all(),
+          env.MY_DB.prepare('SELECT song_id, event_type, played_seconds, created_at FROM listening_events WHERE user_id=? ORDER BY created_at DESC LIMIT 400').bind(String(viewerId)).all().catch(() => ({ results: [] })),
+          env.MY_DB.prepare('SELECT song_id FROM user_favorites WHERE user_id=? LIMIT 1000').bind(String(viewerId)).all().catch(() => ({ results: [] })),
+        ]);
+        const plan = computeDailyMixPlan((catalogRes && catalogRes.results) || [], (evRes && evRes.results) || [],
+          ((favIdsRes && favIdsRes.results) || []).map((r) => Number(r.song_id)), String(viewerId) + ':' + getTehranDayKey(), nowSec);
+        today = mergeUniqueSongs([stripSongRows(plan.songs || []), trending, newest], 12);
+      } else {
+        today = deterministicDailyPicks(trending, newest, getTehranDayKey(), 12);
+      }
+      return jsonPrivateCached({ ok: true, newest, trending, today, guestPreviewLimit: GUEST_DAILY_PREVIEW_LIMIT });
+    } catch (e) {
+      console.warn('Home sections failed:', e && e.message ? e.message : e);
+      return json({ ok: false, newest: [], trending: [], today: [], error: 'HOME_QUERY_FAILED' }, 500);
+    }
+  }
+
   if (p === '/api/app/genres' && req.method === 'GET') {
     try {
       const viewerId = await resolveAuthenticatedUserId(req, null, url, env);
@@ -3277,7 +3353,7 @@ export async function handleMiniApp(req, env) {
     }
 
     // Non-members (authenticated or anonymous) get a server-enforced preview
-    // allowance of 3 distinct tracks per Tehran day; members are unlimited.
+    // allowance of 10 distinct tracks per Tehran day; members are unlimited.
     let guestPreview = null;
     if (!access.isMember) {
       const capKey = await guestCapKey(req, access, env);
@@ -6285,8 +6361,8 @@ export function buildMiniAppHTML() {
       window.__groveTelegramSdkPromise = new Promise(function (resolve) {
         var attempt = 0;
         var settled = false;
-        var delays = [250, 550, 1000, 1800, 2800];
-        var requestTimeoutMs = 6000;
+        var delays = [400, 1200];
+        var requestTimeoutMs = 3500;
         function finish(ok) {
           if (settled) return;
           settled = true;
@@ -6429,10 +6505,7 @@ export function buildMiniAppHTML() {
       } catch (e) {}
     })();
   </script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&family=Inter:wght@400;500;600;700;800;900&display=swap" onload="this.onload=null;this.rel='stylesheet'">
-  <noscript><link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"></noscript>
+  <!-- No external font requests: Vazirmatn is used only when already installed/cached on the device; otherwise the system stack renders immediately, including when only a Telegram MTProto proxy is available. -->
   <script>
     window.__groveBootDone = false;
     (function () {
@@ -6496,7 +6569,7 @@ export function buildMiniAppHTML() {
     html, body { max-width: 100%; overflow-x: clip; scrollbar-width: none; }
     html::-webkit-scrollbar:horizontal, body::-webkit-scrollbar:horizontal { height: 0 !important; display: none !important; }
     html.gm-theme-booting body { transition: none !important; }
-    body { background-color: var(--bg); color: var(--text); font-family: 'Vazirmatn', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; min-height: 100vh; min-height: 100dvh; padding-top: 0; padding-bottom: calc(var(--safe-bottom) + 158px); transition: background-color 0.3s ease; touch-action: pan-y; }
+    body { background-color: var(--bg); color: var(--text); font-family: 'Vazirmatn', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans', sans-serif; min-height: 100vh; min-height: 100dvh; padding-top: 0; padding-bottom: calc(var(--safe-bottom) + 158px); transition: background-color 0.3s ease; touch-action: pan-y; }
     body.overlay-scroll-lock { overflow: hidden !important; overscroll-behavior: none; }
     button, input, select { font-family: inherit; border: none; outline: none !important; background: none; color: inherit; }
     button, a, .song-item, .nav-item, .chip, .p-action-btn, .player-close-btn, .player-share-btn, .ctrl-sub-btn, .ctrl-step-btn, .ctrl-play-btn, .mini-btn, .icon-btn, .sort-btn, .lib-shuffle-btn, .sort-option, .sheet-menu-item, .sheet-close-btn, .duration-toggle-btn, .channel-gate-card, .channel-gate-btn, .channel-gate-check-btn, .lyrics-fullscreen-btn, .guide-btn { touch-action: manipulation; }
@@ -7763,9 +7836,32 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
 .fast-scrubber,.library-controls-sticky,.tab-head-row.section-scroll-chrome,.chip,.sort-btn,.lib-shuffle-btn,.daily-mix-hero,.dm-hero-play,.fast-scrubber-thumb,.fast-scrub-bubble{transition:none!important}
 }
 
+    /* v50 home discovery rows */
+    #homeSectionsMount{display:flex;flex-direction:column;gap:16px;margin:2px 0 14px}
+    #homeSectionsMount:empty{display:none}
+    .home-section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 4px 8px}
+    .home-section-title{font-size:16px;font-weight:800;color:var(--text);letter-spacing:-.01em}
+    .home-play-all{flex:0 0 auto;min-height:36px;padding:7px 13px;border-radius:999px;background:color-mix(in srgb,var(--primary) 18%,transparent);border:1px solid color-mix(in srgb,var(--primary) 38%,transparent);color:var(--text);font-size:12px;font-weight:700;cursor:pointer}
+    .home-row{display:flex;gap:12px;overflow-x:auto;padding:2px 4px 8px;scroll-snap-type:x proximity;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+    .home-row::-webkit-scrollbar{display:none}
+    .home-card{flex:0 0 128px;width:128px;scroll-snap-align:start;text-align:start;background:none;border:0;padding:0;color:var(--text);cursor:pointer}
+    .home-card-cover{width:128px;height:128px;border-radius:16px;overflow:hidden;background:var(--surface-2);border:1px solid var(--border);position:relative}
+    .home-card-cover img{width:100%;height:100%;object-fit:cover;display:block}
+    .home-card.playing .home-card-cover{outline:2px solid var(--primary);outline-offset:2px}
+    .home-card-title{margin-top:8px;font-size:13px;font-weight:700;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+    .home-card-artist{margin-top:2px;font-size:11.5px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    @media(prefers-reduced-motion:reduce){.home-row{scroll-behavior:auto}}
+
   </style>
 </head>
 <body>
+  <div id="groveBootLoading" role="status" aria-live="polite" style="position:fixed;inset:0;z-index:99998;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#060c1a;color:#fff;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;text-align:center;padding:24px">
+    <div style="width:46px;height:46px;border-radius:50%;border:4px solid rgba(255,255,255,.18);border-top-color:#60a5fa;animation:groveBootSpin .9s linear infinite"></div>
+    <div style="font-size:15px;font-weight:700">Grove Music</div>
+    <div style="font-size:13px;opacity:.75">در حال بارگذاری… اگر اتصال ضعیف است کمی صبر کنید</div>
+    <button id="groveBootRetryBtn" type="button" style="display:none;min-height:44px;padding:10px 22px;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:rgba(96,165,250,.22);color:#fff;font-size:14px;font-weight:700">تلاش دوباره</button>
+    <style>@keyframes groveBootSpin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){#groveBootLoading div{animation:none!important}}</style>
+  </div>
   <header class="top-header">
     <div class="header-row">
       <div class="header-brand">
@@ -7820,6 +7916,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
 
   <main id="tabLibrary" class="tab-view active">
     <div class="list-scrub-wrap">
+      <div id="homeSectionsMount"></div>
       <div id="dailyMixHeroMount"></div>
       <button id="libLoadNewerBtn" class="lib-load-newer-btn" type="button" data-i18n="loadNewer">↑ Load newer tracks</button>
       <div id="songList"></div>
@@ -8859,7 +8956,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261225v49';
+      var base = '/app/app.js?v=20261225v50';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -8870,14 +8967,16 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
           document.body.appendChild(box);
         }
         box.textContent = 'اتصال اولیه برقرار نشد. برای تلاش دوباره لمس کنید.';
+        var rb = document.getElementById('groveBootRetryBtn');
+        if (rb) rb.style.display = 'block';
         box.onclick = function () {
           attempt = 0;
           box.remove();
-          var retrySdk = window.__groveLoadTelegramSdk ? window.__groveLoadTelegramSdk() : Promise.resolve(Boolean(window.Telegram && window.Telegram.WebApp));
-          Promise.resolve(retrySdk).then(function (ready) {
-            if (ready && window.Telegram && window.Telegram.WebApp) loadBundle();
-            else showRetryButton();
-          }).catch(showRetryButton);
+          // The bundle must boot even if telegram.org is unreachable (e.g. only
+          // an MTProto proxy, which never carries WebView HTTPS). SDK loads in
+          // parallel and is adopted late when it arrives.
+          if (window.__groveLoadTelegramSdk) window.__groveLoadTelegramSdk();
+          loadBundle();
         };
       }
       function scheduleRetry() {
@@ -8935,6 +9034,11 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
         : (window.__groveLoadTelegramSdk
           ? window.__groveLoadTelegramSdk()
           : Promise.resolve(Boolean(window.Telegram && window.Telegram.WebApp)));
+      var bootRetryBtn = document.getElementById('groveBootRetryBtn');
+      if (bootRetryBtn) bootRetryBtn.onclick = function () { location.reload(); };
+      setTimeout(function () {
+        if (!window.__groveBootDone && bootRetryBtn) bootRetryBtn.style.display = 'block';
+      }, 9000);
       loadBundle();
       Promise.resolve(sdkReadyPromise).then(function () {
         // If the first bundle request failed, the SDK becoming ready is also
@@ -10223,7 +10327,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       favTitle: 'آهنگ‌های مورد علاقه', plTitle: 'پلی‌لیست‌ها', plPlaceholder: 'نام پلی‌لیست جدید...', plCreate: 'ساخت',
       queueTitle: 'صف پخش جاری', queueSearchPlaceholder: 'جستجو در صف پخش...', clearQueue: 'پاکسازی صف', selectAll: 'انتخاب همه', addToQueue: '+ صف', cancel: 'انصراف', save: 'ذخیره', delete: 'حذف', remove: 'حذف از صف',
       noTrack: 'آهنگی انتخاب نشده', nowPlaying: 'در حال پخش', lyrics: 'متن ترانه', rhythmGame: 'بازی ریتمیک', fav: 'علاقه‌مندی', sendTg: 'تلگرام',
-      shareSongTitle: 'اشتراک‌گذاری آهنگ', copyLink: 'کپی لینک', linkCopied: 'لینک آهنگ کپی شد', copyLinkErr: 'کپی لینک ناموفق بود', forwardTelegram: 'ارسال به...', shareCaption: 'گوش دادن در Grove Music',
+      shareSongTitle: 'اشتراک‌گذاری آهنگ', copyLink: 'کپی لینک', linkCopied: 'لینک آهنگ کپی شد', copyLinkErr: 'کپی لینک ناموفق بود', forwardTelegram: 'ارسال به...', shareCaption: 'گوش دادن در Grove Music', homeNewest: 'تازه‌ترین‌ها', homeTrending: 'ترند هفته', homeToday: 'پیشنهاد امروز', sharePrivateBlocked: 'این آهنگ خصوصی است و لینک اشتراک عمومی ندارد',
       loading: 'در حال بارگذاری...', loadingLyrics: 'در حال بارگذاری متن...', lyricsNotFound: 'متن آهنگ پیدا نشد 🖤', lyricsError: 'خطا در دریافت متن ترانه', lyricsTranslateError: 'خطا در ترجمه متن ترانه', lyricsUnsynced: 'زمان‌بندی دقیق این متن در دسترس نیست؛ متن به‌صورت ثابت نمایش داده می‌شود.',
       optLyricsTranslate: 'ترجمه زیرنویس متن ترانه', lyrSkipLabel: 'ترجمه نکن', lyrTargetLabel: 'ترجمه کن به',
       langNone: 'هیچکدام (همیشه)', langFa: 'فارسی', langEn: 'انگلیسی', langRu: 'روسی', langAr: 'عربی',
@@ -10255,7 +10359,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       selectedCount: '{n} انتخاب شده', songsCount: '{n} آهنگ', songSingle: '۱ آهنگ', plNamePrompt: 'نام پلی‌لیست را وارد کنید', refreshing: 'در حال بروزرسانی...',
       channelGateName: 'کانال رسمی Grove Music', joinChannelMsg: 'برای دسترسی به پلی‌لیست‌های ابری، آهنگ‌های من و امکانات ویژه اعضا، در کانال رسمی عضو شوید.', joinChannelBtn: 'عضویت در کانال تلگرام', checkJoinBtn: 'تأیید عضویت و ورود', notMemberYet: 'عضویت شما در کانال @Grove_street_music هنوز تأیید نشده است.',
       accessMember: 'عضو کامل', accessGuest: 'مهمان · پخش آزاد', accessChecking: 'در حال بررسی...', accessError: 'خطای موقت تأیید', retry: 'تلاش مجدد', actionFailed: 'انجام نشد، دوباره تلاش کن', plAddPartial: 'به {n} از {total} پلی‌لیست اضافه شد', continuePreview: 'ادامه در حالت پیش‌نمایش',
-      previewLimitGateReason: 'سهمیه ۳ آهنگ کامل روزانه در حالت مهمان به پایان رسید. برای پخش نامحدود عضو کانال شوید!',
+      previewLimitGateReason: 'سهمیه ۱۰ آهنگ کامل روزانه در حالت مهمان به پایان رسید. برای پخش نامحدود عضو کانال شوید!',
       featureGateReason: 'این قابلیت (ذخیره ابری، پلی‌لیست، کپی یا آپلود) مخصوص اعضای کانال است. بعد از عضویت، کار شما خودکار ادامه پیدا می‌کند.',
       memberGateReason: '🔒 قابلیت ویژه اعضای Grove\n\nبرای استفاده از این قابلیت، ابتدا در کانال رسمی Grove Music عضو شو.\nبا عضویت می‌تونی از امکانات ویژه این بخش استفاده کنی.',
       membershipLostToast: 'عضویت شما به دلیل خروج از کانال غیرفعال شد',
@@ -10276,30 +10380,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       addTracks: 'افزودن آهنگ', plAddSelected: 'افزودن انتخاب‌شده‌ها', plTracksAdded: '{n} آهنگ اضافه شد', byCreator: 'از {name}', updatedPrefix: 'بروزرسانی: {date}', notFoundPl: 'پلی‌لیست پیدا نشد یا خصوصی است', plOrderSaved: 'ترتیب ذخیره شد',
       lyricsFullscreen: 'تمام‌صفحه متن آهنگ', guideTitle: 'راهنمای برنامه', guideSkip: 'رد کردن', guideNext: 'بعدی', guideDone: 'فهمیدم',
       guideSlides: [
-        {
-          title: 'پخش حرفه‌ای و کش آفلاین',
-          desc: 'همه آهنگ‌های کانال با کیفیت بالا و سریع در اختیار شماست؛ همراه با پخش‌کننده سه‌حالته زیبا.',
-          points: ['۳ حالت نمایش پلیر: گوی بیس‌محور، گرامافون و کاور شیشه‌ای', 'ذخیره خودکار آهنگ‌ها برای پخش بدون مصرف اینترنت', 'ارسال مستقیم هر آهنگ به پی‌وی تلگرام یا اشتراک‌گذاری لینک']
-        },
-        {
-          title: 'متن همگام + ترجمه هوشمند',
-          desc: 'هنگام پخش، خط‌به‌خط متن آهنگ دقیقاً همزمان با صدا پیش می‌رود و با لمس هر خط به همان لحظه می‌روید.',
-          points: ['ترجمه خودکار متن آهنگ به فارسی و زبان‌های دیگر', 'اسکرول هوشمند و خودکار متن دقیقاً همگام با پیشرفت آهنگ', 'تنظیم زبان مبدا و مقصد ترجمه در بخش تنظیمات']
-        },
-        {
-          title: 'پلی‌لیست‌ها و «آهنگ‌های من»',
-          desc: 'آهنگ‌های مورد علاقه‌تان را دسته‌بندی کنید و حتی موزیک‌های شخصی خودتان را آپلود کنید.',
-          points: ['ساخت پلی‌لیست‌های نامحدود، صف پخش هوشمند و پخش تصادفی', 'بخش «آهنگ‌های من» برای افزودن MP3 و M4A اختصاصی خودتان', 'امکان آپلود روزانه تا ۱۰ آهنگ شخصی (MP3/M4A) با مدیریت هوشمند سهمیه']
-        },
-        {
-          title: 'پلی‌لیست هوشمند و کشف موسیقی',
-          desc: 'موسیقی‌های موردعلاقه‌ات رو دسته‌بندی کن، پلی‌لیست‌های کاربران دیگه رو کشف کن و مجموعه‌های موسیقی خودت رو به اشتراک بگذار.',
-          points: [
-            'پلی‌لیست خصوصی یا عمومی بساز و آهنگ‌هایت را مدیریت کن.',
-            'پلی‌لیست‌های محبوب کاربران Grove را کشف کن.',
-            'پلی‌لیست‌های عمومی دیگران را دنبال کن و تغییرات جدید آن‌ها را به‌صورت خودکار دریافت کن.'
-          ]
-        }
+        { title: 'هر روز ۱۰ آهنگ کامل، رایگان', desc: 'بدون عضویت هم می‌توانی همین حالا گوش بدهی؛ روزی ۱۰ آهنگ کامل در حالت مهمان.', points: ['تازه‌ترین‌ها، ترند هفته و پیشنهاد امروز بالای کتابخانه', 'روی هر آهنگ بزن تا همان لحظه پخش شود', 'عضویت در کانال یعنی پخش نامحدود'] },
+        { title: 'پلی‌لیست و علاقه‌مندی', desc: 'آهنگ‌های محبوبت را مرتب کن و با یک لینک برای دوستانت بفرست.', points: ['پلی‌لیست خصوصی یا عمومی بساز', 'لینک هر آهنگ مستقیم همان آهنگ را باز می‌کند', 'میکس روزانه بر اساس سلیقه‌ات تازه می‌شود'] },
+        { title: 'آفلاین و متن همگام', desc: 'آهنگ‌ها خودکار ذخیره می‌شوند تا بدون اینترنت هم گوش بدهی.', points: ['کش آفلاین هوشمند، بدون مصرف دوباره اینترنت', 'متن همگام با ترجمه زیرنویس', 'رادیو، تایمر خواب و سرعت پخش در پلیر'] }
       ]
     },
     en: {
@@ -10316,7 +10399,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       favTitle: 'Favorite Songs', plTitle: 'Playlists', plPlaceholder: 'New playlist name...', plCreate: 'Create',
       queueTitle: 'Current Queue', queueSearchPlaceholder: 'Search in queue...', clearQueue: 'Clear Queue', selectAll: 'Select All', addToQueue: '+ Queue', cancel: 'Cancel', save: 'Save', delete: 'Delete', remove: 'Remove Queue',
       noTrack: 'No track selected', nowPlaying: 'Now Playing', lyrics: 'Lyrics', rhythmGame: 'Rhythm Game', fav: 'Favorite', sendTg: 'Telegram',
-      shareSongTitle: 'Share Track', copyLink: 'Copy Link', linkCopied: 'Link copied', copyLinkErr: 'Could not copy link', forwardTelegram: 'Send to...', shareCaption: 'Listen on Grove Music',
+      shareSongTitle: 'Share Track', copyLink: 'Copy Link', linkCopied: 'Link copied', copyLinkErr: 'Could not copy link', forwardTelegram: 'Send to...', shareCaption: 'Listen on Grove Music', homeNewest: 'Newest', homeTrending: 'Trending this week', homeToday: "Today's picks", sharePrivateBlocked: 'This is a private track, so it has no public share link',
       loading: 'Loading...', loadingLyrics: 'Loading lyrics...', lyricsNotFound: 'Lyrics not found 🖤', lyricsError: 'Error loading lyrics', lyricsTranslateError: 'Error translating lyrics', lyricsUnsynced: 'Timing data is unavailable for this track; lyrics are shown as plain text.',
       optLyricsTranslate: 'Lyrics Subtitle Translation', lyrSkipLabel: 'Do not translate', lyrTargetLabel: 'Translate to',
       langNone: 'None (Always)', langFa: 'Persian', langEn: 'English', langRu: 'Russian', langAr: 'Arabic',
@@ -10348,7 +10431,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       selectedCount: '{n} Selected', songsCount: '{n} songs', songSingle: '1 song', plNamePrompt: 'Enter playlist name', refreshing: 'Refreshing...',
       channelGateName: 'Grove Music Official', joinChannelMsg: 'Join our official Telegram channel to unlock cloud playlists, My Songs uploads & member features.', joinChannelBtn: 'Join Telegram Channel', checkJoinBtn: 'Verify Membership', notMemberYet: 'Your membership in @Grove_street_music has not been confirmed yet.',
       accessMember: 'Full Member', accessGuest: 'Guest · Free playback', accessChecking: 'Checking...', accessError: 'Verify Error', retry: 'Retry', actionFailed: 'Action failed. Please try again.', plAddPartial: 'Added to {n} of {total} playlists', continuePreview: 'Continue Preview',
-      previewLimitGateReason: 'You have played 3/3 free preview tracks today. Join @Grove_street_music for unlimited listening!',
+      previewLimitGateReason: 'You have played 10/10 free preview tracks today. Join @Grove_street_music for unlimited listening!',
       featureGateReason: 'Cloud playlists, copying, favorites sync & uploads require channel membership. Your action will resume automatically after joining.',
       memberGateReason: '🔒 Exclusive Grove Member Feature\n\nTo use this feature, please join the official Grove Music channel first.\nBy joining, you unlock all premium features and tools.',
       membershipLostToast: 'Membership deactivated after leaving the channel',
@@ -10369,30 +10452,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       addTracks: 'Add Tracks', plAddSelected: 'Add Selected', plTracksAdded: 'Added {n} track(s)', byCreator: 'by {name}', updatedPrefix: 'Updated {date}', notFoundPl: 'Playlist not found or private', plOrderSaved: 'Order saved',
       lyricsFullscreen: 'Fullscreen Lyrics', guideTitle: 'App Guide', guideSkip: 'Skip', guideNext: 'Next', guideDone: 'Got it',
       guideSlides: [
-        {
-          title: 'Smart Player & Offline Cache',
-          desc: 'Stream every channel track in high quality with three reactive Liquid Glass player styles.',
-          points: ['3 visual player modes: Bass Orb, Vinyl Disc, and Cover Art', 'Automatic smart offline cache for data-free playback', 'Send tracks directly to your Telegram chat or share links']
-        },
-        {
-          title: 'Synced Lyrics & AI Subtitles',
-          desc: 'Follow time-synced lyrics line by line and tap any lyric to jump straight to that moment.',
-          points: ['Line-by-line subtitle translation in Persian, English, Russian & Arabic', 'Corner fullscreen button to hide controls while keeping the top track bar', 'Tap the CC button or Settings to pick target translation language']
-        },
-        {
-          title: 'Playlists, Queue & My Songs',
-          desc: 'Organize your library with custom playlists, favorites, and personal music uploads.',
-          points: ['Create playlists, manage the live Queue, and shuffle any section', 'Upload up to 10 personal MP3/M4A tracks daily in My Songs', 'Use the right-edge Fast Scrubber to jump instantly through large lists']
-        },
-        {
-          title: 'Smart Playlists & Music Discovery',
-          desc: 'Create your own music collections, discover playlists from other users, and share your favorite sounds with the Grove community.',
-          points: [
-            'Create private or public playlists and manage your music collection.',
-            'Discover popular playlists shared by other Grove Music users.',
-            'Follow public playlists and automatically receive updates when their creators make changes.'
-          ]
-        }
+        { title: '10 full songs free, every day', desc: 'Start listening right away, no membership needed: 10 full tracks a day as a guest.', points: ['Newest, trending and today picks at the top of the library', 'Tap any track to play it instantly', 'Join the channel for unlimited listening'] },
+        { title: 'Playlists & favorites', desc: 'Organize what you love and send any track with one link.', points: ['Private or public playlists', 'A song link opens that exact song, ready to play', 'A daily mix refreshed around your taste'] },
+        { title: 'Offline & synced lyrics', desc: 'Tracks cache automatically so playback works without data.', points: ['Smart offline cache', 'Time-synced lyrics with subtitle translation', 'Radio, sleep timer and playback speed in the player'] }
       ]
     },
     ru: {
@@ -10409,7 +10471,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       favTitle: 'Любимые треки', plTitle: 'Плейлисты', plPlaceholder: 'Название плейлиста...', plCreate: 'Создать',
       queueTitle: 'Текущая очередь', queueSearchPlaceholder: 'Поиск в очереди...', clearQueue: 'Очистить', selectAll: 'Выбрать все', addToQueue: '+ В очередь', cancel: 'Отмена', save: 'Сохранить', delete: 'Удалить', remove: 'Убрать',
       noTrack: 'Трек не выбран', nowPlaying: 'Сейчас играет', lyrics: 'Текст', rhythmGame: 'Ритм-игра', fav: 'Избранное', sendTg: 'Telegram',
-      shareSongTitle: 'Поделиться треком', copyLink: 'Копировать ссылку', linkCopied: 'Ссылка скопирована', copyLinkErr: 'Не удалось скопировать', forwardTelegram: 'Отправить в...', shareCaption: 'Слушать в Grove Music',
+      shareSongTitle: 'Поделиться треком', copyLink: 'Копировать ссылку', linkCopied: 'Ссылка скопирована', copyLinkErr: 'Не удалось скопировать', forwardTelegram: 'Отправить в...', shareCaption: 'Слушать в Grove Music', homeNewest: 'Новинки', homeTrending: 'Тренды недели', homeToday: 'Выбор дня', sharePrivateBlocked: 'Это приватный трек, публичной ссылки нет',
       loading: 'Загрузка...', loadingLyrics: 'Загрузка текста...', lyricsNotFound: 'Текст не найден 🖤', lyricsError: 'Ошибка загрузки текста', lyricsTranslateError: 'Ошибка перевода текста', lyricsUnsynced: 'Синхронизация текста недоступна; показан обычный текст.',
       optLyricsTranslate: 'Перевод субтитров текста', lyrSkipLabel: 'Не переводить', lyrTargetLabel: 'Перевести на',
       langNone: 'Нет (всегда)', langFa: 'Персидский', langEn: 'Английский', langRu: 'Русский', langAr: 'Арабский',
@@ -10441,7 +10503,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       selectedCount: 'Выбрано: {n}', songsCount: '{n} треков', songSingle: '1 трек', plNamePrompt: 'Введите название плейлиста', refreshing: 'Обновление...',
       channelGateName: 'Официальный канал Grove Music', joinChannelMsg: 'Подпишитесь на официальный канал Telegram, чтобы открыть облачные плейлисты, «Мои треки» и функции участников.', joinChannelBtn: 'Подписаться на канал', checkJoinBtn: 'Проверить подписку', notMemberYet: 'Вы ещё не подписались на канал @Grove_street_music.',
       accessMember: 'Участник', accessGuest: 'Гость · свободное воспроизведение', accessChecking: 'Проверка...', accessError: 'Ошибка проверки', retry: 'Повторить', actionFailed: 'Не удалось. Попробуйте ещё раз.', plAddPartial: 'Добавлено в {n} из {total} плейлистов', continuePreview: 'Продолжить предпросмотр',
-      previewLimitGateReason: 'Дневной лимит 3/3 бесплатных трека исчерпан. Подпишитесь для безлимита!',
+      previewLimitGateReason: 'Дневной лимит 10/10 бесплатных треков исчерпан. Подпишитесь для безлимита!',
       featureGateReason: 'Облачные плейлисты, копирование и загрузки доступны участникам канала. Действие продолжится после подписки.',
       memberGateReason: '🔒 Эксклюзивная функция для участников Grove\n\nЧтобы использовать эту функцию, сначала подпишитесь на официальный канал Grove Music.\nПодписка откроет доступ ко всем эксклюзивным возможностям.',
       membershipLostToast: 'Подписка отключена после выхода из канала',
@@ -10462,30 +10524,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       addTracks: 'Добавить треки', plAddSelected: 'Добавить выбранные', plTracksAdded: 'Добавлено треков: {n}', byCreator: 'от {name}', updatedPrefix: 'Обновлено: {date}', notFoundPl: 'Плейлист не найден или скрыт', plOrderSaved: 'Порядок сохранён',
       lyricsFullscreen: 'Текст на весь экран', guideTitle: 'Гид по приложению', guideSkip: 'Пропустить', guideNext: 'Далее', guideDone: 'Понятно',
       guideSlides: [
-        {
-          title: 'Умный плеер и офлайн-кэш',
-          desc: 'Слушайте треки из канала в высоком качестве с тремя стильными режимами плеера.',
-          points: ['3 режима: Бас-сфера, Винил и Обложка', 'Умный офлайн-кэш для воспроизведения без интернета', 'Отправка треков в чат Telegram и быстрые ссылки']
-        },
-        {
-          title: 'Синхронный текст и ИИ-перевод',
-          desc: 'Следите за текстом в реальном времени и нажимайте на любую строку для перемотки.',
-          points: ['Построчный перевод субтитров на выбранный язык', 'Кнопка полноэкранного режима текста внизу экрана', 'Быстрая настройка языка перевода']
-        },
-        {
-          title: 'Плейлисты и «Мои треки»',
-          desc: 'Собирайте любимую музыку в плейлисты и загружайте собственные аудиофайлы.',
-          points: ['Плейлисты, живая очередь и случайное перемешивание', 'Загрузка личных MP3 и M4A треков во вкладке «Мои треки»', 'Быстрый скролл по алфавиту и датам справа экрана']
-        },
-        {
-          title: 'Умные плейлисты и открытие музыки',
-          desc: 'Создавайте свои музыкальные коллекции, открывайте плейлисты других пользователей и делитесь любимыми треками с сообществом Grove.',
-          points: [
-            'Создавайте приватные или публичные плейлисты и управляйте коллекцией треков.',
-            'Открывайте популярные плейлисты, которыми делятся другие пользователи Grove Music.',
-            'Подписывайтесь на публичные плейлисты и автоматически получайте обновления от авторов.'
-          ]
-        }
+        { title: '10 полных треков бесплатно каждый день', desc: 'Слушайте сразу, без подписки: 10 полных треков в день в гостевом режиме.', points: ['Новинки, тренды и выбор дня наверху библиотеки', 'Нажмите на трек — он заиграет сразу', 'Подписка на канал открывает безлимит'] },
+        { title: 'Плейлисты и избранное', desc: 'Собирайте любимую музыку и отправляйте трек одной ссылкой.', points: ['Приватные и публичные плейлисты', 'Ссылка открывает именно этот трек', 'Ежедневный микс под ваш вкус'] },
+        { title: 'Офлайн и синхронный текст', desc: 'Треки кэшируются автоматически и играют без интернета.', points: ['Умный офлайн-кэш', 'Синхронный текст с переводом субтитров', 'Радио, таймер сна и скорость в плеере'] }
       ]
     },
     ar: {
@@ -10502,7 +10543,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       favTitle: 'الأغاني المفضلة', plTitle: 'قوائم التشغيل', plPlaceholder: 'اسم القائمة الجديدة...', plCreate: 'إنشاء',
       queueTitle: 'قائمة الانتظار', queueSearchPlaceholder: 'ابحث في قائمة الانتظار...', clearQueue: 'مسح القائمة', selectAll: 'تحديد الكل', addToQueue: '+ انتظار', cancel: 'إلغاء', save: 'حفظ', delete: 'حذف', remove: 'إزالة',
       noTrack: 'لم يتم اختيار أغنية', nowPlaying: 'قيد التشغيل', lyrics: 'الكلمات', rhythmGame: 'لعبة الإيقاع', fav: 'المفضلة', sendTg: 'تيليغرام',
-      shareSongTitle: 'مشاركة الأغنية', copyLink: 'نسخ الرابط', linkCopied: 'تم نسخ الرابط', copyLinkErr: 'تعذر نسخ الرابط', forwardTelegram: 'إرسال إلى...', shareCaption: 'استمع على Grove Music',
+      shareSongTitle: 'مشاركة الأغنية', copyLink: 'نسخ الرابط', linkCopied: 'تم نسخ الرابط', copyLinkErr: 'تعذر نسخ الرابط', forwardTelegram: 'إرسال إلى...', shareCaption: 'استمع على Grove Music', homeNewest: 'الأحدث', homeTrending: 'رائج هذا الأسبوع', homeToday: 'اختيارات اليوم', sharePrivateBlocked: 'هذه أغنية خاصة وليس لها رابط مشاركة عام',
       loading: 'جارٍ التحميل...', loadingLyrics: 'جارٍ تحميل الكلمات...', lyricsNotFound: 'لم يتم العثور على الكلمات 🖤', lyricsError: 'خطأ في تحميل الكلمات', lyricsTranslateError: 'خطأ في ترجمة الكلمات', lyricsUnsynced: 'بيانات التوقيت غير متاحة؛ يتم عرض الكلمات كنص عادي.',
       optLyricsTranslate: 'ترجمة كلمات الأغنية', lyrSkipLabel: 'لا تترجم', lyrTargetLabel: 'ترجم إلى',
       langNone: 'لا شيء (دائماً)', langFa: 'الفارسية', langEn: 'الإنجليزية', langRu: 'الروسية', langAr: 'العربية',
@@ -10534,7 +10575,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       selectedCount: '{n} محدد', songsCount: '{n} أغنية', songSingle: 'أغنية واحدة', plNamePrompt: 'أدخل اسم القائمة', refreshing: 'جارٍ التحديث...',
       channelGateName: 'قناة Grove Music الرسمية', joinChannelMsg: 'انضم إلى قناة تيليغرام الرسمية لفتح قوائم التشغيل السحابية و«أغانيّ» ومزايا الأعضاء.', joinChannelBtn: 'الانضمام إلى القناة', checkJoinBtn: 'تأكيد العضوية والمتابعة', notMemberYet: 'لم يتم تأكيد انضمامك إلى قناة @Grove_street_music بعد.',
       accessMember: 'عضو كامل', accessGuest: 'ضيف · تشغيل مجاني', accessChecking: 'جارٍ التحقق...', accessError: 'خطأ مؤقت', retry: 'إعادة المحاولة', actionFailed: 'فشلت العملية. حاول مجدداً.', plAddPartial: 'أُضيف إلى {n} من {total} قوائم', continuePreview: 'متابعة المعاينة',
-      previewLimitGateReason: 'انتهت الحصة اليومية (3/3 أغاني) لوضع الضيف. انضم للقناة للاستماع بلا حدود!',
+      previewLimitGateReason: 'انتهت الحصة اليومية (10/10 أغانٍ) لوضع الضيف. انضم للقناة للاستماع بلا حدود!',
       featureGateReason: 'القوائم السحابية والنسخ والرفع تتطلب الاشتراك في القناة. سيتم إكمال طلبك تلقائياً بعد الانضمام.',
       memberGateReason: '🔒 ميزة حصرية لأعضاء Grove\n\nلاستخدام هذه الميزة، يرجى الانضمام إلى قناة Grove Music الرسمية أولاً.\nبالانضمام يمكنك الاستفادة من جميع الميزات الحصرية لهذا القسم.',
       membershipLostToast: 'تم إلغاء العضوية بعد مغادرة القناة',
@@ -10555,30 +10596,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       addTracks: 'إضافة أغاني', plAddSelected: 'إضافة المحدد', plTracksAdded: 'تمت إضافة {n} أغنية', byCreator: 'بواسطة {name}', updatedPrefix: 'تحديث: {date}', notFoundPl: 'القائمة غير موجودة أو خاصة', plOrderSaved: 'تم حفظ الترتيب',
       lyricsFullscreen: 'ملء شاشة الكلمات', guideTitle: 'دليل التطبيق', guideSkip: 'تخطي', guideNext: 'التالي', guideDone: 'فهمت',
       guideSlides: [
-        {
-          title: 'مشغل ذكي وتخزين أوفلاين',
-          desc: 'استمتع بجميع أغاني القناة بجودة عالية مع ثلاثة أوضاع عرض أنيقة.',
-          points: ['3 أوضاع للمشغل: كرة الإيقاع، فينيل، وغلاف الألبوم', 'تخزين ذكي تلقائي للتشغيل بدون استهلاك الإنترنت', 'إرسال الأغاني مباشرة إلى محادثة تيليغرام']
-        },
-        {
-          title: 'كلمات متزامنة وترجمة ذكية',
-          desc: 'تابع كلمات الأغنية لحظة بلحظة واضغط على أي سطر للانتقال إليه فوراً.',
-          points: ['ترجمة سطر بسطر للغات متعددة', 'زر ملء الشاشة في الزاوية السفلية مع بقاء الشريط العلوي', 'تخصيص لغة الترجمة من الإعدادات']
-        },
-        {
-          title: 'قوائم التشغيل و«أغانيّ»',
-          desc: 'نظّم أغانيك المفضلة وارفع ملفاتك الصوتية الخاصة بسهولة.',
-          points: ['إنشاء قوائم تشغيل غير محدودة وإدارة قائمة الانتظار', 'رفع ملفات MP3 و M4A الخاصة بك يومياً في «أغانيّ»', 'شريط تمرير سريع على الحافة للتنقل الفوري']
-        },
-        {
-          title: 'قوائم التشغيل الذكية واكتشاف الموسيقى',
-          desc: 'أنشئ مجموعاتك الموسيقية الخاصة، واكتشف قوائم التشغيل من المستخدمين الآخرين، وشارك نغماتك المفضلة مع مجتمع Grove.',
-          points: [
-            'أنشئ قوائم تشغيل خاصة أو عامة وأدر مجموعتك الموسيقية.',
-            'اكتشف قوائم التشغيل الشهيرة التي يشاركها مستخدمو Grove Music الآخرون.',
-            'تابع قوائم التشغيل العامة وتلقَّ التحديثات تلقائياً عند قيام المنشئين بإجراء تغييرات.'
-          ]
-        }
+        { title: '10 أغانٍ كاملة مجاناً كل يوم', desc: 'ابدأ الاستماع فوراً دون عضوية: 10 أغانٍ كاملة يومياً كضيف.', points: ['الأحدث والرائج واختيارات اليوم أعلى المكتبة', 'اضغط أي أغنية لتشغيلها فوراً', 'الانضمام إلى القناة يعني استماعاً بلا حدود'] },
+        { title: 'قوائم التشغيل والمفضلة', desc: 'نظّم أغانيك المفضلة وأرسل أي أغنية برابط واحد.', points: ['قوائم خاصة أو عامة', 'رابط الأغنية يفتح الأغنية نفسها جاهزة للتشغيل', 'ميكس يومي يتجدد حسب ذوقك'] },
+        { title: 'دون إنترنت وكلمات متزامنة', desc: 'تُخزَّن الأغاني تلقائياً لتعمل دون بيانات.', points: ['ذاكرة ذكية دون إنترنت', 'كلمات متزامنة مع ترجمة', 'راديو ومؤقّت نوم وسرعة تشغيل في المشغّل'] }
       ]
     }
   };
@@ -10803,10 +10823,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     channelChecked: Boolean(window.__groveEarlyMember),
     isMember: Boolean(window.__groveEarlyMember),
     accessState: window.__groveEarlyMember ? 'member' : 'guest_preview',
-    guestPreview: { used: 0, limit: 3, remaining: 3 },
+    guestPreview: { used: 0, limit: 10, remaining: 10 },
     pendingGateAction: null,
     gateReasonKey: '',
     dailyMix: null,
+    homeSections: null,
+    homeSectionsLoading: false,
     dailyMixLoading: false,
     dailyMixNotify: false,
     sharedPlaylist: null,
@@ -12730,8 +12752,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       lbl.textContent = t('accessError');
     } else if (state.accessState === 'guest_preview') {
       pill.classList.add('is-guest');
-      var gp = state.guestPreview || { used: 0, limit: 3 };
-      lbl.textContent = t('accessGuest');
+      var gp = state.guestPreview || { used: 0, limit: 10 };
+      lbl.textContent = t('accessGuest') + (gp && typeof gp.remaining === 'number' ? ' · ' + gp.remaining + '/' + (gp.limit || 10) : '');
     } else {
       pill.classList.add('is-checking');
       lbl.textContent = t('accessChecking');
@@ -12828,7 +12850,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       document.querySelectorAll('#chipsBar .chip').forEach(function (ch) {
         ch.style.display = 'inline-flex';
       });
-    } catch (e) {}
+    } catch (e) {
+      // Chips are static navigation; a failed counts call must never block boot.
+      try { await smartCacheReadJson('genres_v3', 0); } catch (eStale) {}
+    }
   }
 
   var MONTH_NAMES_CLIENT = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -13880,6 +13905,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       songListEl.classList.remove('scrub-loading');
       renderSongList(items, reset, baseIdx);
+      if (reset && typeof renderHomeSections === 'function') renderHomeSections();
       if (reset && !fromScrub && reqOffset === 0) window.scrollTo(0, 0);
       if (fromScrub) {
         var focusFloat = state.scrubbingActive
@@ -14058,7 +14084,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     html +=
       '<div class="song-cover' + (opts.compact ? ' compact' : '') + '">' +
-        '<img src="' + escapeHtmlLocal(coverUrl) + '" alt="Cover" loading="' + loadMode + '" decoding="async"' + prioAttr + '>' +
+        '<img src="' + escapeHtmlLocal(coverUrl) + '" alt="Cover" width="56" height="56" loading="' + loadMode + '" decoding="async"' + prioAttr + '>' +
         '<div class="song-cover-wave"><div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div></div>' +
       '</div>' +
       '<div class="song-meta">' +
@@ -15440,12 +15466,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       lyricsContentEl.classList.remove('has-lines', 'lyrics-plain-mode');
       lyricsContentEl.innerHTML = '<div class="lyrics-empty-state">' + t('loadingLyrics') + '</div>';
     }
-    lyricsFetchDelayTimer = setTimeout(function () {
-      lyricsFetchDelayTimer = 0;
-      if (state.currentSong && isSameSong(state.currentSong, song)) {
-        loadLyricsForSong(song);
-      }
-    }, 360);
+    // Lyrics/translation setup is deferred until the full player or lyrics
+    // view is actually opened (ensureLyricsForCurrentSong), so plain playback
+    // from a list/card never pays for it on a weak connection.
+    lyricsFetchDelayTimer = 0;
     document.querySelectorAll('.song-item').forEach(function (el) {
       el.classList.toggle('playing', el.dataset.id === String(song.id));
     });
@@ -16730,6 +16754,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function openFullPlayer() {
+    if (typeof ensureLyricsForCurrentSong === 'function') ensureLyricsForCurrentSong();
     stopPlayerSpring();
     state.playerOpen = true;
     document.body.classList.add('player-open');
@@ -18403,6 +18428,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function openLyricsView() {
+    if (typeof ensureLyricsForCurrentSong === 'function') ensureLyricsForCurrentSong();
     if (!state.isMember && !state.isAdmin) {
       openContextualGate('memberGateReason', function () {
         openLyricsView();
@@ -20499,7 +20525,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             if (opts.focus === 'desc' && plFormDescInputEl) plFormDescInputEl.focus({ preventScroll: true });
             else if (opts.focus !== 'cover' && plFormNameInputEl) plFormNameInputEl.focus({ preventScroll: true });
           } catch (e) {}
-        }, 320);
+        }, 900);
       }
     });
   }
@@ -22666,6 +22692,91 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     return cells;
   }
+
+  /* ---- v50 home discovery sections ---- */
+  function isDefaultLibraryView() {
+    return state.activeTab === 'tabLibrary' && !String(state.query || '').trim() &&
+      (state.genre === 'channel' || !state.genre) && state.sort === 'newest' && !state.openPlaylistId;
+  }
+  function renderHomeSections() {
+    var mount = document.getElementById('homeSectionsMount');
+    if (!mount) return;
+    var data = state.homeSections;
+    if (!data || !isDefaultLibraryView()) { mount.innerHTML = ''; mount.style.display = 'none'; return; }
+    var defs = [
+      { key: 'today', title: t('homeToday') },
+      { key: 'trending', title: t('homeTrending') },
+      { key: 'newest', title: t('homeNewest') }
+    ];
+    var html = '';
+    defs.forEach(function (def) {
+      var songs = Array.isArray(data[def.key]) ? data[def.key] : [];
+      if (!songs.length) return;
+      html += '<section class="home-section" data-home-section="' + def.key + '">' +
+        '<div class="home-section-head"><div class="home-section-title">' + escapeHtmlLocal(def.title) + '</div>' +
+        '<button type="button" class="home-play-all" data-home-play-all="' + def.key + '">▶ ' + escapeHtmlLocal(t('playAll')) + '</button></div>' +
+        '<div class="home-row">';
+      songs.forEach(function (song) {
+        var playing = state.currentSong && String(state.currentSong.id) === String(song.id);
+        html += '<button type="button" class="home-card' + (playing ? ' playing' : '') + '" data-home-song="' + escapeHtmlLocal(String(song.id)) + '" data-home-from="' + def.key + '">' +
+          '<span class="home-card-cover"><img src="' + escapeHtmlLocal(resolveSongCoverSrc(song)) + '" alt="" width="128" height="128" loading="lazy" decoding="async" onerror="this.onerror=null;this.src=\'' + escapeHtmlLocal(DEFAULT_COVER) + '\'"></span>' +
+          '<span class="home-card-title">' + escapeHtmlLocal(song.title || '') + '</span>' +
+          '<span class="home-card-artist">' + escapeHtmlLocal(song.artist || '') + '</span></button>';
+      });
+      html += '</div></section>';
+    });
+    mount.innerHTML = html;
+    mount.style.display = html ? '' : 'none';
+    mount.querySelectorAll('[data-home-play-all]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var songs = (state.homeSections && state.homeSections[btn.getAttribute('data-home-play-all')]) || [];
+        if (songs.length) playSong(songs[0], { queueList: songs, sectionSource: 'home-' + btn.getAttribute('data-home-play-all'), clearPriorityQueue: true });
+      });
+    });
+    mount.querySelectorAll('[data-home-song]').forEach(function (card) {
+      card.addEventListener('click', function () {
+        var from = card.getAttribute('data-home-from');
+        var songs = (state.homeSections && state.homeSections[from]) || [];
+        var song = songs.find(function (x) { return String(x.id) === card.getAttribute('data-home-song'); });
+        if (song) playSong(song, { queueList: songs, sectionSource: 'home-' + from });
+      });
+    });
+  }
+  async function fetchHomeSections(forceNetwork) {
+    if (state.homeSectionsLoading) return;
+    state.homeSectionsLoading = true;
+    try {
+      var cacheKey = 'home_sections_v1:' + String(currentUserId || 'guest');
+      var data = !forceNetwork ? await smartCacheReadJson(cacheKey, 120 * 1000) : null;
+      if (data && data.ok) { state.homeSections = data; renderHomeSections(); }
+      // Stale-while-revalidate: cached rows paint first, network refreshes behind them.
+      var fresh = null;
+      for (var attempt = 0; attempt < 2 && !fresh; attempt++) {
+        try {
+          var res = await fetch('/api/app/home', { headers: buildAuthHeaders() });
+          var parsed = await res.json().catch(function () { return null; });
+          if (res.ok && parsed && parsed.ok) fresh = parsed;
+        } catch (eFetch) {}
+        if (!fresh && attempt === 0) await new Promise(function (r) { setTimeout(r, 800); });
+      }
+      if (fresh) {
+        state.homeSections = fresh;
+        smartCacheWriteJson(cacheKey, fresh);
+        renderHomeSections();
+      } else if (!state.homeSections) {
+        var stale = await smartCacheReadJson(cacheKey, 0);
+        if (stale && stale.ok) { state.homeSections = stale; renderHomeSections(); }
+      }
+    } catch (e) {} finally { state.homeSectionsLoading = false; }
+  }
+  function ensureLyricsForCurrentSong() {
+    var song = state.currentSong;
+    if (!song) return;
+    if (state.lyricsLoadedForSongId != null && String(state.lyricsLoadedForSongId) === String(song.id)) return;
+    if (state.lastLyricsState === 'loading' && state.lyricsLoadedForSongId == null && state._lyricsRequestedForId === String(song.id)) return;
+    state._lyricsRequestedForId = String(song.id);
+    loadLyricsForSong(song);
+  }
   function renderDailyMixHeroCard() {
     var mount = document.getElementById('dailyMixHeroMount');
     if (!mount) return;
@@ -23179,12 +23290,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!song || song.id == null) return 'https://t.me/grovemusicbot';
     return 'https://t.me/grovemusicbot?startapp=song_' + encodeURIComponent(String(song.id));
   }
+  function isChannelSongForShare(song) {
+    return Boolean(song && Number(song.channel_msg_id) > 0);
+  }
+  function buildSongShareText(song, link) {
+    var meta = song ? ((song.artist ? song.artist + ' - ' : '') + (song.title || '')) : '';
+    return (meta ? ('🎵 ' + meta + '\n') : '') + t('shareCaption') + (link ? ('\n' + link) : '');
+  }
   function openShareSongSheet(song) {
     if (!song) return;
+    if (!isChannelSongForShare(song)) { showToast(t('sharePrivateBlocked'), '🔒'); return; }
     state.shareTargetSong = song;
     var link = buildSongDeepLink(song);
     var titleEl = document.getElementById('shareSongSheetTitle');
-    if (titleEl) titleEl.textContent = song.title || t('shareSongTitle');
+    if (titleEl) titleEl.textContent = ((song.artist ? song.artist + ' - ' : '') + (song.title || '')) || t('shareSongTitle');
     var previewEl = document.getElementById('shareSongLinkPreview');
     if (previewEl) previewEl.textContent = link;
     openSheet('shareSongSheet');
@@ -23203,14 +23322,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   if (shareCopyBtnEl) {
     shareCopyBtnEl.addEventListener('click', async function () {
       var target = state.shareTargetSong || state.currentSong;
+      if (!isChannelSongForShare(target)) { showToast(t('sharePrivateBlocked'), '🔒'); return; }
       var link = buildSongDeepLink(target);
+      var copyText = buildSongShareText(target, link);
       closeSheet('shareSongSheet');
       try {
         if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-          await navigator.clipboard.writeText(link);
+          await navigator.clipboard.writeText(copyText);
         } else {
           var ta = document.createElement('textarea');
-          ta.value = link;
+          ta.value = copyText;
           ta.style.position = 'fixed';
           ta.style.opacity = '0';
           document.body.appendChild(ta);
@@ -23229,9 +23350,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   if (shareForwardBtnEl) {
     shareForwardBtnEl.addEventListener('click', function () {
       var target = state.shareTargetSong || state.currentSong;
+      if (!isChannelSongForShare(target)) { showToast(t('sharePrivateBlocked'), '🔒'); return; }
       var link = buildSongDeepLink(target);
-      var metaText = target ? ((target.artist ? target.artist + ' - ' : '') + (target.title || '')) : '';
-      var shareText = (metaText ? ('🎵 ' + metaText + '\n') : '') + t('shareCaption');
+      var shareText = buildSongShareText(target, '');
       var tgShareUrl = 'https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent(shareText);
       closeSheet('shareSongSheet');
       if (TG && typeof TG.openTelegramLink === 'function') TG.openTelegramLink(tgShareUrl);
@@ -23922,6 +24043,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   function applyGlobalSearchUpdate(val) {
     state.query = val;
+    if (typeof renderHomeSections === 'function') renderHomeSections();
     renderFavoritesTab();
     renderPlaylistsTab();
     renderQueueTab();
@@ -23951,6 +24073,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       document.querySelectorAll('.chip').forEach(function (c) { c.classList.remove('active'); });
       ch.classList.add('active');
       state.genre = ch.getAttribute('data-genre') || 'channel';
+      if (typeof renderHomeSections === 'function') renderHomeSections();
       try {
         var bar = document.getElementById('chipsBar');
         var chipRect = ch.getBoundingClientRect();
@@ -23966,6 +24089,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   document.getElementById('refreshBtn').addEventListener('click', async function () {
     showToast(t('refreshing'), '↻');
+    if (typeof fetchHomeSections === 'function') fetchHomeSections(true);
     await smartCacheDeletePrefix('songs:');
     await smartCacheDeletePrefix('songs_index:');
     await smartCacheDeletePrefix('songs_v2:');
@@ -24292,13 +24416,26 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           d = await smartCacheReadJson(songKey, 6 * 3600 * 1000);
         }
         if (!d || !d.ok || !d.song) {
-          var res = await fetch('/api/app/song?id=' + encodeURIComponent(String(targetSongId)), {
-            cache: 'no-store',
-            headers: buildAuthHeaders()
-          });
-          if (!res.ok) return;
-          d = await res.json();
+          for (var dlAttempt = 0; dlAttempt < 2 && (!d || !d.ok || !d.song); dlAttempt++) {
+            try {
+              var res = await fetch('/api/app/song?id=' + encodeURIComponent(String(targetSongId)), {
+                cache: 'no-store',
+                headers: buildAuthHeaders()
+              });
+              if (res.status === 404) break;
+              if (res.ok) d = await res.json().catch(function () { return null; });
+            } catch (eDl) {}
+            if ((!d || !d.ok || !d.song) && dlAttempt === 0) {
+              await new Promise(function (r) { setTimeout(r, 900); });
+            }
+          }
           if (d && d.ok && d.song) smartCacheWriteJson(songKey, d);
+          else {
+            // Deep-link failure never blocks the library; user can retry from the list.
+            window.__groveDeepLinkActive = false;
+            showToast(t('loadError'), '⚠️');
+            return;
+          }
         } else {
           smartCacheWriteJson(songKey, d);
         }
@@ -24436,6 +24573,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       guideStepPillEl.textContent = (guideStepIdx + 1) + ' / ' + total;
     }
     if (guideDotsEl) {
+      if (guideDotsEl.children.length !== total) {
+        guideDotsEl.innerHTML = '';
+        for (var gd = 0; gd < total; gd++) {
+          var dotEl = document.createElement('span');
+          dotEl.className = 'guide-dot';
+          guideDotsEl.appendChild(dotEl);
+        }
+      }
       guideDotsEl.querySelectorAll('.guide-dot').forEach(function (dot, i) {
         dot.classList.toggle('active', i === guideStepIdx);
       });
@@ -24569,6 +24714,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       keepExistingDuringRefresh: hasCachedSongs
     });
     var initialMixPromise = fetchDailyMix(false);
+    fetchHomeSections(false);
     Promise.resolve(initialLoadPromise).finally(function () {
       requestAnimationFrame(function () { if (songsMount) songsMount.classList.remove('grove-section-booting'); });
     });
@@ -24798,9 +24944,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       document.querySelectorAll('.song-item').forEach(function (el) {
         el.classList.toggle('playing', el.dataset.id === String(parsed.song.id));
       });
-      if (typeof loadLyricsForSong === 'function') {
-        try { loadLyricsForSong(parsed.song); } catch (eLyr) {}
-      }
+      // Lyrics load lazily via openFullPlayer/lyrics view, not on snapshot restore.
       if (parsed.activeTab && parsed.activeTab !== state.activeTab && (parsed.activeTab !== 'tabMySongs' || hasMemberFeatureAccess())) {
         var tabBtn = document.querySelector('.nav-item[data-tab="' + parsed.activeTab + '"]');
         if (tabBtn) tabBtn.click();
@@ -24815,7 +24959,35 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     } catch (e) {}
   }
 
+  var _nextPrefetchKey = '';
+  function prefetchNextTrackLight() {
+    try {
+      var queue = Array.isArray(state.queue) && state.queue.length ? state.queue : state.sectionQueue;
+      if (!Array.isArray(queue) || !state.currentSong) return;
+      var idx = queue.findIndex(function (x) { return isSameSong(x, state.currentSong); });
+      var next = idx >= 0 ? queue[idx + 1] : null;
+      if (!next || next.id == null) return;
+      var key = String(state.currentSong.id) + '>' + String(next.id);
+      if (_nextPrefetchKey === key) return;
+      _nextPrefetchKey = key;
+      // Cover/metadata warm-up is safe for everyone; never download audio.
+      var cover = resolveSongCoverSrc(next);
+      if (cover) { var im = new Image(); im.decoding = 'async'; im.src = cover; }
+      // Stream-token prefetch ONLY for members/admins: for guests, issuing a
+      // token consumes one of the 10 daily preview tracks.
+      if ((state.isMember || state.isAdmin) && !next.stream_url) {
+        fetch('/api/app/stream-token', {
+          method: 'POST', cache: 'no-store',
+          headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ songId: next.id })
+        }).then(function (r) { return r.json().catch(function () { return null; }); })
+          .then(function (d) { if (d && d.ok && d.streamUrl) next.stream_url = d.streamUrl; })
+          .catch(function () {});
+      }
+    } catch (e) {}
+  }
   if (audio) {
+    audio.addEventListener('play', function () { setTimeout(prefetchNextTrackLight, 1200); });
     audio.addEventListener('timeupdate', function () { saveActivePlaybackSnapshot(false); });
     audio.addEventListener('pause', function () { saveActivePlaybackSnapshot(true); });
     audio.addEventListener('play', function () { saveActivePlaybackSnapshot(true); });
@@ -24966,4 +25138,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   } catch (e) {}
   var oldErr = document.getElementById('groveBootError');
   if (oldErr) oldErr.remove();
+  var bootLoadingEl = document.getElementById('groveBootLoading');
+  if (bootLoadingEl) bootLoadingEl.remove();
 })();`;

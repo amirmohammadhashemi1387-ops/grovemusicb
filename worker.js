@@ -747,7 +747,7 @@ function channelKeyboard(appUrl, songKey, hasVersions, songRowId = null) {
     ? ('https://t.me/' + BOT_USERNAME + '?startapp=song_' + Number(songRowId))
     : MINI_LINK;
   const kb = [
-    [btn('📢 Join', { url: 'https://t.me/' + CHANNEL_USERNAME }, 'success'), btn('🟣 Mini Player', { url: miniTarget }, 'primary')]
+    [btn('📢 Join', { url: 'https://t.me/' + CHANNEL_USERNAME }, 'success'), btn((songRowId != null && Number(songRowId) > 0) ? '▶ پخش این آهنگ' : '🟣 Mini Player', { url: miniTarget }, 'primary')]
   ];
   if (hasVersions && songKey) {
     kb.push([btn(T.en.other_versions, { url: 'https://t.me/' + BOT_USERNAME + '?start=ver_' + songKey }, 'success')]);
@@ -4422,6 +4422,12 @@ async function handleAudioMessage(m, origin, env) {
 async function publishPending(postData, env) {
   if (postData.isVideo) {
     const { fileId, caption, origin, targetMsgId } = postData;
+    if (!postData.rowId && targetMsgId) {
+      try {
+        const linked = await env.MY_DB.prepare('SELECT rowid AS id FROM songs WHERE channel_msg_id=? LIMIT 1').bind(Number(targetMsgId)).first();
+        if (linked && linked.id) postData.rowId = Number(linked.id);
+      } catch (e) {}
+    }
     const ap = {
       chat_id: CHANNEL_ID,
       video: fileId,
@@ -4866,18 +4872,18 @@ async function handleTextCommand(m, origin, env, ctx = null) {
       const mMatch = text.match(/\/(\d+)\/?$/);
       if (mMatch) {
         targetMsgId = parseInt(mMatch[1]);
-        song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs WHERE channel_msg_id = ? LIMIT 1').bind(targetMsgId).first();
+        song = await env.MY_DB.prepare('SELECT rowid AS id, file_id, artist, title FROM songs WHERE channel_msg_id = ? LIMIT 1').bind(targetMsgId).first();
       }
       postLink = text.trim();
     }
 
     if (!song) {
       if (text.includes('t.me/') || text.length < 3) {
-        song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs ORDER BY rowid DESC LIMIT 1').first();
+        song = await env.MY_DB.prepare('SELECT rowid AS id, file_id, artist, title FROM songs ORDER BY rowid DESC LIMIT 1').first();
       } else {
-        song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs WHERE lower(title) LIKE ? OR lower(artist) LIKE ? LIMIT 1').bind('%' + text.toLowerCase() + '%', '%' + text.toLowerCase() + '%').first();
+        song = await env.MY_DB.prepare('SELECT rowid AS id, file_id, artist, title FROM songs WHERE lower(title) LIKE ? OR lower(artist) LIKE ? LIMIT 1').bind('%' + text.toLowerCase() + '%', '%' + text.toLowerCase() + '%').first();
         if (!song) {
-          song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs ORDER BY rowid DESC LIMIT 1').first();
+          song = await env.MY_DB.prepare('SELECT rowid AS id, file_id, artist, title FROM songs ORDER BY rowid DESC LIMIT 1').first();
         }
       }
     }
@@ -4889,7 +4895,7 @@ async function handleTextCommand(m, origin, env, ctx = null) {
     await clearState(chatId, env);
 
     const videoCaption = `<blockquote>#edit</blockquote>\n🎵 <a href="${postLink}"><b>Music | ${escapeHtml(song.artist)} - ${escapeHtml(song.title)}</b></a>\n\n🖤 @${CHANNEL_USERNAME}`;
-    const postData = { isVideo: true, fileId, artist: song.artist, title: song.title, caption: videoCaption, origin, targetMsgId };
+    const postData = { isVideo: true, fileId, artist: song.artist, title: song.title, caption: videoCaption, origin, targetMsgId, rowId: (song && song.id) ? Number(song.id) : null };
     const pid = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     await env.MY_DB.prepare('INSERT INTO pending_posts(post_id,data) VALUES(?,?)').bind(pid, JSON.stringify(postData)).run();
 
@@ -5031,7 +5037,7 @@ async function handleTextCommand(m, origin, env, ctx = null) {
       const msgId = parseInt(mMatch[1]);
       let song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs WHERE channel_msg_id = ? LIMIT 1').bind(msgId).first();
       if (!song) {
-        song = await env.MY_DB.prepare('SELECT file_id, artist, title FROM songs ORDER BY rowid DESC LIMIT 1').first();
+        song = await env.MY_DB.prepare('SELECT rowid AS id, file_id, artist, title FROM songs ORDER BY rowid DESC LIMIT 1').first();
         if (song) {
           await env.MY_DB.prepare('UPDATE songs SET channel_msg_id=? WHERE file_id=?').bind(msgId, song.file_id).run();
         }
