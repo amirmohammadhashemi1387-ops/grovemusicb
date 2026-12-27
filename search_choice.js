@@ -809,6 +809,7 @@ export function createSearchChoice(deps) {
   async function maybeInterceptText(m, origin, env, senderIsAdmin) {
     try {
       if (!m || !m.chat || m.chat.type !== 'private') return false;
+      if (m.via_bot) return false; // inline result posted by a bot, not a typed name
       const text = String(m.text || '').trim();
       if (!text || text.startsWith('/') || text.length > 200) return false;
       if (!(await flagEnabled(env))) return false;
