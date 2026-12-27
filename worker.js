@@ -928,7 +928,7 @@ const clearState = (id, env) => env.MY_DB.prepare('UPDATE user_states SET state_
 // it is wrapped to avoid TDZ at instantiation time.
 const searchChoice = createSearchChoice({
   tgApi, tgApiForm, btn, escapeHtml, isAdminUser,
-  getState, setState, signAudioStreamToken,
+  getState, setState, clearState, signAudioStreamToken,
   handleAudioMessage,
   handleMySongsIncomingAudio: (m, env, origin) => handleMySongsIncomingAudio(m, env, origin),
   checkMembership: (id, env) => checkMembership(id, env),
@@ -5658,7 +5658,10 @@ async function handleTextCommand(m, origin, env, ctx = null) {
     if (text === t.help || text === '❓ راهنما' || text === '❓ Help' || text === '❓ Помощь' || text === '❓ المساعدة') {
       return tgApi('sendMessage', { chat_id: chatId, text: t.help_text, parse_mode: 'HTML', reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
     }
-    if (text === t.search_btn) return tgApi('sendMessage', { chat_id: chatId, text: t.search_prompt, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
+    if (text === t.search_btn) {
+      if (await searchChoice.maybePromptSearch(chatId, senderId, env)) return;
+      return tgApi('sendMessage', { chat_id: chatId, text: t.search_prompt, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
+    }
     if (text === labels.random || text === '/random') {
       const song = await env.MY_DB.prepare('SELECT * FROM songs WHERE channel_msg_id IS NOT NULL ORDER BY RANDOM() LIMIT 1').first();
       if (!song) return tgApi('sendMessage', { chat_id: chatId, text: t.random_empty, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
@@ -5711,7 +5714,10 @@ async function handleTextCommand(m, origin, env, ctx = null) {
         parse_mode: 'HTML'
       }, env);
     } else if (text.startsWith('/')) return;
-    else return performSearch(chatId, text, env, t, l, origin, m.chat.type === 'private', senderId);
+    else {
+      if (await searchChoice.maybeInterceptText(m, origin, env, false)) return;
+      return performSearch(chatId, text, env, t, l, origin, m.chat.type === 'private', senderId);
+    }
   }
 
   const st = await getState(chatId, env);
@@ -5961,6 +5967,7 @@ async function handleTextCommand(m, origin, env, ctx = null) {
     }, env);
   }
   if (text === t.search_btn) {
+    if (await searchChoice.maybePromptSearch(chatId, senderId, env)) return;
     return send(t.search_prompt);
   }
   if (text === menuLabels.random) {
@@ -6341,6 +6348,7 @@ async function handleTextCommand(m, origin, env, ctx = null) {
     return send(`✅ آهنگ <b>${escapeHtml(songToDelete.artist)} - ${escapeHtml(songToDelete.title)}</b> با موفقیت کامل از دیتابیس حذف شد.`);
   }
 
+  if (await searchChoice.maybeInterceptText(m, origin, env, isAdmin)) return;
   return performSearch(chatId, text, env, t, l, origin, m.chat.type === 'private', senderId);
 }
 
@@ -6457,6 +6465,7 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
 
   if (data === 'start_search') {
     await ack();
+    if (await searchChoice.maybePromptSearch(chatId, actorId, env)) return;
     return tgApi('sendMessage', { chat_id: chatId, text: t.search_prompt, reply_markup: await welcomeKeyboard(l, origin, chatId, env) }, env);
   }
 
@@ -7468,6 +7477,8 @@ export async function handleBotRequest(req, env, ctx = null) {
       } else if (m.text) {
         await handleTextCommand(m, origin, env, ctx);
       }
+    } else if (update.inline_query) {
+      await searchChoice.handleInlineQuery(update.inline_query, origin, env);
     } else if (update.callback_query) {
       await handleCallbackQuery(update.callback_query, origin, env, ctx);
     } else if (update.chat_member) {
@@ -7667,18 +7678,18 @@ export async function ensureWebhookForCurrentToken(env) {
   const tokenHash = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
   let stored = '';
   try {
-    const row = await env.MY_DB.prepare("SELECT value FROM settings WHERE key='webhook_token_hash'").first();
+    const row = await env.MY_DB.prepare("SELECT value FROM settings WHERE key='webhook_token_hash_v2'").first();
     stored = row && row.value ? String(row.value) : '';
   } catch (e) {}
   if (stored === tokenHash) return { unchanged: true };
   const res = await tgApi('setWebhook', {
     url: 'https://grovemusicb.numberpey1.workers.dev/',
     secret_token: env.TELEGRAM_WEBHOOK_SECRET || undefined,
-    allowed_updates: ['message', 'channel_post', 'callback_query', 'chat_member', 'my_chat_member'],
+    allowed_updates: ['message', 'channel_post', 'callback_query', 'inline_query', 'chat_member', 'my_chat_member'],
     drop_pending_updates: false,
   }, env);
   if (!res || res.ok !== true) throw new Error('setWebhook not ok');
-  await env.MY_DB.prepare("INSERT INTO settings(key,value) VALUES('webhook_token_hash',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tokenHash).run();
+  await env.MY_DB.prepare("INSERT INTO settings(key,value) VALUES('webhook_token_hash_v2',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tokenHash).run();
   try {
     const info = await tgApi('getWebhookInfo', {}, env);
     const r = (info && info.result) || {};

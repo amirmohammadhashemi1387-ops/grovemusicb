@@ -58,6 +58,18 @@ const STR = {
     cooldown: w => '⏳ چند ثانیه صبر کن؛ ' + w + ' ثانیه دیگه دوباره امتحان کن.',
     already_done: '⏳ این انتخاب قبلاً انجام شده یا منقضی شده.',
     preparing: 'در حال آماده‌سازی…', search_started: '🔍 جستجو شروع شد…',
+    menu_prompt: q => '🔍 برای «<b>' + q + '</b>» چی بگردم؟',
+    search_track: 'جستجوی ترک 🎧', search_album: 'جستجوی آلبوم 💿',
+    search_playlist: 'جستجوی پلی‌لیست 📁', search_artist: 'جستجوی خواننده 👤',
+    prompt_name: '🔍 اسم آهنگ، آلبوم، پلی‌لیست یا خواننده رو بفرست:',
+    searching: '🔍 در حال جستجو…', no_results: '❌ نتیجه‌ای پیدا نشد.',
+    tracks_header: q => '🎵 نتیجه‌ها برای «<b>' + q + '</b>»؛ روی هرکدوم بزنی دقیقاً همون فایل فرستاده می‌شه:',
+    albums_header: q => '💿 آلبوم‌های «<b>' + q + '</b>»:',
+    artists_header: q => '👤 خواننده‌های «<b>' + q + '</b>»:',
+    playlists_header: q => '📁 پلی‌لیست‌های «<b>' + q + '</b>»:',
+    collection_header: n => '🎵 آهنگ‌های «<b>' + n + '</b>»؛ روی هرکدوم بزنی دقیقاً همون فایل فرستاده می‌شه:',
+    download_btn: '⬇️ دانلود', open_tracks: '🎵 دیدن آهنگ‌ها',
+    join_pm: '📢 اول عضو کانال شو', type_to_search: '🔍 اسم رو بنویس…',
     error: '⚠️ خطا پیش اومد.'
   },
   en: {
@@ -81,6 +93,18 @@ const STR = {
     cooldown: w => '⏳ Please wait; try again in ' + w + ' seconds.',
     already_done: '⏳ This choice was already made or has expired.',
     preparing: 'Preparing…', search_started: '🔍 Search started…',
+    menu_prompt: q => '🔍 What should I search for «<b>' + q + '</b>»?',
+    search_track: 'Search track 🎧', search_album: 'Search album 💿',
+    search_playlist: 'Search playlist 📁', search_artist: 'Search artist 👤',
+    prompt_name: '🔍 Send a track, album, playlist or artist name:',
+    searching: '🔍 Searching…', no_results: '❌ No results found.',
+    tracks_header: q => '🎵 Results for «<b>' + q + '</b>»; tap one and exactly that file will be sent:',
+    albums_header: q => '💿 Albums for «<b>' + q + '</b>»:',
+    artists_header: q => '👤 Artists for «<b>' + q + '</b>»:',
+    playlists_header: q => '📁 Playlists for «<b>' + q + '</b>»:',
+    collection_header: n => '🎵 Tracks of «<b>' + n + '</b>»; tap one and exactly that file will be sent:',
+    download_btn: '⬇️ Download', open_tracks: '🎵 View tracks',
+    join_pm: '📢 Join the channel first', type_to_search: '🔍 Type a name…',
     error: '⚠️ Something went wrong.'
   },
   ru: {
@@ -104,6 +128,18 @@ const STR = {
     cooldown: w => '⏳ Подождите; попробуйте через ' + w + ' с.',
     already_done: '⏳ Выбор уже сделан или истёк.',
     preparing: 'Подготовка…', search_started: '🔍 Поиск начался…',
+    menu_prompt: q => '🔍 Что искать по «<b>' + q + '</b>»?',
+    search_track: 'Найти трек 🎧', search_album: 'Найти альбом 💿',
+    search_playlist: 'Найти плейлист 📁', search_artist: 'Найти исполнителя 👤',
+    prompt_name: '🔍 Отправьте название трека, альбома, плейлиста или исполнителя:',
+    searching: '🔍 Ищу…', no_results: '❌ Ничего не найдено.',
+    tracks_header: q => '🎵 Результаты для «<b>' + q + '</b>»; нажмите — придёт именно этот файл:',
+    albums_header: q => '💿 Альбомы для «<b>' + q + '</b>»:',
+    artists_header: q => '👤 Исполнители для «<b>' + q + '</b>»:',
+    playlists_header: q => '📁 Плейлисты для «<b>' + q + '</b>»:',
+    collection_header: n => '🎵 Треки «<b>' + n + '</b>»; нажмите — придёт именно этот файл:',
+    download_btn: '⬇️ Скачать', open_tracks: '🎵 Показать треки',
+    join_pm: '📢 Сначала вступите в канал', type_to_search: '🔍 Введите название…',
     error: '⚠️ Что-то пошло не так.'
   },
   ar: {
@@ -127,6 +163,18 @@ const STR = {
     cooldown: w => '⏳ انتظر قليلاً؛ حاول بعد ' + w + ' ثانية.',
     already_done: '⏳ تم هذا الاختيار أو انتهت صلاحيته.',
     preparing: 'جارٍ التحضير…', search_started: '🔍 بدأ البحث…',
+    menu_prompt: q => '🔍 ماذا أبحث عن «<b>' + q + '</b>»؟',
+    search_track: 'بحث عن مقطع 🎧', search_album: 'بحث عن ألبوم 💿',
+    search_playlist: 'بحث عن قائمة 📁', search_artist: 'بحث عن فنان 👤',
+    prompt_name: '🔍 أرسل اسم مقطع أو ألبوم أو قائمة أو فنان:',
+    searching: '🔍 جارٍ البحث…', no_results: '❌ لم توجد نتائج.',
+    tracks_header: q => '🎵 نتائج «<b>' + q + '</b>»؛ اضغط وسيصلك هذا الملف بالضبط:',
+    albums_header: q => '💿 ألبومات «<b>' + q + '</b>»:',
+    artists_header: q => '👤 فنانون «<b>' + q + '</b>»:',
+    playlists_header: q => '📁 قوائم «<b>' + q + '</b>»:',
+    collection_header: n => '🎵 مقاطع «<b>' + n + '</b>»؛ اضغط وسيصلك هذا الملف بالضبط:',
+    download_btn: '⬇️ تنزيل', open_tracks: '🎵 عرض المقاطع',
+    join_pm: '📢 انضم إلى القناة أولاً', type_to_search: '🔍 اكتب اسماً…',
     error: '⚠️ حدث خطأ.'
   }
 };
@@ -159,7 +207,7 @@ function fmtDuration(durationMs) {
 export function createSearchChoice(deps) {
   const {
     tgApi, tgApiForm, btn, escapeHtml, isAdminUser,
-    getState, setState, signAudioStreamToken,
+    getState, setState, clearState, signAudioStreamToken,
     handleAudioMessage, handleMySongsIncomingAudio,
     checkMembership, sendForceJoin, getUserLang, T
   } = deps;
@@ -516,7 +564,7 @@ export function createSearchChoice(deps) {
   }
   function resultsText(session, page, lang) {
     const idf = session.identified || {};
-    let text = str(lang).results_header(
+    let text = session.header || str(lang).results_header(
       escapeHtml(idf.artist || ''), escapeHtml(idf.title || ''));
     const pages = pageCount(session.results);
     if (pages > 1) text += '\n(' + (clampPage(page, session.results) + 1) + '/' + pages + ')';
@@ -543,8 +591,10 @@ export function createSearchChoice(deps) {
         { callback_data: 'sc:page:' + resultsId + ':' + (p + 1) }, 'primary'));
       if (nav.length) rows.push(nav);
     }
-    const primary = primaryButton(session.draftId, session.isAdmin !== false,
-      session.kind, lang);
+    const primary = session.draftId
+      ? primaryButton(session.draftId, session.isAdmin !== false,
+          session.kind, lang)
+      : null;
     if (primary) rows.push([primary]);
     return rows;
   }
@@ -708,6 +758,260 @@ export function createSearchChoice(deps) {
     }
   }
 
+  // ---- Text search type menu + inline search (.trk/.alb/.ply/.art) -------
+  // Plain text name -> 2x2 menu; buttons open inline search in this
+  // chat prefilled with the name (DeezLoad style). Inline results carry
+  // cover thumbnails; tapping one posts a message with a Download /
+  // View-tracks button bound to the stored session snapshot.
+  const INLINE_PREFIX = { track: '.trk ', album: '.alb ', playlist: '.ply ', artist: '.art ' };
+
+  function menuKeyboard(query, lang) {
+    const L = str(lang);
+    const q = String(query || '').trim();
+    const mk = (label, type) => btn(label, {
+      switch_inline_query_current_chat: INLINE_PREFIX[type] + q
+    }, 'primary');
+    return { inline_keyboard: [
+      [mk(L.search_track, 'track'), mk(L.search_album, 'album')],
+      [mk(L.search_playlist, 'playlist'), mk(L.search_artist, 'artist')]
+    ] };
+  }
+
+  async function sendMenu(chatId, query, lang, env, replyTo) {
+    await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: str(lang).menu_prompt(escapeHtml(query)),
+      parse_mode: 'HTML',
+      reply_to_message_id: replyTo || undefined,
+      reply_markup: menuKeyboard(query, lang)
+    }, env);
+  }
+
+  // Welcome Search button: prompt for a name; next text shows the menu.
+  async function maybePromptSearch(chatId, senderId, env) {
+    try {
+      if (!(await flagEnabled(env))) return false;
+      if (!(await membershipOk(senderId, env))) {
+        if (sendForceJoin) await sendForceJoin(chatId, env);
+        return true;
+      }
+      const lang = await langOf(chatId, env);
+      if (setState) await setState(chatId, 'sc_awaiting_query', '', env);
+      await tgApi('sendMessage', {
+        chat_id: chatId, text: str(lang).prompt_name,
+        reply_markup: menuKeyboard('', lang)
+      }, env);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  // Plain text name in private chat -> type menu (no Mini App search).
+  async function maybeInterceptText(m, origin, env, senderIsAdmin) {
+    try {
+      if (!m || !m.chat || m.chat.type !== 'private') return false;
+      const text = String(m.text || '').trim();
+      if (!text || text.startsWith('/') || text.length > 200) return false;
+      if (!(await flagEnabled(env))) return false;
+      const state = await getState(m.chat.id, env);
+      if (state && state.state_type && state.state_type !== 'sc_awaiting_query') {
+        return false; // another flow consumes this text
+      }
+      const senderId = Number((m.from && m.from.id) || m.chat.id);
+      if (!senderIsAdmin && !(await membershipOk(senderId, env))) {
+        if (sendForceJoin) await sendForceJoin(m.chat.id, env);
+        return true;
+      }
+      if (state && state.state_type === 'sc_awaiting_query' && clearState) {
+        try { await clearState(m.chat.id, env); } catch (e) {}
+      }
+      const lang = await langOf(m.chat.id, env);
+      const queryId = newId();
+      await settingSet(env, 'sc_query_' + queryId, JSON.stringify({
+        userId: senderId, chatId: m.chat.id, query: text, lang,
+        createdAt: now()
+      }));
+      await sendMenu(m.chat.id, text, lang, env, m.message_id);
+      return true;
+    } catch (e) {
+      console.error('search_choice text intercept error:', e && e.message ? e.message : e);
+      return false;
+    }
+  }
+
+  async function backendJson(env, path, payload, timeoutMs) {
+    const r = await backendPost(env, path, payload, timeoutMs || 60000);
+    const data = await r.json().catch(() => null);
+    if (!r.ok || !data || data.ok !== true) return null;
+    return data;
+  }
+
+  async function storeResultsSession(env, userId, chatId, results, header, lang) {
+    const resultsId = newId();
+    await settingSet(env, 'sc_results_' + resultsId, JSON.stringify({
+      userId, adminId: userId, isAdmin: isAdminUser(userId), chatId,
+      draftId: null, kind: 'text', header, results, lang,
+      createdAt: now()
+    }));
+    return resultsId;
+  }
+
+  async function sendTrackList(env, chatId, userId, results, header, lang) {
+    const resultsId = await storeResultsSession(env, userId, chatId, results, header, lang);
+    const session = { draftId: null, kind: 'text', isAdmin: isAdminUser(userId), header, results, lang };
+    await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: resultsText(session, 0, lang),
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: resultsRows(session, resultsId, 0, lang) }
+    }, env);
+    return resultsId;
+  }
+
+  const CATALOG = {
+    album: { search: '/search-albums', tracks: '/album-tracks', idKey: 'album_id' },
+    artist: { search: '/search-artists', tracks: '/artist-tracks', idKey: 'artist_id' },
+    playlist: { search: '/search-playlists', tracks: '/playlist-tracks', idKey: 'playlist_id' }
+  };
+
+  // Open album/artist/playlist -> its tracks as download buttons.
+  async function doOpen(cq, catId, index, env) {
+    const chatId = cq.message.chat.id;
+    const raw = await settingGet(env, 'sc_cat_' + catId);
+    let session = null;
+    try { session = raw ? JSON.parse(raw) : null; } catch (e) { session = null; }
+    const lang = await langOf(chatId, env, session && session.lang);
+    const L = str(lang);
+    if (!session || now() - Number(session.createdAt || 0) > RESULTS_TTL_MS) {
+      await tgApi('sendMessage', { chat_id: chatId, text: L.expired }, env);
+      return;
+    }
+    if (Number(session.userId) !== Number(cq.from.id)) return;
+    if (!(await membershipOk(cq.from.id, env))) {
+      if (sendForceJoin) await sendForceJoin(chatId, env);
+      return;
+    }
+    const item = (session.items || [])[index];
+    const spec = CATALOG[session.type];
+    if (!item || !spec) return;
+    await tgApi('sendMessage', { chat_id: chatId, text: L.searching }, env);
+    const data = await backendJson(env, spec.tracks,
+      { [spec.idKey]: item[spec.idKey], limit: SEARCH_LIMIT });
+    const results = data && Array.isArray(data.results) ? data.results : [];
+    if (!results.length) {
+      await tgApi('sendMessage', { chat_id: chatId, text: L.no_results }, env);
+      return;
+    }
+    const name = item.title || item.name || session.query || '';
+    await sendTrackList(env, chatId, cq.from.id, results,
+      L.collection_header(escapeHtml(name)), lang);
+  }
+
+  function parseInlineQuery(raw) {
+    const text = String(raw || '').trim();
+    const m = text.match(/^\.(trk|alb|ply|art)\b\s*(.*)$/i);
+    if (!m) return { type: 'track', query: text };
+    const type = { trk: 'track', alb: 'album', ply: 'playlist', art: 'artist' }[m[1].toLowerCase()];
+    return { type, query: (m[2] || '').trim() };
+  }
+
+  function inlineArticle(id, title, description, thumb, messageText, keyboard) {
+    const article = {
+      type: 'article', id: String(id), title: String(title || '').slice(0, 120),
+      description: String(description || '').slice(0, 200),
+      input_message_content: { message_text: messageText, parse_mode: 'HTML' },
+      reply_markup: { inline_keyboard: keyboard }
+    };
+    if (thumb && String(thumb).startsWith('https://')) article.thumb_url = thumb;
+    return article;
+  }
+
+  async function handleInlineQuery(iq, origin, env) {
+    const userId = Number(iq.from && iq.from.id);
+    const lang = await langOf(userId, env);
+    const L = str(lang);
+    const answer = (results, extra) => tgApi('answerInlineQuery', Object.assign({
+      inline_query_id: iq.id, results, cache_time: 30, is_personal: true
+    }, extra || {}), env).catch(() => {});
+    try {
+      if (!(await flagEnabled(env))) return answer([]);
+      if (!(await membershipOk(userId, env))) {
+        return answer([], { switch_pm_text: L.join_pm, switch_pm_parameter: 'join' });
+      }
+      const { type, query } = parseInlineQuery(iq.query);
+      if (!query) {
+        return answer([], { switch_pm_text: L.type_to_search, switch_pm_parameter: 'search' });
+      }
+      const cacheKey = 'sc_inline_' + hashKey(type + '|' + query.toLowerCase());
+      let data = null;
+      try {
+        const cached = await settingGet(env, cacheKey);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (now() - Number(parsed.at || 0) < 5 * 60 * 1000) data = parsed.data;
+        }
+      } catch (e) { data = null; }
+      if (!data) {
+        if (type === 'track') {
+          data = await backendJson(env, '/search', {
+            query, sources: ['spotify', 'ytmusic', 'soundcloud'], limit: SEARCH_LIMIT
+          });
+        } else {
+          data = await backendJson(env, CATALOG[type].search,
+            { query, limit: SEARCH_LIMIT });
+        }
+        if (data) {
+          try {
+            await settingSet(env, cacheKey, JSON.stringify({ at: now(), data }));
+          } catch (e) {}
+        }
+      }
+      const items = data && Array.isArray(data.results) ? data.results.slice(0, 20) : [];
+      if (!items.length) return answer([]);
+
+      if (type === 'track') {
+        const resultsId = await storeResultsSession(env, userId, userId, items,
+          L.tracks_header(escapeHtml(query)), lang);
+        return answer(items.map((res, i) => inlineArticle(
+          't' + i, res.title || '🎵',
+          'Artist: ' + (res.artist || '-') + '\nAlbum: ' + (res.album || '-'),
+          res.cover_url,
+          '🎵 <b>' + escapeHtml([res.artist, res.title].filter(Boolean).join(' - ')) + '</b>'
+            + (res.album ? '\n💿 ' + escapeHtml(res.album) : ''),
+          [[btn(L.download_btn, { callback_data: 'sc:dl:' + resultsId + ':' + i }, 'success')]]
+        )));
+      }
+
+      const catId = newId();
+      await settingSet(env, 'sc_cat_' + catId, JSON.stringify({
+        userId, type, query, items, lang, createdAt: now()
+      }));
+      return answer(items.map((item, i) => {
+        let title, desc, msg;
+        if (type === 'album') {
+          title = item.title || '💿';
+          desc = 'Artist: ' + (item.artist || '-')
+            + (item.year ? '\nYear: ' + item.year : '')
+            + (item.track_count ? '\nTracks: ' + item.track_count : '');
+          msg = '💿 <b>' + escapeHtml([item.artist, item.title].filter(Boolean).join(' - ')) + '</b>';
+        } else if (type === 'artist') {
+          title = item.name || '👤';
+          desc = item.genre ? 'Genre: ' + item.genre : '';
+          msg = '👤 <b>' + escapeHtml(item.name || '') + '</b>';
+        } else {
+          title = item.title || '📁';
+          desc = 'Owner: ' + (item.owner || '-')
+            + (item.track_count ? '\nTracks: ' + item.track_count : '');
+          msg = '📁 <b>' + escapeHtml(item.title || '') + '</b>';
+        }
+        return inlineArticle(type[0] + i, title, desc, item.cover_url, msg,
+          [[btn(L.open_tracks, { callback_data: 'sc:open:' + catId + ':' + i }, 'success')]]);
+      }));
+    } catch (e) {
+      console.error('search_choice inline error:', e && e.message ? e.message : e);
+      return answer([]);
+    }
+  }
+
   // ---- Callback routing ('sc:' prefix, owner-only, always ack) -------------
   async function handleCallback(cq, origin, env) {
     const ack = (txt, alert) => tgApi('answerCallbackQuery', {
@@ -760,6 +1064,12 @@ export function createSearchChoice(deps) {
         return true;
       }
 
+      if (action === 'open') {
+        await ack();
+        await doOpen(cq, parts[2] || '', Number(parts[3]), env);
+        return true;
+      }
+
       if (action === 'dl') {
         await ack('⬇️');
         await doDownload(cq, parts[2] || '', Number(parts[3]), env);
@@ -775,5 +1085,5 @@ export function createSearchChoice(deps) {
     }
   }
 
-  return { maybeInterceptMedia, handleCallback, flagEnabled };
+  return { maybeInterceptMedia, maybeInterceptText, maybePromptSearch, handleCallback, handleInlineQuery, flagEnabled };
 }
