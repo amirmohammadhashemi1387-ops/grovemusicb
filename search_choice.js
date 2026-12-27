@@ -267,7 +267,8 @@ export function createSearchChoice(deps) {
     tgApi, tgApiForm, btn, escapeHtml, isAdminUser,
     getState, setState, clearState, signAudioStreamToken,
     handleAudioMessage, handleMySongsIncomingAudio,
-    checkMembership, sendForceJoin, getUserLang, T, buildMiniAppUrl
+    checkMembership, sendForceJoin, getUserLang, T, buildMiniAppUrl,
+    saveSongToIndex
   } = deps;
   const fetchFn = deps.fetchFn || ((...args) => fetch(...args));
   const now = deps.now || (() => Date.now());
@@ -564,9 +565,7 @@ export function createSearchChoice(deps) {
   async function offerPostAgain(env, draft, draftId, text) {
     await resetDraftPending(env, draftId);
     const lang = await langOf(draft.chatId, env, draft.lang);
-    const primary = primaryButton(draftId, draft.isAdmin !== false, draft.kind, lang);
-    const button = primary ||
-      btn(str(lang).search, { callback_data: 'sc:search:' + draftId }, 'success');
+    const button = btn(str(lang).search, { callback_data: 'sc:search:' + draftId }, 'success');
     await tgApi('sendMessage', {
       chat_id: draft.chatId,
       text,
@@ -714,11 +713,7 @@ export function createSearchChoice(deps) {
       ]);
       rows.push([btn(L.back_btn, { callback_data: 'sc:back:' + resultsId }, 'danger')]);
     }
-    const primary = session.draftId
-      ? primaryButton(session.draftId, session.isAdmin !== false,
-          session.kind, lang)
-      : null;
-    if (primary) rows.push([primary]);
+    // No post row in results (Lyc): post choice only at media intercept.
     return rows;
   }
 
@@ -825,6 +820,10 @@ export function createSearchChoice(deps) {
     const cacheKey = 'sc_cache_' + hashKey(snapshot.result_id);
     const cachedFileId = await settingGet(env, cacheKey).catch(() => null);
     if (cachedFileId) {
+      // Index first (file_id known) so the cover card button can
+      // deep-link straight to this song in the mini player.
+      if (o.onFileId) { try { await o.onFileId(cachedFileId); } catch (e) {} }
+      if (o.beforeSend) { try { await o.beforeSend(); } catch (e) {} }
       if (o.inline) return { ok: true, fileId: cachedFileId, cached: true };
       try {
         const sent = await tgApi('sendAudio', {
@@ -883,6 +882,8 @@ export function createSearchChoice(deps) {
       fields.thumbnail = 'attach://thumbnail';
       extraFiles = { thumbnail: cover };
     }
+    // Cover info card first, then the audio (Lyc: «اول کاور بیاد بعد آهنگ»).
+    if (o.beforeSend) { try { await o.beforeSend(); } catch (e) {} }
     let sent;
     try {
       sent = await tgApiForm('sendAudio', fields,
@@ -892,6 +893,9 @@ export function createSearchChoice(deps) {
       ? sent.result.audio.file_id : null;
     if (fileId) {
       try { await settingSet(env, cacheKey, fileId); } catch (e) { /* cache only */ }
+      // Index into songs DB + fix the already-sent cover card button
+      // to deep-link to the real song id.
+      if (o.onFileId) { try { await o.onFileId(fileId); } catch (e) {} }
     }
     return {
       ok: true, fileId,
@@ -939,32 +943,86 @@ export function createSearchChoice(deps) {
     return { session, lang, chatId };
   }
 
+  // Index a successfully downloaded searched track into the songs DB
+  // so the Mini Player deep link (song=<rowid>, confirmed in
+  // miniapp.js) actually loads it. Visibility in miniapp.js is
+  // channel_msg_id > 0 OR owner_id = viewer (admins see all), so a
+  // searched download is stored source='search', owner_id=user,
+  // channel_msg_id NULL: visible to its owner, not in the public
+  // channel library. Existing rows are reused (same file_id, or a
+  // visible title+artist row) and never overwritten.
+  async function indexSearchSong(env, userId, snapshot, fileId) {
+    try {
+      if (!fileId || !env || !env.MY_DB) return null;
+      const byFile = await env.MY_DB.prepare(
+        'SELECT rowid AS id FROM songs WHERE file_id=? LIMIT 1'
+      ).bind(String(fileId)).first().catch(() => null);
+      if (byFile && Number(byFile.id) > 0) return Number(byFile.id);
+      const byName = await env.MY_DB.prepare(
+        'SELECT rowid AS id FROM songs WHERE lower(title)=lower(?) AND lower(artist)=lower(?) AND file_id IS NOT NULL AND (channel_msg_id > 0 OR owner_id=?) ORDER BY CASE WHEN channel_msg_id > 0 THEN 0 ELSE 1 END, rowid DESC LIMIT 1'
+      ).bind(String(snapshot.title || ''), String(snapshot.artist || ''),
+        Number(userId) || 0).first().catch(() => null);
+      if (byName && Number(byName.id) > 0) return Number(byName.id);
+      const title = String(snapshot.title || 'Unknown Title');
+      const artist = String(snapshot.artist || 'Unknown Artist');
+      const album = String(snapshot.album || '');
+      const genre = String(snapshot.genre || '');
+      const artwork = String(snapshot.cover_url || '');
+      if (saveSongToIndex) {
+        const id = await saveSongToIndex(String(fileId), title, artist,
+          null, env, album, genre, artwork,
+          { source: 'search', ownerId: Number(userId) || null,
+            createdAt: Math.floor(now() / 1000) });
+        return Number(id) > 0 ? Number(id) : null;
+      }
+      const res = await env.MY_DB.prepare(
+        'INSERT INTO songs(file_id,title,artist,channel_msg_id,album,genre,artwork_url,source,owner_id,created_at) VALUES(?,?,?,NULL,?,?,?,?,?,?)'
+      ).bind(String(fileId), title, artist, album, genre, artwork,
+        'search', Number(userId) || null,
+        Math.floor(now() / 1000)).run();
+      const lastId = res && res.meta && Number(res.meta.last_row_id);
+      if (lastId > 0) return lastId;
+      const row = await env.MY_DB.prepare(
+        'SELECT rowid AS id FROM songs WHERE file_id=? LIMIT 1'
+      ).bind(String(fileId)).first().catch(() => null);
+      return row && Number(row.id) > 0 ? Number(row.id) : null;
+    } catch (e) { return null; }
+  }
+
+  async function miniPlayerUrl(origin, lang, userId, env, songId) {
+    let appUrl = '';
+    if (buildMiniAppUrl) {
+      try { appUrl = await buildMiniAppUrl(origin || '', lang, userId, env, songId); }
+      catch (e) { appUrl = ''; }
+    }
+    if (!appUrl && env && env.APP_URL) {
+      appUrl = String(env.APP_URL).replace(/\/+$/, '') + '/app?lang='
+        + encodeURIComponent(lang) + (songId ? '&song=' + songId : '');
+    }
+    return appUrl;
+  }
+
   // DeezLoad-style track info card: large cover + Track/Artist/Album/
   // Date caption (known fields only) with a Mini Player button under
-  // the cover. Deep-links to the song in the mini app when it exists
-  // in the songs DB, else opens the mini app home. One card per
-  // results session + track (retry/cache hits do not duplicate it).
-  async function sendTrackInfoCard(chatId, userId, snapshot, lang, env, origin, resultsId) {
+  // the cover, deep-linking to song=<id> when known. One card per
+  // results session + track. Returns the card message id (or null
+  // when deduped/failed) so the button can be fixed after indexing.
+  async function sendTrackInfoCard(chatId, userId, snapshot, lang, env, origin, resultsId, presetSongId) {
     try {
       const L = str(lang);
       const dedupeKey = 'sc_card_' + hashKey((resultsId || '') + '|' + snapshot.result_id);
-      if (await settingGet(env, dedupeKey).catch(() => null)) return;
-      let songId = null;
-      try {
-        const row = await env.MY_DB.prepare(
-          'SELECT rowid AS id FROM songs WHERE lower(title)=lower(?) AND lower(artist)=lower(?) AND file_id IS NOT NULL ORDER BY rowid DESC LIMIT 1'
-        ).bind(String(snapshot.title || ''), String(snapshot.artist || '')).first();
-        if (row && Number(row.id) > 0) songId = Number(row.id);
-      } catch (e) { /* mini app home fallback */ }
-      let appUrl = '';
-      if (buildMiniAppUrl) {
-        try { appUrl = await buildMiniAppUrl(origin || '', lang, userId, env, songId); }
-        catch (e) { appUrl = ''; }
+      if (await settingGet(env, dedupeKey).catch(() => null)) return null;
+      let songId = Number(presetSongId) > 0 ? Number(presetSongId) : null;
+      if (!songId) {
+        try {
+          const row = await env.MY_DB.prepare(
+            'SELECT rowid AS id FROM songs WHERE lower(title)=lower(?) AND lower(artist)=lower(?) AND file_id IS NOT NULL AND (channel_msg_id > 0 OR owner_id=?) ORDER BY CASE WHEN channel_msg_id > 0 THEN 0 ELSE 1 END, rowid DESC LIMIT 1'
+          ).bind(String(snapshot.title || ''), String(snapshot.artist || ''),
+            Number(userId) || 0).first();
+          if (row && Number(row.id) > 0) songId = Number(row.id);
+        } catch (e) { /* button fixed after indexing below */ }
       }
-      if (!appUrl && env && env.APP_URL) {
-        appUrl = String(env.APP_URL).replace(/\/+$/, '') + '/app?lang=' + encodeURIComponent(lang)
-          + (songId ? '&song=' + songId : '');
-      }
+      const appUrl = await miniPlayerUrl(origin, lang, userId, env, songId);
       const lines = ['🎧 ' + L.track_label + ': <b>' + escapeHtml(snapshot.title || '') + '</b>'];
       if (snapshot.artist) lines.push('👤 ' + L.artist_label + ': ' + escapeHtml(snapshot.artist));
       if (snapshot.album) lines.push('💿 ' + L.album_label + ': ' + escapeHtml(snapshot.album));
@@ -975,18 +1033,47 @@ export function createSearchChoice(deps) {
         ? { inline_keyboard: [[btn(L.play_mini, { web_app: { url: appUrl } }, 'primary')]] }
         : undefined;
       const cover = String(snapshot.cover_url || '');
-      let sent = false;
+      let sentMsg = null;
       if (cover.startsWith('https://')) {
         try {
-          await tgApi('sendPhoto', { chat_id: chatId, photo: cover, caption, parse_mode: 'HTML', reply_markup: kb }, env);
-          sent = true;
-        } catch (e) { /* text fallback below */ }
+          sentMsg = await tgApi('sendPhoto', { chat_id: chatId, photo: cover, caption, parse_mode: 'HTML', reply_markup: kb }, env);
+        } catch (e) { sentMsg = null; }
       }
-      if (!sent) {
-        await tgApi('sendMessage', { chat_id: chatId, text: caption, parse_mode: 'HTML', reply_markup: kb }, env);
+      if (!sentMsg) {
+        sentMsg = await tgApi('sendMessage', { chat_id: chatId, text: caption, parse_mode: 'HTML', reply_markup: kb }, env);
       }
       try { await settingSet(env, dedupeKey, '1'); } catch (e) {}
-    } catch (e) { /* info card never blocks the download */ }
+      return sentMsg && sentMsg.result ? sentMsg.result.message_id : null;
+    } catch (e) { return null; /* info card never blocks the download */ }
+  }
+
+  // Cover-first card + indexing hooks for downloadOne. Cached file:
+  // onFileId runs first, card button already deep-links. Fresh file:
+  // card goes first (cover before audio), then after the upload the
+  // track is indexed and the card button is edited to song=<id>.
+  function cardHooks(chatId, userId, snapshot, lang, env, origin, resultsId) {
+    let cardMsgId = null;
+    let indexedId = null;
+    return {
+      beforeSend: async () => {
+        cardMsgId = await sendTrackInfoCard(chatId, userId, snapshot,
+          lang, env, origin, resultsId, indexedId);
+      },
+      onFileId: async (fileId) => {
+        indexedId = await indexSearchSong(env, userId, snapshot, fileId);
+        if (indexedId && cardMsgId) {
+          const appUrl = await miniPlayerUrl(origin, lang, userId, env, indexedId);
+          if (appUrl && appUrl.startsWith('https://')) {
+            await tgApi('editMessageReplyMarkup', {
+              chat_id: chatId, message_id: cardMsgId,
+              reply_markup: { inline_keyboard: [[
+                btn(str(lang).play_mini, { web_app: { url: appUrl } }, 'primary')
+              ]] }
+            }, env).catch(() => {});
+          }
+        }
+      }
+    };
   }
 
   async function doDownload(cq, resultsId, index, env, origin, opts) {
@@ -1013,10 +1100,8 @@ export function createSearchChoice(deps) {
       // Bot-message buttons (recognition results, album/playlist track
       // lists): send the audio separately, keep that message intact so
       // more tracks can be picked from it.
-      const res = await downloadOne(loaded.chatId, snapshot, loaded.lang, env, false);
-      if (res.ok) {
-        await sendTrackInfoCard(loaded.chatId, cq.from.id, snapshot, loaded.lang, env, origin, resultsId);
-      }
+      await downloadOne(loaded.chatId, snapshot, loaded.lang, env,
+        cardHooks(loaded.chatId, cq.from.id, snapshot, loaded.lang, env, origin, resultsId));
       return;
     }
     // Inline track selection (DeezLoad style): the inline message
@@ -1042,7 +1127,8 @@ export function createSearchChoice(deps) {
     };
     await editInlineText(label + '\n' + L.downloading, retryKb);
     const res = await downloadOne(cq.from.id, snapshot, loaded.lang, env,
-      { quiet: true, inline: true });
+      Object.assign({ quiet: true, inline: true },
+        cardHooks(cq.from.id, cq.from.id, snapshot, loaded.lang, env, origin, resultsId)));
     if (!res.ok) {
       await editInlineText(
         label + '\n' + (L[res.error] || L.dl_unavailable), retryKb);
@@ -1077,7 +1163,6 @@ export function createSearchChoice(deps) {
             duration
           }, env).catch(() => {});
         }
-        await sendTrackInfoCard(cq.from.id, cq.from.id, snapshot, loaded.lang, env, origin, resultsId);
         return;
       } catch (e) { /* keep the audio; mark the inline message below */ }
     }
@@ -1097,7 +1182,6 @@ export function createSearchChoice(deps) {
       }
     }
     await editInlineText(label + '\n' + L.dl_done, null);
-    await sendTrackInfoCard(cq.from.id, cq.from.id, snapshot, loaded.lang, env, origin, resultsId);
   }
 
   // GET ALL: every collection track, sequentially, exact path only.
@@ -1118,7 +1202,9 @@ export function createSearchChoice(deps) {
     let ok = 0, failed = 0;
     for (let i = 0; i < tracks.length; i++) {
       let sent = false;
-      try { sent = (await downloadOne(chatId, tracks[i], lang, env, true)).ok; }
+      try { sent = (await downloadOne(chatId, tracks[i], lang, env,
+        { quiet: true, onFileId: (fid) =>
+          indexSearchSong(env, cq.from.id, tracks[i], fid) })).ok; }
       catch (e) { sent = false; }
       if (sent) ok++; else failed++;
       if (progressId && (i + 1) % 3 === 0 && i + 1 < tracks.length) {

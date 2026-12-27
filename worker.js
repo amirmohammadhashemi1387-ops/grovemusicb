@@ -935,7 +935,11 @@ const searchChoice = createSearchChoice({
   sendForceJoin: (id, env) => sendForceJoin(id, env),
   getUserLang, T,
   buildMiniAppUrl: (origin, lang, userId, env, songId) =>
-    buildMiniAppUrl(origin, lang, userId, env, songId)
+    buildMiniAppUrl(origin, lang, userId, env, songId),
+  // Index searched downloads into songs (source='search', owner=user)
+  // so the cover card Mini Player button deep-links to the track.
+  saveSongToIndex: (fileId, title, artist, msgId, env, album, genre, artwork, opts) =>
+    saveSongToIndex(fileId, title, artist, msgId, env, album, genre, artwork, opts)
 });
 
 export function getSongKey(a, t) {
