@@ -383,13 +383,7 @@ export function createSearchChoice(deps) {
     }));
 
     const rows = results.map((res, i) => {
-      const label = [
-        SOURCE_LABEL[res.source] || res.source,
-        [res.artist, res.title].filter(Boolean).join(' - '),
-        (res.version_tags && res.version_tags.length)
-          ? '(' + res.version_tags.join(', ') + ')' : '',
-        fmtDuration(res.duration_ms)
-      ].filter(Boolean).join(' · ');
+      const label = String(res.title || res.artist || '🎵');
       return [btn(label.slice(0, 120),
         { callback_data: 'sc:dl:' + resultsId + ':' + i }, 'primary')];
     });
@@ -453,7 +447,7 @@ export function createSearchChoice(deps) {
 
     let resp;
     try {
-      resp = await backendPost(env, '/download',
+      resp = await backendPost(env, '/download-result',
         { result_id: snapshot.result_id, snapshot }, 300000);
     } catch (e) {
       await tgApi('sendMessage', {
