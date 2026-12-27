@@ -5,8 +5,10 @@
 import {
   GENRE_ALIAS_MAP,
   GENRE_ORDER,
+  classifyChannelMemberUpdate,
   computeDailyMixPlan,
   handleMiniApp,
+  recordChannelMembershipState,
   mapGenresToMiniAppTabs,
   normalizeArtistTitle,
   scoreLyricsCandidate,
@@ -747,7 +749,7 @@ function channelKeyboard(appUrl, songKey, hasVersions, songRowId = null) {
     ? ('https://t.me/' + BOT_USERNAME + '?startapp=song_' + Number(songRowId))
     : MINI_LINK;
   const kb = [
-    [btn('📢 Join', { url: 'https://t.me/' + CHANNEL_USERNAME }, 'success'), btn((songRowId != null && Number(songRowId) > 0) ? '▶ پخش این آهنگ' : '🟣 Mini Player', { url: miniTarget }, 'primary')]
+    [btn('📢 Join', { url: 'https://t.me/' + CHANNEL_USERNAME }, 'success'), btn((songRowId != null && Number(songRowId) > 0) ? '🟣 Play this song' : '🟣 Mini Player', { url: miniTarget }, 'primary')]
   ];
   if (hasVersions && songKey) {
     kb.push([btn(T.en.other_versions, { url: 'https://t.me/' + BOT_USERNAME + '?start=ver_' + songKey }, 'success')]);
@@ -841,7 +843,8 @@ async function ensureSchema(env) {
     ['custom_position', 'INTEGER NOT NULL DEFAULT 0'],
     ['published_at', 'INTEGER NOT NULL DEFAULT 0'],
     ['created_at', 'INTEGER NOT NULL DEFAULT 0'],
-    ['updated_at', 'INTEGER NOT NULL DEFAULT 0']
+    ['updated_at', 'INTEGER NOT NULL DEFAULT 0'],
+    ['channel_msg_id', 'INTEGER']
   ]);
   await ensureTableColumns(env.MY_DB, 'playlist_follows', [
     ['followed_at', 'INTEGER NOT NULL DEFAULT 0'],
@@ -958,7 +961,8 @@ async function signMiniAppUid(uid, botToken) {
 
 async function buildMiniAppUrl(origin, lang, userId, env, songId = null, tab = null, extraParams = null) {
   const safeLang = ['fa', 'en', 'ru', 'ar'].includes(String(lang || '')) ? lang : 'fa';
-  let url = origin + '/app?lang=' + encodeURIComponent(safeLang);
+  const configuredOrigin = env && (env.APP_URL || env.WORKER_URL) ? String(env.APP_URL || env.WORKER_URL).replace(/\/+$/, '') : '';
+  let url = (configuredOrigin || origin) + '/app?lang=' + encodeURIComponent(safeLang);
   const cleanUid = userId != null ? String(userId).trim() : '';
   if (cleanUid && cleanUid !== 'guest') {
     url += '&uid=' + encodeURIComponent(cleanUid);
@@ -3487,7 +3491,8 @@ export function buildSongChannelCaptions(song, lyricsOverride = '') {
   const releaseDate = (song && song.releaseDate && String(song.releaseDate).trim()) || 'N/A';
   const sep = '━━━━━━━━━━━━━━━━━━━━';
   const albumLine = album ? '\n' + tCap.album_label + ' ' + escapeHtml(album) : '';
-  const caption1 = tCap.now_playing + '\n' + sep + '\n' + tCap.artist + ' ' + escapeHtml(artist) + '\n' + tCap.title + ' <b><u>' + escapeHtml(title) + '</u></b>' + albumLine + '\n' + tCap.released + ' ' + escapeHtml(releaseDate) + '\n' + sep + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">@' + CHANNEL_USERNAME + '</a>';
+  const releasedLine = releaseDate && releaseDate !== 'N/A' ? '\n' + tCap.released + ' ' + escapeHtml(releaseDate) : '';
+  const caption1 = tCap.now_playing + '\n' + sep + '\n' + tCap.artist + ' ' + escapeHtml(artist) + '\n' + tCap.title + ' <b><u>' + escapeHtml(title) + '</u></b>' + albumLine + releasedLine + '\n' + sep + '\n🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">@' + CHANNEL_USERNAME + '</a>';
   const genreList = Array.isArray(song && song.genre)
     ? song.genre
     : String(genre).split(',').map((p) => p.trim()).filter(Boolean);
@@ -3651,6 +3656,154 @@ export async function syncChannelVersionButton(songKey, env) {
     console.warn('syncChannelVersionButton lookup failed:', e && e.message ? e.message : e);
     return 0;
   }
+}
+
+
+const CHANNEL_BUTTON_JOB_KEY = 'channel_caption_button_update_v196';
+
+async function readChannelButtonJob(env) {
+  try {
+    const row = await env.MY_DB.prepare('SELECT value FROM settings WHERE key=?').bind(CHANNEL_BUTTON_JOB_KEY).first();
+    return row && row.value ? JSON.parse(row.value) : null;
+  } catch (e) { return null; }
+}
+
+async function saveChannelButtonJob(env, job) {
+  job.updatedAt = Math.floor(Date.now() / 1000);
+  await env.MY_DB.prepare(
+    "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+  ).bind(CHANNEL_BUTTON_JOB_KEY, JSON.stringify(job)).run();
+  return job;
+}
+
+// One-time migration: refresh reply markup on old channel song posts so the
+// button reads "🟣 Play this song". Runs in small cron batches (30 posts/min)
+// with a persisted cursor, so it is resumable and respects Telegram flood
+// limits: on HTTP 429 the batch stops and the next cron tick resumes.
+export async function processChannelButtonUpdate(env) {
+  if (!env || !env.MY_DB || !env.BOT_TOKEN) return null;
+  let job = await readChannelButtonJob(env);
+  if (!job) {
+    job = { status: 'running', cursor: 0, processed: 0, updated: 0, unchanged: 0, failed: 0, coverUpdated: 0, coverSkipped: 0, total: null, startedAt: Math.floor(Date.now() / 1000), lastError: '' };
+    await saveChannelButtonJob(env, job);
+  }
+  if (job.status !== 'running') return job;
+  if (job.total == null) {
+    const c = await env.MY_DB.prepare('SELECT COUNT(DISTINCT channel_msg_id) AS c FROM songs WHERE channel_msg_id IS NOT NULL AND channel_msg_id > 0').first();
+    job.total = Number(c && c.c) || 0;
+  }
+  const res = await env.MY_DB.prepare(
+    'SELECT rowid AS id, artist, title, album, genre, channel_msg_id, source FROM songs WHERE channel_msg_id IS NOT NULL AND channel_msg_id > ? ORDER BY channel_msg_id ASC, rowid ASC LIMIT 60'
+  ).bind(Number(job.cursor) || 0).all();
+  const rows = (res && res.results) || [];
+  const groups = [];
+  const byMsg = new Map();
+  for (const row of rows) {
+    const msgId = Number(row.channel_msg_id);
+    if (!msgId) continue;
+    const prev = byMsg.get(msgId);
+    if (!prev) { byMsg.set(msgId, row); groups.push(row); }
+    else if (String(prev.source || '').toLowerCase() === 'version' && String(row.source || '').toLowerCase() !== 'version') {
+      byMsg.set(msgId, row);
+      groups[groups.indexOf(prev)] = row;
+    }
+    if (groups.length >= 20) break;
+  }
+  if (!groups.length) {
+    job.status = 'done';
+    job.finishedAt = Math.floor(Date.now() / 1000);
+    await saveChannelButtonJob(env, job);
+    for (const adminId of ADMIN_IDS) {
+      try {
+        await tgApi('sendMessage', {
+          chat_id: adminId,
+          text: '✅ دکمه و کپشن پست‌های قدیمی کانال به‌روز شد: 🟣 Play this song\nبه‌روزشده: ' + job.updated + ' | کاور: ' + (job.coverUpdated || 0) + ' | بدون تغییر: ' + job.unchanged + ' | ناموفق: ' + job.failed + ' | کل: ' + job.total
+        }, env);
+      } catch (e) {}
+    }
+    return job;
+  }
+  let versionKeys = new Set();
+  try {
+    const vres = await env.MY_DB.prepare('SELECT DISTINCT song_key FROM versions').all();
+    versionKeys = new Set(((vres && vres.results) || []).map(r => String(r.song_key || '')));
+  } catch (e) {}
+  let allMsgIds = [];
+  const knownMsgIds = new Set();
+  try {
+    const idRes = await env.MY_DB.prepare('SELECT DISTINCT channel_msg_id AS mid FROM songs WHERE channel_msg_id IS NOT NULL AND channel_msg_id > 0 ORDER BY channel_msg_id ASC').all();
+    allMsgIds = ((idRes && idRes.results) || []).map(r => Number(r.mid)).filter(Boolean);
+    allMsgIds.forEach(id => knownMsgIds.add(id));
+    const plRes = await env.MY_DB.prepare('SELECT channel_msg_id AS mid FROM playlists WHERE channel_msg_id IS NOT NULL AND channel_msg_id > 0').all();
+    ((plRes && plRes.results) || []).forEach(r => { const id = Number(r.mid); if (id) knownMsgIds.add(id); });
+  } catch (e) {}
+  for (const song of groups) {
+    const msgId = Number(song.channel_msg_id);
+    const key = getSongKey(song.artist || '', song.title || '');
+    let lyrics = '';
+    try {
+      const lrow = await env.MY_DB.prepare('SELECT lyrics FROM lyrics_cache WHERE song_id=? ORDER BY synced ASC, length(lyrics) DESC LIMIT 1').bind(String(song.id)).first();
+      if (lrow && lrow.lyrics) {
+        lyrics = String(lrow.lyrics).replace(/\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]\s*/g, '').replace(/\n{3,}/g, '\n\n').trim();
+      }
+    } catch (e) {}
+    const caps = buildSongChannelCaptions({ artist: song.artist, title: song.title, album: song.album, genre: song.genre, lyrics, releaseDate: '' });
+    // Cover photo is the message right before the audio in the normal
+    // cover+audio pair (previous audio exactly 2 ids earlier). Only then is
+    // msgId-1 certainly this song's cover; otherwise skip the cover caption
+    // rather than risk overwriting an unrelated message.
+    const prevAudioId = allMsgIds.filter(id => id < msgId).pop() || 0;
+    const coverId = msgId - 1;
+    if (coverId > 0 && !knownMsgIds.has(coverId) && (prevAudioId === msgId - 2 || (prevAudioId === 0 && msgId <= 3))) {
+      try {
+        await tgApi('editMessageCaption', {
+          chat_id: CHANNEL_ID,
+          message_id: coverId,
+          caption: caps.caption1,
+          parse_mode: 'HTML'
+        }, env);
+        job.coverUpdated = (job.coverUpdated || 0) + 1;
+      } catch (e) {
+        const cmsg = String(e && e.message ? e.message : e);
+        if (/too many requests|retry after/i.test(cmsg)) {
+          job.lastError = cmsg.slice(0, 200);
+          await saveChannelButtonJob(env, job);
+          return job;
+        }
+        if (!/message is not modified/i.test(cmsg)) job.coverSkipped = (job.coverSkipped || 0) + 1;
+      }
+      await new Promise(r => setTimeout(r, 200));
+    } else {
+      job.coverSkipped = (job.coverSkipped || 0) + 1;
+    }
+    try {
+      await tgApi('editMessageCaption', {
+        chat_id: CHANNEL_ID,
+        message_id: msgId,
+        caption: caps.caption2,
+        parse_mode: 'HTML',
+        reply_markup: channelKeyboard('', key, versionKeys.has(key), song.id)
+      }, env);
+      job.updated++;
+    } catch (e) {
+      const msg = String(e && e.message ? e.message : e);
+      if (/message is not modified/i.test(msg)) {
+        job.unchanged++;
+      } else if (/too many requests|retry after/i.test(msg)) {
+        job.lastError = msg.slice(0, 200);
+        await saveChannelButtonJob(env, job);
+        return job;
+      } else {
+        job.failed++;
+        job.lastError = msg.slice(0, 200);
+      }
+    }
+    job.cursor = msgId;
+    job.processed++;
+    await new Promise(r => setTimeout(r, 200));
+  }
+  await saveChannelButtonJob(env, job);
+  return job;
 }
 
 export async function applyDuplicateMetadataUpdate(existing, tokenData, env) {
@@ -4163,12 +4316,37 @@ async function handleAudioMessage(m, origin, env) {
     return;
   }
 
+  const plAddState = isAdminUser(chatId) ? await readPlaylistAddState(chatId, env) : null;
+  const plAdd = plAddState && await getOwnedPlaylist(env, plAddState.playlistId, chatId)
+    ? plAddState : null;
+  const sendPlDupPreview = async (dup) => {
+    const song = (dup && dup.song) || {};
+    const l2 = await getUserLang(chatId, env);
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: plMsg(l2,
+        '🎵 <b>' + escapeHtml(song.artist || '') + ' - ' + escapeHtml(song.title || '') + '</b>\n' +
+        'این آهنگ از قبل توی کانال هست و عمومیه؛ دوباره پست نمی‌شه. به پلی‌لیست اضافه بشه؟',
+        '🎵 <b>' + escapeHtml(song.artist || '') + ' - ' + escapeHtml(song.title || '') + '</b>\n' +
+        'Already in the channel and public; it will not be reposted. Add it to the playlist?'),
+      parse_mode: 'HTML',
+      reply_to_message_id: m.message_id,
+      reply_markup: sanitizeKeyboard({
+        inline_keyboard: [
+          [btn(plMsg(l2, '➕ اضافه به پلی‌لیست', '➕ Add to playlist'), { callback_data: 'pldup-' + Number(song.id) }, 'success')],
+          [btn(plMsg(l2, '⏭ رد کن', '⏭ Skip'), { callback_data: 'pldupskip' }, 'danger')],
+          [btn('✅ Done', { callback_data: 'pldone' }, 'primary')]
+        ]
+      }, false)
+    }, env);
+  };
   const incomingMeta = normalizeAudioMetadata(m.audio);
   const duplicateSong = await findExistingSongForAudio(m.audio, env, incomingMeta);
   // Only treat the upload as a duplicate when the matched song is actually
   // posted to the channel. An unposted catalog/library row should still open
   // the normal new-song preview/post menu so the admin can finish posting it.
   if (isDuplicatePosted(duplicateSong)) {
+    if (plAdd) { await sendPlDupPreview(duplicateSong); return; }
     await handleDuplicateAudioNotice(chatId, m, incomingMeta, duplicateSong, origin, env);
     return;
   }
@@ -4219,6 +4397,7 @@ async function handleAudioMessage(m, origin, env) {
     if (!isDuplicatePosted(duplicateSong) && (artist !== incomingMeta.artist || title !== incomingMeta.title)) {
       const recognizedDup = await findExistingSongForAudio({ file_id: '', file_unique_id: '' }, env, { artist, title, album });
       if (isDuplicatePosted(recognizedDup)) {
+        if (plAdd) { await sendPlDupPreview(recognizedDup); return; }
         await handleDuplicateAudioNotice(chatId, m, { artist, title, album, tF: false, aF: false, wasDirty: false }, recognizedDup, origin, env);
         return;
       }
@@ -4372,7 +4551,7 @@ async function handleAudioMessage(m, origin, env) {
     }
 
     const msgCreatedAt = resolveMessageTimestamp(m);
-    const postData = { fileId, fileUniqueId: m.audio.file_unique_id || '', artist, title, album, releaseDate, genre: genreToSave, artworkUrl, caption1, caption2, origin, createdAt: msgCreatedAt };
+    const postData = { fileId, fileUniqueId: m.audio.file_unique_id || '', artist, title, album, releaseDate, genre: genreToSave, artworkUrl, caption1, caption2, origin, createdAt: msgCreatedAt, playlistId: plAdd ? plAdd.playlistId : null };
     const pid = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     await env.MY_DB.prepare('INSERT INTO pending_posts(post_id,data) VALUES(?,?)').bind(pid, JSON.stringify(postData)).run();
 
@@ -4382,7 +4561,11 @@ async function handleAudioMessage(m, origin, env) {
     
     const coverMsgId = await sendCoverPhoto(chatId, artist, title, artworkUrl, caption1, env);
     
-    const pubKb = [
+    const pubKb = plAdd ? [
+      [btn('➕ Add to playlist & publish', { callback_data: 'plpub-' + pid }, 'success')],
+      [btn('⏭ Skip', { callback_data: 'plskip-' + pid }, 'danger')],
+      [btn('✅ Done', { callback_data: 'pldone' }, 'primary')]
+    ] : [
       [btn(t.send_now, { callback_data: 'pub_' + pid + '_0' }, 'primary')],
       [
         btn(t.m15, { callback_data: 'pub_' + pid + '_15' }, 'primary'),
@@ -4686,17 +4869,667 @@ export function formatStatsMessage(stats, t, lang = 'fa') {
  * @param {any} env
  * @param {any} [ctx]
  */
+
+/* ===== v165: admin playlist posting + add-by-file mode ===== */
+const plMsg = (l, fa, en) => (l === 'fa' ? fa : en);
+
+async function getOwnedPlaylist(env, playlistId, ownerId) {
+  if (!playlistId) return null;
+  const pl = await env.MY_DB.prepare('SELECT * FROM playlists WHERE id=?').bind(String(playlistId)).first();
+  if (!pl || String(pl.owner_id) !== String(ownerId)) return null;
+  return pl;
+}
+
+async function getPlaylistPublicTracks(env, playlistId) {
+  const res = await env.MY_DB.prepare(
+    "SELECT s.rowid AS id, s.title, s.artist, s.artwork_url, s.channel_msg_id FROM playlist_tracks pt " +
+    "JOIN songs s ON s.rowid = pt.song_id WHERE pt.playlist_id=? AND s.file_id IS NOT NULL " +
+    "AND s.channel_msg_id > 0 AND lower(COALESCE(s.source,'channel')) != 'user' " +
+    "ORDER BY pt.position ASC, pt.added_at ASC"
+  ).bind(String(playlistId)).all();
+  return (res && res.results) || [];
+}
+
+async function getPlaylistTrackCounts(env, playlistId) {
+  const totalRow = await env.MY_DB.prepare(
+    'SELECT COUNT(*) AS c FROM playlist_tracks WHERE playlist_id=?'
+  ).bind(String(playlistId)).first();
+  const total = Number(totalRow && totalRow.c) || 0;
+  const pub = await getPlaylistPublicTracks(env, playlistId);
+  return { total, publicCount: pub.length, excluded: Math.max(0, total - pub.length), tracks: pub };
+}
+
+async function ensurePlaylistShareToken(env, pl) {
+  if (pl.share_token) return pl.share_token;
+  const token = (Date.now().toString(36) + Math.random().toString(36).slice(2, 10) +
+    Math.random().toString(36).slice(2, 8)).slice(0, 24);
+  await env.MY_DB.prepare('UPDATE playlists SET share_token=? WHERE id=?').bind(token, pl.id).run();
+  pl.share_token = token;
+  return token;
+}
+
+function buildPlaylistCaption(pl, tracks) {
+  const lines = [];
+  lines.push('🎧 <b>G R O V E · P L A Y L I S T</b>');
+  lines.push('✨ <b><i>' + escapeHtml(pl.name || 'Playlist') + '</i></b>');
+  if (pl.description) {
+    lines.push('<blockquote><i>' + escapeHtml(String(pl.description).slice(0, 200)) + '</i></blockquote>');
+  }
+  lines.push('─ ─ ─ ✦ ─ ─ ─');
+  lines.push('🎼 <b>Tracklist</b> · ' + tracks.length + ' track' + (tracks.length === 1 ? '' : 's'));
+  const trackLine = (tr, i) => (i + 1) + '. <b>' +
+    escapeHtml(String(tr.title || 'Unknown Title').slice(0, 50)) + '</b> · <i>' +
+    escapeHtml(String(tr.artist || 'Unknown Artist').slice(0, 40)) + '</i>';
+  if (tracks.length > 5) {
+    // Short form: the whole list sits in an expandable quote.
+    const quoteLines = [];
+    let used = lines.join('\n').length + 160;
+    for (let i = 0; i < tracks.length; i++) {
+      const line = trackLine(tracks[i], i);
+      if (used + line.length + 1 > 870) {
+        quoteLines.push('➕ <i>' + (tracks.length - i) + ' more tracks…</i>');
+        break;
+      }
+      quoteLines.push(line);
+      used += line.length + 1;
+    }
+    lines.push('<blockquote expandable>' + quoteLines.join('\n') + '</blockquote>');
+  } else {
+    tracks.forEach((tr, i) => lines.push(trackLine(tr, i)));
+  }
+  lines.push('─ ─ ─ ✦ ─ ─ ─');
+  lines.push('▶️ Tap <b>Open Playlist</b> below and enjoy 🎶');
+  lines.push('🖤 <a href="https://t.me/' + CHANNEL_USERNAME + '">@' + CHANNEL_USERNAME + '</a>');
+  return lines.join('\n');
+}
+
+function playlistChannelKeyboard(token) {
+  return sanitizeKeyboard({
+    inline_keyboard: [[
+      btn('📢 Join', { url: 'https://t.me/' + CHANNEL_USERNAME }, 'success'),
+      btn('▶ Open Playlist', { url: 'https://t.me/' + BOT_USERNAME + '?startapp=playlist_' + token }, 'primary')
+    ]]
+  }, true);
+}
+
+function coverValueToPhoto(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return null;
+  const dataMatch = value.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/i);
+  if (dataMatch) {
+    try {
+      const bin = atob(dataMatch[2]);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const ext = dataMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : dataMatch[1].toLowerCase();
+      return { blob: new Blob([bytes], { type: 'image/' + ext }), filename: 'playlist-cover.' + ext };
+    } catch (e) { return null; }
+  }
+  if (/^https?:\/\//i.test(value)) return { url: value };
+  return null;
+}
+
+async function resolvePlaylistCoverPhoto(env, pl, tracks) {
+  // The post photo is the playlist's own cover, in whichever mode the admin
+  // set it in the Mini App: uploaded image, picked track cover, first-track
+  // cover, or auto (app-rendered collage; the first cover stands in here).
+  const raw = String(pl.artwork_url || '').trim();
+  const own = coverValueToPhoto(raw);
+  if (own) return own;
+  if (/^song:\d+$/.test(raw)) {
+    try {
+      const row = await env.MY_DB.prepare('SELECT artwork_url FROM songs WHERE rowid=?')
+        .bind(Number(raw.slice(5))).first();
+      const picked = coverValueToPhoto(row && row.artwork_url);
+      if (picked) return picked;
+    } catch (e) {}
+  }
+  if (raw === 'first_track' || raw === 'first') {
+    try {
+      const row = await env.MY_DB.prepare(
+        'SELECT s.artwork_url FROM playlist_tracks pt JOIN songs s ON s.rowid = pt.song_id ' +
+        'WHERE pt.playlist_id=? ORDER BY pt.position ASC, pt.added_at ASC LIMIT 1'
+      ).bind(String(pl.id)).first();
+      const first = coverValueToPhoto(row && row.artwork_url);
+      if (first) return first;
+    } catch (e) {}
+  }
+  for (const tr of tracks) {
+    const photo = coverValueToPhoto(tr.artwork_url);
+    if (photo) return photo;
+  }
+  return null;
+}
+
+async function sendPlaylistPhoto(chatId, cover, caption, kb, env) {
+  if (!cover) return null;
+  if (cover.blob) {
+    try {
+      return await tgApiForm('sendPhoto', {
+        chat_id: String(chatId), caption, parse_mode: 'HTML',
+        reply_markup: JSON.stringify(kb)
+      }, 'photo', cover.blob, cover.filename || 'playlist-cover.jpg', env);
+    } catch (e) { return null; }
+  }
+  const blob = await fetchImageBlob(cover.url);
+  if (blob) {
+    try {
+      const sent = await tgApiForm('sendPhoto', {
+        chat_id: String(chatId), caption, parse_mode: 'HTML',
+        reply_markup: JSON.stringify(kb)
+      }, 'photo', blob, 'playlist-cover.jpg', env);
+      if (sent && sent.result && sent.result.message_id) return sent;
+    } catch (e) {}
+  }
+  return tgApi('sendPhoto', {
+    chat_id: chatId, photo: cover.url, caption, parse_mode: 'HTML', reply_markup: kb
+  }, env);
+}
+
+async function ensurePlaylistSchedules(env) {
+  await env.MY_DB.prepare(
+    'CREATE TABLE IF NOT EXISTS playlist_schedules(' +
+    'id INTEGER PRIMARY KEY AUTOINCREMENT, playlist_id TEXT NOT NULL, owner_id TEXT NOT NULL, ' +
+    'target_time INTEGER NOT NULL, update_existing INTEGER NOT NULL DEFAULT 0, ' +
+    'attempts INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)'
+  ).run();
+}
+
+function tehranWallToEpochSec(hour, minute, addDays) {
+  const offsetMs = 3.5 * 3600 * 1000;
+  const tehranNow = new Date(Date.now() + offsetMs);
+  let target = Date.UTC(tehranNow.getUTCFullYear(), tehranNow.getUTCMonth(),
+    tehranNow.getUTCDate() + (addDays || 0), hour, minute, 0) - offsetMs;
+  if (!addDays && target <= Date.now() + 60000) target += 24 * 3600 * 1000;
+  return Math.floor(target / 1000);
+}
+
+function formatTehranTime(epochSec) {
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Tehran', weekday: 'short', day: '2-digit', month: 'short',
+      hour: '2-digit', minute: '2-digit', hour12: false
+    }).format(new Date(epochSec * 1000)) + ' (Tehran)';
+  } catch (e) {
+    return new Date(epochSec * 1000).toISOString();
+  }
+}
+
+async function getPlaylistSchedule(env, playlistId) {
+  await ensurePlaylistSchedules(env);
+  return env.MY_DB.prepare(
+    'SELECT * FROM playlist_schedules WHERE playlist_id=? ORDER BY target_time ASC LIMIT 1'
+  ).bind(String(playlistId)).first();
+}
+
+async function schedulePlaylistPost(env, pl, ownerId, targetSec, updateExisting) {
+  await ensurePlaylistSchedules(env);
+  await env.MY_DB.prepare('DELETE FROM playlist_schedules WHERE playlist_id=?')
+    .bind(String(pl.id)).run();
+  await env.MY_DB.prepare(
+    'INSERT INTO playlist_schedules(playlist_id, owner_id, target_time, update_existing, created_at) VALUES(?,?,?,?,?)'
+  ).bind(String(pl.id), String(ownerId), targetSec, updateExisting ? 1 : 0,
+    Math.floor(Date.now() / 1000)).run();
+}
+
+async function sendPlaylistScheduleOptions(chatId, pl, env, l) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const at = (labelFa, labelEn, targetSec) => btn(plMsg(l, labelFa, labelEn),
+    { callback_data: 'plscht-' + pl.id + '-' + Math.max(1, Math.round((targetSec - nowSec) / 60)) }, 'primary');
+  const rows = [
+    [at('⏱ ۳۰ دقیقه دیگر', '⏱ In 30 min', nowSec + 30 * 60),
+     at('⏱ ۱ ساعت دیگر', '⏱ In 1 hour', nowSec + 3600)],
+    [at('⏱ ۳ ساعت دیگر', '⏱ In 3 hours', nowSec + 3 * 3600),
+     at('⏱ ۶ ساعت دیگر', '⏱ In 6 hours', nowSec + 6 * 3600)],
+    [at('🌙 امشب ۲۱:۰۰', '🌙 Tonight 21:00', tehranWallToEpochSec(21, 0, 0)),
+     at('☀️ فردا ۱۲:۰۰', '☀️ Tomorrow 12:00', tehranWallToEpochSec(12, 0, 1))],
+    [at('🌙 فردا ۲۱:۰۰', '🌙 Tomorrow 21:00', tehranWallToEpochSec(21, 0, 1)),
+     btn(plMsg(l, '✍️ ساعت دلخواه', '✍️ Custom time'),
+       { callback_data: 'plschcustom-' + pl.id }, 'success')],
+    [btn(plMsg(l, '❌ لغو', '❌ Cancel'), { callback_data: 'plcancel' }, 'danger')]
+  ];
+  const existing = await getPlaylistSchedule(env, pl.id);
+  const note = existing
+    ? plMsg(l, '\n🕐 زمان‌بندی فعلی: ', '\n🕐 Current schedule: ') + formatTehranTime(Number(existing.target_time))
+    : '';
+  return tgApi('sendMessage', {
+    chat_id: chatId,
+    text: plMsg(l, '🕐 پلی‌لیست «', '🕐 When should playlist “') + escapeHtml(pl.name) +
+      plMsg(l, '» کی توی کانال پست بشه؟ (ساعت تهران)', '” be posted to the channel? (Tehran time)') + note,
+    parse_mode: 'HTML',
+    reply_markup: sanitizeKeyboard({ inline_keyboard: rows }, false)
+  }, env);
+}
+
+function parseCustomScheduleTime(text) {
+  const raw = String(text || '').trim()
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  const nowSec = Math.floor(Date.now() / 1000);
+  let m = raw.match(/^\+\s*(\d{1,5})\s*(m|min|دقیقه)?$/i);
+  if (m) return nowSec + Math.max(1, parseInt(m[1], 10)) * 60;
+  m = raw.match(/^(\d{1,3})\s*(h|hour|hours|ساعت)$/i);
+  if (m) return nowSec + Math.max(1, parseInt(m[1], 10)) * 3600;
+  m = raw.match(/^(فردا|tomorrow)?\s*(\d{1,2})[:٫.](\d{2})$/i);
+  if (m) {
+    const hour = parseInt(m[2], 10), minute = parseInt(m[3], 10);
+    if (hour > 23 || minute > 59) return null;
+    return tehranWallToEpochSec(hour, minute, m[1] ? 1 : 0);
+  }
+  return null;
+}
+
+async function processDuePlaylistSchedules(env) {
+  await ensurePlaylistSchedules(env);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const res = await env.MY_DB.prepare(
+    'SELECT * FROM playlist_schedules WHERE target_time<=? ORDER BY target_time ASC LIMIT 5'
+  ).bind(nowSec).all();
+  for (const row of (res && res.results) || []) {
+    const pl = await env.MY_DB.prepare('SELECT * FROM playlists WHERE id=?')
+      .bind(String(row.playlist_id)).first();
+    const ownerChat = Number(row.owner_id) || null;
+    if (!pl) {
+      await env.MY_DB.prepare('DELETE FROM playlist_schedules WHERE id=?').bind(row.id).run();
+      continue;
+    }
+    let result = null;
+    try {
+      result = await postPlaylistToChannel(pl, env, Number(row.update_existing) === 1);
+    } catch (e) {
+      result = { ok: false, reason: 'error' };
+    }
+    if (result && result.ok) {
+      await env.MY_DB.prepare('DELETE FROM playlist_schedules WHERE id=?').bind(row.id).run();
+      if (ownerChat) {
+        const l = await getUserLang(ownerChat, env);
+        await tgApi('sendMessage', {
+          chat_id: ownerChat,
+          text: plMsg(l, '🕐✅ پلی‌لیست زمان‌بندی‌شدهٔ «', '🕐✅ Scheduled playlist “') +
+            escapeHtml(pl.name) + plMsg(l, '» در کانال پست شد.\n', '” was posted to the channel.\n') +
+            buildChannelLink(result.msgId),
+          parse_mode: 'HTML'
+        }, env).catch(() => {});
+      }
+    } else if (result && result.reason === 'empty') {
+      await env.MY_DB.prepare('DELETE FROM playlist_schedules WHERE id=?').bind(row.id).run();
+      if (ownerChat) {
+        const l = await getUserLang(ownerChat, env);
+        await tgApi('sendMessage', {
+          chat_id: ownerChat,
+          text: plMsg(l, '🕐⚠️ زمان پست پلی‌لیست «', '🕐⚠️ Scheduled playlist “') +
+            escapeHtml(pl.name) + plMsg(l, '» رسید ولی آهنگ عمومی نداره؛ پست نشد.',
+              '” was due but has no public tracks; not posted.'),
+          parse_mode: 'HTML'
+        }, env).catch(() => {});
+      }
+    } else {
+      const attempts = (Number(row.attempts) || 0) + 1;
+      if (attempts >= 5) {
+        await env.MY_DB.prepare('DELETE FROM playlist_schedules WHERE id=?').bind(row.id).run();
+        if (ownerChat) {
+          const l = await getUserLang(ownerChat, env);
+          await tgApi('sendMessage', {
+            chat_id: ownerChat,
+            text: plMsg(l, '🕐⚠️ پست زمان‌بندی‌شدهٔ «', '🕐⚠️ Scheduled post “') +
+              escapeHtml(pl.name) + plMsg(l, '» بعد از چند تلاش ناموفق بود؛ دستی پستش کن.',
+                '” failed after several attempts; post it manually.'),
+            parse_mode: 'HTML'
+          }, env).catch(() => {});
+        }
+      } else {
+        await env.MY_DB.prepare(
+          'UPDATE playlist_schedules SET attempts=?, target_time=? WHERE id=?'
+        ).bind(attempts, nowSec + 300, row.id).run();
+      }
+    }
+  }
+}
+
+async function sendPlaylistPostPreview(chatId, pl, env, l) {
+  const counts = await getPlaylistTrackCounts(env, pl.id);
+  const token = await ensurePlaylistShareToken(env, pl);
+  const caption = buildPlaylistCaption(pl, counts.tracks);
+  const cover = await resolvePlaylistCoverPhoto(env, pl, counts.tracks);
+  const rows = [];
+  if (Number(pl.channel_msg_id) > 0) {
+    rows.push([btn(plMsg(l, '🔄 آپدیت پست کانال', '🔄 Update channel post'), { callback_data: 'plupdate-' + pl.id }, 'primary')]);
+    rows.push([btn(plMsg(l, '📤 پست جدید', '📤 Post as new'), { callback_data: 'plconfirm-' + pl.id }, 'success')]);
+  } else {
+    rows.push([btn(plMsg(l, '✅ پست در کانال', '✅ Post to channel'), { callback_data: 'plconfirm-' + pl.id }, 'success')]);
+  }
+  rows.push([btn(plMsg(l, '🕐 زمان‌بندی پست', '🕐 Schedule post'),
+    { callback_data: 'plsched-' + pl.id }, 'primary')]);
+  const existingSchedule = await getPlaylistSchedule(env, pl.id).catch(() => null);
+  if (existingSchedule) {
+    rows.push([btn(plMsg(l, '🗑 حذف زمان‌بندی', '🗑 Remove schedule'),
+      { callback_data: 'plschedcancel-' + pl.id }, 'danger')]);
+  }
+  rows.push([btn(plMsg(l, '❌ لغو', '❌ Cancel'), { callback_data: 'plcancel' }, 'danger')]);
+  const kb = sanitizeKeyboard({ inline_keyboard: rows }, false);
+  await tgApi('sendMessage', {
+    chat_id: chatId,
+    text: plMsg(l, '👀 پیش‌نمایش پست پلی‌لیست در کانال:', '👀 Playlist channel post preview:') +
+      (existingSchedule
+        ? plMsg(l, '\n🕐 زمان‌بندی فعلی: ', '\n🕐 Current schedule: ') +
+          formatTehranTime(Number(existingSchedule.target_time))
+        : ''),
+    parse_mode: 'HTML'
+  }, env);
+  let previewSent = null;
+  if (cover) {
+    previewSent = await sendPlaylistPhoto(chatId, cover, caption, kb, env);
+  }
+  if (!previewSent || !previewSent.result || !previewSent.result.message_id) {
+    await tgApi('sendMessage', { chat_id: chatId, text: caption, parse_mode: 'HTML', reply_markup: kb }, env);
+  }
+  if (counts.excluded > 0) {
+    await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: plMsg(l,
+        '⚠️ ' + counts.excluded + ' آهنگ این پلی‌لیست عمومی نیست (توی کانال پست نشده) و در لیست پست نمیاد.',
+        '⚠️ ' + counts.excluded + ' track(s) are not public (not posted to the channel) and will not appear in the post.'),
+      parse_mode: 'HTML'
+    }, env);
+  }
+  if (counts.publicCount === 0) {
+    await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: plMsg(l, '⚠️ این پلی‌لیست هیچ آهنگ عمومی نداره؛ اول با «افزودن با فایل» آهنگ اضافه کن.',
+        '⚠️ This playlist has no public tracks yet; add tracks first.'),
+      parse_mode: 'HTML'
+    }, env);
+  }
+  return counts;
+}
+
+async function postPlaylistToChannel(pl, env, updateExisting) {
+  const counts = await getPlaylistTrackCounts(env, pl.id);
+  if (counts.publicCount === 0) return { ok: false, reason: 'empty' };
+  const token = await ensurePlaylistShareToken(env, pl);
+  const nowSec = Math.floor(Date.now() / 1000);
+  await env.MY_DB.prepare(
+    "UPDATE playlists SET visibility='public', is_featured=1, published_at=CASE WHEN published_at>0 THEN published_at ELSE ? END, updated_at=? WHERE id=?"
+  ).bind(nowSec, nowSec, pl.id).run();
+  const caption = buildPlaylistCaption(pl, counts.tracks);
+  const kb = playlistChannelKeyboard(token);
+  const cover = await resolvePlaylistCoverPhoto(env, pl, counts.tracks);
+  if (updateExisting && Number(pl.channel_msg_id) > 0) {
+    if (cover) {
+      try {
+        let mediaRes = null;
+        if (cover.blob) {
+          mediaRes = await tgApiForm('editMessageMedia', {
+            chat_id: CHANNEL_ID,
+            message_id: String(Number(pl.channel_msg_id)),
+            media: JSON.stringify({ type: 'photo', media: 'attach://cover', caption, parse_mode: 'HTML' }),
+            reply_markup: JSON.stringify(kb)
+          }, 'cover', cover.blob, cover.filename || 'playlist-cover.jpg', env);
+        } else {
+          mediaRes = await tgApi('editMessageMedia', {
+            chat_id: CHANNEL_ID,
+            message_id: Number(pl.channel_msg_id),
+            media: { type: 'photo', media: cover.url, caption, parse_mode: 'HTML' },
+            reply_markup: kb
+          }, env);
+        }
+        if (mediaRes && mediaRes.ok !== false && mediaRes.result) {
+          return { ok: true, msgId: Number(pl.channel_msg_id), updated: true };
+        }
+      } catch (e) {}
+    }
+    try {
+      const r = await tgApi('editMessageCaption', {
+        chat_id: CHANNEL_ID, message_id: Number(pl.channel_msg_id),
+        caption, parse_mode: 'HTML', reply_markup: kb
+      }, env);
+      if (r && r.ok !== false) return { ok: true, msgId: Number(pl.channel_msg_id), updated: true };
+    } catch (e) {}
+    try {
+      const r2 = await tgApi('editMessageText', {
+        chat_id: CHANNEL_ID, message_id: Number(pl.channel_msg_id),
+        text: caption, parse_mode: 'HTML', reply_markup: kb
+      }, env);
+      if (r2 && r2.ok !== false) return { ok: true, msgId: Number(pl.channel_msg_id), updated: true };
+    } catch (e) {}
+  }
+  let sent = null;
+  if (cover) {
+    sent = await sendPlaylistPhoto(CHANNEL_ID, cover, caption, kb, env);
+  }
+  if (!sent || !sent.result || !sent.result.message_id) {
+    sent = await tgApi('sendMessage', {
+      chat_id: CHANNEL_ID, text: caption, parse_mode: 'HTML', reply_markup: kb
+    }, env);
+  }
+  const msgId = sent && sent.result && Number(sent.result.message_id);
+  if (!(msgId > 0)) return { ok: false, reason: 'send_failed' };
+  await env.MY_DB.prepare('UPDATE playlists SET channel_msg_id=? WHERE id=?').bind(msgId, pl.id).run();
+  return { ok: true, msgId, updated: false };
+}
+
+async function addSongToPlaylist(env, playlistId, songId) {
+  const sid = Number(songId);
+  if (!(sid > 0)) return { added: false, count: 0 };
+  const existing = await env.MY_DB.prepare(
+    'SELECT song_id FROM playlist_tracks WHERE playlist_id=? AND song_id=?'
+  ).bind(String(playlistId), sid).first();
+  let added = false;
+  if (!existing) {
+    await env.MY_DB.prepare(
+      'INSERT OR IGNORE INTO playlist_tracks(playlist_id, song_id, position, added_at) ' +
+      'SELECT ?, ?, COALESCE(MAX(position), -1) + 1, ? FROM playlist_tracks WHERE playlist_id=?'
+    ).bind(String(playlistId), sid, Math.floor(Date.now() / 1000), String(playlistId)).run();
+    added = true;
+    await env.MY_DB.prepare('UPDATE playlists SET updated_at=? WHERE id=?')
+      .bind(Math.floor(Date.now() / 1000), String(playlistId)).run();
+  }
+  const countRow = await env.MY_DB.prepare(
+    'SELECT COUNT(*) AS c FROM playlist_tracks WHERE playlist_id=?'
+  ).bind(String(playlistId)).first();
+  return { added, count: Number(countRow && countRow.c) || 0 };
+}
+
+async function readPlaylistAddState(chatId, env) {
+  const st = await getState(chatId, env);
+  if (!st || st.state_type !== 'playlist_add') return null;
+  try {
+    const payload = JSON.parse(st.payload || '{}');
+    if (payload && payload.playlistId) return payload;
+  } catch (e) {}
+  return null;
+}
+
+async function bumpPlaylistAddCounts(chatId, env, dAdded, dSkipped) {
+  const payload = await readPlaylistAddState(chatId, env);
+  if (!payload) return null;
+  payload.added = (Number(payload.added) || 0) + dAdded;
+  payload.skipped = (Number(payload.skipped) || 0) + dSkipped;
+  await setState(chatId, 'playlist_add', JSON.stringify(payload), env);
+  return payload;
+}
+
+function playlistAddDoneKeyboard(l) {
+  return sanitizeKeyboard({
+    inline_keyboard: [[
+      btn('✅ Done', { callback_data: 'pldone' }, 'success'),
+      btn(plMsg(l, '❌ لغو', '❌ Cancel'), { callback_data: 'plcancel' }, 'danger')
+    ]]
+  }, false);
+}
+
+async function startPlaylistAddMode(chatId, actorId, playlistId, env, l) {
+  if (!isAdminUser(actorId)) {
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: plMsg(l, '⛔️ این بخش فقط مخصوص ادمینه.', '⛔️ Admin-only section.'),
+      parse_mode: 'HTML'
+    }, env);
+  }
+  const pl = await getOwnedPlaylist(env, playlistId, actorId);
+  if (!pl) {
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: plMsg(l, '❌ پلی‌لیست پیدا نشد یا مال تو نیست.', '❌ Playlist not found or not yours.'),
+      parse_mode: 'HTML'
+    }, env);
+  }
+  await setState(chatId, 'playlist_add', JSON.stringify({ playlistId: pl.id, added: 0, skipped: 0 }), env);
+  const counts = await getPlaylistTrackCounts(env, pl.id);
+  return tgApi('sendMessage', {
+    chat_id: chatId,
+    text: plMsg(l,
+      '📁 <b>حالت افزودن با فایل به پلی‌لیست «' + escapeHtml(pl.name) + '»</b> (' + counts.total + ' آهنگ)\n\n' +
+      'فایل‌های صوتی رو بفرست؛ برای هر فایل اول پیش‌نمایش میاد و خودت تأیید می‌کنی.\n' +
+      'آهنگ تأییدشده توی کانال منتشر می‌شه، توی بخش‌های عمومی مینی‌اپ میاد و به پلی‌لیست اضافه می‌شه.\n' +
+      'وقتی تموم شد <b>Done</b> رو بزن.',
+      '📁 <b>Add-by-file mode for playlist “' + escapeHtml(pl.name) + '”</b> (' + counts.total + ' tracks)\n\n' +
+      'Send audio files; each one gets a preview for your confirmation.\n' +
+      'Confirmed tracks are posted to the channel, appear in the Mini App public sections, and join the playlist.\n' +
+      'Tap <b>Done</b> when finished.'),
+    parse_mode: 'HTML',
+    reply_markup: playlistAddDoneKeyboard(l)
+  }, env);
+}
+
+async function finishPlaylistAdd(chatId, actorId, env, l) {
+  const payload = await readPlaylistAddState(chatId, env);
+  await clearState(chatId, env);
+  if (!payload) {
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: plMsg(l, 'حالت افزودن فعالی نیست.', 'No active add mode.'),
+      parse_mode: 'HTML'
+    }, env);
+  }
+  const pl = await getOwnedPlaylist(env, payload.playlistId, actorId);
+  const added = Number(payload.added) || 0;
+  const skipped = Number(payload.skipped) || 0;
+  const rows = [];
+  if (pl) {
+    if (Number(pl.channel_msg_id) > 0) {
+      rows.push([btn(plMsg(l, '🔄 آپدیت پست پلی‌لیست در کانال', '🔄 Update playlist channel post'),
+        { callback_data: 'plupdate-' + pl.id }, 'primary')]);
+    } else {
+      rows.push([btn(plMsg(l, '📤 پست پلی‌لیست در کانال', '📤 Post playlist to channel'),
+        { callback_data: 'plpost-' + pl.id }, 'success')]);
+    }
+    const token = pl.share_token || '';
+    rows.push([btn(plMsg(l, '🎧 باز کردن پلی‌لیست', '🎧 Open playlist'),
+      { url: token ? ('https://t.me/' + BOT_USERNAME + '?startapp=playlist_' + token) : MINI_LINK }, 'primary')]);
+  }
+  return tgApi('sendMessage', {
+    chat_id: chatId,
+    text: plMsg(l,
+      '✅ <b>تمام شد.</b> ' + added + ' آهنگ اضافه شد' + (skipped ? '، ' + skipped + ' تا رد شد' : '') +
+        (pl ? '.\nپلی‌لیست «' + escapeHtml(pl.name) + '» آمادهٔ پست شدنه.' : '.'),
+      '✅ <b>Done.</b> ' + added + ' track(s) added' + (skipped ? ', ' + skipped + ' skipped' : '') +
+        (pl ? '.\nPlaylist “' + escapeHtml(pl.name) + '” is ready to post.' : '.')),
+    parse_mode: 'HTML',
+    ...(rows.length ? { reply_markup: sanitizeKeyboard({ inline_keyboard: rows }, false) } : {})
+  }, env);
+}
+
 async function handleTextCommand(m, origin, env, ctx = null) {
   const chatId = m.chat.id;
   let text = (m.text || '').trim();
   const senderId = Number(m.from && m.from.id || chatId);
   const isAdmin = isAdminUser(senderId);
 
+  if (isAdmin && !text.startsWith('/start')) {
+    const schedSt = await getState(chatId, env);
+    if (schedSt && schedSt.state_type === 'playlist_schedule_time') {
+      const l = await getUserLang(chatId, env);
+      if (/^\/cancel(?:@\w+)?$/i.test(text)) {
+        await clearState(chatId, env);
+        return tgApi('sendMessage', {
+          chat_id: chatId,
+          text: plMsg(l, '❌ زمان‌بندی لغو شد.', '❌ Scheduling cancelled.'),
+          parse_mode: 'HTML'
+        }, env);
+      }
+      let payload = {};
+      try { payload = JSON.parse(schedSt.payload || '{}'); } catch (e) {}
+      const pl = payload.playlistId
+        ? await getOwnedPlaylist(env, payload.playlistId, senderId) : null;
+      if (!pl) {
+        await clearState(chatId, env);
+        return tgApi('sendMessage', {
+          chat_id: chatId,
+          text: plMsg(l, '❌ پلی‌لیست پیدا نشد.', '❌ Playlist not found.'),
+          parse_mode: 'HTML'
+        }, env);
+      }
+      const targetSec = parseCustomScheduleTime(text);
+      if (!targetSec) {
+        return tgApi('sendMessage', {
+          chat_id: chatId,
+          text: plMsg(l,
+            '⚠️ ساعت رو نفهمیدم. مثل <code>21:30</code> یا <code>فردا 21:30</code> یا <code>+90</code> بفرست. لغو: /cancel',
+            '⚠️ Could not parse that time. Send e.g. <code>21:30</code>, <code>tomorrow 21:30</code> or <code>+90</code>. Cancel: /cancel'),
+          parse_mode: 'HTML'
+        }, env);
+      }
+      await clearState(chatId, env);
+      await schedulePlaylistPost(env, pl, senderId, targetSec, Number(pl.channel_msg_id) > 0);
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: plMsg(l, '🕐 پلی‌لیست «', '🕐 Playlist “') + escapeHtml(pl.name) +
+          plMsg(l, '» برای ', '” will be posted ') + '<b>' + formatTehranTime(targetSec) + '</b>' +
+          plMsg(l, ' در کانال پست می‌شه.\nبرای حذف یا تغییر، دوباره پیش‌نمایش پست رو باز کن.',
+            ' to the channel.\nOpen the post preview again to change or remove it.'),
+        parse_mode: 'HTML'
+      }, env);
+    }
+  }
+
   // Progressive Access deep links launch the Mini App directly; the Mini App
   // enforces server-side guest preview limits (3 tracks/day) and contextual Force Join.
   if (text === '/start open_app') {
     const l = await getUserLang(chatId, env);
     return sendMiniAppLaunchMessage(chatId, l, origin, env);
+  }
+
+  if (text === '/room' || /^\/room(?:@\w+)?$/.test(text)) {
+    const l = await getUserLang(chatId, env);
+    return sendMiniAppLaunchMessage(chatId, l, origin, env, {
+      extraParams: { startapp: 'create_room' },
+      text: l === 'fa'
+        ? '🎧 <b>اتاق زندهٔ Grove</b>\n\nیک اتاق بساز، لینکش رو بفرست برای دوستات و با هم هم‌زمان آهنگ گوش بدید. انتخاب آهنگ می‌تونه فقط دست تو باشه، واگذارش کنی به یک نفر، یا چرخشی نوبتی بچرخه.'
+        : '🎧 <b>Grove Live Room</b>\n\nCreate a room, send the link to friends and listen together in sync. You choose who picks: only you, one delegated person, or rotation.',
+      btnText: l === 'fa' ? '🎧 ساخت اتاق زنده' : '🎧 Create Live Room'
+    });
+  }
+
+  if (/^\/start(?:@\w+)?\s+room_([a-zA-Z0-9_-]{8,64})$/i.test(text)) {
+    const token = text.match(/^\/start(?:@\w+)?\s+room_([a-zA-Z0-9_-]{8,64})$/i)[1];
+    const l = await getUserLang(chatId, env);
+    return sendMiniAppLaunchMessage(chatId, l, origin, env, {
+      extraParams: { startapp: 'room_' + token },
+      text: l === 'fa'
+        ? '🎧 برای ورود به اتاق زنده و گوش دادن هم‌زمان با بقیه، دکمه زیر را بزنید:'
+        : '🎧 Tap below to join the Live Room and listen together:',
+      btnText: l === 'fa' ? '🎧 ورود به اتاق' : '🎧 Join Room'
+    });
+  }
+
+  if (/^\/start(?:@\w+)?\s+addpl_([a-z0-9_-]{4,64})$/i.test(text)) {
+    const addPlId = text.match(/^\/start(?:@\w+)?\s+addpl_([a-z0-9_-]{4,64})$/i)[1];
+    const l = await getUserLang(chatId, env);
+    return startPlaylistAddMode(chatId, senderId, addPlId, env, l);
+  }
+
+  if (/^\/start(?:@\w+)?\s+postpl_([a-z0-9_-]{4,64})$/i.test(text)) {
+    const postPlId = text.match(/^\/start(?:@\w+)?\s+postpl_([a-z0-9_-]{4,64})$/i)[1];
+    const l = await getUserLang(chatId, env);
+    if (!isAdmin) {
+      return tgApi('sendMessage', { chat_id: chatId, text: plMsg(l, '⛔️ این بخش فقط مخصوص ادمینه.', '⛔️ Admin-only section.'), parse_mode: 'HTML' }, env);
+    }
+    const pl = await getOwnedPlaylist(env, postPlId, senderId);
+    if (!pl) {
+      return tgApi('sendMessage', { chat_id: chatId, text: plMsg(l, '❌ پلی‌لیست پیدا نشد یا مال تو نیست.', '❌ Playlist not found or not yours.'), parse_mode: 'HTML' }, env);
+    }
+    return sendPlaylistPostPreview(chatId, pl, env, l);
   }
 
   if (/^\/start(?:@\w+)?\s+playlist_([a-z0-9_-]{4,64})$/i.test(text)) {
@@ -5255,6 +6088,79 @@ async function handleTextCommand(m, origin, env, ctx = null) {
     }, env);
   }
 
+  if (/^\/(?:postplaylist|postplalist|postpl)(?:@\w+)?(?:\s|$)/i.test(text)) {
+    if (!isAdmin) {
+      return send(plMsg(l, '⛔️ دستور <code>/postplaylist</code> فقط مخصوص ادمینه.',
+        '⛔️ <code>/postplaylist</code> is admin-only.'));
+    }
+    const arg = text.replace(/^\/(?:postplaylist|postplalist|postpl)(?:@\w+)?\s*/i, '').trim();
+    if (arg) {
+      const pl = await getOwnedPlaylist(env, arg, senderId);
+      if (!pl) return send(plMsg(l, '❌ پلی‌لیست پیدا نشد یا مال تو نیست.',
+        '❌ Playlist not found or not yours.'));
+      return sendPlaylistPostPreview(chatId, pl, env, l);
+    }
+    const res = await env.MY_DB.prepare(
+      'SELECT p.*, (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id) AS track_count ' +
+      'FROM playlists p WHERE p.owner_id=? ORDER BY p.updated_at DESC LIMIT 15'
+    ).bind(String(senderId)).all();
+    const rows = ((res && res.results) || []).map((pl) => [btn(
+      (Number(pl.channel_msg_id) > 0 ? '📌 ' : '') + String(pl.name || 'Playlist').slice(0, 40) +
+      ' • ' + (Number(pl.track_count) || 0) + ' 🎵 ' + (pl.visibility === 'public' ? '🌐' : '🔒'),
+      { callback_data: 'plpost-' + pl.id }, 'primary')]);
+    if (!rows.length) {
+      return send(plMsg(l, 'پلی‌لیستی نداری؛ اول توی مینی‌اپ بسازش.',
+        'You have no playlists yet; create one in the Mini App first.'));
+    }
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: plMsg(l, '📤 کدوم پلی‌لیست توی کانال پست بشه؟', '📤 Which playlist should be posted to the channel?'),
+      parse_mode: 'HTML',
+      reply_markup: sanitizeKeyboard({ inline_keyboard: rows }, false)
+    }, env);
+  }
+
+  if (/^\/(?:addplaylist|addplalist|addpl)(?:@\w+)?(?:\s|$)/i.test(text)) {
+    if (!isAdmin) {
+      return send(plMsg(l, '⛔️ این دستور فقط مخصوص ادمینه.', '⛔️ Admin-only command.'));
+    }
+    const res = await env.MY_DB.prepare(
+      'SELECT p.*, (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id) AS track_count ' +
+      'FROM playlists p WHERE p.owner_id=? ORDER BY p.updated_at DESC LIMIT 15'
+    ).bind(String(senderId)).all();
+    const rows = ((res && res.results) || []).map((pl) => [btn(
+      '📁 ' + String(pl.name || 'Playlist').slice(0, 40) + ' • ' + (Number(pl.track_count) || 0) + ' 🎵',
+      { callback_data: 'pladd-' + pl.id }, 'primary')]);
+    if (!rows.length) {
+      return send(plMsg(l, 'پلی‌لیستی نداری؛ اول توی مینی‌اپ بسازش.',
+        'You have no playlists yet; create one in the Mini App first.'));
+    }
+    return tgApi('sendMessage', {
+      chat_id: chatId,
+      text: plMsg(l, '📁 آهنگ با فایل به کدوم پلی‌لیست اضافه بشه؟',
+        '📁 Add tracks by file to which playlist?'),
+      parse_mode: 'HTML',
+      reply_markup: sanitizeKeyboard({ inline_keyboard: rows }, false)
+    }, env);
+  }
+
+  if (/^\/updatebuttons(?:@\w+)?(?:\s+(stop|restart|status))?$/i.test(text) && isAdmin) {
+    const action = (text.trim().split(/\s+/)[1] || 'status').toLowerCase();
+    if (action === 'restart') {
+      await env.MY_DB.prepare('DELETE FROM settings WHERE key=?').bind(CHANNEL_BUTTON_JOB_KEY).run();
+      const job = await processChannelButtonUpdate(env);
+      return send('🔄 به‌روزرسانی دکمه‌های کانال از اول شروع شد. پیشرفت: ' + job.processed + '/' + job.total);
+    }
+    if (action === 'stop') {
+      const job = await readChannelButtonJob(env);
+      if (job) { job.status = 'stopped'; await saveChannelButtonJob(env, job); }
+      return send('⏸ به‌روزرسانی دکمه‌های کانال متوقف شد. با /updatebuttons restart از اول شروع می‌شود.');
+    }
+    const job = await readChannelButtonJob(env);
+    if (!job) return send('⏳ به‌روزرسانی دکمه‌های کانال هنوز شروع نشده؛ با تیک بعدی کرون خودکار شروع می‌شود.');
+    return send('🟣 وضعیت دکمه و کپشن کانال: ' + job.status + '\nپیشرفت: ' + job.processed + '/' + (job.total == null ? '?' : job.total) + '\nبه‌روزشده: ' + job.updated + ' | کاور: ' + (job.coverUpdated || 0) + ' | بدون تغییر: ' + job.unchanged + ' | ناموفق: ' + job.failed + (job.lastError ? '\nآخرین خطا: ' + escapeHtml(job.lastError) : ''));
+  }
+
   if (text === '/bulkfix' && isAdmin) {
     await setState(chatId, 'bulkfix', '', env);
     return send(t.bulkfix);
@@ -5267,6 +6173,9 @@ async function handleTextCommand(m, origin, env, ctx = null) {
 
   if (/^\/done(?:@\w+)?$/i.test(text) && isAdmin) {
     const activeState = await getState(chatId, env);
+    if (activeState && activeState.state_type === 'playlist_add') {
+      return finishPlaylistAdd(chatId, senderId, env, l);
+    }
     if (activeState && activeState.state_type === 'mysongs_upload') {
       return commitMySongsUploadDraft(chatId, senderId, l, env, origin);
     }
@@ -5278,6 +6187,10 @@ async function handleTextCommand(m, origin, env, ctx = null) {
 
   if (/^\/cancel(?:@\w+)?$/i.test(text) && isAdmin) {
     const activeState = await getState(chatId, env);
+    if (activeState && activeState.state_type === 'playlist_add') {
+      await clearState(chatId, env);
+      return send(plMsg(l, '❌ حالت افزودن به پلی‌لیست لغو شد.', '❌ Add-to-playlist mode cancelled.'));
+    }
     if (activeState && activeState.state_type === 'mysongs_upload') {
       await clearState(chatId, env);
       return send(t.mysongs_cancelled);
@@ -5650,6 +6563,246 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
       }, env);
     }
     return;
+  }
+
+
+  if (data === 'pldone' || data === 'plcancel' || data.startsWith('pladd-') || data.startsWith('plpost-') ||
+      data.startsWith('plconfirm-') || data.startsWith('plupdate-') ||
+      data.startsWith('plsched-') || data.startsWith('plscht-') ||
+      data.startsWith('plschcustom-') || data.startsWith('plschedcancel-') ||
+      data.startsWith('plpub-') || data.startsWith('plskip-') ||
+      data.startsWith('pldup-') || data === 'pldupskip') {
+    if (!isAdminActor) return ack(plMsg(l, '⛔️ فقط ادمین.', '⛔️ Admin-only.'), true);
+
+    if (data === 'pldone') {
+      await ack();
+      try {
+        await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } }, env);
+      } catch (e) {}
+      return finishPlaylistAdd(chatId, actorId, env, l);
+    }
+    if (data === 'plcancel') {
+      const st = await readPlaylistAddState(chatId, env);
+      if (st) await clearState(chatId, env);
+      await ack(plMsg(l, 'لغو شد', 'Cancelled'));
+      try {
+        await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } }, env);
+      } catch (e) {}
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: plMsg(l, '❌ لغو شد.', '❌ Cancelled.'),
+        parse_mode: 'HTML'
+      }, env);
+    }
+    if (data.startsWith('pladd-')) {
+      await ack();
+      return startPlaylistAddMode(chatId, actorId, data.slice(6), env, l);
+    }
+    if (data.startsWith('plpost-')) {
+      const pl = await getOwnedPlaylist(env, data.slice(7), actorId);
+      if (!pl) return ack(plMsg(l, 'پلی‌لیست پیدا نشد', 'Playlist not found'), true);
+      await ack();
+      return sendPlaylistPostPreview(chatId, pl, env, l);
+    }
+    if (data.startsWith('plsched-')) {
+      const pl = await getOwnedPlaylist(env, data.slice(8), actorId);
+      if (!pl) return ack(plMsg(l, 'پلی‌لیست پیدا نشد', 'Playlist not found'), true);
+      await ack();
+      return sendPlaylistScheduleOptions(chatId, pl, env, l);
+    }
+    if (data.startsWith('plschedcancel-')) {
+      const pl = await getOwnedPlaylist(env, data.slice(14), actorId);
+      if (!pl) return ack(plMsg(l, 'پلی‌لیست پیدا نشد', 'Playlist not found'), true);
+      await ensurePlaylistSchedules(env);
+      await env.MY_DB.prepare('DELETE FROM playlist_schedules WHERE playlist_id=?')
+        .bind(String(pl.id)).run();
+      await ack(plMsg(l, 'زمان‌بندی حذف شد', 'Schedule removed'));
+      try {
+        await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } }, env);
+      } catch (e) {}
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: plMsg(l, '🗑 زمان‌بندی پست «', '🗑 Schedule for “') + escapeHtml(pl.name) +
+          plMsg(l, '» حذف شد.', '” removed.'),
+        parse_mode: 'HTML'
+      }, env);
+    }
+    if (data.startsWith('plschcustom-')) {
+      const pl = await getOwnedPlaylist(env, data.slice(12), actorId);
+      if (!pl) return ack(plMsg(l, 'پلی‌لیست پیدا نشد', 'Playlist not found'), true);
+      await setState(chatId, 'playlist_schedule_time',
+        JSON.stringify({ playlistId: pl.id }), env);
+      await ack();
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: plMsg(l,
+          '✍️ ساعت پست «' + escapeHtml(pl.name) + '» رو بفرست (ساعت تهران):\n' +
+          '• <code>21:30</code> — امشب، اگه گذشته باشه فردا\n' +
+          '• <code>فردا 21:30</code>\n' +
+          '• <code>+90</code> — ۹۰ دقیقه دیگر\n' +
+          '• <code>2h</code> — دو ساعت دیگر\nلغو: /cancel',
+          '✍️ Send the post time for “' + escapeHtml(pl.name) + '” (Tehran):\n' +
+          '• <code>21:30</code> — tonight, or tomorrow if passed\n' +
+          '• <code>tomorrow 21:30</code>\n' +
+          '• <code>+90</code> — in 90 minutes\n' +
+          '• <code>2h</code> — in 2 hours\nCancel: /cancel'),
+        parse_mode: 'HTML'
+      }, env);
+    }
+    if (data.startsWith('plscht-')) {
+      const rest = data.slice(7);
+      const cut = rest.lastIndexOf('-');
+      const plId = cut > 0 ? rest.slice(0, cut) : '';
+      const minutes = cut > 0 ? parseInt(rest.slice(cut + 1), 10) : NaN;
+      const pl = plId ? await getOwnedPlaylist(env, plId, actorId) : null;
+      if (!pl || !Number.isFinite(minutes) || minutes < 1) {
+        return ack(plMsg(l, 'زمان‌بندی نامعتبره', 'Invalid schedule'), true);
+      }
+      const targetSec = Math.floor(Date.now() / 1000) + minutes * 60;
+      await schedulePlaylistPost(env, pl, actorId, targetSec, Number(pl.channel_msg_id) > 0);
+      await ack(plMsg(l, 'زمان‌بندی شد 🕐', 'Scheduled 🕐'));
+      try {
+        await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } }, env);
+      } catch (e) {}
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: plMsg(l, '🕐 پلی‌لیست «', '🕐 Playlist “') + escapeHtml(pl.name) +
+          plMsg(l, '» برای ', '” will be posted ') + '<b>' + formatTehranTime(targetSec) + '</b>' +
+          plMsg(l, ' در کانال پست می‌شه.\nبرای حذف یا تغییر، دوباره پیش‌نمایش پست رو باز کن.',
+            ' to the channel.\nOpen the post preview again to change or remove it.'),
+        parse_mode: 'HTML'
+      }, env);
+    }
+    if (data.startsWith('plconfirm-') || data.startsWith('plupdate-')) {
+      const updateExisting = data.startsWith('plupdate-');
+      const pl = await getOwnedPlaylist(env, data.slice(updateExisting ? 9 : 10), actorId);
+      if (!pl) return ack(plMsg(l, 'پلی‌لیست پیدا نشد', 'Playlist not found'), true);
+      await ack(plMsg(l, 'در حال پست…', 'Posting…'));
+      const result = await postPlaylistToChannel(pl, env, updateExisting);
+      if (result.ok) {
+        try {
+          await ensurePlaylistSchedules(env);
+          await env.MY_DB.prepare('DELETE FROM playlist_schedules WHERE playlist_id=?')
+            .bind(String(pl.id)).run();
+        } catch (e) {}
+      }
+      try {
+        await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } }, env);
+      } catch (e) {}
+      if (!result.ok) {
+        return tgApi('sendMessage', {
+          chat_id: chatId,
+          text: result.reason === 'empty'
+            ? plMsg(l, '⚠️ پلی‌لیست آهنگ عمومی نداره؛ پست نشد.', '⚠️ No public tracks; not posted.')
+            : plMsg(l, '⚠️ پست کردن ناموفق بود؛ دوباره تلاش کن.', '⚠️ Posting failed; try again.'),
+          parse_mode: 'HTML'
+        }, env);
+      }
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: (result.updated
+          ? plMsg(l, '🔄 پست پلی‌لیست «', '🔄 Playlist post “')
+          : plMsg(l, '✅ پلی‌لیست «', '✅ Playlist “')) +
+          escapeHtml(pl.name) + plMsg(l, '» در کانال ', '” ') +
+          (result.updated ? plMsg(l, 'آپدیت شد.', 'updated in the channel.') : plMsg(l, 'پست شد.', 'posted to the channel.')) +
+          '\n' + buildChannelLink(result.msgId),
+        parse_mode: 'HTML'
+      }, env);
+    }
+    if (data.startsWith('plpub-') || data.startsWith('plskip-')) {
+      const isPub = data.startsWith('plpub-');
+      const pid = data.slice(isPub ? 6 : 7);
+      const pRow = await env.MY_DB.prepare('SELECT data FROM pending_posts WHERE post_id=?').bind(pid).first();
+      if (!pRow) return ack(plMsg(l, 'این پیش‌نمایش منقضی شده', 'Preview expired'), true);
+      const pData = JSON.parse(pRow.data);
+      const pl = pData.playlistId ? await getOwnedPlaylist(env, pData.playlistId, actorId) : null;
+      if (!pl) return ack(plMsg(l, 'پلی‌لیست پیدا نشد', 'Playlist not found'), true);
+      try {
+        await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } }, env);
+      } catch (e) {}
+      if (!isPub) {
+        await env.MY_DB.prepare('DELETE FROM pending_posts WHERE post_id=?').bind(pid).run();
+        await bumpPlaylistAddCounts(chatId, env, 0, 1);
+        await ack(plMsg(l, 'رد شد', 'Skipped'));
+        return tgApi('sendMessage', {
+          chat_id: chatId,
+          text: plMsg(l, '⏭ رد شد. فایل بعدی رو بفرست یا Done بزن.', '⏭ Skipped. Send the next file or tap Done.'),
+          parse_mode: 'HTML',
+          reply_markup: playlistAddDoneKeyboard(l)
+        }, env);
+      }
+      await ack(plMsg(l, 'در حال انتشار…', 'Publishing…'));
+      const sentMsgId = await publishPending(pData, env);
+      const songRow = await env.MY_DB.prepare('SELECT rowid AS id, channel_msg_id FROM songs WHERE file_id=?')
+        .bind(pData.fileId).first();
+      if (!(Number(sentMsgId) > 0) && !(songRow && Number(songRow.channel_msg_id) > 0)) {
+        return tgApi('sendMessage', {
+          chat_id: chatId,
+          text: plMsg(l, '⚠️ انتشار توی کانال ناموفق بود؛ پیش‌نمایش نگه داشته شد، دوباره دکمه رو بزن.',
+            '⚠️ Channel publish failed; preview kept, tap the button again.'),
+          parse_mode: 'HTML'
+        }, env);
+      }
+      await env.MY_DB.prepare('DELETE FROM pending_posts WHERE post_id=?').bind(pid).run();
+      const songId = Number(pData.rowId) || Number(songRow && songRow.id) || 0;
+      const addRes = await addSongToPlaylist(env, pl.id, songId);
+      await bumpPlaylistAddCounts(chatId, env, addRes.added ? 1 : 0, addRes.added ? 0 : 1);
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: (addRes.added
+          ? plMsg(l, '✅ <b>' + escapeHtml(pData.artist) + ' - ' + escapeHtml(pData.title) + '</b> منتشر و به پلی‌لیست «' +
+              escapeHtml(pl.name) + '» اضافه شد (' + addRes.count + ' آهنگ).',
+              '✅ <b>' + escapeHtml(pData.artist) + ' - ' + escapeHtml(pData.title) + '</b> published and added to “' +
+              escapeHtml(pl.name) + '” (' + addRes.count + ' tracks).')
+          : plMsg(l, 'ℹ️ این آهنگ از قبل توی پلی‌لیست بود (' + addRes.count + ' آهنگ).',
+              'ℹ️ Already in the playlist (' + addRes.count + ' tracks).')) +
+          plMsg(l, '\nفایل بعدی رو بفرست یا Done بزن.', '\nSend the next file or tap Done.'),
+        parse_mode: 'HTML',
+        reply_markup: playlistAddDoneKeyboard(l)
+      }, env);
+    }
+    if (data.startsWith('pldup-') || data === 'pldupskip') {
+      const payload = await readPlaylistAddState(chatId, env);
+      if (!payload) return ack(plMsg(l, 'حالت افزودن فعال نیست', 'Add mode is not active'), true);
+      const pl = await getOwnedPlaylist(env, payload.playlistId, actorId);
+      if (!pl) return ack(plMsg(l, 'پلی‌لیست پیدا نشد', 'Playlist not found'), true);
+      try {
+        await tgApi('editMessageReplyMarkup', { chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } }, env);
+      } catch (e) {}
+      if (data === 'pldupskip') {
+        await bumpPlaylistAddCounts(chatId, env, 0, 1);
+        await ack(plMsg(l, 'رد شد', 'Skipped'));
+        return tgApi('sendMessage', {
+          chat_id: chatId,
+          text: plMsg(l, '⏭ رد شد. فایل بعدی رو بفرست یا Done بزن.', '⏭ Skipped. Send the next file or tap Done.'),
+          parse_mode: 'HTML',
+          reply_markup: playlistAddDoneKeyboard(l)
+        }, env);
+      }
+      const songId = parseInt(data.slice(6), 10);
+      const songRow = songId > 0
+        ? await env.MY_DB.prepare('SELECT rowid AS id, artist, title, channel_msg_id FROM songs WHERE rowid=?').bind(songId).first()
+        : null;
+      if (!songRow || !(Number(songRow.channel_msg_id) > 0)) {
+        return ack(plMsg(l, 'آهنگ پیدا نشد', 'Song not found'), true);
+      }
+      const addRes = await addSongToPlaylist(env, pl.id, songId);
+      await bumpPlaylistAddCounts(chatId, env, addRes.added ? 1 : 0, addRes.added ? 0 : 1);
+      await ack(addRes.added ? '✅' : 'ℹ️');
+      return tgApi('sendMessage', {
+        chat_id: chatId,
+        text: (addRes.added
+          ? plMsg(l, '✅ <b>' + escapeHtml(songRow.artist) + ' - ' + escapeHtml(songRow.title) + '</b> به پلی‌لیست «' +
+              escapeHtml(pl.name) + '» اضافه شد (' + addRes.count + ' آهنگ).',
+              '✅ <b>' + escapeHtml(songRow.artist) + ' - ' + escapeHtml(songRow.title) + '</b> added to “' +
+              escapeHtml(pl.name) + '” (' + addRes.count + ' tracks).')
+          : plMsg(l, 'ℹ️ این آهنگ از قبل توی پلی‌لیست بود (' + addRes.count + ' آهنگ).',
+              'ℹ️ Already in the playlist (' + addRes.count + ' tracks).')) +
+          plMsg(l, '\nفایل بعدی رو بفرست یا Done بزن.', '\nSend the next file or tap Done.'),
+        parse_mode: 'HTML',
+        reply_markup: playlistAddDoneKeyboard(l)
+      }, env);
+    }
   }
 
   const dashIdx = data.indexOf('-');
@@ -6267,6 +7420,8 @@ export async function handleBotRequest(req, env, ctx = null) {
           const isAudioDocument = /^audio\//i.test(m.document.mime_type || '') || /\.(mp3|m4a|ogg|wav|flac|aac)$/i.test(docName);
           if (currentState && currentState.state_type === 'mysongs_upload' && isAudioDocument) {
             await handleMySongsIncomingAudio(m, env, origin);
+          } else if (currentState && currentState.state_type === 'playlist_add' && isAudioDocument) {
+            await handleAudioMessage({ chat: m.chat, audio: m.document, from: m.from, date: m.date, forward_date: m.forward_date, forward_origin: m.forward_origin }, origin, env);
           } else if (currentState && currentState.state_type === 'version' && isAudioDocument) {
             // Telegram may deliver an MP3 sent as a document instead of m.audio.
             await handleAudioMessage({ chat: m.chat, audio: m.document, from: m.from, date: m.date, forward_date: m.forward_date, forward_origin: m.forward_origin }, origin, env);
@@ -6285,15 +7440,27 @@ export async function handleBotRequest(req, env, ctx = null) {
       await handleCallbackQuery(update.callback_query, origin, env, ctx);
     } else if (update.chat_member) {
       const cm = update.chat_member;
-      const cmUser = cm && cm.new_chat_member && cm.new_chat_member.user;
-      const cmStatus = cm && cm.new_chat_member && cm.new_chat_member.status;
-      const chatUser = String((cm && cm.chat && cm.chat.username) || '').toLowerCase();
-      if (cmUser && cmUser.id && ['member', 'administrator', 'creator'].includes(cmStatus) && (!chatUser || chatUser === CHANNEL_USERNAME.toLowerCase())) {
-        await cleanupForceJoinMsg(cmUser.id, env);
-        const pending = await peekForceJoinPending(cmUser.id, env);
-        if (pending) {
-          const l = await getUserLang(cmUser.id, env);
-          await deliverPendingOrWelcome(cmUser.id, cmUser.id, l, (pending && pending.origin) || origin, env);
+      // Record every join/leave/kick/restrict so the Mini App gate and member
+      // APIs see the change instantly instead of waiting for a re-check.
+      const classified = classifyChannelMemberUpdate(cm, CHANNEL_USERNAME);
+      if (classified.relevant) {
+        const cmUser = cm.new_chat_member.user;
+        const displayName = [String(cmUser.first_name || '').trim(), String(cmUser.last_name || '').trim()]
+          .filter(Boolean).join(' ').trim() ||
+          (cmUser.username ? '@' + String(cmUser.username).replace(/^@+/, '') : '');
+        await recordChannelMembershipState(classified.userId, env, {
+          isMember: classified.isMember,
+          status: classified.status || (classified.isMember ? 'member' : 'left'),
+          displayName,
+          cachePositive: classified.isMember,
+        });
+        if (classified.isMember) {
+          await cleanupForceJoinMsg(classified.userId, env);
+          const pending = await peekForceJoinPending(classified.userId, env);
+          if (pending) {
+            const l = await getUserLang(classified.userId, env);
+            await deliverPendingOrWelcome(classified.userId, classified.userId, l, (pending && pending.origin) || origin, env);
+          }
         }
       }
     }
@@ -6339,7 +7506,7 @@ export const groveMusicWorker = {
       url.pathname.startsWith('/audio/')
     ) {
       try {
-        return await handleMiniApp(req, env);
+        return await handleMiniApp(req, env, ctx);
       } catch (error) {
         console.error('Mini App request failed:', error && error.stack ? error.stack : error);
         return new Response('Grove is temporarily unavailable. Please refresh and try again.', {
@@ -6412,6 +7579,12 @@ export const groveMusicWorker = {
       }
     }
 
+    try {
+      await processDuePlaylistSchedules(env);
+    } catch (e) {
+      console.error('scheduled playlist post error:', e);
+    }
+
     // Automatically resume any pending multi-wave /setgener job on cron ticks
     try {
       const job = await getActiveAutoGenreJob(env);
@@ -6423,6 +7596,12 @@ export const groveMusicWorker = {
       }
     } catch (e) {
       console.error('scheduled autogenre error:', e);
+    }
+
+    try {
+      await processChannelButtonUpdate(env);
+    } catch (e) {
+      console.error('scheduled channel button update error:', e);
     }
 
     // Opt-in Daily Mix notifications (strictly opt-in via user_preferences.daily_mix_notify = 1)
