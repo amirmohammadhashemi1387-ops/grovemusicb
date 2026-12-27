@@ -608,9 +608,14 @@ export function createSearchChoice(deps) {
     }
 
     const bytes = await resp.arrayBuffer();
-    const blob = new Blob([bytes], { type: 'audio/mpeg' });
+    const extRaw = String((resp.headers && resp.headers.get &&
+      resp.headers.get('x-file-ext')) || 'mp3').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const ext = ['mp3','m4a','mp4','flac','ogg','opus','webm','wav'].includes(extRaw) ? extRaw : 'mp3';
+    const mime = { mp3:'audio/mpeg', m4a:'audio/mp4', mp4:'audio/mp4', flac:'audio/flac',
+      ogg:'audio/ogg', opus:'audio/ogg', webm:'audio/webm', wav:'audio/wav' }[ext];
+    const blob = new Blob([bytes], { type: mime });
     const filename = ([snapshot.artist, snapshot.title].filter(Boolean).join(' - ')
-      || 'song').replace(/[\\/:*?"<>|]/g, '').slice(0, 80) + '.mp3';
+      || 'song').replace(/[\\/:*?"<>|]/g, '').slice(0, 80) + '.' + ext;
     const cover = await fetchCover(snapshot.cover_url);
     const fields = {
       chat_id: chatId,
