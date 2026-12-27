@@ -24,6 +24,8 @@ const FLAG_KEY = 'search_choice_enabled';
 const DRAFT_TTL_MS = 30 * 60 * 1000;
 const RESULTS_TTL_MS = 30 * 60 * 1000;
 const SEARCH_COOLDOWN_MS = 20 * 1000; // non-admins only
+const RESULTS_PAGE_SIZE = 8;
+const SEARCH_LIMIT = 24;
 const DEFAULT_BACKEND_URL = 'https://dl.grovemusic.kdns.fr';
 
 const SOURCE_LABEL = {
@@ -37,7 +39,7 @@ const SOURCE_LABEL = {
 const STR = {
   fa: {
     post_channel: '📣 پست در کانال', search: '🔍 جستجوی آهنگ',
-    add_miniapp: '➕ افزودن به مینی‌اپ',
+    add_miniapp: '➕ افزودن به مینی‌اپ', prev_page: '⬅️ قبلی', next_page: 'بعدی ➡️',
     got_video: '🎬 ویدیو دریافت شد. چیکار کنم؟',
     got_audio: '🎵 فایل صوتی دریافت شد. چیکار کنم؟',
     not_configured: '⚠️ بخش جستجو هنوز پیکربندی نشده.',
@@ -60,7 +62,7 @@ const STR = {
   },
   en: {
     post_channel: '📣 Post to channel', search: '🔍 Search song',
-    add_miniapp: '➕ Add to mini app',
+    add_miniapp: '➕ Add to mini app', prev_page: '⬅️ Previous', next_page: 'Next ➡️',
     got_video: '🎬 Video received. What should I do?',
     got_audio: '🎵 Audio received. What should I do?',
     not_configured: '⚠️ Search is not configured yet.',
@@ -83,7 +85,7 @@ const STR = {
   },
   ru: {
     post_channel: '📣 Опубликовать в канале', search: '🔍 Найти песню',
-    add_miniapp: '➕ Добавить в мини-приложение',
+    add_miniapp: '➕ Добавить в мини-приложение', prev_page: '⬅️ Назад', next_page: 'Вперёд ➡️',
     got_video: '🎬 Видео получено. Что сделать?',
     got_audio: '🎵 Аудио получено. Что сделать?',
     not_configured: '⚠️ Поиск ещё не настроен.',
@@ -106,7 +108,7 @@ const STR = {
   },
   ar: {
     post_channel: '📣 نشر في القناة', search: '🔍 بحث عن الأغنية',
-    add_miniapp: '➕ إضافة إلى التطبيق المصغّر',
+    add_miniapp: '➕ إضافة إلى التطبيق المصغّر', prev_page: '⬅️ السابق', next_page: 'التالي ➡️',
     got_video: '🎬 تم استلام الفيديو. ماذا أفعل؟',
     got_audio: '🎵 تم استلام الصوت. ماذا أفعل؟',
     not_configured: '⚠️ البحث غير مُهيأ بعد.',
@@ -465,7 +467,7 @@ export function createSearchChoice(deps) {
         artist,
         duration_ms: rec.duration ? Math.round(Number(rec.duration) * 1000) : undefined,
         sources: ['spotify', 'ytmusic', 'soundcloud'],
-        limit: 10
+        limit: SEARCH_LIMIT
       }, 60000);
       search = await r.json().catch(() => null);
       if (!r.ok || !search || search.ok !== true) search = null;
@@ -485,28 +487,96 @@ export function createSearchChoice(deps) {
       isAdmin: draft.isAdmin !== false,
       chatId,
       draftId,
+      kind: draft.kind,
       identified: { title, artist },
       results,
       lang,
       createdAt: now()
     }));
 
-    const rows = results.map((res, i) => {
+    const session = {
+      draftId, kind: draft.kind, isAdmin: draft.isAdmin !== false,
+      identified: { title, artist }, results, lang
+    };
+    await tgApi('sendMessage', {
+      chat_id: chatId,
+      text: resultsText(session, 0, lang),
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: resultsRows(session, resultsId, 0, lang) }
+    }, env);
+  }
+
+  // ---- Results pagination (8 per page, prev/next when more pages) -------
+  function pageCount(results) {
+    return Math.max(1, Math.ceil((results || []).length / RESULTS_PAGE_SIZE));
+  }
+  function clampPage(page, results) {
+    const p = Number.isFinite(Number(page)) ? Math.floor(Number(page)) : 0;
+    return Math.min(Math.max(0, p), pageCount(results) - 1);
+  }
+  function resultsText(session, page, lang) {
+    const idf = session.identified || {};
+    let text = str(lang).results_header(
+      escapeHtml(idf.artist || ''), escapeHtml(idf.title || ''));
+    const pages = pageCount(session.results);
+    if (pages > 1) text += '\n(' + (clampPage(page, session.results) + 1) + '/' + pages + ')';
+    return text;
+  }
+  function resultsRows(session, resultsId, page, lang) {
+    const results = session.results || [];
+    const p = clampPage(page, results);
+    const start = p * RESULTS_PAGE_SIZE;
+    const rows = results.slice(start, start + RESULTS_PAGE_SIZE).map((res, j) => {
+      const i = start + j; // global index into full results
       const year = Number(res.year);
       const label = ([res.artist, res.title].filter(Boolean).join(' - ') || '🎵')
         + (year >= 1900 && year <= 2099 ? ' (' + year + ')' : '');
       return [btn(label.slice(0, 120),
         { callback_data: 'sc:dl:' + resultsId + ':' + i }, 'primary')];
     });
-    const primary = primaryButton(draftId, draft.isAdmin !== false, draft.kind, lang);
+    const pages = pageCount(results);
+    if (pages > 1) {
+      const nav = [];
+      if (p > 0) nav.push(btn(str(lang).prev_page,
+        { callback_data: 'sc:page:' + resultsId + ':' + (p - 1) }, 'primary'));
+      if (p < pages - 1) nav.push(btn(str(lang).next_page,
+        { callback_data: 'sc:page:' + resultsId + ':' + (p + 1) }, 'primary'));
+      if (nav.length) rows.push(nav);
+    }
+    const primary = primaryButton(session.draftId, session.isAdmin !== false,
+      session.kind, lang);
     if (primary) rows.push([primary]);
+    return rows;
+  }
 
-    await tgApi('sendMessage', {
-      chat_id: chatId,
-      text: L.results_header(escapeHtml(artist), escapeHtml(title)),
-      parse_mode: 'HTML',
-      reply_markup: { inline_keyboard: rows }
-    }, env);
+  async function doPage(cq, resultsId, page, env) {
+    const chatId = cq.message.chat.id;
+    const raw = await settingGet(env, 'sc_results_' + resultsId);
+    let session = null;
+    try { session = raw ? JSON.parse(raw) : null; } catch (e) { session = null; }
+    const lang = await langOf(chatId, env, session && session.lang);
+    if (!session || now() - Number(session.createdAt || 0) > RESULTS_TTL_MS) {
+      await tgApi('sendMessage', { chat_id: chatId, text: str(lang).expired }, env);
+      return;
+    }
+    if (Number(session.userId || session.adminId) !== Number(cq.from.id)) return;
+    if (!(await membershipOk(cq.from.id, env))) {
+      if (sendForceJoin) await sendForceJoin(chatId, env);
+      return;
+    }
+    if (!session.kind && session.draftId) {
+      const loaded = await loadDraft(env, session.draftId).catch(() => null);
+      if (loaded) session.kind = loaded.draft.kind;
+    }
+    try {
+      await tgApi('editMessageText', {
+        chat_id: chatId,
+        message_id: cq.message.message_id,
+        text: resultsText(session, page, lang),
+        parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: resultsRows(session, resultsId, page, lang) }
+      }, env);
+    } catch (e) { /* e.g. message not modified on double-tap */ }
   }
 
   // Cover art for sendAudio thumbnail: https only, jpeg/png, <=2MB.
@@ -681,6 +751,12 @@ export function createSearchChoice(deps) {
         await ack(action === 'post' ? L.preparing : L.search_started);
         if (action === 'post') await doPost(claimed, origin, env);
         else await doSearch(claimed, draftId, origin, env);
+        return true;
+      }
+
+      if (action === 'page') {
+        await ack();
+        await doPage(cq, parts[2] || '', Number(parts[3]), env);
         return true;
       }
 
