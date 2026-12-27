@@ -1051,11 +1051,14 @@ export function createSearchChoice(deps) {
   // onFileId runs first, card button already deep-links. Fresh file:
   // card goes first (cover before audio), then after the upload the
   // track is indexed and the card button is edited to song=<id>.
-  function cardHooks(chatId, userId, snapshot, lang, env, origin, resultsId) {
+  function cardHooks(chatId, userId, snapshot, lang, env, origin, resultsId, withCard) {
     let cardMsgId = null;
     let indexedId = null;
     return {
       beforeSend: async () => {
+        // Collection track click (album/playlist/artist card already
+        // showed the cover): audio only, no track info card (Lyc).
+        if (withCard === false) return;
         cardMsgId = await sendTrackInfoCard(chatId, userId, snapshot,
           lang, env, origin, resultsId, indexedId);
       },
@@ -1101,7 +1104,8 @@ export function createSearchChoice(deps) {
       // lists): send the audio separately, keep that message intact so
       // more tracks can be picked from it.
       await downloadOne(loaded.chatId, snapshot, loaded.lang, env,
-        cardHooks(loaded.chatId, cq.from.id, snapshot, loaded.lang, env, origin, resultsId));
+        cardHooks(loaded.chatId, cq.from.id, snapshot, loaded.lang, env, origin, resultsId,
+          !loaded.session.collection));
       return;
     }
     // Inline track selection (DeezLoad style): the inline message
