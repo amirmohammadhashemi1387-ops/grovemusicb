@@ -5454,6 +5454,7 @@ async function finishPlaylistAdd(chatId, actorId, env, l) {
 }
 
 async function handleTextCommand(m, origin, env, ctx = null) {
+  if (m.via_bot) return; // inline result message, not a typed command/search
   const chatId = m.chat.id;
   let text = (m.text || '').trim();
   const senderId = Number(m.from && m.from.id || chatId);
