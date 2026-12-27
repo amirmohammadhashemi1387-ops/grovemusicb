@@ -1,9 +1,8 @@
-// Grove search-choice feature for everyone:
-//   admin audio/video -> «پست در کانال / جستجوی آهنگ»
-//   user audio        -> «افزودن به مینی‌اپ / جستجوی آهنگ»
-//   user video        -> «جستجوی آهنگ»
-// Non-admins pass the bot's existing membership gate (admins exempt)
-// and a small per-user search cooldown.
+// Grove search-choice feature:
+//   admin audio/video (sent or forwarded) -> «پست در کانال / جستجوی آهنگ»
+//     (admin-only, per Lyc; non-admin media keeps the previous flow)
+//   text name / inline search (.trk/.alb/.ply/.art) -> all users,
+//     behind the membership gate (admins exempt) + search cooldown.
 //
 // Split of responsibilities (Lyc's architecture):
 //   Cloudflare Worker (this file): Telegram buttons, channel-post replay,
@@ -53,6 +52,7 @@ const STR = {
     dl_no_exact: '❌ نسخه دقیق این آهنگ پیدا نشد؛ فایلی فرستاده نشد. یکی از نتیجه‌های دیگه رو امتحان کن.',
     dl_unavailable: '⚠️ این نسخه از منبعش در دسترس نیست و نسخه دقیق دیگه‌ای هم پیدا نشد؛ یکی از نتیجه‌های دیگه رو امتحان کن.',
     dl_no_service: '⚠️ دانلود انجام نشد؛ سرویس دانلود جواب نداد.',
+    dl_done: '✅ دانلود شد؛ فایل توی چت خصوصی رباته.',
     not_yours: '⛔️ این دکمه مال کاربر دیگه‌ایه.',
     join_first: '⛔️ اول عضو کانال شو.',
     cooldown: w => '⏳ چند ثانیه صبر کن؛ ' + w + ' ثانیه دیگه دوباره امتحان کن.',
@@ -70,6 +70,17 @@ const STR = {
     collection_header: n => '🎵 آهنگ‌های «<b>' + n + '</b>»؛ روی هرکدوم بزنی دقیقاً همون فایل فرستاده می‌شه:',
     download_btn: '⬇️ دانلود', open_tracks: '🎵 دیدن آهنگ‌ها',
     join_pm: '📢 اول عضو کانال شو', type_to_search: '🔍 اسم رو بنویس…',
+    track_label: 'ترک', play_mini: '🟣 پخش در مینی‌پلیر',
+    album_label: 'آلبوم', playlist_label: 'پلی‌لیست', artist_label: 'خواننده',
+    owner_label: 'سازنده', date_label: 'تاریخ انتشار',
+    total_tracks: n => 'مجموع آهنگ‌ها: ' + n,
+    get_all: 'GET ALL ⬇️', download_zip: 'Download ZIP 🗜', back_btn: 'BACK ⬅️',
+    get_all_progress: (d, t) => '⬇️ در حال ارسال آهنگ‌ها… ' + d + '/' + t,
+    get_all_done: (ok, f) => '✅ ' + ok + ' آهنگ ارسال شد' + (f ? '؛ ' + f + ' آهنگ نسخه دقیقش پیدا نشد و ارسال نشد.' : '.'),
+    zip_preparing: '🗜 در حال ساخت فایل ZIP…',
+    zip_failed: '⚠️ ساخت ZIP انجام نشد؛ GET ALL رو امتحان کن.',
+    zip_too_large: '⚠️ حجم ZIP از حد تلگرام بیشتر شد؛ GET ALL رو امتحان کن.',
+    open_failed: '⚠️ لیست آهنگ‌ها گرفته نشد؛ دوباره امتحان کن.',
     error: '⚠️ خطا پیش اومد.'
   },
   en: {
@@ -88,6 +99,7 @@ const STR = {
     dl_no_exact: '❌ The exact version of this song was not found; no file was sent. Try another result.',
     dl_unavailable: '⚠️ This version is unavailable from its source and no other exact copy was found; try another result.',
     dl_no_service: '⚠️ Download failed; the download service did not respond.',
+    dl_done: '✅ Downloaded; the file is in your private chat with the bot.',
     not_yours: '⛔️ This button belongs to another user.',
     join_first: '⛔️ Join the channel first.',
     cooldown: w => '⏳ Please wait; try again in ' + w + ' seconds.',
@@ -105,6 +117,17 @@ const STR = {
     collection_header: n => '🎵 Tracks of «<b>' + n + '</b>»; tap one and exactly that file will be sent:',
     download_btn: '⬇️ Download', open_tracks: '🎵 View tracks',
     join_pm: '📢 Join the channel first', type_to_search: '🔍 Type a name…',
+    track_label: 'Track', play_mini: '🟣 Play in Mini Player',
+    album_label: 'Album', playlist_label: 'Playlist', artist_label: 'Artist',
+    owner_label: 'Owner', date_label: 'Date',
+    total_tracks: n => 'Total tracks: ' + n,
+    get_all: 'GET ALL ⬇️', download_zip: 'Download ZIP 🗜', back_btn: 'BACK ⬅️',
+    get_all_progress: (d, t) => '⬇️ Sending tracks… ' + d + '/' + t,
+    get_all_done: (ok, f) => '✅ Sent ' + ok + ' track(s)' + (f ? '; ' + f + ' had no exact copy and were not sent.' : '.'),
+    zip_preparing: '🗜 Preparing ZIP file…',
+    zip_failed: '⚠️ ZIP failed; try GET ALL.',
+    zip_too_large: '⚠️ ZIP is larger than Telegram allows; try GET ALL.',
+    open_failed: '⚠️ Could not load the track list; try again.',
     error: '⚠️ Something went wrong.'
   },
   ru: {
@@ -123,6 +146,7 @@ const STR = {
     dl_no_exact: '❌ Точная версия не найдена; файл не отправлен. Попробуйте другой результат.',
     dl_unavailable: '⚠️ Эта версия недоступна в источнике, другой точной копии нет; попробуйте другой результат.',
     dl_no_service: '⚠️ Скачивание не удалось; сервис не ответил.',
+    dl_done: '✅ Скачано; файл в личном чате с ботом.',
     not_yours: '⛔️ Эта кнопка другого пользователя.',
     join_first: '⛔️ Сначала вступите в канал.',
     cooldown: w => '⏳ Подождите; попробуйте через ' + w + ' с.',
@@ -140,6 +164,17 @@ const STR = {
     collection_header: n => '🎵 Треки «<b>' + n + '</b>»; нажмите — придёт именно этот файл:',
     download_btn: '⬇️ Скачать', open_tracks: '🎵 Показать треки',
     join_pm: '📢 Сначала вступите в канал', type_to_search: '🔍 Введите название…',
+    track_label: 'Трек', play_mini: '🟣 Слушать в Mini Player',
+    album_label: 'Альбом', playlist_label: 'Плейлист', artist_label: 'Исполнитель',
+    owner_label: 'Владелец', date_label: 'Дата',
+    total_tracks: n => 'Всего треков: ' + n,
+    get_all: 'GET ALL ⬇️', download_zip: 'Download ZIP 🗜', back_btn: 'BACK ⬅️',
+    get_all_progress: (d, t) => '⬇️ Отправляю треки… ' + d + '/' + t,
+    get_all_done: (ok, f) => '✅ Отправлено треков: ' + ok + (f ? '; без точной копии и не отправлено: ' + f + '.' : '.'),
+    zip_preparing: '🗜 Готовлю ZIP…',
+    zip_failed: '⚠️ ZIP не удалось; попробуйте GET ALL.',
+    zip_too_large: '⚠️ ZIP больше лимита Telegram; попробуйте GET ALL.',
+    open_failed: '⚠️ Не удалось загрузить список треков; попробуйте ещё раз.',
     error: '⚠️ Что-то пошло не так.'
   },
   ar: {
@@ -158,6 +193,7 @@ const STR = {
     dl_no_exact: '❌ لم توجد النسخة الدقيقة؛ لم يُرسل أي ملف. جرّب نتيجة أخرى.',
     dl_unavailable: '⚠️ هذه النسخة غير متاحة من مصدرها ولا توجد نسخة دقيقة أخرى؛ جرّب نتيجة أخرى.',
     dl_no_service: '⚠️ فشل التنزيل؛ خدمة التنزيل لم تستجب.',
+    dl_done: '✅ تم التنزيل؛ الملف في محادثتك الخاصة مع البوت.',
     not_yours: '⛔️ هذا الزر لمستخدم آخر.',
     join_first: '⛔️ انضم إلى القناة أولاً.',
     cooldown: w => '⏳ انتظر قليلاً؛ حاول بعد ' + w + ' ثانية.',
@@ -175,6 +211,17 @@ const STR = {
     collection_header: n => '🎵 مقاطع «<b>' + n + '</b>»؛ اضغط وسيصلك هذا الملف بالضبط:',
     download_btn: '⬇️ تنزيل', open_tracks: '🎵 عرض المقاطع',
     join_pm: '📢 انضم إلى القناة أولاً', type_to_search: '🔍 اكتب اسماً…',
+    track_label: 'المقطع', play_mini: '🟣 التشغيل في Mini Player',
+    album_label: 'الألبوم', playlist_label: 'القائمة', artist_label: 'الفنان',
+    owner_label: 'المالك', date_label: 'التاريخ',
+    total_tracks: n => 'مجموع المقاطع: ' + n,
+    get_all: 'GET ALL ⬇️', download_zip: 'Download ZIP 🗜', back_btn: 'BACK ⬅️',
+    get_all_progress: (d, t) => '⬇️ جارٍ إرسال المقاطع… ' + d + '/' + t,
+    get_all_done: (ok, f) => '✅ تم إرسال ' + ok + ' مقطع' + (f ? '؛ ' + f + ' لم توجد نسختها الدقيقة ولم تُرسل.' : '.'),
+    zip_preparing: '🗜 جارٍ تجهيز ملف ZIP…',
+    zip_failed: '⚠️ فشل ZIP؛ جرّب GET ALL.',
+    zip_too_large: '⚠️ حجم ZIP أكبر من حد تيليغرام؛ جرّب GET ALL.',
+    open_failed: '⚠️ تعذر تحميل قائمة المقاطع؛ حاول مجدداً.',
     error: '⚠️ حدث خطأ.'
   }
 };
@@ -204,12 +251,23 @@ function fmtDuration(durationMs) {
   return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
 }
 
+// DeezLoad style: 0:01:32 (always h:mm:ss when known).
+function fmtDurationHms(durationMs) {
+  const sec = Math.round(Number(durationMs || 0) / 1000);
+  if (!sec) return '';
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return h + ':' + String(m).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
+}
+
+const COLLECTION_CAP = 30; // GET ALL / ZIP track cap
+
 export function createSearchChoice(deps) {
   const {
     tgApi, tgApiForm, btn, escapeHtml, isAdminUser,
     getState, setState, clearState, signAudioStreamToken,
     handleAudioMessage, handleMySongsIncomingAudio,
-    checkMembership, sendForceJoin, getUserLang, T
+    checkMembership, sendForceJoin, getUserLang, T, buildMiniAppUrl
   } = deps;
   const fetchFn = deps.fetchFn || ((...args) => fetch(...args));
   const now = deps.now || (() => Date.now());
@@ -324,37 +382,81 @@ export function createSearchChoice(deps) {
     if (isAdmin) {
       return btn(L.post_channel, { callback_data: 'sc:post:' + draftId }, 'primary');
     }
-    if (kind === 'audio') {
-      return btn(L.add_miniapp, { callback_data: 'sc:post:' + draftId }, 'primary');
-    }
-    return null; // user video: search only
+    return null; // non-admin: no post/mini-app question, search only
   }
 
-  function choiceKeyboard(draftId, isAdmin, kind, lang) {
+  function choiceKeyboard(draftId, isAdmin, kind, lang, withMiniApp) {
     const row = [];
     const primary = primaryButton(draftId, isAdmin, kind, lang);
     if (primary) row.push(primary);
     row.push(btn(str(lang).search, { callback_data: 'sc:search:' + draftId }, 'success'));
-    return { inline_keyboard: [row] };
+    const rows = [row];
+    if (withMiniApp) {
+      rows.push([btn(str(lang).add_miniapp,
+        { callback_data: 'sc:mini:' + draftId }, 'primary')]);
+    }
+    return { inline_keyboard: rows };
   }
 
-  // ---- Intercept: audio/video -> choice buttons (admin + users) -----------
-  // Returns true when the message was taken over by this feature.
-  // Any doubt (flag off, active state incl. mysongs_upload, error) ->
-  // false, and the caller runs the previous behaviour unchanged.
+  // ---- Intercept: audio/video -------------------------------------------
+  // Admin: post/search choice buttons («این قابلیت فقط برای ادمینه»).
+  // Non-admin member: NO question — straight into recognize -> results
+  // -> download («کاربر ها هم میتونن با فرستادن ویدیو یا موسیقی اون رو
+  // دریافت کنن، فقط ازشون سوال نمیشه»). Non-member: force-join.
+  // Returns true when taken over. Flag off / active consuming state
+  // (mysongs_upload/playlist/version/...) / error -> false, previous
+  // behaviour unchanged. Leftover sc_awaiting_query never blocks media:
+  // cleared first. Forwarded channel media treated like direct media.
   async function maybeInterceptMedia(m, origin, env, senderIsAdmin) {
     try {
       if (!m || !m.chat) return false;
       const kind = m.audio ? 'audio' : (m.video || m.video_note) ? 'video' : null;
       if (!kind) return false;
-      if (!(await flagEnabled(env))) return false;
+      if (!(await flagEnabled(env))) {
+        if (senderIsAdmin) console.error('search_choice admin intercept fallthrough: flag_off');
+        return false;
+      }
       const state = await getState(m.chat.id, env);
-      if (state && state.state_type) return false; // mysongs/playlist/version/...
+      const stateType = state && state.state_type ? String(state.state_type) : '';
+      // Admin ALWAYS gets post/search choice (Lyc: bot must ask, never
+      // direct-post). Only explicitly-started version/playlist_add flows
+      // consume admin media. Any other leftover state (waiting_for_song_
+      // for_video, bug_report, sc_awaiting_query, ...) is stale for media
+      // and must not silently block the choice; clear it. mysongs_upload
+      // stays alive and gets an extra mini-app button on the choice.
+      const explicitFlow = stateType === 'version' || stateType === 'playlist_add';
+      if (explicitFlow) {
+        if (senderIsAdmin) {
+          console.error('search_choice admin intercept fallthrough: state_type=' + stateType);
+        }
+        return false;
+      }
+      if (stateType && stateType !== 'sc_awaiting_query'
+          && !(senderIsAdmin && stateType === 'mysongs_upload')) {
+        if (!senderIsAdmin) return false; // consuming flow (mysongs/...)
+        // admin stale state: fall through to clear + choice below
+        if (clearState) {
+          try { await clearState(m.chat.id, env); } catch (e) {}
+        }
+      } else if (stateType === 'sc_awaiting_query' && clearState) {
+        try { await clearState(m.chat.id, env); } catch (e) {}
+      }
       const senderId = Number((m.from && m.from.id) || m.chat.id);
-      if (!senderIsAdmin && !(await membershipOk(senderId, env))) {
-        // Same force-join the mini-app flow sends today.
-        if (sendForceJoin) await sendForceJoin(m.chat.id, env);
-        return true;
+      if (!senderIsAdmin) {
+        if (!(await membershipOk(senderId, env))) {
+          if (sendForceJoin) await sendForceJoin(m.chat.id, env);
+          return true;
+        }
+        const last = Number(await settingGet(env, 'sc_cool_' + senderId).catch(() => null) || 0);
+        if (now() - last < SEARCH_COOLDOWN_MS) {
+          const wait = Math.ceil((SEARCH_COOLDOWN_MS - (now() - last)) / 1000);
+          const lang = await langOf(m.chat.id, env);
+          await tgApi('sendMessage', {
+            chat_id: m.chat.id, text: str(lang).cooldown(wait),
+            reply_to_message_id: m.message_id || undefined
+          }, env);
+          return true;
+        }
       }
 
       const media = m.audio || m.video || m.video_note;
@@ -392,14 +494,20 @@ export function createSearchChoice(deps) {
         } : null,
         lang: await langOf(m.chat.id, env),
         createdAt: now(),
-        status: 'pending'
+        status: senderIsAdmin ? 'pending' : 'search'
       };
       await settingSet(env, 'sc_draft_' + draftId, JSON.stringify(draft));
+      if (!senderIsAdmin) {
+        try { await settingSet(env, 'sc_cool_' + senderId, String(now())); } catch (e) {}
+        await doSearch(draft, draftId, origin, env);
+        return true;
+      }
       await tgApi('sendMessage', {
         chat_id: m.chat.id,
         text: kind === 'video' ? str(draft.lang).got_video : str(draft.lang).got_audio,
         reply_to_message_id: m.message_id || undefined,
-        reply_markup: choiceKeyboard(draftId, !!senderIsAdmin, kind, draft.lang)
+        reply_markup: choiceKeyboard(draftId, !!senderIsAdmin, kind, draft.lang,
+          stateType === 'mysongs_upload' && kind === 'audio')
       }, env);
       return true;
     } catch (e) {
@@ -576,9 +684,16 @@ export function createSearchChoice(deps) {
     const start = p * RESULTS_PAGE_SIZE;
     const rows = results.slice(start, start + RESULTS_PAGE_SIZE).map((res, j) => {
       const i = start + j; // global index into full results
-      const year = Number(res.year);
-      const label = ([res.artist, res.title].filter(Boolean).join(' - ') || '🎵')
-        + (year >= 1900 && year <= 2099 ? ' (' + year + ')' : '');
+      let label;
+      if (session.collection) {
+        const dur = fmtDurationHms(res.duration_ms);
+        label = (dur ? dur + ' | ' : '')
+          + ([res.artist, res.title].filter(Boolean).join(' - ') || '🎵');
+      } else {
+        const year = Number(res.year);
+        label = ([res.artist, res.title].filter(Boolean).join(' - ') || '🎵')
+          + (year >= 1900 && year <= 2099 ? ' (' + year + ')' : '');
+      }
       return [btn(label.slice(0, 120),
         { callback_data: 'sc:dl:' + resultsId + ':' + i }, 'primary')];
     });
@@ -590,6 +705,14 @@ export function createSearchChoice(deps) {
       if (p < pages - 1) nav.push(btn(str(lang).next_page,
         { callback_data: 'sc:page:' + resultsId + ':' + (p + 1) }, 'primary'));
       if (nav.length) rows.push(nav);
+    }
+    if (session.collection) {
+      const L = str(lang);
+      rows.push([
+        btn(L.get_all, { callback_data: 'sc:all:' + resultsId }, 'success'),
+        btn(L.download_zip, { callback_data: 'sc:zip:' + resultsId }, 'primary')
+      ]);
+      rows.push([btn(L.back_btn, { callback_data: 'sc:back:' + resultsId }, 'danger')]);
     }
     const primary = session.draftId
       ? primaryButton(session.draftId, session.isAdmin !== false,
@@ -619,13 +742,24 @@ export function createSearchChoice(deps) {
       if (loaded) session.kind = loaded.draft.kind;
     }
     try {
-      await tgApi('editMessageText', {
-        chat_id: chatId,
-        message_id: cq.message.message_id,
-        text: resultsText(session, page, lang),
-        parse_mode: 'HTML',
-        reply_markup: { inline_keyboard: resultsRows(session, resultsId, page, lang) }
-      }, env);
+      const kb = { inline_keyboard: resultsRows(session, resultsId, page, lang) };
+      if (cq.message && cq.message.photo) {
+        await tgApi('editMessageCaption', {
+          chat_id: chatId,
+          message_id: cq.message.message_id,
+          caption: resultsText(session, page, lang),
+          parse_mode: 'HTML',
+          reply_markup: kb
+        }, env);
+      } else {
+        await tgApi('editMessageText', {
+          chat_id: chatId,
+          message_id: cq.message.message_id,
+          text: resultsText(session, page, lang),
+          parse_mode: 'HTML',
+          reply_markup: kb
+        }, env);
+      }
     } catch (e) { /* e.g. message not modified on double-tap */ }
   }
 
@@ -658,78 +792,70 @@ export function createSearchChoice(deps) {
   }
 
   // ---- Download chosen result (exact snapshot only) ------------------------
-  async function doDownload(cq, resultsId, index, env) {
-    const chatId = cq.message.chat.id;
-    const raw = await settingGet(env, 'sc_results_' + resultsId);
-    let session = null;
-    try { session = raw ? JSON.parse(raw) : null; } catch (e) { session = null; }
-    const lang = await langOf(chatId, env, session && session.lang);
+  // Returns { ok, fileId, messageId, cached, error } — error is an STR
+  // key (dl_no_exact / dl_unavailable / dl_no_service / not_configured).
+  // quiet=true (GET ALL, inline transform) suppresses per-track status
+  // messages; the caller reports/edits status itself. inline=true: a
+  // cached file_id is returned without sending anything, so the caller
+  // can edit the inline message straight into the audio; a fresh file
+  // is sent to chatId (the user's private chat) as a temporary upload
+  // to obtain its file_id, and the caller deletes that temp message
+  // once the inline edit succeeds.
+  async function downloadOne(chatId, snapshot, lang, env, opts) {
+    const o = (opts && typeof opts === 'object') ? opts : { quiet: !!opts };
+    const quiet = !!o.quiet;
     const L = str(lang);
-    if (!session || now() - Number(session.createdAt || 0) > RESULTS_TTL_MS) {
-      await tgApi('sendMessage', { chat_id: chatId, text: L.expired }, env);
-      return;
-    }
-    if (Number(session.userId || session.adminId) !== Number(cq.from.id)) return;
-    if (!(await membershipOk(cq.from.id, env))) {
-      if (sendForceJoin) await sendForceJoin(chatId, env);
-      return;
-    }
-    const snapshot = (session.results || [])[index];
-    if (!snapshot || !snapshot.result_id) return;
-
+    const fail = async (error) => {
+      if (!quiet) {
+        await tgApi('sendMessage', { chat_id: chatId, text: L[error] }, env)
+          .catch(() => {});
+      }
+      return { ok: false, error };
+    };
+    if (!snapshot || !snapshot.result_id) return { ok: false, error: 'dl_unavailable' };
+    const duration = Number(snapshot.duration_ms) > 0
+      ? Math.round(Number(snapshot.duration_ms) / 1000) : undefined;
     const cacheKey = 'sc_cache_' + hashKey(snapshot.result_id);
     const cachedFileId = await settingGet(env, cacheKey).catch(() => null);
     if (cachedFileId) {
-      await tgApi('sendAudio', {
-        chat_id: chatId,
-        audio: cachedFileId,
-        title: snapshot.title || undefined,
-        performer: snapshot.artist || undefined
-      }, env);
-      return;
+      if (o.inline) return { ok: true, fileId: cachedFileId, cached: true };
+      try {
+        const sent = await tgApi('sendAudio', {
+          chat_id: chatId,
+          audio: cachedFileId,
+          title: snapshot.title || undefined,
+          performer: snapshot.artist || undefined,
+          duration
+        }, env);
+        return {
+          ok: true, fileId: cachedFileId, cached: true,
+          messageId: sent && sent.result ? sent.result.message_id : null
+        };
+      } catch (e) { return fail('dl_no_service'); }
     }
-
     const { key } = backendConfig(env);
-    if (!key) {
-      await tgApi('sendMessage', {
-        chat_id: chatId,
-        text: L.not_configured
-      }, env);
-      return;
+    if (!key) return fail('not_configured');
+    if (!quiet) {
+      await tgApi('sendMessage', { chat_id: chatId, text: L.downloading }, env)
+        .catch(() => {});
     }
-
-    await tgApi('sendMessage', {
-      chat_id: chatId, text: L.downloading
-    }, env);
-
     let resp;
     try {
       resp = await backendPost(env, '/download-result',
         { result_id: snapshot.result_id, snapshot }, 300000);
     } catch (e) {
-      await tgApi('sendMessage', {
-        chat_id: chatId, text: L.dl_no_service
-      }, env);
-      return;
+      return fail('dl_no_service');
     }
-
     if (resp.status === 409) {
       // Mismatch / no exact match: send NOTHING, keep other buttons usable.
-      await tgApi('sendMessage', {
-        chat_id: chatId,
-        text: L.dl_no_exact
-      }, env);
-      return;
+      return fail('dl_no_exact');
     }
     if (!resp.ok) {
-      await tgApi('sendMessage', {
-        chat_id: chatId,
-        text: L.dl_unavailable
-      }, env);
-      return;
+      return fail('dl_unavailable');
     }
-
-    const bytes = await resp.arrayBuffer();
+    let bytes;
+    try { bytes = await resp.arrayBuffer(); }
+    catch (e) { return fail('dl_no_service'); }
     const extRaw = String((resp.headers && resp.headers.get &&
       resp.headers.get('x-file-ext')) || 'mp3').toLowerCase().replace(/[^a-z0-9]/g, '');
     const ext = ['mp3','m4a','mp4','flac','ogg','opus','webm','wav'].includes(extRaw) ? extRaw : 'mp3';
@@ -744,18 +870,299 @@ export function createSearchChoice(deps) {
       title: snapshot.title || '',
       performer: snapshot.artist || ''
     };
+    if (duration) fields.duration = duration;
     let extraFiles;
     if (cover) {
       fields.thumbnail = 'attach://thumbnail';
       extraFiles = { thumbnail: cover };
     }
-    const sent = await tgApiForm('sendAudio', fields,
-      'audio', blob, filename, env, extraFiles);
+    let sent;
+    try {
+      sent = await tgApiForm('sendAudio', fields,
+        'audio', blob, filename, env, extraFiles);
+    } catch (e) { return fail('dl_no_service'); }
     const fileId = sent && sent.result && sent.result.audio
       ? sent.result.audio.file_id : null;
     if (fileId) {
       try { await settingSet(env, cacheKey, fileId); } catch (e) { /* cache only */ }
     }
+    return {
+      ok: true, fileId,
+      messageId: sent && sent.result ? sent.result.message_id : null
+    };
+  }
+
+  async function loadResultsSession(cq, resultsId, env) {
+    // Inline-message callbacks may carry no cq.message (inline result
+    // posted in another chat); fall back to the user's private chat.
+    const inlineId = cq.inline_message_id || null;
+    const chatId = (cq.message && cq.message.chat && cq.message.chat.id)
+      || cq.from.id;
+    const raw = await settingGet(env, 'sc_results_' + resultsId);
+    let session = null;
+    try { session = raw ? JSON.parse(raw) : null; } catch (e) { session = null; }
+    const lang = await langOf(chatId, env, session && session.lang);
+    const notify = async (text) => {
+      if (inlineId) {
+        try {
+          await tgApi('editMessageText', {
+            inline_message_id: inlineId, text,
+            reply_markup: { inline_keyboard: [] }
+          }, env);
+          return;
+        } catch (e) { /* fall through to private message */ }
+      }
+      await tgApi('sendMessage', { chat_id: chatId, text }, env).catch(() => {});
+    };
+    if (!session || now() - Number(session.createdAt || 0) > RESULTS_TTL_MS) {
+      await notify(str(lang).expired);
+      return null;
+    }
+    if (Number(session.userId || session.adminId) !== Number(cq.from.id)) {
+      await notify(str(lang).not_yours);
+      return null;
+    }
+    if (!(await membershipOk(cq.from.id, env))) {
+      if (sendForceJoin) await sendForceJoin(inlineId ? cq.from.id : chatId, env);
+      return null;
+    }
+    return { session, lang, chatId };
+  }
+
+  // DeezLoad-style track info card: large cover + Track/Artist/Album/
+  // Date caption (known fields only) with a Mini Player button under
+  // the cover. Deep-links to the song in the mini app when it exists
+  // in the songs DB, else opens the mini app home. One card per
+  // results session + track (retry/cache hits do not duplicate it).
+  async function sendTrackInfoCard(chatId, userId, snapshot, lang, env, origin, resultsId) {
+    try {
+      const L = str(lang);
+      const dedupeKey = 'sc_card_' + hashKey((resultsId || '') + '|' + snapshot.result_id);
+      if (await settingGet(env, dedupeKey).catch(() => null)) return;
+      let songId = null;
+      try {
+        const row = await env.MY_DB.prepare(
+          'SELECT rowid AS id FROM songs WHERE lower(title)=lower(?) AND lower(artist)=lower(?) AND file_id IS NOT NULL ORDER BY rowid DESC LIMIT 1'
+        ).bind(String(snapshot.title || ''), String(snapshot.artist || '')).first();
+        if (row && Number(row.id) > 0) songId = Number(row.id);
+      } catch (e) { /* mini app home fallback */ }
+      let appUrl = '';
+      if (buildMiniAppUrl) {
+        try { appUrl = await buildMiniAppUrl(origin || '', lang, userId, env, songId); }
+        catch (e) { appUrl = ''; }
+      }
+      if (!appUrl && env && env.APP_URL) {
+        appUrl = String(env.APP_URL).replace(/\/+$/, '') + '/app?lang=' + encodeURIComponent(lang)
+          + (songId ? '&song=' + songId : '');
+      }
+      const lines = ['🎧 ' + L.track_label + ': <b>' + escapeHtml(snapshot.title || '') + '</b>'];
+      if (snapshot.artist) lines.push('👤 ' + L.artist_label + ': ' + escapeHtml(snapshot.artist));
+      if (snapshot.album) lines.push('💿 ' + L.album_label + ': ' + escapeHtml(snapshot.album));
+      const date = snapshot.release_date || (snapshot.year ? String(snapshot.year) : '');
+      if (date) lines.push('📅 ' + L.date_label + ': ' + escapeHtml(String(date)));
+      const caption = lines.join('\n');
+      const kb = appUrl && appUrl.startsWith('https://')
+        ? { inline_keyboard: [[btn(L.play_mini, { web_app: { url: appUrl } }, 'primary')]] }
+        : undefined;
+      const cover = String(snapshot.cover_url || '');
+      let sent = false;
+      if (cover.startsWith('https://')) {
+        try {
+          await tgApi('sendPhoto', { chat_id: chatId, photo: cover, caption, parse_mode: 'HTML', reply_markup: kb }, env);
+          sent = true;
+        } catch (e) { /* text fallback below */ }
+      }
+      if (!sent) {
+        await tgApi('sendMessage', { chat_id: chatId, text: caption, parse_mode: 'HTML', reply_markup: kb }, env);
+      }
+      try { await settingSet(env, dedupeKey, '1'); } catch (e) {}
+    } catch (e) { /* info card never blocks the download */ }
+  }
+
+  async function doDownload(cq, resultsId, index, env, origin) {
+    const loaded = await loadResultsSession(cq, resultsId, env);
+    if (!loaded) return;
+    const snapshot = (loaded.session.results || [])[index];
+    if (!snapshot || !snapshot.result_id) return;
+    const inlineId = cq.inline_message_id || null;
+    if (!inlineId) {
+      // Bot-message buttons (recognition results, album/playlist track
+      // lists): send the audio separately, keep that message intact so
+      // more tracks can be picked from it.
+      const res = await downloadOne(loaded.chatId, snapshot, loaded.lang, env, false);
+      if (res.ok) {
+        await sendTrackInfoCard(loaded.chatId, cq.from.id, snapshot, loaded.lang, env, origin, resultsId);
+      }
+      return;
+    }
+    // Inline track selection (DeezLoad style): the inline message
+    // itself becomes the audio player. Status/errors edit that same
+    // message in place; the exact file is uploaded to the user's
+    // private chat only to obtain its file_id, then that temporary
+    // message is deleted once the inline edit succeeds.
+    const L = str(loaded.lang);
+    const label = '🎵 <b>' + escapeHtml(
+      [snapshot.artist, snapshot.title].filter(Boolean).join(' - ') || '🎵')
+      + '</b>' + (snapshot.album
+        ? '\n💿 ' + escapeHtml(snapshot.album) : '');
+    const retryKb = [[btn(L.download_btn,
+      { callback_data: 'sc:dl:' + resultsId + ':' + index }, 'success')]];
+    const editInlineText = async (text, kb) => {
+      try {
+        await tgApi('editMessageText', {
+          inline_message_id: inlineId, text, parse_mode: 'HTML',
+          reply_markup: { inline_keyboard: kb || [] }
+        }, env);
+        return true;
+      } catch (e) { return false; }
+    };
+    await editInlineText(label + '\n' + L.downloading, retryKb);
+    const res = await downloadOne(cq.from.id, snapshot, loaded.lang, env,
+      { quiet: true, inline: true });
+    if (!res.ok) {
+      await editInlineText(
+        label + '\n' + (L[res.error] || L.dl_unavailable), retryKb);
+      return;
+    }
+    if (res.fileId) {
+      const duration = Number(snapshot.duration_ms) > 0
+        ? Math.round(Number(snapshot.duration_ms) / 1000) : undefined;
+      try {
+        await tgApi('editMessageMedia', {
+          inline_message_id: inlineId,
+          media: {
+            type: 'audio',
+            media: res.fileId,
+            title: snapshot.title || undefined,
+            performer: snapshot.artist || undefined,
+            duration
+          },
+          reply_markup: { inline_keyboard: [] }
+        }, env);
+        if (res.messageId) {
+          await tgApi('deleteMessage', {
+            chat_id: cq.from.id, message_id: res.messageId
+          }, env).catch(() => {});
+        }
+        await sendTrackInfoCard(cq.from.id, cq.from.id, snapshot, loaded.lang, env, origin, resultsId);
+        return;
+      } catch (e) { /* keep the audio; mark the inline message below */ }
+    }
+    // Inline edit impossible (permissions/chat) or no file_id: keep the
+    // audio in the private chat — sending the cached file now if the
+    // transform path had skipped the temporary upload.
+    if (!res.messageId && res.fileId) {
+      try {
+        await tgApi('sendAudio', {
+          chat_id: cq.from.id, audio: res.fileId,
+          title: snapshot.title || undefined,
+          performer: snapshot.artist || undefined
+        }, env);
+      } catch (e) {
+        await editInlineText(label + '\n' + L.dl_no_service, retryKb);
+        return;
+      }
+    }
+    await editInlineText(label + '\n' + L.dl_done, null);
+    await sendTrackInfoCard(cq.from.id, cq.from.id, snapshot, loaded.lang, env, origin, resultsId);
+  }
+
+  // GET ALL: every collection track, sequentially, exact path only.
+  async function doGetAll(cq, resultsId, env) {
+    const loaded = await loadResultsSession(cq, resultsId, env);
+    if (!loaded) return;
+    const { session, lang, chatId } = loaded;
+    const L = str(lang);
+    const tracks = (session.results || []).slice(0, COLLECTION_CAP);
+    if (!tracks.length) return;
+    const progress = await tgApi('sendMessage', {
+      chat_id: chatId, text: L.get_all_progress(0, tracks.length)
+    }, env).catch(() => null);
+    const progressId = progress && progress.result && progress.result.message_id;
+    let ok = 0, failed = 0;
+    for (let i = 0; i < tracks.length; i++) {
+      let sent = false;
+      try { sent = (await downloadOne(chatId, tracks[i], lang, env, true)).ok; }
+      catch (e) { sent = false; }
+      if (sent) ok++; else failed++;
+      if (progressId && (i + 1) % 3 === 0 && i + 1 < tracks.length) {
+        await tgApi('editMessageText', {
+          chat_id: chatId, message_id: progressId,
+          text: L.get_all_progress(i + 1, tracks.length)
+        }, env).catch(() => {});
+      }
+    }
+    const doneText = L.get_all_done(ok, failed);
+    if (progressId) {
+      await tgApi('editMessageText', {
+        chat_id: chatId, message_id: progressId, text: doneText
+      }, env).catch(async () => {
+        await tgApi('sendMessage', { chat_id: chatId, text: doneText }, env);
+      });
+    } else {
+      await tgApi('sendMessage', { chat_id: chatId, text: doneText }, env);
+    }
+  }
+
+  // Download ZIP: backend zips exact downloads; worker sends document.
+  async function doZip(cq, resultsId, env) {
+    const loaded = await loadResultsSession(cq, resultsId, env);
+    if (!loaded) return;
+    const { session, lang, chatId } = loaded;
+    const L = str(lang);
+    const tracks = (session.results || []).slice(0, COLLECTION_CAP);
+    if (!tracks.length) return;
+    const { key } = backendConfig(env);
+    if (!key) {
+      await tgApi('sendMessage', { chat_id: chatId, text: L.not_configured }, env);
+      return;
+    }
+    await tgApi('sendMessage', { chat_id: chatId, text: L.zip_preparing }, env);
+    // Essential snapshot fields only (request body stays small).
+    const snapshots = tracks.map(t => ({
+      result_id: t.result_id, source: t.source,
+      source_track_id: t.source_track_id, title: t.title,
+      artist: t.artist, album: t.album, genre: t.genre,
+      year: t.year, release_date: t.release_date,
+      duration_ms: t.duration_ms, cover_url: t.cover_url,
+      url: t.url, version_tags: t.version_tags,
+      also_available: (t.also_available || []).slice(0, 3)
+    }));
+    let resp;
+    try {
+      resp = await backendPost(env, '/download-zip', { snapshots }, 900000);
+    } catch (e) {
+      await tgApi('sendMessage', { chat_id: chatId, text: L.zip_failed }, env);
+      return;
+    }
+    if (resp.status === 413) {
+      await tgApi('sendMessage', { chat_id: chatId, text: L.zip_too_large }, env);
+      return;
+    }
+    if (!resp.ok) {
+      await tgApi('sendMessage', { chat_id: chatId, text: L.zip_failed }, env);
+      return;
+    }
+    const bytes = await resp.arrayBuffer();
+    const name = ((session.collection && (session.collection.title || session.collection.name))
+      || 'grove').replace(/[\\/:*?"<>|]/g, '').slice(0, 60) || 'grove';
+    const okN = resp.headers && resp.headers.get && resp.headers.get('x-zip-success');
+    const failN = resp.headers && resp.headers.get && resp.headers.get('x-zip-failed');
+    const caption = (okN ? ('✅ ' + okN) : '')
+      + (failN && Number(failN) > 0 ? (' · ❌ ' + failN) : '');
+    await tgApiForm('sendDocument',
+      { chat_id: chatId, caption: caption || undefined },
+      'document', new Blob([bytes], { type: 'application/zip' }),
+      name + '.zip', env);
+  }
+
+  // BACK: return to the 2x2 search menu for the original query.
+  async function doBack(cq, resultsId, env) {
+    const loaded = await loadResultsSession(cq, resultsId, env);
+    if (!loaded) return;
+    const { session, lang, chatId } = loaded;
+    const query = (session.collection && session.collection.query) || '';
+    await sendMenu(chatId, query, lang, env, null);
   }
 
   // ---- Text search type menu + inline search (.trk/.alb/.ply/.art) -------
@@ -846,11 +1253,12 @@ export function createSearchChoice(deps) {
     return data;
   }
 
-  async function storeResultsSession(env, userId, chatId, results, header, lang) {
+  async function storeResultsSession(env, userId, chatId, results, header, lang, collection) {
     const resultsId = newId();
     await settingSet(env, 'sc_results_' + resultsId, JSON.stringify({
       userId, adminId: userId, isAdmin: isAdminUser(userId), chatId,
       draftId: null, kind: 'text', header, results, lang,
+      collection: collection || null,
       createdAt: now()
     }));
     return resultsId;
@@ -874,37 +1282,128 @@ export function createSearchChoice(deps) {
     playlist: { search: '/search-playlists', tracks: '/playlist-tracks', idKey: 'playlist_id' }
   };
 
-  // Open album/artist/playlist -> its tracks as download buttons.
-  async function doOpen(cq, catId, index, env) {
-    const chatId = cq.message.chat.id;
-    const raw = await settingGet(env, 'sc_cat_' + catId);
+  // DeezLoad-style collection caption.
+  function collectionCaption(type, item, total, lang) {
+    const L = str(lang);
+    const lines = [];
+    if (type === 'album') {
+      lines.push('💿 ' + L.album_label + ': <b>' + escapeHtml(item.title || '') + '</b>');
+      if (item.artist) lines.push('👤 ' + L.artist_label + ': ' + escapeHtml(item.artist));
+    } else if (type === 'playlist') {
+      lines.push('📁 ' + L.playlist_label + ': <b>' + escapeHtml(item.title || '') + '</b>');
+      if (item.owner) lines.push('👤 ' + L.owner_label + ': ' + escapeHtml(item.owner));
+    } else {
+      lines.push('👤 ' + L.artist_label + ': <b>' + escapeHtml(item.name || item.title || '') + '</b>');
+      if (item.genre) lines.push('🎼 ' + escapeHtml(item.genre));
+    }
+    const date = item.release_date || (item.year ? String(item.year) : '');
+    if (date) lines.push('📅 ' + L.date_label + ': ' + escapeHtml(String(date)));
+    lines.push('🎧 ' + L.total_tracks(total));
+    return lines.join('\n');
+  }
+
+  async function sendCollection(env, chatId, userId, type, item, query, results, lang) {
+    const total = results.length;
+    const caption = collectionCaption(type, item, total, lang);
+    const collection = {
+      type, query: query || '',
+      title: item.title || item.name || '',
+      name: item.name || item.title || '',
+      artist: item.artist || '', owner: item.owner || '',
+      release_date: item.release_date || null, year: item.year || null,
+      cover_url: item.cover_url || ''
+    };
+    const resultsId = await storeResultsSession(
+      env, userId, chatId, results, caption, lang, collection);
+    const session = {
+      draftId: null, kind: 'text', isAdmin: isAdminUser(userId),
+      header: caption, results, lang, collection
+    };
+    const kb = { inline_keyboard: resultsRows(session, resultsId, 0, lang) };
+    const cover = String(item.cover_url || '');
+    if (cover.startsWith('https://')) {
+      try {
+        await tgApi('sendPhoto', {
+          chat_id: chatId, photo: cover, caption,
+          parse_mode: 'HTML', reply_markup: kb
+        }, env);
+        return resultsId;
+      } catch (e) { /* fall back to text below */ }
+    }
+    await tgApi('sendMessage', {
+      chat_id: chatId, text: caption, parse_mode: 'HTML', reply_markup: kb
+    }, env);
+    return resultsId;
+  }
+
+  // Open album/artist/playlist -> DeezLoad-style collection message.
+  // The item id rides in the callback (sc:open:<type>:<itemId>:<catId>:<i>)
+  // so the button still works even if the stored catalog session is
+  // missing/expired; the session only enriches title/cover/query.
+  // Every failure path answers the user — never a silent no-op.
+  async function doOpen(cq, type, itemId, catId, index, env) {
+    const chatId = (cq.message && cq.message.chat && cq.message.chat.id)
+      || cq.from.id;
     let session = null;
-    try { session = raw ? JSON.parse(raw) : null; } catch (e) { session = null; }
+    if (catId) {
+      const raw = await settingGet(env, 'sc_cat_' + catId).catch(() => null);
+      try { session = raw ? JSON.parse(raw) : null; } catch (e) { session = null; }
+      if (session && now() - Number(session.createdAt || 0) > RESULTS_TTL_MS) {
+        session = null; // stale enrichment only; itemId still opens it
+      }
+    }
     const lang = await langOf(chatId, env, session && session.lang);
     const L = str(lang);
-    if (!session || now() - Number(session.createdAt || 0) > RESULTS_TTL_MS) {
-      await tgApi('sendMessage', { chat_id: chatId, text: L.expired }, env);
+    if (session && Number(session.userId) !== Number(cq.from.id)) {
+      await tgApi('sendMessage', { chat_id: chatId, text: L.not_yours }, env);
       return;
     }
-    if (Number(session.userId) !== Number(cq.from.id)) return;
     if (!(await membershipOk(cq.from.id, env))) {
       if (sendForceJoin) await sendForceJoin(chatId, env);
       return;
     }
-    const item = (session.items || [])[index];
-    const spec = CATALOG[session.type];
-    if (!item || !spec) return;
+    const spec = CATALOG[type];
+    if (!spec || !itemId) {
+      await tgApi('sendMessage', { chat_id: chatId, text: L.open_failed }, env);
+      return;
+    }
+    let item = (session && session.type === type
+      ? (session.items || [])[index] : null) || null;
+    if (!item || String(item[spec.idKey]) !== String(itemId)) {
+      item = { [spec.idKey]: itemId };
+    }
     await tgApi('sendMessage', { chat_id: chatId, text: L.searching }, env);
-    const data = await backendJson(env, spec.tracks,
-      { [spec.idKey]: item[spec.idKey], limit: SEARCH_LIMIT });
+    let data = null;
+    try {
+      data = await backendJson(env, spec.tracks,
+        { [spec.idKey]: itemId, limit: SEARCH_LIMIT });
+    } catch (e) {
+      console.error('search_choice open backend error:', e && e.message ? e.message : e);
+      data = null;
+    }
     const results = data && Array.isArray(data.results) ? data.results : [];
+    if (!data) {
+      await tgApi('sendMessage', { chat_id: chatId, text: L.open_failed }, env);
+      return;
+    }
     if (!results.length) {
       await tgApi('sendMessage', { chat_id: chatId, text: L.no_results }, env);
       return;
     }
-    const name = item.title || item.name || session.query || '';
-    await sendTrackList(env, chatId, cq.from.id, results,
-      L.collection_header(escapeHtml(name)), lang);
+    // Enrich item from backend collection info when session had none.
+    const info = data.album || data.playlist || data.artist || {};
+    if (!item.title && info.title) item.title = info.title;
+    if (!item.artist && info.artist) item.artist = info.artist;
+    if (!item.owner && info.owner) item.owner = info.owner;
+    if (!item.name && info.name) item.name = info.name;
+    if (!item.cover_url && info.cover_url) item.cover_url = info.cover_url;
+    if (!item.release_date && info.release_date) item.release_date = info.release_date;
+    if (!item.genre && info.genre) item.genre = info.genre;
+    if (!item.cover_url && results[0] && results[0].cover_url) {
+      item.cover_url = results[0].cover_url;
+    }
+    await sendCollection(env, chatId, cq.from.id, type, item,
+      (session && session.query) || '', results, lang);
   }
 
   function parseInlineQuery(raw) {
@@ -983,8 +1482,15 @@ export function createSearchChoice(deps) {
       }
 
       const catId = newId();
+      const slimItems = items.map(it => ({
+        type: it.type, album_id: it.album_id, artist_id: it.artist_id,
+        playlist_id: it.playlist_id, title: it.title, name: it.name,
+        artist: it.artist, owner: it.owner, genre: it.genre,
+        year: it.year, release_date: it.release_date,
+        track_count: it.track_count, cover_url: it.cover_url
+      }));
       await settingSet(env, 'sc_cat_' + catId, JSON.stringify({
-        userId, type, query, items, lang, createdAt: now()
+        userId, type, query, items: slimItems, lang, createdAt: now()
       }));
       return answer(items.map((item, i) => {
         let title, desc, msg;
@@ -1004,8 +1510,11 @@ export function createSearchChoice(deps) {
             + (item.track_count ? '\nTracks: ' + item.track_count : '');
           msg = '📁 <b>' + escapeHtml(item.title || '') + '</b>';
         }
+        const itemId = item[CATALOG[type].idKey] || '';
         return inlineArticle(type[0] + i, title, desc, item.cover_url, msg,
-          [[btn(L.open_tracks, { callback_data: 'sc:open:' + catId + ':' + i }, 'success')]]);
+          [[btn(L.open_tracks, {
+            callback_data: 'sc:open:' + type + ':' + itemId + ':' + catId + ':' + i
+          }, 'success')]]);
       }));
     } catch (e) {
       console.error('search_choice inline error:', e && e.message ? e.message : e);
@@ -1024,7 +1533,7 @@ export function createSearchChoice(deps) {
       const parts = String(cq.data || '').split(':');
       const action = parts[1];
 
-      if (action === 'post' || action === 'search') {
+      if (action === 'post' || action === 'search' || action === 'mini') {
         const draftId = parts[2] || '';
         const loaded = await loadDraft(env, draftId);
         if (loaded && Number(loaded.draft.userId || loaded.draft.adminId) !== Number(cq.from.id)) {
@@ -1045,7 +1554,7 @@ export function createSearchChoice(deps) {
           }
         }
         const claimed = await claimDraft(env, draftId,
-          action === 'post' ? ['pending', 'search'] : ['pending'], action);
+          (action === 'post' || action === 'mini') ? ['pending', 'search'] : ['pending'], action);
         if (!claimed) {
           await ack(L.already_done, true);
           return true;
@@ -1053,8 +1562,10 @@ export function createSearchChoice(deps) {
         if (action === 'search' && !isAdminUser(cq.from.id)) {
           try { await settingSet(env, 'sc_cool_' + cq.from.id, String(now())); } catch (e) {}
         }
-        await ack(action === 'post' ? L.preparing : L.search_started);
-        if (action === 'post') await doPost(claimed, origin, env);
+        await ack(action === 'search' ? L.search_started : L.preparing);
+        if (action === 'mini') {
+          await doPost(Object.assign({}, claimed, { isAdmin: false }), origin, env);
+        } else if (action === 'post') await doPost(claimed, origin, env);
         else await doSearch(claimed, draftId, origin, env);
         return true;
       }
@@ -1067,13 +1578,56 @@ export function createSearchChoice(deps) {
 
       if (action === 'open') {
         await ack();
-        await doOpen(cq, parts[2] || '', Number(parts[3]), env);
+        if (CATALOG[parts[2]]) {
+          // sc:open:<type>:<itemId>:<catId>:<index>
+          await doOpen(cq, parts[2], parts[3] || '', parts[4] || '',
+            Number(parts[5]), env);
+        } else {
+          // Legacy sc:open:<catId>:<index> from already-sent messages:
+          // resolve type/itemId from the stored session.
+          const raw = await settingGet(env, 'sc_cat_' + (parts[2] || ''))
+            .catch(() => null);
+          let sess = null;
+          try { sess = raw ? JSON.parse(raw) : null; } catch (e) { sess = null; }
+          const idx = Number(parts[3]);
+          const it = sess && (sess.items || [])[idx];
+          const spec = sess && CATALOG[sess.type];
+          if (sess && spec && it) {
+            await doOpen(cq, sess.type, String(it[spec.idKey] || ''),
+              parts[2] || '', idx, env);
+          } else {
+            const legacyChat = (cq.message && cq.message.chat
+              && cq.message.chat.id) || cq.from.id;
+            const lang = await langOf(legacyChat, env);
+            await tgApi('sendMessage', {
+              chat_id: legacyChat, text: str(lang).expired
+            }, env);
+          }
+        }
+        return true;
+      }
+
+      if (action === 'all') {
+        await ack('⬇️');
+        await doGetAll(cq, parts[2] || '', env);
+        return true;
+      }
+
+      if (action === 'zip') {
+        await ack('🗜');
+        await doZip(cq, parts[2] || '', env);
+        return true;
+      }
+
+      if (action === 'back') {
+        await ack();
+        await doBack(cq, parts[2] || '', env);
         return true;
       }
 
       if (action === 'dl') {
         await ack('⬇️');
-        await doDownload(cq, parts[2] || '', Number(parts[3]), env);
+        await doDownload(cq, parts[2] || '', Number(parts[3]), env, origin);
         return true;
       }
 

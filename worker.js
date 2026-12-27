@@ -933,7 +933,9 @@ const searchChoice = createSearchChoice({
   handleMySongsIncomingAudio: (m, env, origin) => handleMySongsIncomingAudio(m, env, origin),
   checkMembership: (id, env) => checkMembership(id, env),
   sendForceJoin: (id, env) => sendForceJoin(id, env),
-  getUserLang, T
+  getUserLang, T,
+  buildMiniAppUrl: (origin, lang, userId, env, songId) =>
+    buildMiniAppUrl(origin, lang, userId, env, songId)
 });
 
 export function getSongKey(a, t) {
@@ -7443,7 +7445,11 @@ export async function handleBotRequest(req, env, ctx = null) {
         const currentState = await getState(chatId, env);
         const docName = m.document.file_name || '';
         const isAudioDoc = isAcceptedMySongsAudio(m.document) || /^audio\//i.test(m.document.mime_type || '') || /\.(mp3|m4a|ogg|wav|flac|aac)$/i.test(docName);
-        if (!senderIsAdmin) {
+        if (isAudioDoc && await searchChoice.maybeInterceptMedia(
+          { ...m, audio: m.document }, origin, env, senderIsAdmin)) {
+          // Admin post/search choice (or user direct search) for
+          // audio sent as document; version/playlist flows fall through.
+        } else if (!senderIsAdmin) {
           if (isAudioDoc) {
             await handleMySongsIncomingAudio(m, env, origin);
           } else {
