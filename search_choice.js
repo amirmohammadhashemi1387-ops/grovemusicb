@@ -68,7 +68,7 @@ const STR = {
     artists_header: q => '👤 خواننده‌های «<b>' + q + '</b>»:',
     playlists_header: q => '📁 پلی‌لیست‌های «<b>' + q + '</b>»:',
     collection_header: n => '🎵 آهنگ‌های «<b>' + n + '</b>»؛ روی هرکدوم بزنی دقیقاً همون فایل فرستاده می‌شه:',
-    download_btn: '⬇️ دانلود', open_tracks: '🎵 دیدن آهنگ‌ها',
+    download_btn: '⬇️ دانلود', downloading_btn: '⬇️ در حال دانلود...', open_tracks: '🎵 دیدن آهنگ‌ها',
     join_pm: '📢 اول عضو کانال شو', type_to_search: '🔍 اسم رو بنویس…',
     track_label: 'ترک', play_mini: '🟣 پخش در مینی‌پلیر',
     album_label: 'آلبوم', playlist_label: 'پلی‌لیست', artist_label: 'خواننده',
@@ -115,7 +115,7 @@ const STR = {
     artists_header: q => '👤 Artists for «<b>' + q + '</b>»:',
     playlists_header: q => '📁 Playlists for «<b>' + q + '</b>»:',
     collection_header: n => '🎵 Tracks of «<b>' + n + '</b>»; tap one and exactly that file will be sent:',
-    download_btn: '⬇️ Download', open_tracks: '🎵 View tracks',
+    download_btn: '⬇️ Download', downloading_btn: '⬇️ Downloading...', open_tracks: '🎵 View tracks',
     join_pm: '📢 Join the channel first', type_to_search: '🔍 Type a name…',
     track_label: 'Track', play_mini: '🟣 Play in Mini Player',
     album_label: 'Album', playlist_label: 'Playlist', artist_label: 'Artist',
@@ -162,7 +162,7 @@ const STR = {
     artists_header: q => '👤 Исполнители для «<b>' + q + '</b>»:',
     playlists_header: q => '📁 Плейлисты для «<b>' + q + '</b>»:',
     collection_header: n => '🎵 Треки «<b>' + n + '</b>»; нажмите — придёт именно этот файл:',
-    download_btn: '⬇️ Скачать', open_tracks: '🎵 Показать треки',
+    download_btn: '⬇️ Скачать', downloading_btn: '⬇️ Скачивание...', open_tracks: '🎵 Показать треки',
     join_pm: '📢 Сначала вступите в канал', type_to_search: '🔍 Введите название…',
     track_label: 'Трек', play_mini: '🟣 Слушать в Mini Player',
     album_label: 'Альбом', playlist_label: 'Плейлист', artist_label: 'Исполнитель',
@@ -209,7 +209,7 @@ const STR = {
     artists_header: q => '👤 فنانون «<b>' + q + '</b>»:',
     playlists_header: q => '📁 قوائم «<b>' + q + '</b>»:',
     collection_header: n => '🎵 مقاطع «<b>' + n + '</b>»؛ اضغط وسيصلك هذا الملف بالضبط:',
-    download_btn: '⬇️ تنزيل', open_tracks: '🎵 عرض المقاطع',
+    download_btn: '⬇️ تنزيل', downloading_btn: '⬇️ جارٍ التنزيل...', open_tracks: '🎵 عرض المقاطع',
     join_pm: '📢 انضم إلى القناة أولاً', type_to_search: '🔍 اكتب اسماً…',
     track_label: 'المقطع', play_mini: '🟣 التشغيل في Mini Player',
     album_label: 'الألبوم', playlist_label: 'القائمة', artist_label: 'الفنان',
@@ -1270,6 +1270,45 @@ export function createSearchChoice(deps) {
     };
   }
 
+
+  // While a download runs, the tapped button itself reads
+  // «⬇️ Downloading...» (localized) with a no-op callback so it
+  // cannot be tapped again (Lyc screenshot: status said downloading
+  // but the button still said Download). Bot-message buttons are
+  // transformed in place from cq.message.reply_markup (preserving
+  // page/other rows exactly) and restored afterwards — on failure
+  // so the user can retry, on success so the list stays usable.
+  function downloadingKb(lang) {
+    return [[btn(str(lang).downloading_btn,
+      { callback_data: 'sc:noop' }, 'success')]];
+  }
+  async function markButtonDownloading(cq, lang, env) {
+    const msg = cq && cq.message;
+    const rows = msg && msg.reply_markup && msg.reply_markup.inline_keyboard;
+    if (!msg || !msg.chat || !msg.message_id || !Array.isArray(rows)
+        || !cq.data) return async () => {};
+    let found = false;
+    const busy = rows.map(row => (Array.isArray(row) ? row : []).map(b => {
+      if (!found && b && b.callback_data === cq.data) {
+        found = true;
+        return Object.assign({}, b, {
+          text: str(lang).downloading_btn, callback_data: 'sc:noop' });
+      }
+      return b;
+    }));
+    if (!found) return async () => {};
+    const target = { chat_id: msg.chat.id, message_id: msg.message_id };
+    await tgApi('editMessageReplyMarkup', Object.assign({}, target,
+      { reply_markup: { inline_keyboard: busy } }), env).catch(() => {});
+    let restored = false;
+    return async () => {
+      if (restored) return;
+      restored = true;
+      await tgApi('editMessageReplyMarkup', Object.assign({}, target,
+        { reply_markup: { inline_keyboard: rows } }), env).catch(() => {});
+    };
+  }
+
   async function doDownload(cq, resultsId, index, env, origin, opts) {
     const loaded = await loadResultsSession(cq, resultsId, env,
       opts && opts.knownLang);
@@ -1294,9 +1333,14 @@ export function createSearchChoice(deps) {
       // Bot-message buttons (recognition results, album/playlist track
       // lists): send the audio separately, keep that message intact so
       // more tracks can be picked from it.
-      await downloadOne(loaded.chatId, snapshot, loaded.lang, env,
-        cardHooks(loaded.chatId, cq.from.id, snapshot, loaded.lang, env, origin, resultsId,
-          !loaded.session.collection));
+      const restoreBtn = await markButtonDownloading(cq, loaded.lang, env);
+      try {
+        await downloadOne(loaded.chatId, snapshot, loaded.lang, env,
+          cardHooks(loaded.chatId, cq.from.id, snapshot, loaded.lang, env, origin, resultsId,
+            !loaded.session.collection));
+      } finally {
+        await restoreBtn();
+      }
       return;
     }
     // Inline track selection: status/errors edit the top inline
@@ -1330,7 +1374,7 @@ export function createSearchChoice(deps) {
     // into a duplicate audio player (Lyc): it is deleted when its
     // chat/message id is available, otherwise edited to a minimal
     // ✅, and left as-is only if both fail.
-    const statusP = editInlineText(label + '\n' + L.downloading, retryKb);
+    const statusP = editInlineText(label + '\n' + L.downloading, downloadingKb(loaded.lang));
     const hooks = cardHooks(cq.from.id, cq.from.id, snapshot, loaded.lang,
       env, origin, resultsId, undefined, { deferIndex: true });
     let res;
@@ -1366,7 +1410,7 @@ export function createSearchChoice(deps) {
   }
 
   // GET ALL: every collection track, sequentially, exact path only.
-  async function doGetAll(cq, resultsId, env, knownLang) {
+  async function doGetAllInner(cq, resultsId, env, knownLang) {
     const loaded = await loadResultsSession(cq, resultsId, env, knownLang);
     if (!loaded) return;
     const { session, lang, chatId } = loaded;
@@ -1421,7 +1465,7 @@ export function createSearchChoice(deps) {
   }
 
   // Download ZIP: backend zips exact downloads; worker sends document.
-  async function doZip(cq, resultsId, env, knownLang) {
+  async function doZipInner(cq, resultsId, env, knownLang) {
     const loaded = await loadResultsSession(cq, resultsId, env, knownLang);
     if (!loaded) return;
     const { session, lang, chatId } = loaded;
@@ -1481,6 +1525,28 @@ export function createSearchChoice(deps) {
       { chat_id: chatId, caption: caption || undefined },
       'document', new Blob([bytes], { type: 'application/zip' }),
       name + '.zip', env);
+  }
+
+
+  // GET ALL / ZIP buttons also read «⬇️ Downloading...» while they
+  // run and are restored afterwards (retry on failure).
+  async function withDownloadingButton(cq, env, knownLang, fn) {
+    let lang = null;
+    try {
+      lang = resolveLang(await (knownLang || langProbe(
+        (cq.message && cq.message.chat && cq.message.chat.id) || cq.from.id,
+        env)), null);
+    } catch (e) { lang = 'en'; }
+    const restoreBtn = await markButtonDownloading(cq, lang, env);
+    try { return await fn(); } finally { await restoreBtn(); }
+  }
+  async function doGetAll(cq, resultsId, env, knownLang) {
+    return withDownloadingButton(cq, env, knownLang,
+      () => doGetAllInner(cq, resultsId, env, knownLang));
+  }
+  async function doZip(cq, resultsId, env, knownLang) {
+    return withDownloadingButton(cq, env, knownLang,
+      () => doZipInner(cq, resultsId, env, knownLang));
   }
 
   // BACK: return to the 2x2 search menu for the original query.
@@ -2075,6 +2141,11 @@ export function createSearchChoice(deps) {
 
       // Ack overlaps the work below (it is started first, as before);
       // each callee overlaps the language probe with its session read.
+      if (action === 'noop') {
+        await ack();
+        return true;
+      }
+
       if (action === 'page') {
         const ackP = ack();
         await doPage(cq, parts[2] || '', Number(parts[3]), env, langP);
