@@ -723,7 +723,7 @@ export function createSearchChoice(deps) {
   }
 
   async function doPage(cq, resultsId, page, env) {
-    const chatId = cq.message.chat.id;
+    const chatId = (cq.message && cq.message.chat && cq.message.chat.id) || cq.from.id;
     const raw = await settingGet(env, 'sc_results_' + resultsId);
     let session = null;
     try { session = raw ? JSON.parse(raw) : null; } catch (e) { session = null; }
@@ -732,7 +732,14 @@ export function createSearchChoice(deps) {
       await tgApi('sendMessage', { chat_id: chatId, text: str(lang).expired }, env);
       return;
     }
-    if (Number(session.userId || session.adminId) !== Number(cq.from.id)) return;
+    if (Number(session.userId || session.adminId) !== Number(cq.from.id)) {
+      await tgApi('sendMessage', { chat_id: chatId, text: str(lang).not_yours }, env).catch(() => {});
+      return;
+    }
+    if (!cq.message) {
+      await tgApi('sendMessage', { chat_id: chatId, text: str(lang).expired }, env).catch(() => {});
+      return;
+    }
     if (!(await membershipOk(cq.from.id, env))) {
       if (sendForceJoin) await sendForceJoin(chatId, env);
       return;
@@ -923,7 +930,10 @@ export function createSearchChoice(deps) {
       return null;
     }
     if (!(await membershipOk(cq.from.id, env))) {
-      if (sendForceJoin) await sendForceJoin(inlineId ? cq.from.id : chatId, env);
+      await notify(str(lang).join_first);
+      if (sendForceJoin) {
+        try { await sendForceJoin(inlineId ? cq.from.id : chatId, env); } catch (e) {}
+      }
       return null;
     }
     return { session, lang, chatId };
@@ -979,11 +989,25 @@ export function createSearchChoice(deps) {
     } catch (e) { /* info card never blocks the download */ }
   }
 
-  async function doDownload(cq, resultsId, index, env, origin) {
+  async function doDownload(cq, resultsId, index, env, origin, opts) {
+    const direct = !!(opts && opts.direct);
     const loaded = await loadResultsSession(cq, resultsId, env);
     if (!loaded) return;
     const snapshot = (loaded.session.results || [])[index];
-    if (!snapshot || !snapshot.result_id) return;
+    if (!snapshot || !snapshot.result_id) {
+      const text = str(loaded.lang).expired;
+      if (cq.inline_message_id) {
+        await tgApi('editMessageText', {
+          inline_message_id: cq.inline_message_id, text,
+          reply_markup: { inline_keyboard: [] }
+        }, env).catch(async () => {
+          await tgApi('sendMessage', { chat_id: cq.from.id, text }, env).catch(() => {});
+        });
+      } else {
+        await tgApi('sendMessage', { chat_id: loaded.chatId, text }, env).catch(() => {});
+      }
+      return;
+    }
     const inlineId = cq.inline_message_id || null;
     if (!inlineId) {
       // Bot-message buttons (recognition results, album/playlist track
@@ -1039,9 +1063,18 @@ export function createSearchChoice(deps) {
           },
           reply_markup: { inline_keyboard: [] }
         }, env);
-        if (res.messageId) {
+        if (res.messageId && !direct) {
           await tgApi('deleteMessage', {
             chat_id: cq.from.id, message_id: res.messageId
+          }, env).catch(() => {});
+        }
+        if (direct && !res.messageId) {
+          // Cached file: also deliver it to the private chat directly.
+          await tgApi('sendAudio', {
+            chat_id: cq.from.id, audio: res.fileId,
+            title: snapshot.title || undefined,
+            performer: snapshot.artist || undefined,
+            duration
           }, env).catch(() => {});
         }
         await sendTrackInfoCard(cq.from.id, cq.from.id, snapshot, loaded.lang, env, origin, resultsId);
@@ -1074,7 +1107,10 @@ export function createSearchChoice(deps) {
     const { session, lang, chatId } = loaded;
     const L = str(lang);
     const tracks = (session.results || []).slice(0, COLLECTION_CAP);
-    if (!tracks.length) return;
+    if (!tracks.length) {
+      await tgApi('sendMessage', { chat_id: chatId, text: L.no_results }, env).catch(() => {});
+      return;
+    }
     const progress = await tgApi('sendMessage', {
       chat_id: chatId, text: L.get_all_progress(0, tracks.length)
     }, env).catch(() => null);
@@ -1111,7 +1147,10 @@ export function createSearchChoice(deps) {
     const { session, lang, chatId } = loaded;
     const L = str(lang);
     const tracks = (session.results || []).slice(0, COLLECTION_CAP);
-    if (!tracks.length) return;
+    if (!tracks.length) {
+      await tgApi('sendMessage', { chat_id: chatId, text: L.no_results }, env).catch(() => {});
+      return;
+    }
     const { key } = backendConfig(env);
     if (!key) {
       await tgApi('sendMessage', { chat_id: chatId, text: L.not_configured }, env);
@@ -1472,7 +1511,7 @@ export function createSearchChoice(deps) {
         const resultsId = await storeResultsSession(env, userId, userId, items,
           L.tracks_header(escapeHtml(query)), lang);
         return answer(items.map((res, i) => inlineArticle(
-          't' + i, res.title || '🎵',
+          't:' + resultsId + ':' + i, res.title || '🎵',
           'Artist: ' + (res.artist || '-') + '\nAlbum: ' + (res.album || '-'),
           res.cover_url,
           '🎵 <b>' + escapeHtml([res.artist, res.title].filter(Boolean).join(' - ')) + '</b>'
@@ -1511,7 +1550,7 @@ export function createSearchChoice(deps) {
           msg = '📁 <b>' + escapeHtml(item.title || '') + '</b>';
         }
         const itemId = item[CATALOG[type].idKey] || '';
-        return inlineArticle(type[0] + i, title, desc, item.cover_url, msg,
+        return inlineArticle('c:' + type + ':' + catId + ':' + i, title, desc, item.cover_url, msg,
           [[btn(L.open_tracks, {
             callback_data: 'sc:open:' + type + ':' + itemId + ':' + catId + ':' + i
           }, 'success')]]);
@@ -1519,6 +1558,53 @@ export function createSearchChoice(deps) {
     } catch (e) {
       console.error('search_choice inline error:', e && e.message ? e.message : e);
       return answer([]);
+    }
+  }
+
+
+  // ---- Chosen inline result: direct result, no button press ------------
+  // Requires BotFather inline feedback > 0 (100% recommended). The via
+  // message buttons remain as fallback when feedback is off. Track ->
+  // audio delivered to private chat + info card + inline message edited
+  // into the audio. Album/playlist/artist -> photo collection card.
+  async function handleChosenInlineResult(cir, origin, env) {
+    const userId = Number(cir && cir.from && cir.from.id);
+    if (!userId) return;
+    const lang = await langOf(userId, env);
+    const L = str(lang);
+    const fail = async (text) => {
+      await tgApi('sendMessage', { chat_id: userId, text }, env).catch(() => {});
+    };
+    try {
+      if (!(await flagEnabled(env))) return;
+      const parts = String((cir && cir.result_id) || '').split(':');
+      // Dedupe repeated chosen updates for the same inline message.
+      const dedupeKey = 'sc_chosen_' + hashKey(
+        String(cir.result_id || '') + '|' + String(cir.inline_message_id || userId));
+      if (await settingGet(env, dedupeKey).catch(() => null)) return;
+      try { await settingSet(env, dedupeKey, '1'); } catch (e) {}
+      const cq = { id: 'chosen', from: cir.from,
+        inline_message_id: cir.inline_message_id || null };
+      if (parts[0] === 't' && parts[1]) {
+        await doDownload(cq, parts[1], Number(parts[2]), env, origin,
+          { direct: true });
+        return;
+      }
+      if (parts[0] === 'c' && CATALOG[parts[1]] && parts[2]) {
+        const type = parts[1], catId = parts[2], index = Number(parts[3]);
+        const raw = await settingGet(env, 'sc_cat_' + catId).catch(() => null);
+        let session = null;
+        try { session = raw ? JSON.parse(raw) : null; } catch (e) { session = null; }
+        const item = session && (session.items || [])[index];
+        const itemId = item && item[CATALOG[type].idKey];
+        if (!itemId) { await fail(L.expired); return; }
+        await doOpen(cq, type, String(itemId), catId, index, env);
+        return;
+      }
+      await fail(L.expired);
+    } catch (e) {
+      console.error('search_choice chosen error:', e && e.message ? e.message : e);
+      await fail(L.error);
     }
   }
 
@@ -1542,7 +1628,7 @@ export function createSearchChoice(deps) {
         }
         if (action === 'search' && !(await membershipOk(cq.from.id, env))) {
           await ack(L.join_first, true);
-          if (sendForceJoin) await sendForceJoin(cq.message.chat.id, env);
+          if (sendForceJoin) await sendForceJoin((cq.message && cq.message.chat && cq.message.chat.id) || cq.from.id, env);
           return true;
         }
         if (action === 'search' && !isAdminUser(cq.from.id)) {
@@ -1640,5 +1726,5 @@ export function createSearchChoice(deps) {
     }
   }
 
-  return { maybeInterceptMedia, maybeInterceptText, maybePromptSearch, handleCallback, handleInlineQuery, flagEnabled };
+  return { maybeInterceptMedia, maybeInterceptText, maybePromptSearch, handleCallback, handleInlineQuery, handleChosenInlineResult, flagEnabled };
 }

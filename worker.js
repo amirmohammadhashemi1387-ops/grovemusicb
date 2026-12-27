@@ -6362,16 +6362,20 @@ async function handleTextCommand(m, origin, env, ctx = null) {
  * @param {any} [ctx]
  */
 async function handleCallbackQuery(cq, origin, env, ctx = null) {
-  const id = cq.id, chatId = cq.message.chat.id, data = cq.data || '', msgId = cq.message.message_id;
+  const id = cq.id, data = cq.data || '';
   const actorId = cq.from.id;
+  // Inline-message callbacks carry inline_message_id and NO message;
+  // accessing cq.message here crashed before sc: routing (Download /
+  // View buttons on via messages silently did nothing).
+  if (data.startsWith('sc:')) {
+    return searchChoice.handleCallback(cq, origin, env);
+  }
+  const chatId = (cq.message && cq.message.chat && cq.message.chat.id) || actorId;
+  const msgId = cq.message ? cq.message.message_id : null;
   const isAdminActor = isAdminUser(actorId);
   const l = await getUserLang(chatId, env);
   const t = T[l] || T.fa;
   const ack = (txt, alert = false) => tgApi('answerCallbackQuery', { callback_query_id: id, text: txt, show_alert: alert }, env);
-
-  if (data.startsWith('sc:')) {
-    return searchChoice.handleCallback(cq, origin, env);
-  }
 
   if (data.startsWith('autogenre_') && !isAdminActor) {
     return ack(l === 'fa' ? '⛔️ این بخش فقط مخصوص ادمین‌های ربات است.' : '⛔️ Admin-only action.', true);
@@ -7486,6 +7490,8 @@ export async function handleBotRequest(req, env, ctx = null) {
       }
     } else if (update.inline_query) {
       await searchChoice.handleInlineQuery(update.inline_query, origin, env);
+    } else if (update.chosen_inline_result) {
+      await searchChoice.handleChosenInlineResult(update.chosen_inline_result, origin, env);
     } else if (update.callback_query) {
       await handleCallbackQuery(update.callback_query, origin, env, ctx);
     } else if (update.chat_member) {
@@ -7685,18 +7691,18 @@ export async function ensureWebhookForCurrentToken(env) {
   const tokenHash = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
   let stored = '';
   try {
-    const row = await env.MY_DB.prepare("SELECT value FROM settings WHERE key='webhook_token_hash_v2'").first();
+    const row = await env.MY_DB.prepare("SELECT value FROM settings WHERE key='webhook_token_hash_v3'").first();
     stored = row && row.value ? String(row.value) : '';
   } catch (e) {}
   if (stored === tokenHash) return { unchanged: true };
   const res = await tgApi('setWebhook', {
     url: 'https://grovemusicb.numberpey1.workers.dev/',
     secret_token: env.TELEGRAM_WEBHOOK_SECRET || undefined,
-    allowed_updates: ['message', 'channel_post', 'callback_query', 'inline_query', 'chat_member', 'my_chat_member'],
+    allowed_updates: ['message', 'channel_post', 'callback_query', 'inline_query', 'chosen_inline_result', 'chat_member', 'my_chat_member'],
     drop_pending_updates: false,
   }, env);
   if (!res || res.ok !== true) throw new Error('setWebhook not ok');
-  await env.MY_DB.prepare("INSERT INTO settings(key,value) VALUES('webhook_token_hash_v2',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tokenHash).run();
+  await env.MY_DB.prepare("INSERT INTO settings(key,value) VALUES('webhook_token_hash_v3',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tokenHash).run();
   try {
     const info = await tgApi('getWebhookInfo', {}, env);
     const r = (info && info.result) || {};
