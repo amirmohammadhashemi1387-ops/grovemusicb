@@ -1,4 +1,9 @@
-// Grove search-choice feature (admin «پست در کانال / جستجوی آهنگ»).
+// Grove search-choice feature for everyone:
+//   admin audio/video -> «پست در کانال / جستجوی آهنگ»
+//   user audio        -> «افزودن به مینی‌اپ / جستجوی آهنگ»
+//   user video        -> «جستجوی آهنگ»
+// Non-admins pass the bot's existing membership gate (admins exempt)
+// and a small per-user search cooldown.
 //
 // Split of responsibilities (Lyc's architecture):
 //   Cloudflare Worker (this file): Telegram buttons, channel-post replay,
@@ -18,6 +23,7 @@
 const FLAG_KEY = 'search_choice_enabled';
 const DRAFT_TTL_MS = 30 * 60 * 1000;
 const RESULTS_TTL_MS = 30 * 60 * 1000;
+const SEARCH_COOLDOWN_MS = 20 * 1000; // non-admins only
 const DEFAULT_BACKEND_URL = 'https://dl.grovemusic.kdns.fr';
 
 const SOURCE_LABEL = {
@@ -54,7 +60,8 @@ export function createSearchChoice(deps) {
   const {
     tgApi, tgApiForm, btn, escapeHtml, isAdminUser,
     getState, setState, signAudioStreamToken,
-    handleAudioMessage, getUserLang, T
+    handleAudioMessage, handleMySongsIncomingAudio,
+    checkMembership, sendForceJoin, getUserLang, T
   } = deps;
   const fetchFn = deps.fetchFn || ((...args) => fetch(...args));
   const now = deps.now || (() => Date.now());
@@ -91,6 +98,16 @@ export function createSearchChoice(deps) {
     } catch (e) {
       return false;
     }
+  }
+
+  // Existing membership rule: admins exempt, everyone else must be a
+  // channel member. Missing dep / error = not a member (fail closed,
+  // same as checkMembership itself).
+  async function membershipOk(userId, env) {
+    if (isAdminUser(userId)) return true;
+    if (!checkMembership) return false;
+    try { return !!(await checkMembership(userId, env)); }
+    catch (e) { return false; }
   }
 
   function backendConfig(env) {
@@ -146,32 +163,49 @@ export function createSearchChoice(deps) {
     return settingCas(env, 'sc_draft_' + draftId, loaded.raw, JSON.stringify(next));
   }
 
-  function choiceKeyboard(draftId) {
-    return {
-      inline_keyboard: [[
-        btn('📣 پست در کانال', { callback_data: 'sc:post:' + draftId }, 'primary'),
-        btn('🔍 جستجوی آهنگ', { callback_data: 'sc:search:' + draftId }, 'success')
-      ]]
-    };
+  function primaryButton(draftId, isAdmin, kind) {
+    if (isAdmin) {
+      return btn('📣 پست در کانال', { callback_data: 'sc:post:' + draftId }, 'primary');
+    }
+    if (kind === 'audio') {
+      return btn('➕ افزودن به مینی‌اپ', { callback_data: 'sc:post:' + draftId }, 'primary');
+    }
+    return null; // user video: search only
   }
 
-  // ---- Intercept: admin audio/video -> choice buttons ----------------------
+  function choiceKeyboard(draftId, isAdmin, kind) {
+    const row = [];
+    const primary = primaryButton(draftId, isAdmin, kind);
+    if (primary) row.push(primary);
+    row.push(btn('🔍 جستجوی آهنگ', { callback_data: 'sc:search:' + draftId }, 'success'));
+    return { inline_keyboard: [row] };
+  }
+
+  // ---- Intercept: audio/video -> choice buttons (admin + users) -----------
   // Returns true when the message was taken over by this feature.
-  // Any doubt (flag off, non-admin, active admin state, error) -> false,
-  // and the caller runs the previous behaviour unchanged.
+  // Any doubt (flag off, active state incl. mysongs_upload, error) ->
+  // false, and the caller runs the previous behaviour unchanged.
   async function maybeInterceptMedia(m, origin, env, senderIsAdmin) {
     try {
-      if (!senderIsAdmin || !m || !m.chat) return false;
+      if (!m || !m.chat) return false;
       const kind = m.audio ? 'audio' : (m.video || m.video_note) ? 'video' : null;
       if (!kind) return false;
       if (!(await flagEnabled(env))) return false;
       const state = await getState(m.chat.id, env);
       if (state && state.state_type) return false; // mysongs/playlist/version/...
+      const senderId = Number((m.from && m.from.id) || m.chat.id);
+      if (!senderIsAdmin && !(await membershipOk(senderId, env))) {
+        // Same force-join the mini-app flow sends today.
+        if (sendForceJoin) await sendForceJoin(m.chat.id, env);
+        return true;
+      }
 
       const media = m.audio || m.video || m.video_note;
       const draftId = newId();
       const draft = {
-        adminId: Number((m.from && m.from.id) || m.chat.id),
+        userId: senderId,
+        adminId: senderId, // kept for drafts/sessions stored by older code
+        isAdmin: !!senderIsAdmin,
         chatId: m.chat.id,
         kind,
         fileId: media.file_id,
@@ -209,7 +243,7 @@ export function createSearchChoice(deps) {
           ? '🎬 ویدیو دریافت شد. چیکار کنم؟'
           : '🎵 فایل صوتی دریافت شد. چیکار کنم؟',
         reply_to_message_id: m.message_id || undefined,
-        reply_markup: choiceKeyboard(draftId)
+        reply_markup: choiceKeyboard(draftId, !!senderIsAdmin, kind)
       }, env);
       return true;
     } catch (e) {
@@ -218,8 +252,25 @@ export function createSearchChoice(deps) {
     }
   }
 
-  // ---- «پست در کانال»: replay existing path unchanged -----------------------
+  // ---- Primary button: replay existing path unchanged ----------------------
+  // admin audio -> handleAudioMessage (channel post flow)
+  // admin video -> waiting_for_song_for_video state + message
+  // user audio  -> handleMySongsIncomingAudio (mini-app addition,
+  //                incl. its membership / need-start behaviour)
   async function doPost(draft, origin, env) {
+    if (draft.isAdmin === false) {
+      await handleMySongsIncomingAudio({
+        chat: draft.chat || { id: draft.chatId },
+        from: draft.from || undefined,
+        date: draft.date || undefined,
+        forward_date: draft.forward_date || undefined,
+        forward_origin: draft.forward_origin || undefined,
+        message_id: draft.messageId || undefined,
+        caption: draft.caption || undefined,
+        audio: draft.audio
+      }, env, origin);
+      return;
+    }
     if (draft.kind === 'video') {
       const lang = await getUserLang(draft.chatId, env);
       const t = (T && T[lang]) || (T && T.fa) || {};
@@ -248,15 +299,14 @@ export function createSearchChoice(deps) {
   // ---- «جستجوی آهنگ»: recognize -> search -> result buttons -----------------
   async function offerPostAgain(env, draft, draftId, text) {
     await resetDraftPending(env, draftId);
+    const primary = primaryButton(draftId, draft.isAdmin !== false, draft.kind);
+    const button = primary ||
+      btn('🔍 جستجوی آهنگ', { callback_data: 'sc:search:' + draftId }, 'success');
     await tgApi('sendMessage', {
       chat_id: draft.chatId,
       text,
       parse_mode: 'HTML',
-      reply_markup: {
-        inline_keyboard: [[
-          btn('📣 پست در کانال', { callback_data: 'sc:post:' + draftId }, 'primary')
-        ]]
-      }
+      reply_markup: { inline_keyboard: [[button]] }
     }, env);
   }
 
@@ -322,7 +372,9 @@ export function createSearchChoice(deps) {
 
     const resultsId = newId();
     await settingSet(env, 'sc_results_' + resultsId, JSON.stringify({
+      userId: draft.userId || draft.adminId,
       adminId: draft.adminId,
+      isAdmin: draft.isAdmin !== false,
       chatId,
       draftId,
       identified: { title, artist },
@@ -341,8 +393,8 @@ export function createSearchChoice(deps) {
       return [btn(label.slice(0, 120),
         { callback_data: 'sc:dl:' + resultsId + ':' + i }, 'primary')];
     });
-    rows.push([btn('📣 پست در کانال',
-      { callback_data: 'sc:post:' + draftId }, 'success')]);
+    const primary = primaryButton(draftId, draft.isAdmin !== false, draft.kind);
+    if (primary) rows.push([primary]);
 
     await tgApi('sendMessage', {
       chat_id: chatId,
@@ -366,7 +418,11 @@ export function createSearchChoice(deps) {
       }, env);
       return;
     }
-    if (Number(session.adminId) !== Number(cq.from.id)) return;
+    if (Number(session.userId || session.adminId) !== Number(cq.from.id)) return;
+    if (!(await membershipOk(cq.from.id, env))) {
+      if (sendForceJoin) await sendForceJoin(chatId, env);
+      return;
+    }
     const snapshot = (session.results || [])[index];
     if (!snapshot || !snapshot.result_id) return;
 
@@ -438,25 +494,34 @@ export function createSearchChoice(deps) {
     }
   }
 
-  // ---- Callback routing ('sc:' prefix, admin-only, always ack) -------------
+  // ---- Callback routing ('sc:' prefix, owner-only, always ack) -------------
   async function handleCallback(cq, origin, env) {
     const ack = (txt, alert) => tgApi('answerCallbackQuery', {
       callback_query_id: cq.id, text: txt, show_alert: !!alert
     }, env).catch(() => {});
     try {
-      if (!isAdminUser(cq.from && cq.from.id)) {
-        await ack('⛔️ فقط ادمین.', true);
-        return true;
-      }
       const parts = String(cq.data || '').split(':');
       const action = parts[1];
 
       if (action === 'post' || action === 'search') {
         const draftId = parts[2] || '';
         const loaded = await loadDraft(env, draftId);
-        if (loaded && Number(loaded.draft.adminId) !== Number(cq.from.id)) {
-          await ack('⛔️ این دکمه مال ادمین دیگه‌ایه.', true);
+        if (loaded && Number(loaded.draft.userId || loaded.draft.adminId) !== Number(cq.from.id)) {
+          await ack('⛔️ این دکمه مال کاربر دیگه‌ایه.', true);
           return true;
+        }
+        if (action === 'search' && !(await membershipOk(cq.from.id, env))) {
+          await ack('⛔️ اول عضو کانال شو.', true);
+          if (sendForceJoin) await sendForceJoin(cq.message.chat.id, env);
+          return true;
+        }
+        if (action === 'search' && !isAdminUser(cq.from.id)) {
+          const last = Number(await settingGet(env, 'sc_cool_' + cq.from.id).catch(() => null) || 0);
+          if (now() - last < SEARCH_COOLDOWN_MS) {
+            const wait = Math.ceil((SEARCH_COOLDOWN_MS - (now() - last)) / 1000);
+            await ack('⏳ چند ثانیه صبر کن؛ ' + wait + ' ثانیه دیگه دوباره امتحان کن.', true);
+            return true;
+          }
         }
         const claimed = await claimDraft(env, draftId,
           action === 'post' ? ['pending', 'search'] : ['pending'], action);
@@ -464,7 +529,10 @@ export function createSearchChoice(deps) {
           await ack('⏳ این انتخاب قبلاً انجام شده یا منقضی شده.', true);
           return true;
         }
-        await ack(action === 'post' ? '📣 در حال آماده‌سازی پست…' : '🔍 جستجو شروع شد…');
+        if (action === 'search' && !isAdminUser(cq.from.id)) {
+          try { await settingSet(env, 'sc_cool_' + cq.from.id, String(now())); } catch (e) {}
+        }
+        await ack(action === 'post' ? 'در حال آماده‌سازی…' : '🔍 جستجو شروع شد…');
         if (action === 'post') await doPost(claimed, origin, env);
         else await doSearch(claimed, draftId, origin, env);
         return true;

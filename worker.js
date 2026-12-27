@@ -914,13 +914,19 @@ const setState = (id, t, p, env) => env.MY_DB.prepare(
 ).bind(id, t, p || '').run();
 const clearState = (id, env) => env.MY_DB.prepare('UPDATE user_states SET state_type=NULL, payload=NULL WHERE chat_id=?').bind(id).run();
 
-// Admin search-choice («پست در کانال / جستجوی آهنگ»), behind the D1
-// settings flag search_choice_enabled. Heavy work runs on the Altare
-// backend; see search_choice.js.
+// Search-choice for everyone (admin: «پست در کانال / جستجوی آهنگ»,
+// user: «افزودن به مینی‌اپ / جستجوی آهنگ»), behind the D1 settings
+// flag search_choice_enabled. Heavy work runs on the Altare backend;
+// see search_choice.js. checkMembership is a const declared below, so
+// it is wrapped to avoid TDZ at instantiation time.
 const searchChoice = createSearchChoice({
   tgApi, tgApiForm, btn, escapeHtml, isAdminUser,
   getState, setState, signAudioStreamToken,
-  handleAudioMessage, getUserLang, T
+  handleAudioMessage,
+  handleMySongsIncomingAudio: (m, env, origin) => handleMySongsIncomingAudio(m, env, origin),
+  checkMembership: (id, env) => checkMembership(id, env),
+  sendForceJoin: (id, env) => sendForceJoin(id, env),
+  getUserLang, T
 });
 
 export function getSongKey(a, t) {
@@ -7388,10 +7394,10 @@ export async function handleBotRequest(req, env, ctx = null) {
       }
 
       if (m.audio) {
-        if (!senderIsAdmin) {
+        if (await searchChoice.maybeInterceptMedia(m, origin, env, senderIsAdmin)) {
+          // Choice buttons sent; post/mini-app/search from the callback.
+        } else if (!senderIsAdmin) {
           await handleMySongsIncomingAudio(m, env, origin);
-        } else if (await searchChoice.maybeInterceptMedia(m, origin, env, senderIsAdmin)) {
-          // Choice buttons sent; post/search happens from the callback.
         } else {
           const currentState = await getState(m.chat.id, env);
           if (currentState && currentState.state_type === 'mysongs_upload') {
@@ -7401,10 +7407,10 @@ export async function handleBotRequest(req, env, ctx = null) {
           }
         }
       } else if (m.video || m.video_note) {
-        if (!senderIsAdmin) return new Response('OK', { status: 200 });
         if (await searchChoice.maybeInterceptMedia(m, origin, env, senderIsAdmin)) {
           return new Response('OK', { status: 200 });
         }
+        if (!senderIsAdmin) return new Response('OK', { status: 200 });
         const chatId = m.chat.id;
         const lang = await getUserLang(chatId, env);
         const t = T[lang] || T.fa;
