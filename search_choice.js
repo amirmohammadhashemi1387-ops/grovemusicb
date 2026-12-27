@@ -273,12 +273,33 @@ export function createSearchChoice(deps) {
   const fetchFn = deps.fetchFn || ((...args) => fetch(...args));
   const now = deps.now || (() => Date.now());
 
-  async function langOf(chatId, env, stored) {
+  // Valid user language only, or null. Lets callers fetch the language
+  // in parallel with a session/draft read and still apply that
+  // record's stored-language fallback afterwards, and lets a language
+  // already probed by the caller be passed down (knownLang) instead
+  // of re-reading D1 at every layer of one request.
+  async function langProbe(chatId, env) {
     try {
       const l = getUserLang ? await getUserLang(chatId, env) : null;
-      if (l && STR[l]) return l;
-    } catch (e) { /* fall through */ }
+      return (l && STR[l]) ? l : null;
+    } catch (e) { return null; }
+  }
+  async function langOf(chatId, env, stored, knownLang) {
+    if (knownLang && STR[knownLang]) return knownLang;
+    const l = await langProbe(chatId, env);
+    if (l) return l;
     return (stored && STR[stored]) ? stored : 'fa';
+  }
+  const resolveLang = (probed, stored) =>
+    probed || ((stored && STR[stored]) ? stored : 'fa');
+
+  // Stage timing for speed work: stage name + milliseconds only.
+  // Never log ids, titles, urls, tokens or keys here.
+  function logStage(stage, startedAt, extra) {
+    try {
+      console.log('sc_timing stage=' + stage + ' ms='
+        + Math.max(0, Date.now() - startedAt) + (extra ? ' ' + extra : ''));
+    } catch (e) { /* logging only */ }
   }
 
   // ---- D1 settings helpers -------------------------------------------------
@@ -356,8 +377,12 @@ export function createSearchChoice(deps) {
 
   // Transition draft status; returns claimed draft or null (double-tap /
   // expired / wrong state). `from` lists acceptable current statuses.
-  async function claimDraft(env, draftId, from, to) {
-    const loaded = await loadDraft(env, draftId);
+  async function claimDraft(env, draftId, from, to, preloaded) {
+    // preloaded: draft already read by the caller in parallel with
+    // other checks. The CAS below still guards against double-taps
+    // and any change since that read.
+    const loaded = preloaded !== undefined ? preloaded
+      : await loadDraft(env, draftId);
     if (!loaded) return null;
     const { raw, draft } = loaded;
     if (now() - Number(draft.createdAt || 0) > DRAFT_TTL_MS) {
@@ -413,11 +438,22 @@ export function createSearchChoice(deps) {
       if (!m || !m.chat) return false;
       const kind = m.audio ? 'audio' : (m.video || m.video_note) ? 'video' : null;
       if (!kind) return false;
-      if (!(await flagEnabled(env))) {
+      // Independent reads in parallel: flag (D1), state (D1), lang
+      // (D1). A state-read error is only surfaced when the flag is on,
+      // exactly as when the reads were serial.
+      const [flagOn, stateRes, probedLang] = await Promise.all([
+        flagEnabled(env),
+        Promise.resolve().then(() => getState(m.chat.id, env))
+          .then(v => ({ v }), e => ({ e })),
+        langProbe(m.chat.id, env)
+      ]);
+      if (!flagOn) {
         if (senderIsAdmin) console.error('search_choice admin intercept fallthrough: flag_off');
         return false;
       }
-      const state = await getState(m.chat.id, env);
+      if (stateRes.e) throw stateRes.e;
+      const state = stateRes.v;
+      const lang = resolveLang(probedLang, null);
       const stateType = state && state.state_type ? String(state.state_type) : '';
       // Admin ALWAYS gets post/search choice (Lyc: bot must ask, never
       // direct-post). Only explicitly-started version/playlist_add flows
@@ -432,32 +468,44 @@ export function createSearchChoice(deps) {
         }
         return false;
       }
+      const senderId = Number((m.from && m.from.id) || m.chat.id);
+      let needClear = false;
       if (stateType && stateType !== 'sc_awaiting_query'
           && !(senderIsAdmin && stateType === 'mysongs_upload')) {
         if (!senderIsAdmin) return false; // consuming flow (mysongs/...)
-        // admin stale state: fall through to clear + choice below
-        if (clearState) {
-          try { await clearState(m.chat.id, env); } catch (e) {}
-        }
-      } else if (stateType === 'sc_awaiting_query' && clearState) {
-        try { await clearState(m.chat.id, env); } catch (e) {}
+        needClear = true; // admin stale state: clear + choice below
+      } else if (stateType === 'sc_awaiting_query') {
+        needClear = true;
       }
-      const senderId = Number((m.from && m.from.id) || m.chat.id);
+      // Clearing the stale state, the membership check (Telegram) and
+      // the cooldown read (D1) are independent: run them together.
+      // The visible outcomes below are decided in the original order
+      // (force-join before cooldown), and the state is cleared even
+      // when membership fails, as before.
+      const clearP = (needClear && clearState)
+        ? Promise.resolve().then(() => clearState(m.chat.id, env)).catch(() => {})
+        : Promise.resolve();
       if (!senderIsAdmin) {
-        if (!(await membershipOk(senderId, env))) {
+        const [, member, lastRaw] = await Promise.all([
+          clearP,
+          membershipOk(senderId, env),
+          settingGet(env, 'sc_cool_' + senderId).catch(() => null)
+        ]);
+        if (!member) {
           if (sendForceJoin) await sendForceJoin(m.chat.id, env);
           return true;
         }
-        const last = Number(await settingGet(env, 'sc_cool_' + senderId).catch(() => null) || 0);
+        const last = Number(lastRaw || 0);
         if (now() - last < SEARCH_COOLDOWN_MS) {
           const wait = Math.ceil((SEARCH_COOLDOWN_MS - (now() - last)) / 1000);
-          const lang = await langOf(m.chat.id, env);
           await tgApi('sendMessage', {
             chat_id: m.chat.id, text: str(lang).cooldown(wait),
             reply_to_message_id: m.message_id || undefined
           }, env);
           return true;
         }
+      } else {
+        await clearP;
       }
 
       const media = m.audio || m.video || m.video_note;
@@ -493,14 +541,14 @@ export function createSearchChoice(deps) {
           file_name: media.file_name || '',
           mime_type: media.mime_type || ''
         } : null,
-        lang: await langOf(m.chat.id, env),
+        lang,
         createdAt: now(),
         status: senderIsAdmin ? 'pending' : 'search'
       };
       await settingSet(env, 'sc_draft_' + draftId, JSON.stringify(draft));
       if (!senderIsAdmin) {
         try { await settingSet(env, 'sc_cool_' + senderId, String(now())); } catch (e) {}
-        await doSearch(draft, draftId, origin, env);
+        await doSearch(draft, draftId, origin, env, probedLang);
         return true;
       }
       await tgApi('sendMessage', {
@@ -562,9 +610,11 @@ export function createSearchChoice(deps) {
   }
 
   // ---- «جستجوی آهنگ»: recognize -> search -> result buttons -----------------
-  async function offerPostAgain(env, draft, draftId, text) {
-    await resetDraftPending(env, draftId);
-    const lang = await langOf(draft.chatId, env, draft.lang);
+  async function offerPostAgain(env, draft, draftId, text, knownLang) {
+    const [, lang] = await Promise.all([
+      resetDraftPending(env, draftId),
+      langOf(draft.chatId, env, draft.lang, knownLang)
+    ]);
     const button = btn(str(lang).search, { callback_data: 'sc:search:' + draftId }, 'success');
     await tgApi('sendMessage', {
       chat_id: draft.chatId,
@@ -574,47 +624,52 @@ export function createSearchChoice(deps) {
     }, env);
   }
 
-  async function doSearch(draft, draftId, origin, env) {
+  async function doSearch(draft, draftId, origin, env, knownLang) {
     const chatId = draft.chatId;
-    const lang = await langOf(chatId, env, draft.lang);
+    const lang = await langOf(chatId, env, draft.lang, knownLang);
     const L = str(lang);
     const { key } = backendConfig(env);
     if (!key) {
       await offerPostAgain(env, draft, draftId,
-        L.not_configured);
+        L.not_configured, knownLang);
       return;
     }
-    await tgApi('sendMessage', {
-      chat_id: chatId, text: L.recognizing
-    }, env);
-
     const exp = Math.floor(now() / 1000) + 600;
-    const token = await signAudioStreamToken(
-      draft.fileId, 'worker_shazam', exp, env && env.BOT_TOKEN);
+    // «recognizing» status and stream-token signing are independent;
+    // recognition itself still waits for both, and search still waits
+    // for the recognition result (no speculative backend quota use).
+    const [, token] = await Promise.all([
+      tgApi('sendMessage', { chat_id: chatId, text: L.recognizing }, env),
+      signAudioStreamToken(draft.fileId, 'worker_shazam', exp,
+        env && env.BOT_TOKEN)
+    ]);
     const mediaUrl = origin + '/audio/' + encodeURIComponent(draft.fileId) +
       (token ? ('?st=' + encodeURIComponent(token) + '&exp=' + exp + '&suid=worker_shazam') : '');
 
     let rec = null;
+    const recT0 = Date.now();
     try {
       const r = await backendPost(env, '/recognize-search', { url: mediaUrl }, 120000);
       rec = await r.json().catch(() => null);
       if (!r.ok || !rec || rec.ok !== true) rec = null;
     } catch (e) { rec = null; }
+    logStage('recognize', recT0, 'ok=' + (rec ? 1 : 0));
 
     if (!rec) {
       await offerPostAgain(env, draft, draftId,
-        L.recognize_failed);
+        L.recognize_failed, knownLang);
       return;
     }
     const title = String(rec.title || '').trim();
     const artist = String(rec.artist || '').trim();
     if (!rec.found || !title) {
       await offerPostAgain(env, draft, draftId,
-        L.not_found);
+        L.not_found, knownLang);
       return;
     }
 
     let search = null;
+    const searchT0 = Date.now();
     try {
       const r = await backendPost(env, '/search', {
         query: (title + ' ' + artist).trim(),
@@ -627,11 +682,12 @@ export function createSearchChoice(deps) {
       search = await r.json().catch(() => null);
       if (!r.ok || !search || search.ok !== true) search = null;
     } catch (e) { search = null; }
+    logStage('recognize_search', searchT0, 'ok=' + (search ? 1 : 0));
 
     const results = search && Array.isArray(search.results) ? search.results : [];
     if (!results.length) {
       await offerPostAgain(env, draft, draftId,
-        L.identified_no_results(escapeHtml(artist), escapeHtml(title)));
+        L.identified_no_results(escapeHtml(artist), escapeHtml(title)), knownLang);
       return;
     }
 
@@ -717,12 +773,15 @@ export function createSearchChoice(deps) {
     return rows;
   }
 
-  async function doPage(cq, resultsId, page, env) {
+  async function doPage(cq, resultsId, page, env, knownLang) {
     const chatId = (cq.message && cq.message.chat && cq.message.chat.id) || cq.from.id;
-    const raw = await settingGet(env, 'sc_results_' + resultsId);
+    const [raw, probedLang] = await Promise.all([
+      settingGet(env, 'sc_results_' + resultsId),
+      knownLang ? Promise.resolve(knownLang) : langProbe(chatId, env)
+    ]);
     let session = null;
     try { session = raw ? JSON.parse(raw) : null; } catch (e) { session = null; }
-    const lang = await langOf(chatId, env, session && session.lang);
+    const lang = resolveLang(probedLang, session && session.lang);
     if (!session || now() - Number(session.createdAt || 0) > RESULTS_TTL_MS) {
       await tgApi('sendMessage', { chat_id: chatId, text: str(lang).expired }, env);
       return;
@@ -735,14 +794,17 @@ export function createSearchChoice(deps) {
       await tgApi('sendMessage', { chat_id: chatId, text: str(lang).expired }, env).catch(() => {});
       return;
     }
-    if (!(await membershipOk(cq.from.id, env))) {
+    const [member, draftLoaded] = await Promise.all([
+      membershipOk(cq.from.id, env),
+      (!session.kind && session.draftId)
+        ? loadDraft(env, session.draftId).catch(() => null)
+        : Promise.resolve(null)
+    ]);
+    if (!member) {
       if (sendForceJoin) await sendForceJoin(chatId, env);
       return;
     }
-    if (!session.kind && session.draftId) {
-      const loaded = await loadDraft(env, session.draftId).catch(() => null);
-      if (loaded) session.kind = loaded.draft.kind;
-    }
+    if (draftLoaded) session.kind = draftLoaded.draft.kind;
     try {
       const kb = { inline_keyboard: resultsRows(session, resultsId, page, lang) };
       if (cq.message && cq.message.photo) {
@@ -768,41 +830,42 @@ export function createSearchChoice(deps) {
   // Cover art for sendAudio thumbnail: https only, jpeg/png, <=2MB.
   // Any failure returns null and the audio is sent without a cover.
   async function fetchCover(coverUrl) {
+    const coverT0 = Date.now();
     try {
       const url = String(coverUrl || '');
-      if (!url.startsWith('https://')) return null;
+      if (!url.startsWith('https://')) { logStage('cover_fetch', coverT0, 'have=0'); return null; }
       const init = {};
       if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
         init.signal = AbortSignal.timeout(15000);
       }
       const r = await fetchFn(url, init);
-      if (!r || !r.ok) return null;
+      if (!r || !r.ok) { logStage('cover_fetch', coverT0, 'have=0'); return null; }
       const type = String((r.headers && r.headers.get
         && r.headers.get('content-type')) || '').toLowerCase();
       const buf = await r.arrayBuffer();
-      if (!buf || !buf.byteLength || buf.byteLength > 2 * 1024 * 1024) return null;
+      if (!buf || !buf.byteLength || buf.byteLength > 2 * 1024 * 1024) { logStage('cover_fetch', coverT0, 'have=0'); return null; }
       const head = new Uint8Array(buf.slice(0, 8));
       const isJpeg = head[0] === 0xff && head[1] === 0xd8;
       const isPng = head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e;
-      if (!isJpeg && !isPng) return null;
-      if (type && !type.includes('image/') && !type.includes('octet-stream')) return null;
+      if (!isJpeg && !isPng) { logStage('cover_fetch', coverT0, 'have=0'); return null; }
+      if (type && !type.includes('image/') && !type.includes('octet-stream')) { logStage('cover_fetch', coverT0, 'have=0'); return null; }
+      logStage('cover_fetch', coverT0, 'have=1');
       return {
         blob: new Blob([buf], { type: isPng ? 'image/png' : 'image/jpeg' }),
         filename: isPng ? 'cover.png' : 'cover.jpg'
       };
-    } catch (e) { return null; }
+    } catch (e) { logStage('cover_fetch', coverT0, 'have=0'); return null; }
   }
 
   // ---- Download chosen result (exact snapshot only) ------------------------
   // Returns { ok, fileId, messageId, cached, error } — error is an STR
   // key (dl_no_exact / dl_unavailable / dl_no_service / not_configured).
-  // quiet=true (GET ALL, inline transform) suppresses per-track status
-  // messages; the caller reports/edits status itself. inline=true: a
-  // cached file_id is returned without sending anything, so the caller
-  // can edit the inline message straight into the audio; a fresh file
-  // is sent to chatId (the user's private chat) as a temporary upload
-  // to obtain its file_id, and the caller deletes that temp message
-  // once the inline edit succeeds.
+  // quiet=true (GET ALL, inline selection) suppresses per-track
+  // status messages; the caller reports/edits status itself. The
+  // audio is always sent to chatId exactly once (cover card first);
+  // an inline top message is never transformed into a second copy
+  // of the audio (Lyc: «اون ترک بالایی حذف شه» — card + audio below,
+  // once). The caller removes/marks that top message afterwards.
   async function downloadOne(chatId, snapshot, lang, env, opts) {
     const o = (opts && typeof opts === 'object') ? opts : { quiet: !!opts };
     const quiet = !!o.quiet;
@@ -818,14 +881,27 @@ export function createSearchChoice(deps) {
     const duration = Number(snapshot.duration_ms) > 0
       ? Math.round(Number(snapshot.duration_ms) / 1000) : undefined;
     const cacheKey = 'sc_cache_' + hashKey(snapshot.result_id);
+    const cacheT0 = Date.now();
     const cachedFileId = await settingGet(env, cacheKey).catch(() => null);
+    logStage('download_cache', cacheT0, 'hit=' + (cachedFileId ? 1 : 0));
     if (cachedFileId) {
-      // Index first (file_id known) so the cover card button can
-      // deep-link straight to this song in the mini player.
+      // Index (file_id known) and cover-card preparation (dedupe
+      // read) are independent; the card itself is still sent before
+      // the audio and can deep-link straight to the indexed song.
+      const prepP = o.prepare
+        ? Promise.resolve().then(() => o.prepare({ dedupeOnly: true }))
+            .catch(() => null)
+        : Promise.resolve(null);
       if (o.onFileId) { try { await o.onFileId(cachedFileId); } catch (e) {} }
-      if (o.beforeSend) { try { await o.beforeSend(); } catch (e) {} }
-      if (o.inline) return { ok: true, fileId: cachedFileId, cached: true };
+      await prepP;
+      let cardPending = null;
+      if (o.beforeSend) {
+        const cardT0 = Date.now();
+        try { cardPending = await o.beforeSend(); } catch (e) {}
+        logStage('card', cardT0, 'cached=1');
+      }
       try {
+        const upT0 = Date.now();
         const sent = await tgApi('sendAudio', {
           chat_id: chatId,
           audio: cachedFileId,
@@ -833,35 +909,63 @@ export function createSearchChoice(deps) {
           performer: snapshot.artist || undefined,
           duration
         }, env);
+        logStage('upload', upT0, 'cached=1');
+        // Card dedupe write overlapped the audio send above.
+        if (cardPending) { try { await cardPending; } catch (e) {} }
         return {
           ok: true, fileId: cachedFileId, cached: true,
           messageId: sent && sent.result ? sent.result.message_id : null
         };
-      } catch (e) { return fail('dl_no_service'); }
+      } catch (e) {
+        if (cardPending) { try { await cardPending; } catch (e2) {} }
+        return fail('dl_no_service');
+      }
     }
     const { key } = backendConfig(env);
     if (!key) return fail('not_configured');
-    if (!quiet) {
-      await tgApi('sendMessage', { chat_id: chatId, text: L.downloading }, env)
-        .catch(() => {});
-    }
+    // Overlap everything that does not depend on the exact file:
+    // «downloading» status, cover-thumbnail fetch (same cover, same
+    // validation, just started now instead of after the download),
+    // and cover-card preparation (dedupe/song lookup/mini URL).
+    // The card message itself is still sent only after the exact
+    // download succeeds and before the audio upload, so a 409/failure
+    // still sends no card and no file, exactly as before.
+    const statusP = quiet ? Promise.resolve()
+      : tgApi('sendMessage', { chat_id: chatId, text: L.downloading }, env)
+          .catch(() => {});
+    const coverP = fetchCover(snapshot.cover_url);
+    const prepP = o.prepare
+      ? Promise.resolve().then(() => o.prepare({})).catch(() => null)
+      : Promise.resolve(null);
     let resp;
+    const backendT0 = Date.now();
     try {
       resp = await backendPost(env, '/download-result',
         { result_id: snapshot.result_id, snapshot }, 300000);
     } catch (e) {
+      logStage('download_backend', backendT0, 'ok=0');
+      await statusP; // keep status-before-error message order
       return fail('dl_no_service');
     }
     if (resp.status === 409) {
       // Mismatch / no exact match: send NOTHING, keep other buttons usable.
+      logStage('download_backend', backendT0, 'ok=0');
+      await statusP;
       return fail('dl_no_exact');
     }
     if (!resp.ok) {
+      logStage('download_backend', backendT0, 'ok=0');
+      await statusP;
       return fail('dl_unavailable');
     }
     let bytes;
     try { bytes = await resp.arrayBuffer(); }
-    catch (e) { return fail('dl_no_service'); }
+    catch (e) {
+      logStage('download_backend', backendT0, 'ok=0');
+      await statusP;
+      return fail('dl_no_service');
+    }
+    logStage('download_backend', backendT0, 'ok=1');
     const extRaw = String((resp.headers && resp.headers.get &&
       resp.headers.get('x-file-ext')) || 'mp3').toLowerCase().replace(/[^a-z0-9]/g, '');
     const ext = ['mp3','m4a','mp4','flac','ogg','opus','webm','wav'].includes(extRaw) ? extRaw : 'mp3';
@@ -870,7 +974,11 @@ export function createSearchChoice(deps) {
     const blob = new Blob([bytes], { type: mime });
     const filename = ([snapshot.artist, snapshot.title].filter(Boolean).join(' - ')
       || 'song').replace(/[\\/:*?"<>|]/g, '').slice(0, 80) + '.' + ext;
-    const cover = await fetchCover(snapshot.cover_url);
+    const coverWaitT0 = Date.now();
+    const cover = await coverP;
+    logStage('cover_wait', coverWaitT0, 'have=' + (cover ? 1 : 0));
+    await prepP;
+    await statusP;
     const fields = {
       chat_id: chatId,
       title: snapshot.title || '',
@@ -883,19 +991,39 @@ export function createSearchChoice(deps) {
       extraFiles = { thumbnail: cover };
     }
     // Cover info card first, then the audio (Lyc: «اول کاور بیاد بعد آهنگ»).
-    if (o.beforeSend) { try { await o.beforeSend(); } catch (e) {} }
+    let cardPending = null;
+    if (o.beforeSend) {
+      const cardT0 = Date.now();
+      try { cardPending = await o.beforeSend(); } catch (e) {}
+      logStage('card', cardT0, 'cached=0');
+    }
     let sent;
+    const upT0 = Date.now();
     try {
       sent = await tgApiForm('sendAudio', fields,
         'audio', blob, filename, env, extraFiles);
-    } catch (e) { return fail('dl_no_service'); }
+    } catch (e) {
+      logStage('upload', upT0, 'ok=0');
+      if (cardPending) { try { await cardPending; } catch (e2) {} }
+      return fail('dl_no_service');
+    }
+    logStage('upload', upT0, 'ok=1');
     const fileId = sent && sent.result && sent.result.audio
       ? sent.result.audio.file_id : null;
     if (fileId) {
-      try { await settingSet(env, cacheKey, fileId); } catch (e) { /* cache only */ }
-      // Index into songs DB + fix the already-sent cover card button
-      // to deep-link to the real song id.
-      if (o.onFileId) { try { await o.onFileId(fileId); } catch (e) {} }
+      // Cache write, indexing (+ card-button edit) and the card
+      // dedupe write are independent of each other: run together.
+      await Promise.all([
+        settingSet(env, cacheKey, fileId).catch(() => { /* cache only */ }),
+        o.onFileId
+          ? Promise.resolve().then(() => o.onFileId(fileId)).catch(() => {})
+          : Promise.resolve(),
+        cardPending
+          ? Promise.resolve(cardPending).catch(() => {})
+          : Promise.resolve()
+      ]);
+    } else if (cardPending) {
+      try { await cardPending; } catch (e) {}
     }
     return {
       ok: true, fileId,
@@ -903,16 +1031,19 @@ export function createSearchChoice(deps) {
     };
   }
 
-  async function loadResultsSession(cq, resultsId, env) {
+  async function loadResultsSession(cq, resultsId, env, knownLang) {
     // Inline-message callbacks may carry no cq.message (inline result
     // posted in another chat); fall back to the user's private chat.
     const inlineId = cq.inline_message_id || null;
     const chatId = (cq.message && cq.message.chat && cq.message.chat.id)
       || cq.from.id;
-    const raw = await settingGet(env, 'sc_results_' + resultsId);
+    const [raw, probedLang] = await Promise.all([
+      settingGet(env, 'sc_results_' + resultsId),
+      knownLang ? Promise.resolve(knownLang) : langProbe(chatId, env)
+    ]);
     let session = null;
     try { session = raw ? JSON.parse(raw) : null; } catch (e) { session = null; }
-    const lang = await langOf(chatId, env, session && session.lang);
+    const lang = resolveLang(probedLang, session && session.lang);
     const notify = async (text) => {
       if (inlineId) {
         try {
@@ -954,14 +1085,18 @@ export function createSearchChoice(deps) {
   async function indexSearchSong(env, userId, snapshot, fileId) {
     try {
       if (!fileId || !env || !env.MY_DB) return null;
-      const byFile = await env.MY_DB.prepare(
-        'SELECT rowid AS id FROM songs WHERE file_id=? LIMIT 1'
-      ).bind(String(fileId)).first().catch(() => null);
+      // Independent lookups together; file_id match still wins over
+      // the title+artist match, exactly as when they were serial.
+      const [byFile, byName] = await Promise.all([
+        env.MY_DB.prepare(
+          'SELECT rowid AS id FROM songs WHERE file_id=? LIMIT 1'
+        ).bind(String(fileId)).first().catch(() => null),
+        env.MY_DB.prepare(
+          'SELECT rowid AS id FROM songs WHERE lower(title)=lower(?) AND lower(artist)=lower(?) AND file_id IS NOT NULL AND (channel_msg_id > 0 OR owner_id=?) ORDER BY CASE WHEN channel_msg_id > 0 THEN 0 ELSE 1 END, rowid DESC LIMIT 1'
+        ).bind(String(snapshot.title || ''), String(snapshot.artist || ''),
+          Number(userId) || 0).first().catch(() => null)
+      ]);
       if (byFile && Number(byFile.id) > 0) return Number(byFile.id);
-      const byName = await env.MY_DB.prepare(
-        'SELECT rowid AS id FROM songs WHERE lower(title)=lower(?) AND lower(artist)=lower(?) AND file_id IS NOT NULL AND (channel_msg_id > 0 OR owner_id=?) ORDER BY CASE WHEN channel_msg_id > 0 THEN 0 ELSE 1 END, rowid DESC LIMIT 1'
-      ).bind(String(snapshot.title || ''), String(snapshot.artist || ''),
-        Number(userId) || 0).first().catch(() => null);
       if (byName && Number(byName.id) > 0) return Number(byName.id);
       const title = String(snapshot.title || 'Unknown Title');
       const artist = String(snapshot.artist || 'Unknown Artist');
@@ -1005,24 +1140,49 @@ export function createSearchChoice(deps) {
   // DeezLoad-style track info card: large cover + Track/Artist/Album/
   // Date caption (known fields only) with a Mini Player button under
   // the cover, deep-linking to song=<id> when known. One card per
-  // results session + track. Returns the card message id (or null
-  // when deduped/failed) so the button can be fixed after indexing.
-  async function sendTrackInfoCard(chatId, userId, snapshot, lang, env, origin, resultsId, presetSongId) {
+  // results session + track.
+  //
+  // Split into prepare + send so the reads (dedupe, existing-song
+  // lookup, mini-player URL) can overlap the backend download while
+  // the card message itself is still sent only after the exact
+  // download succeeds and before the audio. The dedupe write is
+  // returned as a pending promise so it can overlap the audio send /
+  // indexing instead of delaying them; callers always await it
+  // before finishing.
+  async function prepareTrackInfoCard(userId, snapshot, lang, env, origin, resultsId, presetSongId, dedupeOnly) {
+    try {
+      const dedupeKey = 'sc_card_' + hashKey((resultsId || '') + '|' + snapshot.result_id);
+      let songId = Number(presetSongId) > 0 ? Number(presetSongId) : null;
+      const [deduped, foundId] = await Promise.all([
+        settingGet(env, dedupeKey).catch(() => null),
+        (!songId && !dedupeOnly)
+          ? env.MY_DB.prepare(
+              'SELECT rowid AS id FROM songs WHERE lower(title)=lower(?) AND lower(artist)=lower(?) AND file_id IS NOT NULL AND (channel_msg_id > 0 OR owner_id=?) ORDER BY CASE WHEN channel_msg_id > 0 THEN 0 ELSE 1 END, rowid DESC LIMIT 1'
+            ).bind(String(snapshot.title || ''), String(snapshot.artist || ''),
+              Number(userId) || 0).first()
+              .then(row => (row && Number(row.id) > 0 ? Number(row.id) : null))
+              .catch(() => null)
+          : Promise.resolve(null)
+      ]);
+      if (!songId) songId = foundId;
+      const appUrl = (!deduped && songId)
+        ? await miniPlayerUrl(origin, lang, userId, env, songId)
+        : null;
+      return { dedupeKey, deduped: !!deduped, songId, appUrl };
+    } catch (e) { return null; /* info card never blocks the download */ }
+  }
+
+  // Returns { messageId, pending } — pending is the dedupe write.
+  async function sendTrackInfoCard(chatId, userId, snapshot, lang, env, origin, resultsId, presetSongId, prepared) {
     try {
       const L = str(lang);
-      const dedupeKey = 'sc_card_' + hashKey((resultsId || '') + '|' + snapshot.result_id);
-      if (await settingGet(env, dedupeKey).catch(() => null)) return null;
-      let songId = Number(presetSongId) > 0 ? Number(presetSongId) : null;
-      if (!songId) {
-        try {
-          const row = await env.MY_DB.prepare(
-            'SELECT rowid AS id FROM songs WHERE lower(title)=lower(?) AND lower(artist)=lower(?) AND file_id IS NOT NULL AND (channel_msg_id > 0 OR owner_id=?) ORDER BY CASE WHEN channel_msg_id > 0 THEN 0 ELSE 1 END, rowid DESC LIMIT 1'
-          ).bind(String(snapshot.title || ''), String(snapshot.artist || ''),
-            Number(userId) || 0).first();
-          if (row && Number(row.id) > 0) songId = Number(row.id);
-        } catch (e) { /* button fixed after indexing below */ }
-      }
-      const appUrl = await miniPlayerUrl(origin, lang, userId, env, songId);
+      const prep = prepared || await prepareTrackInfoCard(
+        userId, snapshot, lang, env, origin, resultsId, presetSongId, false);
+      if (!prep || prep.deduped) return { messageId: null, pending: null };
+      const songId = Number(presetSongId) > 0 ? Number(presetSongId) : prep.songId;
+      const appUrl = (prep.appUrl && songId === prep.songId)
+        ? prep.appUrl
+        : await miniPlayerUrl(origin, lang, userId, env, songId);
       const lines = ['🎧 ' + L.track_label + ': <b>' + escapeHtml(snapshot.title || '') + '</b>'];
       if (snapshot.artist) lines.push('👤 ' + L.artist_label + ': ' + escapeHtml(snapshot.artist));
       if (snapshot.album) lines.push('💿 ' + L.album_label + ': ' + escapeHtml(snapshot.album));
@@ -1042,46 +1202,77 @@ export function createSearchChoice(deps) {
       if (!sentMsg) {
         sentMsg = await tgApi('sendMessage', { chat_id: chatId, text: caption, parse_mode: 'HTML', reply_markup: kb }, env);
       }
-      try { await settingSet(env, dedupeKey, '1'); } catch (e) {}
-      return sentMsg && sentMsg.result ? sentMsg.result.message_id : null;
-    } catch (e) { return null; /* info card never blocks the download */ }
+      const pending = settingSet(env, prep.dedupeKey, '1').catch(() => {});
+      return {
+        messageId: sentMsg && sentMsg.result ? sentMsg.result.message_id : null,
+        pending
+      };
+    } catch (e) { return { messageId: null, pending: null }; }
   }
 
   // Cover-first card + indexing hooks for downloadOne. Cached file:
-  // onFileId runs first, card button already deep-links. Fresh file:
-  // card goes first (cover before audio), then after the upload the
-  // track is indexed and the card button is edited to song=<id>.
-  function cardHooks(chatId, userId, snapshot, lang, env, origin, resultsId, withCard) {
+  // onFileId runs first (card preparation overlaps it), card button
+  // already deep-links. Fresh file: card preparation overlaps the
+  // backend download, the card goes first (cover before audio), then
+  // after the upload the track is indexed and the card button is
+  // edited to song=<id>. With deferIndex, that index+edit runs while
+  // the caller removes/marks the top inline message; settle() must be
+  // awaited before the request finishes.
+  function cardHooks(chatId, userId, snapshot, lang, env, origin, resultsId, withCard, hookOpts) {
     let cardMsgId = null;
     let indexedId = null;
+    let prepared = null;
+    let indexPending = null;
+    const deferIndex = !!(hookOpts && hookOpts.deferIndex);
+    const runIndex = async (fileId) => {
+      const idxT0 = Date.now();
+      indexedId = await indexSearchSong(env, userId, snapshot, fileId);
+      if (indexedId && cardMsgId) {
+        const appUrl = await miniPlayerUrl(origin, lang, userId, env, indexedId);
+        if (appUrl && appUrl.startsWith('https://')) {
+          await tgApi('editMessageReplyMarkup', {
+            chat_id: chatId, message_id: cardMsgId,
+            reply_markup: { inline_keyboard: [[
+              btn(str(lang).play_mini, { web_app: { url: appUrl } }, 'primary')
+            ]] }
+          }, env).catch(() => {});
+        }
+      }
+      logStage('index', idxT0, 'ok=' + (indexedId ? 1 : 0));
+    };
     return {
+      prepare: async (prepOpts) => {
+        if (withCard === false) return null;
+        prepared = await prepareTrackInfoCard(userId, snapshot, lang,
+          env, origin, resultsId, indexedId,
+          !!(prepOpts && prepOpts.dedupeOnly));
+        return prepared;
+      },
       beforeSend: async () => {
         // Collection track click (album/playlist/artist card already
         // showed the cover): audio only, no track info card (Lyc).
-        if (withCard === false) return;
-        cardMsgId = await sendTrackInfoCard(chatId, userId, snapshot,
-          lang, env, origin, resultsId, indexedId);
+        if (withCard === false) return null;
+        const card = await sendTrackInfoCard(chatId, userId, snapshot,
+          lang, env, origin, resultsId, indexedId, prepared);
+        cardMsgId = card.messageId;
+        return card.pending;
       },
       onFileId: async (fileId) => {
-        indexedId = await indexSearchSong(env, userId, snapshot, fileId);
-        if (indexedId && cardMsgId) {
-          const appUrl = await miniPlayerUrl(origin, lang, userId, env, indexedId);
-          if (appUrl && appUrl.startsWith('https://')) {
-            await tgApi('editMessageReplyMarkup', {
-              chat_id: chatId, message_id: cardMsgId,
-              reply_markup: { inline_keyboard: [[
-                btn(str(lang).play_mini, { web_app: { url: appUrl } }, 'primary')
-              ]] }
-            }, env).catch(() => {});
-          }
+        if (deferIndex && cardMsgId) {
+          indexPending = runIndex(fileId).catch(() => {});
+          return;
         }
+        await runIndex(fileId);
+      },
+      settle: async () => {
+        if (indexPending) { try { await indexPending; } catch (e) {} }
       }
     };
   }
 
   async function doDownload(cq, resultsId, index, env, origin, opts) {
-    const direct = !!(opts && opts.direct);
-    const loaded = await loadResultsSession(cq, resultsId, env);
+    const loaded = await loadResultsSession(cq, resultsId, env,
+      opts && opts.knownLang);
     if (!loaded) return;
     const snapshot = (loaded.session.results || [])[index];
     if (!snapshot || !snapshot.result_id) {
@@ -1108,11 +1299,9 @@ export function createSearchChoice(deps) {
           !loaded.session.collection));
       return;
     }
-    // Inline track selection (DeezLoad style): the inline message
-    // itself becomes the audio player. Status/errors edit that same
-    // message in place; the exact file is uploaded to the user's
-    // private chat only to obtain its file_id, then that temporary
-    // message is deleted once the inline edit succeeds.
+    // Inline track selection: status/errors edit the top inline
+    // message in place; on success the cover card + exact audio are
+    // in the private chat once and the top message is removed/✅.
     const L = str(loaded.lang);
     const label = '🎵 <b>' + escapeHtml(
       [snapshot.artist, snapshot.title].filter(Boolean).join(' - ') || '🎵')
@@ -1129,68 +1318,56 @@ export function createSearchChoice(deps) {
         return true;
       } catch (e) { return false; }
     };
-    await editInlineText(label + '\n' + L.downloading, retryKb);
-    const res = await downloadOne(cq.from.id, snapshot, loaded.lang, env,
-      Object.assign({ quiet: true, inline: true },
-        cardHooks(cq.from.id, cq.from.id, snapshot, loaded.lang, env, origin, resultsId)));
+    // The «downloading» edit overlaps the download itself; it is
+    // awaited before any later edit of the same inline message, so
+    // the message still goes downloading -> removed/✅/error in
+    // order. Indexing + card-button edit (deferIndex) likewise
+    // overlap removing the top message and are settled before
+    // returning.
+    //
+    // The audio goes to the private chat exactly once, after the
+    // cover card. The top inline track message is NOT transformed
+    // into a duplicate audio player (Lyc): it is deleted when its
+    // chat/message id is available, otherwise edited to a minimal
+    // ✅, and left as-is only if both fail.
+    const statusP = editInlineText(label + '\n' + L.downloading, retryKb);
+    const hooks = cardHooks(cq.from.id, cq.from.id, snapshot, loaded.lang,
+      env, origin, resultsId, undefined, { deferIndex: true });
+    let res;
+    try {
+      res = await downloadOne(cq.from.id, snapshot, loaded.lang, env,
+        Object.assign({ quiet: true }, hooks));
+    } catch (e) {
+      await statusP;
+      await hooks.settle();
+      throw e;
+    }
+    await statusP;
     if (!res.ok) {
       await editInlineText(
         label + '\n' + (L[res.error] || L.dl_unavailable), retryKb);
+      await hooks.settle();
       return;
     }
-    if (res.fileId) {
-      const duration = Number(snapshot.duration_ms) > 0
-        ? Math.round(Number(snapshot.duration_ms) / 1000) : undefined;
+    let removed = false;
+    if (cq.message && cq.message.chat && cq.message.message_id) {
       try {
-        await tgApi('editMessageMedia', {
-          inline_message_id: inlineId,
-          media: {
-            type: 'audio',
-            media: res.fileId,
-            title: snapshot.title || undefined,
-            performer: snapshot.artist || undefined,
-            duration
-          },
-          reply_markup: { inline_keyboard: [] }
+        await tgApi('deleteMessage', {
+          chat_id: cq.message.chat.id,
+          message_id: cq.message.message_id
         }, env);
-        if (res.messageId && !direct) {
-          await tgApi('deleteMessage', {
-            chat_id: cq.from.id, message_id: res.messageId
-          }, env).catch(() => {});
-        }
-        if (direct && !res.messageId) {
-          // Cached file: also deliver it to the private chat directly.
-          await tgApi('sendAudio', {
-            chat_id: cq.from.id, audio: res.fileId,
-            title: snapshot.title || undefined,
-            performer: snapshot.artist || undefined,
-            duration
-          }, env).catch(() => {});
-        }
-        return;
-      } catch (e) { /* keep the audio; mark the inline message below */ }
+        removed = true;
+      } catch (e) { removed = false; /* fall through to ✅ edit */ }
     }
-    // Inline edit impossible (permissions/chat) or no file_id: keep the
-    // audio in the private chat — sending the cached file now if the
-    // transform path had skipped the temporary upload.
-    if (!res.messageId && res.fileId) {
-      try {
-        await tgApi('sendAudio', {
-          chat_id: cq.from.id, audio: res.fileId,
-          title: snapshot.title || undefined,
-          performer: snapshot.artist || undefined
-        }, env);
-      } catch (e) {
-        await editInlineText(label + '\n' + L.dl_no_service, retryKb);
-        return;
-      }
+    if (!removed) {
+      await editInlineText('✅', null);
     }
-    await editInlineText(label + '\n' + L.dl_done, null);
+    await hooks.settle();
   }
 
   // GET ALL: every collection track, sequentially, exact path only.
-  async function doGetAll(cq, resultsId, env) {
-    const loaded = await loadResultsSession(cq, resultsId, env);
+  async function doGetAll(cq, resultsId, env, knownLang) {
+    const loaded = await loadResultsSession(cq, resultsId, env, knownLang);
     if (!loaded) return;
     const { session, lang, chatId } = loaded;
     const L = str(lang);
@@ -1204,20 +1381,33 @@ export function createSearchChoice(deps) {
     }, env).catch(() => null);
     const progressId = progress && progress.result && progress.result.message_id;
     let ok = 0, failed = 0;
+    // Tracks still download/send strictly one by one in order.
+    // Only the bookkeeping overlaps: indexing a sent track runs
+    // while the next track downloads, and a progress edit runs
+    // while the next track downloads. Both are awaited before the
+    // final message, and progress edits never overlap each other.
+    const indexPending = [];
+    let progressPending = null;
     for (let i = 0; i < tracks.length; i++) {
       let sent = false;
-      try { sent = (await downloadOne(chatId, tracks[i], lang, env,
-        { quiet: true, onFileId: (fid) =>
-          indexSearchSong(env, cq.from.id, tracks[i], fid) })).ok; }
+      const track = tracks[i];
+      try { sent = (await downloadOne(chatId, track, lang, env,
+        { quiet: true, onFileId: (fid) => {
+          indexPending.push(indexSearchSong(env, cq.from.id, track, fid)
+            .catch(() => null));
+        } })).ok; }
       catch (e) { sent = false; }
       if (sent) ok++; else failed++;
       if (progressId && (i + 1) % 3 === 0 && i + 1 < tracks.length) {
-        await tgApi('editMessageText', {
+        if (progressPending) await progressPending;
+        progressPending = tgApi('editMessageText', {
           chat_id: chatId, message_id: progressId,
           text: L.get_all_progress(i + 1, tracks.length)
         }, env).catch(() => {});
       }
     }
+    if (progressPending) await progressPending;
+    await Promise.all(indexPending);
     const doneText = L.get_all_done(ok, failed);
     if (progressId) {
       await tgApi('editMessageText', {
@@ -1231,8 +1421,8 @@ export function createSearchChoice(deps) {
   }
 
   // Download ZIP: backend zips exact downloads; worker sends document.
-  async function doZip(cq, resultsId, env) {
-    const loaded = await loadResultsSession(cq, resultsId, env);
+  async function doZip(cq, resultsId, env, knownLang) {
+    const loaded = await loadResultsSession(cq, resultsId, env, knownLang);
     if (!loaded) return;
     const { session, lang, chatId } = loaded;
     const L = str(lang);
@@ -1246,7 +1436,8 @@ export function createSearchChoice(deps) {
       await tgApi('sendMessage', { chat_id: chatId, text: L.not_configured }, env);
       return;
     }
-    await tgApi('sendMessage', { chat_id: chatId, text: L.zip_preparing }, env);
+    const statusP = tgApi('sendMessage',
+      { chat_id: chatId, text: L.zip_preparing }, env).catch(() => {});
     // Essential snapshot fields only (request body stays small).
     const snapshots = tracks.map(t => ({
       result_id: t.result_id, source: t.source,
@@ -1258,21 +1449,28 @@ export function createSearchChoice(deps) {
       also_available: (t.also_available || []).slice(0, 3)
     }));
     let resp;
+    const zipT0 = Date.now();
     try {
       resp = await backendPost(env, '/download-zip', { snapshots }, 900000);
     } catch (e) {
+      logStage('zip_backend', zipT0, 'ok=0');
+      await statusP;
       await tgApi('sendMessage', { chat_id: chatId, text: L.zip_failed }, env);
       return;
     }
+    await statusP; // preparing message before error/document, as before
     if (resp.status === 413) {
+      logStage('zip_backend', zipT0, 'ok=0');
       await tgApi('sendMessage', { chat_id: chatId, text: L.zip_too_large }, env);
       return;
     }
     if (!resp.ok) {
+      logStage('zip_backend', zipT0, 'ok=0');
       await tgApi('sendMessage', { chat_id: chatId, text: L.zip_failed }, env);
       return;
     }
     const bytes = await resp.arrayBuffer();
+    logStage('zip_backend', zipT0, 'ok=1');
     const name = ((session.collection && (session.collection.title || session.collection.name))
       || 'grove').replace(/[\\/:*?"<>|]/g, '').slice(0, 60) || 'grove';
     const okN = resp.headers && resp.headers.get && resp.headers.get('x-zip-success');
@@ -1286,8 +1484,8 @@ export function createSearchChoice(deps) {
   }
 
   // BACK: return to the 2x2 search menu for the original query.
-  async function doBack(cq, resultsId, env) {
-    const loaded = await loadResultsSession(cq, resultsId, env);
+  async function doBack(cq, resultsId, env, knownLang) {
+    const loaded = await loadResultsSession(cq, resultsId, env, knownLang);
     if (!loaded) return;
     const { session, lang, chatId } = loaded;
     const query = (session.collection && session.collection.query) || '';
@@ -1326,12 +1524,16 @@ export function createSearchChoice(deps) {
   // Welcome Search button: prompt for a name; next text shows the menu.
   async function maybePromptSearch(chatId, senderId, env) {
     try {
-      if (!(await flagEnabled(env))) return false;
-      if (!(await membershipOk(senderId, env))) {
+      const [flagOn, member, probedLang] = await Promise.all([
+        flagEnabled(env), membershipOk(senderId, env),
+        langProbe(chatId, env)
+      ]);
+      if (!flagOn) return false;
+      if (!member) {
         if (sendForceJoin) await sendForceJoin(chatId, env);
         return true;
       }
-      const lang = await langOf(chatId, env);
+      const lang = resolveLang(probedLang, null);
       if (setState) await setState(chatId, 'sc_awaiting_query', '', env);
       await tgApi('sendMessage', {
         chat_id: chatId, text: str(lang).prompt_name,
@@ -1348,8 +1550,15 @@ export function createSearchChoice(deps) {
       if (m.via_bot) return false; // inline result posted by a bot, not a typed name
       const text = String(m.text || '').trim();
       if (!text || text.startsWith('/') || text.length > 200) return false;
-      if (!(await flagEnabled(env))) return false;
-      const state = await getState(m.chat.id, env);
+      const [flagOn, stateRes, probedLang] = await Promise.all([
+        flagEnabled(env),
+        Promise.resolve().then(() => getState(m.chat.id, env))
+          .then(v => ({ v }), e => ({ e })),
+        langProbe(m.chat.id, env)
+      ]);
+      if (!flagOn) return false;
+      if (stateRes.e) throw stateRes.e;
+      const state = stateRes.v;
       if (state && state.state_type && state.state_type !== 'sc_awaiting_query') {
         return false; // another flow consumes this text
       }
@@ -1358,15 +1567,20 @@ export function createSearchChoice(deps) {
         if (sendForceJoin) await sendForceJoin(m.chat.id, env);
         return true;
       }
-      if (state && state.state_type === 'sc_awaiting_query' && clearState) {
-        try { await clearState(m.chat.id, env); } catch (e) {}
-      }
-      const lang = await langOf(m.chat.id, env);
+      const lang = resolveLang(probedLang, null);
       const queryId = newId();
-      await settingSet(env, 'sc_query_' + queryId, JSON.stringify({
-        userId: senderId, chatId: m.chat.id, query: text, lang,
-        createdAt: now()
-      }));
+      // State clear + query-session write are independent; the menu
+      // still goes out only after both, as before.
+      await Promise.all([
+        (state && state.state_type === 'sc_awaiting_query' && clearState)
+          ? Promise.resolve().then(() => clearState(m.chat.id, env))
+              .catch(() => {})
+          : Promise.resolve(),
+        settingSet(env, 'sc_query_' + queryId, JSON.stringify({
+          userId: senderId, chatId: m.chat.id, query: text, lang,
+          createdAt: now()
+        }))
+      ]);
       await sendMenu(m.chat.id, text, lang, env, m.message_id);
       return true;
     } catch (e) {
@@ -1382,8 +1596,8 @@ export function createSearchChoice(deps) {
     return data;
   }
 
-  async function storeResultsSession(env, userId, chatId, results, header, lang, collection) {
-    const resultsId = newId();
+  async function storeResultsSession(env, userId, chatId, results, header, lang, collection, fixedId) {
+    const resultsId = fixedId || newId();
     await settingSet(env, 'sc_results_' + resultsId, JSON.stringify({
       userId, adminId: userId, isAdmin: isAdminUser(userId), chatId,
       draftId: null, kind: 'text', header, results, lang,
@@ -1470,18 +1684,26 @@ export function createSearchChoice(deps) {
   // so the button still works even if the stored catalog session is
   // missing/expired; the session only enriches title/cover/query.
   // Every failure path answers the user — never a silent no-op.
-  async function doOpen(cq, type, itemId, catId, index, env) {
+  async function doOpen(cq, type, itemId, catId, index, env, opts) {
     const chatId = (cq.message && cq.message.chat && cq.message.chat.id)
       || cq.from.id;
-    let session = null;
-    if (catId) {
-      const raw = await settingGet(env, 'sc_cat_' + catId).catch(() => null);
-      try { session = raw ? JSON.parse(raw) : null; } catch (e) { session = null; }
-      if (session && now() - Number(session.createdAt || 0) > RESULTS_TTL_MS) {
-        session = null; // stale enrichment only; itemId still opens it
-      }
+    const knownSession = opts && 'knownSession' in opts
+      ? opts.knownSession : undefined;
+    const [raw, probedLang] = await Promise.all([
+      (catId && knownSession === undefined)
+        ? settingGet(env, 'sc_cat_' + catId).catch(() => null)
+        : Promise.resolve(null),
+      (opts && opts.knownLang)
+        ? Promise.resolve(opts.knownLang) : langProbe(chatId, env)
+    ]);
+    let session = knownSession !== undefined ? knownSession : null;
+    if (knownSession === undefined && raw) {
+      try { session = JSON.parse(raw); } catch (e) { session = null; }
     }
-    const lang = await langOf(chatId, env, session && session.lang);
+    if (session && now() - Number(session.createdAt || 0) > RESULTS_TTL_MS) {
+      session = null; // stale enrichment only; itemId still opens it
+    }
+    const lang = resolveLang(probedLang, session && session.lang);
     const L = str(lang);
     if (session && Number(session.userId) !== Number(cq.from.id)) {
       await tgApi('sendMessage', { chat_id: chatId, text: L.not_yours }, env);
@@ -1501,8 +1723,13 @@ export function createSearchChoice(deps) {
     if (!item || String(item[spec.idKey]) !== String(itemId)) {
       item = { [spec.idKey]: itemId };
     }
-    await tgApi('sendMessage', { chat_id: chatId, text: L.searching }, env);
+    // «searching» status overlaps the backend tracks fetch; it is
+    // awaited before the error/collection message, preserving order.
+    const statusP = tgApi('sendMessage',
+      { chat_id: chatId, text: L.searching }, env)
+      .then(v => ({ v }), e => ({ e }));
     let data = null;
+    const openT0 = Date.now();
     try {
       data = await backendJson(env, spec.tracks,
         { [spec.idKey]: itemId, limit: SEARCH_LIMIT });
@@ -1510,6 +1737,9 @@ export function createSearchChoice(deps) {
       console.error('search_choice open backend error:', e && e.message ? e.message : e);
       data = null;
     }
+    logStage('open_backend', openT0, 'ok=' + (data ? 1 : 0));
+    const statusRes = await statusP;
+    if (statusRes.e) throw statusRes.e;
     const results = data && Array.isArray(data.results) ? data.results : [];
     if (!data) {
       await tgApi('sendMessage', { chat_id: chatId, text: L.open_failed }, env);
@@ -1555,31 +1785,64 @@ export function createSearchChoice(deps) {
   }
 
   async function handleInlineQuery(iq, origin, env) {
+    const inlineT0 = Date.now();
     const userId = Number(iq.from && iq.from.id);
-    const lang = await langOf(userId, env);
-    const L = str(lang);
+    const { type, query } = parseInlineQuery(iq.query);
     const answer = (results, extra) => tgApi('answerInlineQuery', Object.assign({
       inline_query_id: iq.id, results, cache_time: 30, is_personal: true
     }, extra || {}), env).catch(() => {});
     try {
-      if (!(await flagEnabled(env))) return answer([]);
-      if (!(await membershipOk(userId, env))) {
+      // Deterministic session id per user+type+query within a
+      // 5-minute bucket (the inline cache window): a repeated
+      // identical inline query reuses the stored session instead of
+      // writing a duplicate one, while a later search gets a fresh
+      // session (and a fresh cover card) as before.
+      const bucket = Math.floor(now() / (5 * 60 * 1000));
+      const sessionId = query
+        ? 'i' + hashKey(userId + '|' + type + '|' + query.toLowerCase()
+            + '|' + bucket)
+        : null;
+      const cacheKey = 'sc_inline_' + hashKey(type + '|' + query.toLowerCase());
+      const sessionKey = sessionId
+        ? (type === 'track' ? 'sc_results_' : 'sc_cat_') + sessionId : null;
+      // Flag, language, membership, search cache and the existing
+      // session are all independent reads: fetch them together.
+      // Outcomes are still decided in the original order
+      // (flag -> membership -> empty query -> results), and the
+      // backend is never called for a non-member or with flag off.
+      const [flagOn, probedLang, member, cachedRaw, existingRaw] =
+        await Promise.all([
+          flagEnabled(env),
+          langProbe(userId, env),
+          membershipOk(userId, env),
+          query ? settingGet(env, cacheKey).catch(() => null)
+            : Promise.resolve(null),
+          sessionKey ? settingGet(env, sessionKey).catch(() => null)
+            : Promise.resolve(null)
+        ]);
+      const lang = resolveLang(probedLang, null);
+      const L = str(lang);
+      if (!flagOn) return answer([]);
+      if (!member) {
         return answer([], { switch_pm_text: L.join_pm, switch_pm_parameter: 'join' });
       }
-      const { type, query } = parseInlineQuery(iq.query);
       if (!query) {
         return answer([], { switch_pm_text: L.type_to_search, switch_pm_parameter: 'search' });
       }
-      const cacheKey = 'sc_inline_' + hashKey(type + '|' + query.toLowerCase());
       let data = null;
+      let cacheHit = false;
       try {
-        const cached = await settingGet(env, cacheKey);
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (now() - Number(parsed.at || 0) < 5 * 60 * 1000) data = parsed.data;
+        if (cachedRaw) {
+          const parsed = JSON.parse(cachedRaw);
+          if (now() - Number(parsed.at || 0) < 5 * 60 * 1000) {
+            data = parsed.data;
+            cacheHit = !!data;
+          }
         }
       } catch (e) { data = null; }
+      let cacheWriteP = Promise.resolve();
       if (!data) {
+        const backendT0 = Date.now();
         if (type === 'track') {
           data = await backendJson(env, '/search', {
             query, sources: ['spotify', 'ytmusic', 'soundcloud'], limit: SEARCH_LIMIT
@@ -1588,29 +1851,52 @@ export function createSearchChoice(deps) {
           data = await backendJson(env, CATALOG[type].search,
             { query, limit: SEARCH_LIMIT });
         }
+        logStage('inline_backend', backendT0, 'ok=' + (data ? 1 : 0));
         if (data) {
-          try {
-            await settingSet(env, cacheKey, JSON.stringify({ at: now(), data }));
-          } catch (e) {}
+          // Cache write overlaps the session write below; the answer
+          // still goes out only after the session is stored, so a
+          // tap/chosen result can never race a missing session.
+          cacheWriteP = settingSet(env, cacheKey,
+            JSON.stringify({ at: now(), data })).catch(() => {});
         }
       }
       const items = data && Array.isArray(data.results) ? data.results.slice(0, 20) : [];
-      if (!items.length) return answer([]);
+      if (!items.length) {
+        await cacheWriteP;
+        logStage('inline_search', inlineT0, 'cache=' + (cacheHit ? 1 : 0));
+        return answer([]);
+      }
+      let existing = null;
+      try { existing = existingRaw ? JSON.parse(existingRaw) : null; }
+      catch (e) { existing = null; }
+      const existingFresh = existing
+        && Number(existing.userId) === userId
+        && existing.lang === lang
+        && now() - Number(existing.createdAt || 0) < 5 * 60 * 1000;
 
       if (type === 'track') {
-        const resultsId = await storeResultsSession(env, userId, userId, items,
-          L.tracks_header(escapeHtml(query)), lang);
+        const header = L.tracks_header(escapeHtml(query));
+        const reuse = existingFresh && existing.header === header
+          && JSON.stringify(existing.results) === JSON.stringify(items);
+        if (!reuse) {
+          await Promise.all([cacheWriteP,
+            storeResultsSession(env, userId, userId, items, header, lang,
+              null, sessionId)]);
+        } else {
+          await cacheWriteP;
+        }
+        logStage('inline_search', inlineT0,
+          'cache=' + (cacheHit ? 1 : 0) + ' session_reuse=' + (reuse ? 1 : 0));
         return answer(items.map((res, i) => inlineArticle(
-          't:' + resultsId + ':' + i, res.title || '🎵',
+          't:' + sessionId + ':' + i, res.title || '🎵',
           'Artist: ' + (res.artist || '-') + '\nAlbum: ' + (res.album || '-'),
           res.cover_url,
           '🎵 <b>' + escapeHtml([res.artist, res.title].filter(Boolean).join(' - ')) + '</b>'
             + (res.album ? '\n💿 ' + escapeHtml(res.album) : ''),
-          [[btn(L.download_btn, { callback_data: 'sc:dl:' + resultsId + ':' + i }, 'success')]]
+          [[btn(L.download_btn, { callback_data: 'sc:dl:' + sessionId + ':' + i }, 'success')]]
         )));
       }
 
-      const catId = newId();
       const slimItems = items.map(it => ({
         type: it.type, album_id: it.album_id, artist_id: it.artist_id,
         playlist_id: it.playlist_id, title: it.title, name: it.name,
@@ -1618,9 +1904,19 @@ export function createSearchChoice(deps) {
         year: it.year, release_date: it.release_date,
         track_count: it.track_count, cover_url: it.cover_url
       }));
-      await settingSet(env, 'sc_cat_' + catId, JSON.stringify({
-        userId, type, query, items: slimItems, lang, createdAt: now()
-      }));
+      const reuse = existingFresh && existing.type === type
+        && existing.query === query
+        && JSON.stringify(existing.items) === JSON.stringify(slimItems);
+      if (!reuse) {
+        await Promise.all([cacheWriteP,
+          settingSet(env, sessionKey, JSON.stringify({
+            userId, type, query, items: slimItems, lang, createdAt: now()
+          }))]);
+      } else {
+        await cacheWriteP;
+      }
+      logStage('inline_search', inlineT0,
+        'cache=' + (cacheHit ? 1 : 0) + ' session_reuse=' + (reuse ? 1 : 0));
       return answer(items.map((item, i) => {
         let title, desc, msg;
         if (type === 'album') {
@@ -1640,9 +1936,9 @@ export function createSearchChoice(deps) {
           msg = '📁 <b>' + escapeHtml(item.title || '') + '</b>';
         }
         const itemId = item[CATALOG[type].idKey] || '';
-        return inlineArticle('c:' + type + ':' + catId + ':' + i, title, desc, item.cover_url, msg,
+        return inlineArticle('c:' + type + ':' + sessionId + ':' + i, title, desc, item.cover_url, msg,
           [[btn(L.open_tracks, {
-            callback_data: 'sc:open:' + type + ':' + itemId + ':' + catId + ':' + i
+            callback_data: 'sc:open:' + type + ':' + itemId + ':' + sessionId + ':' + i
           }, 'success')]]);
       }));
     } catch (e) {
@@ -1655,29 +1951,38 @@ export function createSearchChoice(deps) {
   // ---- Chosen inline result: direct result, no button press ------------
   // Requires BotFather inline feedback > 0 (100% recommended). The via
   // message buttons remain as fallback when feedback is off. Track ->
-  // audio delivered to private chat + info card + inline message edited
-  // into the audio. Album/playlist/artist -> photo collection card.
+  // cover card + audio delivered once to the private chat; the top
+  // inline track message is removed / marked ✅, never turned into
+  // a duplicate audio. Album/playlist/artist -> photo collection card.
   async function handleChosenInlineResult(cir, origin, env) {
     const userId = Number(cir && cir.from && cir.from.id);
     if (!userId) return;
-    const lang = await langOf(userId, env);
+    const parts = String((cir && cir.result_id) || '').split(':');
+    // Dedupe repeated chosen updates for the same inline message.
+    const dedupeKey = 'sc_chosen_' + hashKey(
+      String(cir.result_id || '') + '|' + String(cir.inline_message_id || userId));
+    const [flagOn, probedLang, deduped] = await Promise.all([
+      flagEnabled(env), langProbe(userId, env),
+      settingGet(env, dedupeKey).catch(() => null)
+    ]);
+    const lang = resolveLang(probedLang, null);
     const L = str(lang);
     const fail = async (text) => {
       await tgApi('sendMessage', { chat_id: userId, text }, env).catch(() => {});
     };
     try {
-      if (!(await flagEnabled(env))) return;
-      const parts = String((cir && cir.result_id) || '').split(':');
-      // Dedupe repeated chosen updates for the same inline message.
-      const dedupeKey = 'sc_chosen_' + hashKey(
-        String(cir.result_id || '') + '|' + String(cir.inline_message_id || userId));
-      if (await settingGet(env, dedupeKey).catch(() => null)) return;
+      if (!flagOn) return;
+      if (deduped) return;
       try { await settingSet(env, dedupeKey, '1'); } catch (e) {}
       const cq = { id: 'chosen', from: cir.from,
-        inline_message_id: cir.inline_message_id || null };
+        inline_message_id: cir.inline_message_id || null,
+        // Usually absent on chosen results (then the top message is
+        // edited to ✅); passed through so it can be deleted when a
+        // chat/message id is available.
+        message: cir.message || null };
       if (parts[0] === 't' && parts[1]) {
         await doDownload(cq, parts[1], Number(parts[2]), env, origin,
-          { direct: true });
+          { direct: true, knownLang: probedLang });
         return;
       }
       if (parts[0] === 'c' && CATALOG[parts[1]] && parts[2]) {
@@ -1688,7 +1993,8 @@ export function createSearchChoice(deps) {
         const item = session && (session.items || [])[index];
         const itemId = item && item[CATALOG[type].idKey];
         if (!itemId) { await fail(L.expired); return; }
-        await doOpen(cq, type, String(itemId), catId, index, env);
+        await doOpen(cq, type, String(itemId), catId, index, env,
+          { knownLang: probedLang, knownSession: session });
         return;
       }
       await fail(L.expired);
@@ -1703,26 +2009,42 @@ export function createSearchChoice(deps) {
     const ack = (txt, alert) => tgApi('answerCallbackQuery', {
       callback_query_id: cq.id, text: txt, show_alert: !!alert
     }, env).catch(() => {});
-    const L = str(await langOf(cq.message && cq.message.chat
-      ? cq.message.chat.id : cq.from.id, env));
+    const parts = String(cq.data || '').split(':');
+    const action = parts[1];
+    // Language probed once for the whole callback and passed down
+    // (as a promise where the callee can overlap it with its session
+    // read) instead of every layer re-reading D1.
+    let probedLang = null;
+    const langP = langProbe(cq.message && cq.message.chat
+      ? cq.message.chat.id : cq.from.id, env)
+      .then(v => { probedLang = v; return v; });
     try {
-      const parts = String(cq.data || '').split(':');
-      const action = parts[1];
-
       if (action === 'post' || action === 'search' || action === 'mini') {
         const draftId = parts[2] || '';
-        const loaded = await loadDraft(env, draftId);
+        // Draft, membership and cooldown reads overlap the language
+        // probe; owner/membership/cooldown are still enforced in
+        // that order before anything is claimed or searched.
+        const [, loaded, member, lastRaw] = await Promise.all([
+          langP,
+          loadDraft(env, draftId),
+          action === 'search' ? membershipOk(cq.from.id, env)
+            : Promise.resolve(true),
+          (action === 'search' && !isAdminUser(cq.from.id))
+            ? settingGet(env, 'sc_cool_' + cq.from.id).catch(() => null)
+            : Promise.resolve(null)
+        ]);
+        const L = str(resolveLang(probedLang, null));
         if (loaded && Number(loaded.draft.userId || loaded.draft.adminId) !== Number(cq.from.id)) {
           await ack(L.not_yours, true);
           return true;
         }
-        if (action === 'search' && !(await membershipOk(cq.from.id, env))) {
+        if (action === 'search' && !member) {
           await ack(L.join_first, true);
           if (sendForceJoin) await sendForceJoin((cq.message && cq.message.chat && cq.message.chat.id) || cq.from.id, env);
           return true;
         }
         if (action === 'search' && !isAdminUser(cq.from.id)) {
-          const last = Number(await settingGet(env, 'sc_cool_' + cq.from.id).catch(() => null) || 0);
+          const last = Number(lastRaw || 0);
           if (now() - last < SEARCH_COOLDOWN_MS) {
             const wait = Math.ceil((SEARCH_COOLDOWN_MS - (now() - last)) / 1000);
             await ack(L.cooldown(wait), true);
@@ -1730,39 +2052,50 @@ export function createSearchChoice(deps) {
           }
         }
         const claimed = await claimDraft(env, draftId,
-          (action === 'post' || action === 'mini') ? ['pending', 'search'] : ['pending'], action);
+          (action === 'post' || action === 'mini') ? ['pending', 'search'] : ['pending'], action,
+          loaded);
         if (!claimed) {
           await ack(L.already_done, true);
           return true;
         }
-        if (action === 'search' && !isAdminUser(cq.from.id)) {
-          try { await settingSet(env, 'sc_cool_' + cq.from.id, String(now())); } catch (e) {}
-        }
-        await ack(action === 'search' ? L.search_started : L.preparing);
+        // Cooldown write overlaps the ack; the work starts after both.
+        await Promise.all([
+          ack(action === 'search' ? L.search_started : L.preparing),
+          (action === 'search' && !isAdminUser(cq.from.id))
+            ? settingSet(env, 'sc_cool_' + cq.from.id, String(now()))
+                .catch(() => {})
+            : Promise.resolve()
+        ]);
         if (action === 'mini') {
           await doPost(Object.assign({}, claimed, { isAdmin: false }), origin, env);
         } else if (action === 'post') await doPost(claimed, origin, env);
-        else await doSearch(claimed, draftId, origin, env);
+        else await doSearch(claimed, draftId, origin, env, probedLang);
         return true;
       }
 
+      // Ack overlaps the work below (it is started first, as before);
+      // each callee overlaps the language probe with its session read.
       if (action === 'page') {
-        await ack();
-        await doPage(cq, parts[2] || '', Number(parts[3]), env);
+        const ackP = ack();
+        await doPage(cq, parts[2] || '', Number(parts[3]), env, langP);
+        await ackP;
         return true;
       }
 
       if (action === 'open') {
-        await ack();
+        const ackP = ack();
         if (CATALOG[parts[2]]) {
           // sc:open:<type>:<itemId>:<catId>:<index>
           await doOpen(cq, parts[2], parts[3] || '', parts[4] || '',
-            Number(parts[5]), env);
+            Number(parts[5]), env, { knownLang: langP });
         } else {
           // Legacy sc:open:<catId>:<index> from already-sent messages:
           // resolve type/itemId from the stored session.
-          const raw = await settingGet(env, 'sc_cat_' + (parts[2] || ''))
-            .catch(() => null);
+          const [raw] = await Promise.all([
+            settingGet(env, 'sc_cat_' + (parts[2] || ''))
+              .catch(() => null),
+            langP
+          ]);
           let sess = null;
           try { sess = raw ? JSON.parse(raw) : null; } catch (e) { sess = null; }
           const idx = Number(parts[3]);
@@ -1770,40 +2103,47 @@ export function createSearchChoice(deps) {
           const spec = sess && CATALOG[sess.type];
           if (sess && spec && it) {
             await doOpen(cq, sess.type, String(it[spec.idKey] || ''),
-              parts[2] || '', idx, env);
+              parts[2] || '', idx, env,
+              { knownLang: probedLang, knownSession: sess });
           } else {
             const legacyChat = (cq.message && cq.message.chat
               && cq.message.chat.id) || cq.from.id;
-            const lang = await langOf(legacyChat, env);
             await tgApi('sendMessage', {
-              chat_id: legacyChat, text: str(lang).expired
+              chat_id: legacyChat,
+              text: str(resolveLang(probedLang, null)).expired
             }, env);
           }
         }
+        await ackP;
         return true;
       }
 
       if (action === 'all') {
-        await ack('⬇️');
-        await doGetAll(cq, parts[2] || '', env);
+        const ackP = ack('⬇️');
+        await doGetAll(cq, parts[2] || '', env, langP);
+        await ackP;
         return true;
       }
 
       if (action === 'zip') {
-        await ack('🗜');
-        await doZip(cq, parts[2] || '', env);
+        const ackP = ack('🗜');
+        await doZip(cq, parts[2] || '', env, langP);
+        await ackP;
         return true;
       }
 
       if (action === 'back') {
-        await ack();
-        await doBack(cq, parts[2] || '', env);
+        const ackP = ack();
+        await doBack(cq, parts[2] || '', env, langP);
+        await ackP;
         return true;
       }
 
       if (action === 'dl') {
-        await ack('⬇️');
-        await doDownload(cq, parts[2] || '', Number(parts[3]), env, origin);
+        const ackP = ack('⬇️');
+        await doDownload(cq, parts[2] || '', Number(parts[3]), env, origin,
+          { knownLang: langP });
+        await ackP;
         return true;
       }
 
@@ -1811,7 +2151,8 @@ export function createSearchChoice(deps) {
       return true;
     } catch (e) {
       console.error('search_choice callback error:', e && e.message ? e.message : e);
-      await ack(L.error, true);
+      await langP.catch(() => null);
+      await ack(str(resolveLang(probedLang, null)).error, true);
       return true;
     }
   }
