@@ -32,6 +32,104 @@ const SOURCE_LABEL = {
   soundcloud: '🟠 SoundCloud'
 };
 
+
+// Feature texts follow the user's bot language (getUserLang).
+const STR = {
+  fa: {
+    post_channel: '📣 پست در کانال', search: '🔍 جستجوی آهنگ',
+    add_miniapp: '➕ افزودن به مینی‌اپ',
+    got_video: '🎬 ویدیو دریافت شد. چیکار کنم؟',
+    got_audio: '🎵 فایل صوتی دریافت شد. چیکار کنم؟',
+    not_configured: '⚠️ بخش جستجو هنوز پیکربندی نشده.',
+    recognizing: '🔍 در حال شناسایی آهنگ…',
+    recognize_failed: '⚠️ شناسایی آهنگ انجام نشد؛ سرویس شناسایی جواب نداد.',
+    not_found: '❌ آهنگ شناسایی نشد.',
+    identified_no_results: (a, t) => '🎵 شناسایی شد: <b>' + a + ' - ' + t + '</b>\nولی توی منابع نتیجه‌ای پیدا نشد.',
+    results_header: (a, t) => '🎵 شناسایی شد: <b>' + a + ' - ' + t + '</b>\nدقیق‌ترین نتیجه‌ها از هر سه منبع؛ روی هرکدوم بزنی دقیقاً همون فایل فرستاده می‌شه:',
+    expired: '⏳ این دکمه‌ها منقضی شدن؛ فایل رو دوباره بفرست.',
+    downloading: '⬇️ در حال دانلود نسخه دقیق…',
+    dl_no_exact: '❌ نسخه دقیق این آهنگ پیدا نشد؛ فایلی فرستاده نشد. یکی از نتیجه‌های دیگه رو امتحان کن.',
+    dl_unavailable: '⚠️ این نسخه از منبعش در دسترس نیست و نسخه دقیق دیگه‌ای هم پیدا نشد؛ یکی از نتیجه‌های دیگه رو امتحان کن.',
+    dl_no_service: '⚠️ دانلود انجام نشد؛ سرویس دانلود جواب نداد.',
+    not_yours: '⛔️ این دکمه مال کاربر دیگه‌ایه.',
+    join_first: '⛔️ اول عضو کانال شو.',
+    cooldown: w => '⏳ چند ثانیه صبر کن؛ ' + w + ' ثانیه دیگه دوباره امتحان کن.',
+    already_done: '⏳ این انتخاب قبلاً انجام شده یا منقضی شده.',
+    preparing: 'در حال آماده‌سازی…', search_started: '🔍 جستجو شروع شد…',
+    error: '⚠️ خطا پیش اومد.'
+  },
+  en: {
+    post_channel: '📣 Post to channel', search: '🔍 Search song',
+    add_miniapp: '➕ Add to mini app',
+    got_video: '🎬 Video received. What should I do?',
+    got_audio: '🎵 Audio received. What should I do?',
+    not_configured: '⚠️ Search is not configured yet.',
+    recognizing: '🔍 Identifying the song…',
+    recognize_failed: '⚠️ Identification failed; the recognition service did not respond.',
+    not_found: '❌ Song not identified.',
+    identified_no_results: (a, t) => '🎵 Identified: <b>' + a + ' - ' + t + '</b>\nBut no results were found in the sources.',
+    results_header: (a, t) => '🎵 Identified: <b>' + a + ' - ' + t + '</b>\nMost exact results from all three sources; tap one and exactly that file will be sent:',
+    expired: '⏳ These buttons expired; send the file again.',
+    downloading: '⬇️ Downloading the exact version…',
+    dl_no_exact: '❌ The exact version of this song was not found; no file was sent. Try another result.',
+    dl_unavailable: '⚠️ This version is unavailable from its source and no other exact copy was found; try another result.',
+    dl_no_service: '⚠️ Download failed; the download service did not respond.',
+    not_yours: '⛔️ This button belongs to another user.',
+    join_first: '⛔️ Join the channel first.',
+    cooldown: w => '⏳ Please wait; try again in ' + w + ' seconds.',
+    already_done: '⏳ This choice was already made or has expired.',
+    preparing: 'Preparing…', search_started: '🔍 Search started…',
+    error: '⚠️ Something went wrong.'
+  },
+  ru: {
+    post_channel: '📣 Опубликовать в канале', search: '🔍 Найти песню',
+    add_miniapp: '➕ Добавить в мини-приложение',
+    got_video: '🎬 Видео получено. Что сделать?',
+    got_audio: '🎵 Аудио получено. Что сделать?',
+    not_configured: '⚠️ Поиск ещё не настроен.',
+    recognizing: '🔍 Распознаю песню…',
+    recognize_failed: '⚠️ Не удалось распознать; сервис не ответил.',
+    not_found: '❌ Песня не распознана.',
+    identified_no_results: (a, t) => '🎵 Распознано: <b>' + a + ' - ' + t + '</b>\nНо в источниках ничего не нашлось.',
+    results_header: (a, t) => '🎵 Распознано: <b>' + a + ' - ' + t + '</b>\nСамые точные результаты из всех трёх источников; нажмите — придёт именно этот файл:',
+    expired: '⏳ Кнопки истекли; отправьте файл ещё раз.',
+    downloading: '⬇️ Скачиваю точную версию…',
+    dl_no_exact: '❌ Точная версия не найдена; файл не отправлен. Попробуйте другой результат.',
+    dl_unavailable: '⚠️ Эта версия недоступна в источнике, другой точной копии нет; попробуйте другой результат.',
+    dl_no_service: '⚠️ Скачивание не удалось; сервис не ответил.',
+    not_yours: '⛔️ Эта кнопка другого пользователя.',
+    join_first: '⛔️ Сначала вступите в канал.',
+    cooldown: w => '⏳ Подождите; попробуйте через ' + w + ' с.',
+    already_done: '⏳ Выбор уже сделан или истёк.',
+    preparing: 'Подготовка…', search_started: '🔍 Поиск начался…',
+    error: '⚠️ Что-то пошло не так.'
+  },
+  ar: {
+    post_channel: '📣 نشر في القناة', search: '🔍 بحث عن الأغنية',
+    add_miniapp: '➕ إضافة إلى التطبيق المصغّر',
+    got_video: '🎬 تم استلام الفيديو. ماذا أفعل؟',
+    got_audio: '🎵 تم استلام الصوت. ماذا أفعل؟',
+    not_configured: '⚠️ البحث غير مُهيأ بعد.',
+    recognizing: '🔍 جارٍ التعرف على الأغنية…',
+    recognize_failed: '⚠️ فشل التعرف؛ خدمة التعرف لم تستجب.',
+    not_found: '❌ لم يتم التعرف على الأغنية.',
+    identified_no_results: (a, t) => '🎵 تم التعرف: <b>' + a + ' - ' + t + '</b>\nلكن لم توجد نتائج في المصادر.',
+    results_header: (a, t) => '🎵 تم التعرف: <b>' + a + ' - ' + t + '</b>\nأدق النتائج من المصادر الثلاثة؛ اضغط وسيصلك هذا الملف بالضبط:',
+    expired: '⏳ انتهت صلاحية الأزرار؛ أرسل الملف مجدداً.',
+    downloading: '⬇️ جارٍ تنزيل النسخة الدقيقة…',
+    dl_no_exact: '❌ لم توجد النسخة الدقيقة؛ لم يُرسل أي ملف. جرّب نتيجة أخرى.',
+    dl_unavailable: '⚠️ هذه النسخة غير متاحة من مصدرها ولا توجد نسخة دقيقة أخرى؛ جرّب نتيجة أخرى.',
+    dl_no_service: '⚠️ فشل التنزيل؛ خدمة التنزيل لم تستجب.',
+    not_yours: '⛔️ هذا الزر لمستخدم آخر.',
+    join_first: '⛔️ انضم إلى القناة أولاً.',
+    cooldown: w => '⏳ انتظر قليلاً؛ حاول بعد ' + w + ' ثانية.',
+    already_done: '⏳ تم هذا الاختيار أو انتهت صلاحيته.',
+    preparing: 'جارٍ التحضير…', search_started: '🔍 بدأ البحث…',
+    error: '⚠️ حدث خطأ.'
+  }
+};
+const str = lang => STR[lang] || STR.en;
+
 function newId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
@@ -65,6 +163,14 @@ export function createSearchChoice(deps) {
   } = deps;
   const fetchFn = deps.fetchFn || ((...args) => fetch(...args));
   const now = deps.now || (() => Date.now());
+
+  async function langOf(chatId, env, stored) {
+    try {
+      const l = getUserLang ? await getUserLang(chatId, env) : null;
+      if (l && STR[l]) return l;
+    } catch (e) { /* fall through */ }
+    return (stored && STR[stored]) ? stored : 'fa';
+  }
 
   // ---- D1 settings helpers -------------------------------------------------
   async function settingGet(env, key) {
@@ -163,21 +269,22 @@ export function createSearchChoice(deps) {
     return settingCas(env, 'sc_draft_' + draftId, loaded.raw, JSON.stringify(next));
   }
 
-  function primaryButton(draftId, isAdmin, kind) {
+  function primaryButton(draftId, isAdmin, kind, lang) {
+    const L = str(lang);
     if (isAdmin) {
-      return btn('📣 پست در کانال', { callback_data: 'sc:post:' + draftId }, 'primary');
+      return btn(L.post_channel, { callback_data: 'sc:post:' + draftId }, 'primary');
     }
     if (kind === 'audio') {
-      return btn('➕ افزودن به مینی‌اپ', { callback_data: 'sc:post:' + draftId }, 'primary');
+      return btn(L.add_miniapp, { callback_data: 'sc:post:' + draftId }, 'primary');
     }
     return null; // user video: search only
   }
 
-  function choiceKeyboard(draftId, isAdmin, kind) {
+  function choiceKeyboard(draftId, isAdmin, kind, lang) {
     const row = [];
-    const primary = primaryButton(draftId, isAdmin, kind);
+    const primary = primaryButton(draftId, isAdmin, kind, lang);
     if (primary) row.push(primary);
-    row.push(btn('🔍 جستجوی آهنگ', { callback_data: 'sc:search:' + draftId }, 'success'));
+    row.push(btn(str(lang).search, { callback_data: 'sc:search:' + draftId }, 'success'));
     return { inline_keyboard: [row] };
   }
 
@@ -233,17 +340,16 @@ export function createSearchChoice(deps) {
           file_name: media.file_name || '',
           mime_type: media.mime_type || ''
         } : null,
+        lang: await langOf(m.chat.id, env),
         createdAt: now(),
         status: 'pending'
       };
       await settingSet(env, 'sc_draft_' + draftId, JSON.stringify(draft));
       await tgApi('sendMessage', {
         chat_id: m.chat.id,
-        text: kind === 'video'
-          ? '🎬 ویدیو دریافت شد. چیکار کنم؟'
-          : '🎵 فایل صوتی دریافت شد. چیکار کنم؟',
+        text: kind === 'video' ? str(draft.lang).got_video : str(draft.lang).got_audio,
         reply_to_message_id: m.message_id || undefined,
-        reply_markup: choiceKeyboard(draftId, !!senderIsAdmin, kind)
+        reply_markup: choiceKeyboard(draftId, !!senderIsAdmin, kind, draft.lang)
       }, env);
       return true;
     } catch (e) {
@@ -299,9 +405,10 @@ export function createSearchChoice(deps) {
   // ---- «جستجوی آهنگ»: recognize -> search -> result buttons -----------------
   async function offerPostAgain(env, draft, draftId, text) {
     await resetDraftPending(env, draftId);
-    const primary = primaryButton(draftId, draft.isAdmin !== false, draft.kind);
+    const lang = await langOf(draft.chatId, env, draft.lang);
+    const primary = primaryButton(draftId, draft.isAdmin !== false, draft.kind, lang);
     const button = primary ||
-      btn('🔍 جستجوی آهنگ', { callback_data: 'sc:search:' + draftId }, 'success');
+      btn(str(lang).search, { callback_data: 'sc:search:' + draftId }, 'success');
     await tgApi('sendMessage', {
       chat_id: draft.chatId,
       text,
@@ -312,14 +419,16 @@ export function createSearchChoice(deps) {
 
   async function doSearch(draft, draftId, origin, env) {
     const chatId = draft.chatId;
+    const lang = await langOf(chatId, env, draft.lang);
+    const L = str(lang);
     const { key } = backendConfig(env);
     if (!key) {
       await offerPostAgain(env, draft, draftId,
-        '⚠️ بخش جستجو هنوز پیکربندی نشده (DOWNLOADER_API_KEY تنظیم نشده).');
+        L.not_configured);
       return;
     }
     await tgApi('sendMessage', {
-      chat_id: chatId, text: '🔍 در حال شناسایی آهنگ…'
+      chat_id: chatId, text: L.recognizing
     }, env);
 
     const exp = Math.floor(now() / 1000) + 600;
@@ -337,14 +446,14 @@ export function createSearchChoice(deps) {
 
     if (!rec) {
       await offerPostAgain(env, draft, draftId,
-        '⚠️ شناسایی آهنگ انجام نشد؛ سرویس شناسایی جواب نداد.');
+        L.recognize_failed);
       return;
     }
     const title = String(rec.title || '').trim();
     const artist = String(rec.artist || '').trim();
     if (!rec.found || !title) {
       await offerPostAgain(env, draft, draftId,
-        '❌ آهنگ شناسایی نشد.');
+        L.not_found);
       return;
     }
 
@@ -365,8 +474,7 @@ export function createSearchChoice(deps) {
     const results = search && Array.isArray(search.results) ? search.results : [];
     if (!results.length) {
       await offerPostAgain(env, draft, draftId,
-        '🎵 شناسایی شد: <b>' + escapeHtml(artist) + ' - ' + escapeHtml(title) +
-        '</b>\nولی توی منابع نتیجه‌ای پیدا نشد.');
+        L.identified_no_results(escapeHtml(artist), escapeHtml(title)));
       return;
     }
 
@@ -379,24 +487,52 @@ export function createSearchChoice(deps) {
       draftId,
       identified: { title, artist },
       results,
+      lang,
       createdAt: now()
     }));
 
     const rows = results.map((res, i) => {
-      const label = String(res.title || res.artist || '🎵');
+      const label = [res.artist, res.title].filter(Boolean).join(' - ') || '🎵';
       return [btn(label.slice(0, 120),
         { callback_data: 'sc:dl:' + resultsId + ':' + i }, 'primary')];
     });
-    const primary = primaryButton(draftId, draft.isAdmin !== false, draft.kind);
+    const primary = primaryButton(draftId, draft.isAdmin !== false, draft.kind, lang);
     if (primary) rows.push([primary]);
 
     await tgApi('sendMessage', {
       chat_id: chatId,
-      text: '🎵 شناسایی شد: <b>' + escapeHtml(artist) + ' - ' + escapeHtml(title) +
-        '</b>\nدقیق‌ترین نتیجه‌ها از هر سه منبع؛ روی هرکدوم بزنی دقیقاً همون فایل فرستاده می‌شه:',
+      text: L.results_header(escapeHtml(artist), escapeHtml(title)),
       parse_mode: 'HTML',
       reply_markup: { inline_keyboard: rows }
     }, env);
+  }
+
+  // Cover art for sendAudio thumbnail: https only, jpeg/png, <=2MB.
+  // Any failure returns null and the audio is sent without a cover.
+  async function fetchCover(coverUrl) {
+    try {
+      const url = String(coverUrl || '');
+      if (!url.startsWith('https://')) return null;
+      const init = {};
+      if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+        init.signal = AbortSignal.timeout(15000);
+      }
+      const r = await fetchFn(url, init);
+      if (!r || !r.ok) return null;
+      const type = String((r.headers && r.headers.get
+        && r.headers.get('content-type')) || '').toLowerCase();
+      const buf = await r.arrayBuffer();
+      if (!buf || !buf.byteLength || buf.byteLength > 2 * 1024 * 1024) return null;
+      const head = new Uint8Array(buf.slice(0, 8));
+      const isJpeg = head[0] === 0xff && head[1] === 0xd8;
+      const isPng = head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e;
+      if (!isJpeg && !isPng) return null;
+      if (type && !type.includes('image/') && !type.includes('octet-stream')) return null;
+      return {
+        blob: new Blob([buf], { type: isPng ? 'image/png' : 'image/jpeg' }),
+        filename: isPng ? 'cover.png' : 'cover.jpg'
+      };
+    } catch (e) { return null; }
   }
 
   // ---- Download chosen result (exact snapshot only) ------------------------
@@ -405,11 +541,10 @@ export function createSearchChoice(deps) {
     const raw = await settingGet(env, 'sc_results_' + resultsId);
     let session = null;
     try { session = raw ? JSON.parse(raw) : null; } catch (e) { session = null; }
+    const lang = await langOf(chatId, env, session && session.lang);
+    const L = str(lang);
     if (!session || now() - Number(session.createdAt || 0) > RESULTS_TTL_MS) {
-      await tgApi('sendMessage', {
-        chat_id: chatId,
-        text: '⏳ این دکمه‌ها منقضی شدن؛ فایل رو دوباره بفرست.'
-      }, env);
+      await tgApi('sendMessage', { chat_id: chatId, text: L.expired }, env);
       return;
     }
     if (Number(session.userId || session.adminId) !== Number(cq.from.id)) return;
@@ -436,13 +571,13 @@ export function createSearchChoice(deps) {
     if (!key) {
       await tgApi('sendMessage', {
         chat_id: chatId,
-        text: '⚠️ بخش دانلود هنوز پیکربندی نشده (DOWNLOADER_API_KEY تنظیم نشده).'
+        text: L.not_configured
       }, env);
       return;
     }
 
     await tgApi('sendMessage', {
-      chat_id: chatId, text: '⬇️ در حال دانلود نسخه دقیق…'
+      chat_id: chatId, text: L.downloading
     }, env);
 
     let resp;
@@ -451,7 +586,7 @@ export function createSearchChoice(deps) {
         { result_id: snapshot.result_id, snapshot }, 300000);
     } catch (e) {
       await tgApi('sendMessage', {
-        chat_id: chatId, text: '⚠️ دانلود انجام نشد؛ سرویس دانلود جواب نداد.'
+        chat_id: chatId, text: L.dl_no_service
       }, env);
       return;
     }
@@ -460,14 +595,14 @@ export function createSearchChoice(deps) {
       // Mismatch / no exact match: send NOTHING, keep other buttons usable.
       await tgApi('sendMessage', {
         chat_id: chatId,
-        text: '❌ نسخه دقیق این آهنگ پیدا نشد؛ فایلی فرستاده نشد. یکی از نتیجه‌های دیگه رو امتحان کن.'
+        text: L.dl_no_exact
       }, env);
       return;
     }
     if (!resp.ok) {
       await tgApi('sendMessage', {
         chat_id: chatId,
-        text: '⚠️ دانلود انجام نشد (خطای سرویس دانلود).'
+        text: L.dl_unavailable
       }, env);
       return;
     }
@@ -476,11 +611,19 @@ export function createSearchChoice(deps) {
     const blob = new Blob([bytes], { type: 'audio/mpeg' });
     const filename = ([snapshot.artist, snapshot.title].filter(Boolean).join(' - ')
       || 'song').replace(/[\\/:*?"<>|]/g, '').slice(0, 80) + '.mp3';
-    const sent = await tgApiForm('sendAudio', {
+    const cover = await fetchCover(snapshot.cover_url);
+    const fields = {
       chat_id: chatId,
       title: snapshot.title || '',
       performer: snapshot.artist || ''
-    }, 'audio', blob, filename, env);
+    };
+    let extraFiles;
+    if (cover) {
+      fields.thumbnail = 'attach://thumbnail';
+      extraFiles = { thumbnail: cover };
+    }
+    const sent = await tgApiForm('sendAudio', fields,
+      'audio', blob, filename, env, extraFiles);
     const fileId = sent && sent.result && sent.result.audio
       ? sent.result.audio.file_id : null;
     if (fileId) {
@@ -493,6 +636,8 @@ export function createSearchChoice(deps) {
     const ack = (txt, alert) => tgApi('answerCallbackQuery', {
       callback_query_id: cq.id, text: txt, show_alert: !!alert
     }, env).catch(() => {});
+    const L = str(await langOf(cq.message && cq.message.chat
+      ? cq.message.chat.id : cq.from.id, env));
     try {
       const parts = String(cq.data || '').split(':');
       const action = parts[1];
@@ -501,11 +646,11 @@ export function createSearchChoice(deps) {
         const draftId = parts[2] || '';
         const loaded = await loadDraft(env, draftId);
         if (loaded && Number(loaded.draft.userId || loaded.draft.adminId) !== Number(cq.from.id)) {
-          await ack('⛔️ این دکمه مال کاربر دیگه‌ایه.', true);
+          await ack(L.not_yours, true);
           return true;
         }
         if (action === 'search' && !(await membershipOk(cq.from.id, env))) {
-          await ack('⛔️ اول عضو کانال شو.', true);
+          await ack(L.join_first, true);
           if (sendForceJoin) await sendForceJoin(cq.message.chat.id, env);
           return true;
         }
@@ -513,20 +658,20 @@ export function createSearchChoice(deps) {
           const last = Number(await settingGet(env, 'sc_cool_' + cq.from.id).catch(() => null) || 0);
           if (now() - last < SEARCH_COOLDOWN_MS) {
             const wait = Math.ceil((SEARCH_COOLDOWN_MS - (now() - last)) / 1000);
-            await ack('⏳ چند ثانیه صبر کن؛ ' + wait + ' ثانیه دیگه دوباره امتحان کن.', true);
+            await ack(L.cooldown(wait), true);
             return true;
           }
         }
         const claimed = await claimDraft(env, draftId,
           action === 'post' ? ['pending', 'search'] : ['pending'], action);
         if (!claimed) {
-          await ack('⏳ این انتخاب قبلاً انجام شده یا منقضی شده.', true);
+          await ack(L.already_done, true);
           return true;
         }
         if (action === 'search' && !isAdminUser(cq.from.id)) {
           try { await settingSet(env, 'sc_cool_' + cq.from.id, String(now())); } catch (e) {}
         }
-        await ack(action === 'post' ? 'در حال آماده‌سازی…' : '🔍 جستجو شروع شد…');
+        await ack(action === 'post' ? L.preparing : L.search_started);
         if (action === 'post') await doPost(claimed, origin, env);
         else await doSearch(claimed, draftId, origin, env);
         return true;
@@ -542,7 +687,7 @@ export function createSearchChoice(deps) {
       return true;
     } catch (e) {
       console.error('search_choice callback error:', e && e.message ? e.message : e);
-      await ack('⚠️ خطا پیش اومد.', true);
+      await ack(L.error, true);
       return true;
     }
   }

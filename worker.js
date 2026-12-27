@@ -698,11 +698,18 @@ async function tgApi(m, p, env) {
   return res.data;
 }
 
-async function tgApiForm(m, fields, fileField, blob, filename, env) {
+async function tgApiForm(m, fields, fileField, blob, filename, env, extraFiles) {
   const f = new FormData();
   const payload = applyActiveChatTopic(m, fields);
   for (const [k, v] of Object.entries(payload)) f.append(k, String(v));
   f.append(fileField, blob, filename);
+  // Optional extra file parts (e.g. sendAudio thumbnail via
+  // fields.thumbnail='attach://thumbnail'); existing callers omit it.
+  if (extraFiles) {
+    for (const [k, v] of Object.entries(extraFiles)) {
+      if (v && v.blob) f.append(k, v.blob, v.filename || k);
+    }
+  }
   const r = await fetch('https://api.telegram.org/bot' + cfg(env).BOT_TOKEN + '/' + m, { method: 'POST', body: f });
   const d = await r.json();
   if (!d.ok) {
