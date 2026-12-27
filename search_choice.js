@@ -492,7 +492,9 @@ export function createSearchChoice(deps) {
     }));
 
     const rows = results.map((res, i) => {
-      const label = [res.artist, res.title].filter(Boolean).join(' - ') || '🎵';
+      const year = Number(res.year);
+      const label = ([res.artist, res.title].filter(Boolean).join(' - ') || '🎵')
+        + (year >= 1900 && year <= 2099 ? ' (' + year + ')' : '');
       return [btn(label.slice(0, 120),
         { callback_data: 'sc:dl:' + resultsId + ':' + i }, 'primary')];
     });
