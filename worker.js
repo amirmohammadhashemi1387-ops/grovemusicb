@@ -17,6 +17,7 @@ import {
 // Auto-generated promo photo asset for Grove Music.
 // Single source of truth: ./promo_asset.js (identical bytes; avoids 154 KB duplication).
 import { getPromoImageUint8Array } from './promo_asset.js';
+import { createSearchChoice } from './search_choice.js';
 export { PROMO_IMAGE_BASE64, getPromoImageUint8Array } from './promo_asset.js';
 
 
@@ -912,6 +913,15 @@ const setState = (id, t, p, env) => env.MY_DB.prepare(
   'INSERT INTO user_states(chat_id,state_type,payload) VALUES(?,?,?) ON CONFLICT(chat_id) DO UPDATE SET state_type=excluded.state_type,payload=excluded.payload'
 ).bind(id, t, p || '').run();
 const clearState = (id, env) => env.MY_DB.prepare('UPDATE user_states SET state_type=NULL, payload=NULL WHERE chat_id=?').bind(id).run();
+
+// Admin search-choice («پست در کانال / جستجوی آهنگ»), behind the D1
+// settings flag search_choice_enabled. Heavy work runs on the Altare
+// backend; see search_choice.js.
+const searchChoice = createSearchChoice({
+  tgApi, tgApiForm, btn, escapeHtml, isAdminUser,
+  getState, setState, signAudioStreamToken,
+  handleAudioMessage, getUserLang, T
+});
 
 export function getSongKey(a, t) {
   const s = (a + ' ' + t).toLowerCase().trim();
@@ -6335,6 +6345,10 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
   const t = T[l] || T.fa;
   const ack = (txt, alert = false) => tgApi('answerCallbackQuery', { callback_query_id: id, text: txt, show_alert: alert }, env);
 
+  if (data.startsWith('sc:')) {
+    return searchChoice.handleCallback(cq, origin, env);
+  }
+
   if (data.startsWith('autogenre_') && !isAdminActor) {
     return ack(l === 'fa' ? '⛔️ این بخش فقط مخصوص ادمین‌های ربات است.' : '⛔️ Admin-only action.', true);
   }
@@ -7376,6 +7390,8 @@ export async function handleBotRequest(req, env, ctx = null) {
       if (m.audio) {
         if (!senderIsAdmin) {
           await handleMySongsIncomingAudio(m, env, origin);
+        } else if (await searchChoice.maybeInterceptMedia(m, origin, env, senderIsAdmin)) {
+          // Choice buttons sent; post/search happens from the callback.
         } else {
           const currentState = await getState(m.chat.id, env);
           if (currentState && currentState.state_type === 'mysongs_upload') {
@@ -7386,6 +7402,9 @@ export async function handleBotRequest(req, env, ctx = null) {
         }
       } else if (m.video || m.video_note) {
         if (!senderIsAdmin) return new Response('OK', { status: 200 });
+        if (await searchChoice.maybeInterceptMedia(m, origin, env, senderIsAdmin)) {
+          return new Response('OK', { status: 200 });
+        }
         const chatId = m.chat.id;
         const lang = await getUserLang(chatId, env);
         const t = T[lang] || T.fa;
@@ -7560,6 +7579,11 @@ export const groveMusicWorker = {
    */
   async scheduled(event, env, ctx) {
     await ensureSchema(env);
+    try {
+      await ensureWebhookForCurrentToken(env);
+    } catch (e) {
+      console.error('webhook self-heal error:', e && e.message ? e.message : e);
+    }
     const now = Math.floor(Date.now() / 1000);
     
     const { results } = await env.MY_DB.prepare('SELECT * FROM schedules WHERE target_time<=? ORDER BY target_time ASC LIMIT 10').bind(now).all();
@@ -7617,6 +7641,41 @@ export const groveMusicWorker = {
  * @param {any} env
  * @param {string | null} [originOverride]
  */
+/**
+ * Re-register the Telegram webhook whenever BOT_TOKEN changes (e.g. after a
+ * token rotation in BotFather + Cloudflare secrets). Compares a SHA-256 hash
+ * of the current token with the hash stored at last successful setWebhook;
+ * secret values themselves are never logged or stored.
+ * @param {any} env
+ */
+export async function ensureWebhookForCurrentToken(env) {
+  if (!env || !env.MY_DB || !env.BOT_TOKEN) return { skipped: true };
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(env.BOT_TOKEN)));
+  const tokenHash = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+  let stored = '';
+  try {
+    const row = await env.MY_DB.prepare("SELECT value FROM settings WHERE key='webhook_token_hash'").first();
+    stored = row && row.value ? String(row.value) : '';
+  } catch (e) {}
+  if (stored === tokenHash) return { unchanged: true };
+  const res = await tgApi('setWebhook', {
+    url: 'https://grovemusicb.numberpey1.workers.dev/',
+    secret_token: env.TELEGRAM_WEBHOOK_SECRET || undefined,
+    allowed_updates: ['message', 'channel_post', 'callback_query', 'chat_member', 'my_chat_member'],
+    drop_pending_updates: false,
+  }, env);
+  if (!res || res.ok !== true) throw new Error('setWebhook not ok');
+  await env.MY_DB.prepare("INSERT INTO settings(key,value) VALUES('webhook_token_hash',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tokenHash).run();
+  try {
+    const info = await tgApi('getWebhookInfo', {}, env);
+    const r = (info && info.result) || {};
+    console.log('webhook re-registered url=' + String(r.url || '') + ' pending=' + String(r.pending_update_count ?? '') + (r.last_error_message ? ' last_error=' + String(r.last_error_message) : ''));
+  } catch (e) {
+    console.error('getWebhookInfo after setWebhook failed:', e && e.message ? e.message : e);
+  }
+  return { updated: true };
+}
+
 export async function dispatchOptInDailyMixNotifications(env, originOverride = '') {
   if (!env || !env.MY_DB || !env.BOT_TOKEN) return { sent: 0 };
   const dayKey = getTehranDayKey();
