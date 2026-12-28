@@ -1,6 +1,7 @@
 // Grove search-choice feature:
 //   admin audio/video (sent or forwarded) -> «پست در کانال / جستجوی آهنگ»
-//     (admin-only, per Lyc; non-admin media keeps the previous flow)
+//     (post question admin-only, per Lyc; non-admin media gets the
+//     Fast/Exact choice directly, no post question)
 //   text name / inline search (.trk/.alb/.ply/.art) -> all users,
 //     behind the membership gate (admins exempt) + search cooldown.
 //
@@ -355,19 +356,35 @@ export function createSearchChoice(deps) {
   const INFLIGHT_TTL_MS = 15 * 60 * 1000;
   async function claimInFlight(env, key) {
     const dbKey = 'sc_inflight_' + hashKey(key);
+    // Owner token: release deletes only our own claim, never a
+    // later job's reclaim of an expired claim.
+    const token = now() + ':' + newId();
     try {
       const res = await env.MY_DB.prepare(
         'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING'
-      ).bind(dbKey, String(now())).run();
-      if (res && res.meta && Number(res.meta.changes || 0) > 0) return dbKey;
+      ).bind(dbKey, token).run();
+      if (res && res.meta && Number(res.meta.changes || 0) > 0) {
+        return { dbKey, token };
+      }
       const old = await settingGet(env, dbKey).catch(() => null);
-      if (old != null && now() - Number(old || 0) > INFLIGHT_TTL_MS
-          && await settingCas(env, dbKey, old, String(now()))) return dbKey;
+      if (old != null && now() - parseInt(old, 10) > INFLIGHT_TTL_MS
+          && await settingCas(env, dbKey, old, token)) {
+        return { dbKey, token };
+      }
       return null;
-    } catch (e) { return dbKey; /* fail open: in-memory guard still applies */ }
+    } catch (e) {
+      // Fail open (in-memory guard still applies) but with no
+      // releasable key: ownership was never confirmed.
+      return { dbKey: null, token: null };
+    }
   }
-  async function releaseInFlight(env, dbKey) {
-    if (dbKey) await settingDelete(env, dbKey);
+  async function releaseInFlight(env, claim) {
+    if (!claim || !claim.dbKey || !claim.token) return;
+    try {
+      await env.MY_DB.prepare(
+        'DELETE FROM settings WHERE key=? AND value=?'
+      ).bind(claim.dbKey, claim.token).run();
+    } catch (e) { /* cleanup only */ }
   }
 
   async function flagEnabled(env) {
@@ -462,6 +479,7 @@ export function createSearchChoice(deps) {
     let lastResp = null;
     for (let i = 0; i < backends.length; i++) {
       const b = backends[i];
+      const attemptT0 = Date.now();
       if (i > 0 || b.url.includes('.ample.run')
           || b.url.includes('.instabox.tech')) {
         try {
@@ -471,7 +489,8 @@ export function createSearchChoice(deps) {
           }
           await fetchFn(b.url + '/health', ping);
         } catch (e) { /* wake ping only; the POST decides */ }
-        logStage('backend_failover', Date.now(), 'to=' + (i + 1) + ' path=' + path);
+        logStage(i > 0 ? 'backend_failover' : 'backend_warmup', attemptT0,
+          'to=' + (i + 1) + ' path=' + path);
       }
       const init = {
         method: 'POST',
@@ -532,6 +551,7 @@ export function createSearchChoice(deps) {
         }
         (async () => {
           const b = backends[i];
+          const launchT0 = Date.now();
           try {
             if (i > 0 || b.url.includes('.ample.run')
           || b.url.includes('.instabox.tech')) {
@@ -555,14 +575,19 @@ export function createSearchChoice(deps) {
                 signal: controllers[i].signal });
             } finally { clearTimeout(timer); }
             if (done) { try { resp.body && resp.body.cancel(); } catch (e) {} return; }
-            if (resp.ok) {
-              const len = Number(resp.headers && resp.headers.get
-                && resp.headers.get('content-length'));
-              if (len === 0) throw new Error('empty');
-              logStage('backend_race', Date.now(), 'winner=' + (i + 1));
+            if (resp.status === 200) {
+              // Missing Content-Length (chunked) is not empty;
+              // only an explicit zero length is.
+              const lenRaw = resp.headers && resp.headers.get
+                ? resp.headers.get('content-length') : null;
+              if (lenRaw != null && Number(lenRaw) === 0) {
+                throw new Error('empty');
+              }
+              logStage('backend_race', launchT0, 'winner=' + (i + 1));
               try { resp._backendUrl = b.url; } catch (e) {}
               finish(resolve, resp, i); return;
             }
+            try { resp._raceIdx = i; } catch (e) {}
             failures.push(resp);
           } catch (e) {
             if (done) return;
@@ -573,16 +598,27 @@ export function createSearchChoice(deps) {
           if (launched < backends.length) { launch(launched); return; }
           const resps = failures.filter(f => f && typeof f.status === 'number');
           const exact = resps.filter(f => f.status === 409);
-          if (exact.length === backends.length) finish(resolve, exact[0]);
-          else if (resps.length) finish(resolve,
-            resps.find(f => f.status !== 409) || resps[0]);
-          else finish(reject, failures[0] || new Error('no backend'));
+          // 409 is an exact-match verdict only when EVERY backend
+          // returned it; 409 + a network/service failure elsewhere
+          // is a service failure, not proof of no exact copy.
+          if (exact.length === backends.length) {
+            finish(resolve, exact[0], exact[0]._raceIdx);
+          } else if (resps.some(f => f.status !== 409)) {
+            const chosen = resps.find(f => f.status !== 409);
+            finish(resolve, chosen, chosen._raceIdx);
+          } else {
+            finish(reject, failures.find(f => !(f && typeof f.status === 'number'))
+              || new Error('no backend'));
+          }
         })();
       };
       // Hard deadline: button must never stay Downloading forever.
       timers.push(setTimeout(() => {
         const resps = failures.filter(f => f && typeof f.status === 'number');
-        if (resps.length) finish(resolve, resps[0]);
+        const nonExact = resps.find(f => f.status !== 409);
+        // A lone 409 at the deadline, with other backends still
+        // pending, is not an exact-match verdict either.
+        if (nonExact) finish(resolve, nonExact, nonExact._raceIdx);
         else finish(reject, new Error('download_timeout'));
       }, Math.min(timeoutMs || 300000, 180000)));
       launch(0);
@@ -615,18 +651,24 @@ export function createSearchChoice(deps) {
         }
         (async () => {
           const b = backends[i];
+          const launchT0 = Date.now();
           try {
             if (i > 0 || b.url.includes('.ample.run')
                 || b.url.includes('.instabox.tech')) {
               try {
-                await fetchFn(b.url + '/health',
-                  { method: 'GET', signal: controllers[i].signal });
+                // Wake ping is bounded: exact mode waits for every
+                // backend, so a stalled health check must not stall
+                // recognition indefinitely.
+                await Promise.race([
+                  fetchFn(b.url + '/health',
+                    { method: 'GET', signal: controllers[i].signal }),
+                  new Promise(r => setTimeout(r, 20000))]);
               } catch (e) { if (done) return; }
             }
             const timer = setTimeout(() => {
               try { controllers[i].abort(); } catch (e) {} }, 150000);
             timers.push(timer);
-            let resp;
+            let resp, rec;
             try {
               resp = await fetchFn(b.url + '/recognize-search', {
                 method: 'POST',
@@ -634,12 +676,13 @@ export function createSearchChoice(deps) {
                   'X-Api-Key': b.key },
                 body: JSON.stringify({ url: mediaUrl, mode: mode === 'exact' ? 'exact' : 'fast' }),
                 signal: controllers[i].signal });
+              // Deadline covers body consumption too, not just headers.
+              rec = await resp.json().catch(() => null);
             } finally { clearTimeout(timer); }
-            const rec = await resp.json().catch(() => null);
             if (done) return;
             if (resp.ok && rec && rec.ok === true) {
               if (rec.found && String(rec.title || '').trim()) {
-                logStage('recognize_backend', Date.now(),
+                logStage('recognize_backend', launchT0,
                   'winner=' + (i + 1) + ' method=' + (rec.method || ''));
                 if (mode !== 'exact') { finish(rec); return; }
                 // Exact: collect votes/features from every backend;
@@ -741,13 +784,23 @@ export function createSearchChoice(deps) {
   }
 
   async function resetDraftPending(env, draftId, mode) {
-    const loaded = await loadDraft(env, draftId);
-    if (!loaded) return false;
-    if (now() - Number(loaded.draft.createdAt || 0) > DRAFT_TTL_MS) return false;
-    const started = (Array.isArray(loaded.draft.modes_started) ? loaded.draft.modes_started : [])
-      .filter(m => m !== mode);
-    const next = Object.assign({}, loaded.draft, { status: 'pending', modes_started: started });
-    return settingCas(env, 'sc_draft_' + draftId, loaded.raw, JSON.stringify(next));
+    for (let i = 0; i < 5; i++) {
+      const loaded = await loadDraft(env, draftId);
+      if (!loaded) return false;
+      if (now() - Number(loaded.draft.createdAt || 0) > DRAFT_TTL_MS) return false;
+      // Only a search attempt may be reopened; never resurrect a
+      // draft already claimed for post/mini-app.
+      if (!['pending', 'search', 'exact'].includes(loaded.draft.status)) {
+        return false;
+      }
+      const started = (Array.isArray(loaded.draft.modes_started) ? loaded.draft.modes_started : [])
+        .filter(m => m !== mode);
+      const next = Object.assign({}, loaded.draft, { status: 'pending', modes_started: started });
+      if (await settingCas(env, 'sc_draft_' + draftId, loaded.raw,
+          JSON.stringify(next))) return true;
+      // CAS lost to a concurrent mode claim: reload and retry.
+    }
+    return false;
   }
 
   function primaryButton(draftId, isAdmin, kind, lang) {
@@ -776,14 +829,19 @@ export function createSearchChoice(deps) {
 
   // ---- Intercept: audio/video -------------------------------------------
   // Admin: post/search choice buttons («این قابلیت فقط برای ادمینه»).
-  // Non-admin member: NO question — straight into recognize -> results
-  // -> download («کاربر ها هم میتونن با فرستادن ویدیو یا موسیقی اون رو
-  // دریافت کنن، فقط ازشون سوال نمیشه»). Non-member: force-join.
+  // Non-admin member: Fast/Exact choice buttons, no post question
+  // («کاربر ها هم میتونن با فرستادن ویدیو یا موسیقی اون رو دریافت
+  // کنن، فقط ازشون سوال نمیشه» — سوال پست پرسیده نمی‌شه).
+  // Non-member: force-join.
   // Returns true when taken over. Flag off / active consuming state
   // (mysongs_upload/playlist/version/...) / error -> false, previous
   // behaviour unchanged. Leftover sc_awaiting_query never blocks media:
   // cleared first. Forwarded channel media treated like direct media.
   async function maybeInterceptMedia(m, origin, env, senderIsAdmin, ctx) {
+    // Once side effects start (state cleared, draft saved, message
+    // sent), a failure must not fall through to the legacy handler
+    // with the original state already gone.
+    let committed = false;
     try {
       if (!m || !m.chat) return false;
       const kind = m.audio ? 'audio' : (m.video || m.video_note) ? 'video' : null;
@@ -832,6 +890,7 @@ export function createSearchChoice(deps) {
       // The visible outcomes below are decided in the original order
       // (force-join before cooldown), and the state is cleared even
       // when membership fails, as before.
+      committed = true;
       const clearP = (needClear && clearState)
         ? Promise.resolve().then(() => clearState(m.chat.id, env)).catch(() => {})
         : Promise.resolve();
@@ -907,7 +966,7 @@ export function createSearchChoice(deps) {
       return true;
     } catch (e) {
       console.error('search_choice intercept error:', e && e.message ? e.message : e);
-      return false;
+      return committed;
     }
   }
 
@@ -957,7 +1016,7 @@ export function createSearchChoice(deps) {
 
   // ---- «جستجوی آهنگ»: recognize -> search -> result buttons -----------------
   async function offerPostAgain(env, draft, draftId, text, knownLang, mode) {
-    const [, lang] = await Promise.all([
+    const [resetOk, lang] = await Promise.all([
       resetDraftPending(env, draftId, mode),
       langOf(draft.chatId, env, draft.lang, knownLang)
     ]);
@@ -966,10 +1025,11 @@ export function createSearchChoice(deps) {
       chat_id: draft.chatId,
       text,
       parse_mode: 'HTML',
-      reply_markup: { inline_keyboard: [[
+      // No dead retry buttons when the draft expired / was claimed.
+      reply_markup: resetOk ? { inline_keyboard: [[
         btn(L.search_fast, { callback_data: 'sc:search:' + draftId }, 'success'),
         btn(L.search_exact, { callback_data: 'sc:exact:' + draftId }, 'primary')
-      ]] }
+      ]] } : undefined
     }, env);
   }
 
@@ -1047,14 +1107,20 @@ export function createSearchChoice(deps) {
           limit: m === 'exact' ? 30 : SEARCH_LIMIT
         }, 60000);
         const j = await r.json().catch(() => null);
-        return (r.ok && j && j.ok === true) ? j : null;
+        // null = service failure (network/HTTP/malformed); a
+        // successful empty results array stays a valid empty search.
+        return (r.ok && j && j.ok === true && Array.isArray(j.results)) ? j : null;
       } catch (e) { return null; }
     };
     const searchT0 = Date.now();
-    let search = null, results = [];
+    let search = null, searchFailed = false, results = [];
     if (mode === 'both') {
       const [sFast, sExact] = await Promise.all([runSearch('fast', recFast), runSearch('exact', recExact)]);
       search = sExact || sFast;
+      // Either leg failing with no results at all is an outage,
+      // not a proven empty catalog.
+      searchFailed = (!sFast && recFast && recFast.found)
+        || (!sExact && recExact && recExact.found);
       const exactResults = ((sExact && sExact.results) || []).map(r => Object.assign({}, r, {
         exact_required: true,
         sent_features: (recExact && recExact.audio_features) || null,
@@ -1072,6 +1138,7 @@ export function createSearchChoice(deps) {
       results = results.slice(0, 40);
     } else {
       search = await runSearch(mode, rec);
+      searchFailed = !search;
       results = search && Array.isArray(search.results) ? search.results : [];
       if (mode === 'exact') {
         results = results.map(r => Object.assign({}, r, {
@@ -1083,7 +1150,9 @@ export function createSearchChoice(deps) {
     logStage('recognize_search', searchT0, 'ok=' + (results.length ? 1 : 0));
     if (!results.length) {
       await offerPostAgain(env, draft, draftId,
-        L.identified_no_results(escapeHtml(artist), escapeHtml(title)), knownLang, mode);
+        searchFailed ? L.error
+          : L.identified_no_results(escapeHtml(artist), escapeHtml(title)),
+        knownLang, mode);
       return;
     }
 
@@ -1098,18 +1167,17 @@ export function createSearchChoice(deps) {
       identified: { title, artist },
       results,
       lang,
+      mode,
+      exact_tags: (search && search.exact
+        && search.exact.inferred_version_tags) || [],
       createdAt: now()
     }));
 
     const session = {
       draftId, kind: draft.kind, isAdmin: draft.isAdmin !== false,
       identified: { title, artist }, results, lang, mode,
-      header: mode === 'exact'
-        ? L.results_header(escapeHtml(artist), escapeHtml(title)) + '\n' +
-          L.exact_header(((search && search.exact && search.exact.inferred_version_tags) || []).join(', '))
-        : mode === 'both'
-          ? L.results_header(escapeHtml(artist), escapeHtml(title)) + '\n' + L.both_header
-          : undefined
+      exact_tags: (search && search.exact
+        && search.exact.inferred_version_tags) || []
     };
     await tgApi('sendMessage', {
       chat_id: chatId,
@@ -1129,8 +1197,16 @@ export function createSearchChoice(deps) {
   }
   function resultsText(session, page, lang) {
     const idf = session.identified || {};
-    let text = session.header || str(lang).results_header(
+    const L = str(lang);
+    let text = session.header || L.results_header(
       escapeHtml(idf.artist || ''), escapeHtml(idf.title || ''));
+    // Exact/both context survives pagination (persisted mode/tags).
+    if (!session.header && session.mode === 'exact') {
+      text += '\n' + L.exact_header(
+        escapeHtml((session.exact_tags || []).join(', ')));
+    } else if (!session.header && session.mode === 'both') {
+      text += '\n' + L.both_header;
+    }
     const pages = pageCount(session.results);
     if (pages > 1) text += '\n(' + (clampPage(page, session.results) + 1) + '/' + pages + ')';
     return text;
@@ -1239,7 +1315,12 @@ export function createSearchChoice(deps) {
           reply_markup: kb
         }, env);
       }
-    } catch (e) { /* e.g. message not modified on double-tap */ }
+    } catch (e) {
+      if (!/message is not modified/i.test(String(e && e.message || e))) {
+        console.error('search_choice page edit error:',
+          e && e.message ? e.message : e);
+      }
+    }
   }
 
   // Cover art for sendAudio thumbnail: https only, jpeg/png, <=2MB.
@@ -1276,7 +1357,33 @@ export function createSearchChoice(deps) {
       if (!r || !r.ok) { logStage('cover_fetch', coverT0, 'have=0'); return null; }
       const type = String((r.headers && r.headers.get
         && r.headers.get('content-type')) || '').toLowerCase();
-      const buf = await r.arrayBuffer();
+      const declared = Number(r.headers && r.headers.get
+        && r.headers.get('content-length'));
+      if (declared > 2 * 1024 * 1024) {
+        logStage('cover_fetch', coverT0, 'have=0'); return null;
+      }
+      let buf;
+      if (r.body && typeof r.body.getReader === 'function') {
+        // Enforce the cap while reading, not after buffering.
+        const reader = r.body.getReader();
+        const chunks = []; let total = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > 2 * 1024 * 1024) {
+            try { await reader.cancel(); } catch (e) {}
+            logStage('cover_fetch', coverT0, 'have=0'); return null;
+          }
+          chunks.push(value);
+        }
+        buf = new Uint8Array(total);
+        let off = 0;
+        for (const c of chunks) { buf.set(c, off); off += c.byteLength; }
+        buf = buf.buffer;
+      } else {
+        buf = await r.arrayBuffer();
+      }
       if (!buf || !buf.byteLength || buf.byteLength > 2 * 1024 * 1024) { logStage('cover_fetch', coverT0, 'have=0'); return null; }
       const head = new Uint8Array(buf.slice(0, 8));
       const isJpeg = head[0] === 0xff && head[1] === 0xd8;
@@ -1355,7 +1462,14 @@ export function createSearchChoice(deps) {
         };
       } catch (e) {
         if (cardPending) { try { await cardPending; } catch (e2) {} }
-        return fail('dl_no_service');
+        // Definitive invalid cached file_id: evict and fall through
+        // to the exact-download path instead of failing forever on
+        // this cache key. Other errors keep the cache entry.
+        if (!/wrong (remote )?file identifier|invalid file_?id/i
+            .test(String(e && e.message || e))) {
+          return fail('dl_no_service');
+        }
+        await settingDelete(env, cacheKey);
       }
     }
     const { key } = backendConfig(env);
@@ -1578,7 +1692,16 @@ export function createSearchChoice(deps) {
       return null;
     }
     if (Number(session.userId || session.adminId) !== Number(cq.from.id)) {
-      await notify(str(lang).not_yours);
+      if (inlineId) {
+        // Deny the tapper only; editing the shared inline message
+        // would strip the owner's keyboard too.
+        await tgApi('answerCallbackQuery', {
+          callback_query_id: cq.id, text: str(lang).not_yours,
+          show_alert: true
+        }, env).catch(() => {});
+      } else {
+        await notify(str(lang).not_yours);
+      }
       return null;
     }
     if (!(await membershipOk(cq.from.id, env))) {
@@ -1691,11 +1814,23 @@ export function createSearchChoice(deps) {
 
   // Returns { messageId, pending } — pending is the dedupe write.
   async function sendTrackInfoCard(chatId, userId, snapshot, lang, env, origin, resultsId, presetSongId, prepared) {
+    let claimedKey = null;
     try {
       const L = str(lang);
       const prep = prepared || await prepareTrackInfoCard(
         userId, snapshot, lang, env, origin, resultsId, presetSongId, false);
       if (!prep || prep.deduped) return { messageId: null, pending: null };
+      // Atomic dedupe claim before sending (prepare's read alone is
+      // a check-then-send race). Released below if sending fails.
+      const claimToken = String(now()) + ':' + newId();
+      const claimRes = await env.MY_DB.prepare(
+        'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING'
+      ).bind(prep.dedupeKey, claimToken).run().catch(() => null);
+      if (claimRes && claimRes.meta
+          && Number(claimRes.meta.changes || 0) === 0) {
+        return { messageId: null, pending: null };
+      }
+      if (claimRes) claimedKey = prep.dedupeKey;
       const songId = Number(presetSongId) > 0 ? Number(presetSongId) : prep.songId;
       const appUrl = (prep.appUrl && songId === prep.songId)
         ? prep.appUrl
@@ -1706,7 +1841,9 @@ export function createSearchChoice(deps) {
       const date = snapshot.release_date || (snapshot.year ? String(snapshot.year) : '');
       if (date) lines.push('📅 ' + L.date_label + ': ' + escapeHtml(String(date)));
       const caption = lines.join('\n');
+      // web_app buttons are private-chat only; omit in groups.
       const kb = appUrl && appUrl.startsWith('https://')
+          && Number(chatId) === Number(userId)
         ? { inline_keyboard: [[btn(L.play_mini, { web_app: { url: appUrl } }, 'primary')]] }
         : undefined;
       const cover = upgradeCoverUrl(snapshot.cover_url);
@@ -1719,12 +1856,16 @@ export function createSearchChoice(deps) {
       if (!sentMsg) {
         sentMsg = await tgApi('sendMessage', { chat_id: chatId, text: caption, parse_mode: 'HTML', reply_markup: kb }, env);
       }
-      const pending = settingSet(env, prep.dedupeKey, '1').catch(() => {});
+      // Dedupe already claimed atomically above; pending kept for
+      // callers that overlap/await it (already resolved).
       return {
         messageId: sentMsg && sentMsg.result ? sentMsg.result.message_id : null,
-        pending
+        pending: claimedKey ? Promise.resolve() : null
       };
-    } catch (e) { return { messageId: null, pending: null }; }
+    } catch (e) {
+      if (claimedKey) await settingDelete(env, claimedKey);
+      return { messageId: null, pending: null };
+    }
   }
 
   // Cover-first card + indexing hooks for downloadOne. Cached file:
@@ -1746,7 +1887,8 @@ export function createSearchChoice(deps) {
       indexedId = await indexSearchSong(env, userId, snapshot, fileId);
       if (indexedId && cardMsgId) {
         const appUrl = await miniPlayerUrl(origin, lang, userId, env, indexedId);
-        if (appUrl && appUrl.startsWith('https://')) {
+        if (appUrl && appUrl.startsWith('https://')
+            && Number(chatId) === Number(userId)) {
           await tgApi('editMessageReplyMarkup', {
             chat_id: chatId, message_id: cardMsgId,
             reply_markup: { inline_keyboard: [[
@@ -1968,9 +2110,12 @@ export function createSearchChoice(deps) {
       res = await downloadOne(cq.from.id, snapshot, loaded.lang, env,
         Object.assign({ quiet: true }, hooks));
     } catch (e) {
+      console.error('search_choice inline download error:',
+        e && e.message ? e.message : e);
       await statusP;
+      await editInlineText(label + '\n' + L.dl_no_service, retryKb);
       await hooks.settle();
-      throw e;
+      return;
     }
     await statusP;
     if (!res.ok) {
@@ -2099,18 +2244,24 @@ export function createSearchChoice(deps) {
       await tgApi('sendMessage', { chat_id: chatId, text: L.zip_failed }, env);
       return;
     }
-    const bytes = await resp.arrayBuffer();
-    logStage('zip_backend', zipT0, 'ok=1');
-    const name = ((session.collection && (session.collection.title || session.collection.name))
-      || 'grove').replace(/[\\/:*?"<>|]/g, '').slice(0, 60) || 'grove';
-    const okN = resp.headers && resp.headers.get && resp.headers.get('x-zip-success');
-    const failN = resp.headers && resp.headers.get && resp.headers.get('x-zip-failed');
-    const caption = (okN ? ('✅ ' + okN) : '')
-      + (failN && Number(failN) > 0 ? (' · ❌ ' + failN) : '');
-    await tgApiForm('sendDocument',
-      { chat_id: chatId, caption: caption || undefined },
-      'document', new Blob([bytes], { type: 'application/zip' }),
-      name + '.zip', env);
+    try {
+      const bytes = await resp.arrayBuffer();
+      logStage('zip_backend', zipT0, 'ok=1');
+      const name = ((session.collection && (session.collection.title || session.collection.name))
+        || 'grove').replace(/[\\/:*?"<>|]/g, '').slice(0, 60) || 'grove';
+      const okN = resp.headers && resp.headers.get && resp.headers.get('x-zip-success');
+      const failN = resp.headers && resp.headers.get && resp.headers.get('x-zip-failed');
+      const caption = (okN ? ('✅ ' + okN) : '')
+        + (failN && Number(failN) > 0 ? (' · ❌ ' + failN) : '');
+      await tgApiForm('sendDocument',
+        { chat_id: chatId, caption: caption || undefined },
+        'document', new Blob([bytes], { type: 'application/zip' }),
+        name + '.zip', env);
+    } catch (e) {
+      logStage('zip_backend', zipT0, 'ok=0');
+      await tgApi('sendMessage', { chat_id: chatId, text: L.zip_failed }, env)
+        .catch(() => {});
+    }
   }
 
 
@@ -2221,18 +2372,16 @@ export function createSearchChoice(deps) {
       }
       const lang = resolveLang(probedLang, null);
       const queryId = newId();
-      // State clear + query-session write are independent; the menu
-      // still goes out only after both, as before.
-      await Promise.all([
-        (state && state.state_type === 'sc_awaiting_query' && clearState)
-          ? Promise.resolve().then(() => clearState(m.chat.id, env))
-              .catch(() => {})
-          : Promise.resolve(),
-        settingSet(env, 'sc_query_' + queryId, JSON.stringify({
-          userId: senderId, chatId: m.chat.id, query: text, lang,
-          createdAt: now()
-        }))
-      ]);
+      // Persist the query before consuming the awaiting state, so a
+      // failed write does not lose both.
+      await settingSet(env, 'sc_query_' + queryId, JSON.stringify({
+        userId: senderId, chatId: m.chat.id, query: text, lang,
+        createdAt: now()
+      }));
+      if (state && state.state_type === 'sc_awaiting_query' && clearState) {
+        await Promise.resolve().then(() => clearState(m.chat.id, env))
+          .catch(() => {});
+      }
       await sendMenu(m.chat.id, text, lang, env, m.message_id);
       return true;
     } catch (e) {
@@ -2299,7 +2448,7 @@ export function createSearchChoice(deps) {
   }
 
   async function sendCollection(env, chatId, userId, type, item, query, results, lang) {
-    const total = results.length;
+    const total = Math.max(results.length, Number(item.track_count) || 0);
     const caption = collectionCaption(type, item, total, lang);
     const collection = {
       type, query: query || '',
@@ -2392,7 +2541,11 @@ export function createSearchChoice(deps) {
     }
     logStage('open_backend', openT0, 'ok=' + (data ? 1 : 0));
     const statusRes = await statusP;
-    if (statusRes.e) throw statusRes.e;
+    if (statusRes.e) {
+      // A failed progress message must not discard fetched results.
+      console.error('search_choice open status error:',
+        statusRes.e && statusRes.e.message ? statusRes.e.message : statusRes.e);
+    }
     const results = data && Array.isArray(data.results) ? data.results : [];
     if (!data) {
       await tgApi('sendMessage', { chat_id: chatId, text: L.open_failed }, env);
@@ -2411,6 +2564,7 @@ export function createSearchChoice(deps) {
     if (!item.cover_url && info.cover_url) item.cover_url = info.cover_url;
     if (!item.release_date && info.release_date) item.release_date = info.release_date;
     if (!item.genre && info.genre) item.genre = info.genre;
+    if (!item.track_count && info.track_count) item.track_count = info.track_count;
     if (!item.cover_url && results[0] && results[0].cover_url) {
       item.cover_url = results[0].cover_url;
     }
@@ -2433,7 +2587,10 @@ export function createSearchChoice(deps) {
       input_message_content: { message_text: messageText, parse_mode: 'HTML' },
       reply_markup: { inline_keyboard: keyboard }
     };
-    if (thumb && String(thumb).startsWith('https://')) article.thumb_url = thumb;
+    if (thumb && String(thumb).startsWith('https://')) {
+      article.thumbnail_url = thumb;
+      article.thumb_url = thumb;
+    }
     return article;
   }
 
@@ -2443,7 +2600,10 @@ export function createSearchChoice(deps) {
     const { type, query } = parseInlineQuery(iq.query);
     const answer = (results, extra) => tgApi('answerInlineQuery', Object.assign({
       inline_query_id: iq.id, results, cache_time: 300, is_personal: true
-    }, extra || {}), env).catch(() => {});
+    }, extra || {}), env).catch(e => {
+      console.error('search_choice inline answer error:',
+        e && e.message ? e.message : e);
+    });
     try {
       // Deterministic session id per user+type+query within a
       // 5-minute bucket (the inline cache window): a repeated
@@ -2506,16 +2666,16 @@ export function createSearchChoice(deps) {
         }
         logStage('inline_backend', backendT0, 'ok=' + (data ? 1 : 0));
         if (data) {
-          // Cache write overlaps the session write below; the answer
-          // still goes out only after the session is stored, so a
-          // tap/chosen result can never race a missing session.
+          // Optional cache write stays off the answer path; only
+          // the session write below is awaited, so a tap/chosen
+          // result can never race a missing session.
           cacheWriteP = settingSet(env, cacheKey,
             JSON.stringify({ at: now(), data })).catch(() => {});
+          cacheWriteP.catch(() => {});
         }
       }
       const items = data && Array.isArray(data.results) ? data.results.slice(0, 20) : [];
       if (!items.length) {
-        await cacheWriteP;
         logStage('inline_search', inlineT0, 'cache=' + (cacheHit ? 1 : 0));
         return answer([]);
       }
@@ -2532,11 +2692,8 @@ export function createSearchChoice(deps) {
         const reuse = existingFresh && existing.header === header
           && JSON.stringify(existing.results) === JSON.stringify(items);
         if (!reuse) {
-          await Promise.all([cacheWriteP,
-            storeResultsSession(env, userId, userId, items, header, lang,
-              null, sessionId)]);
-        } else {
-          await cacheWriteP;
+          await storeResultsSession(env, userId, userId, items, header, lang,
+            null, sessionId);
         }
         logStage('inline_search', inlineT0,
           'cache=' + (cacheHit ? 1 : 0) + ' session_reuse=' + (reuse ? 1 : 0));
@@ -2563,12 +2720,9 @@ export function createSearchChoice(deps) {
         && existing.query === query
         && JSON.stringify(existing.items) === JSON.stringify(slimItems);
       if (!reuse) {
-        await Promise.all([cacheWriteP,
-          settingSet(env, sessionKey, JSON.stringify({
-            userId, type, query, items: slimItems, lang, createdAt: now()
-          }))]);
-      } else {
-        await cacheWriteP;
+        await settingSet(env, sessionKey, JSON.stringify({
+          userId, type, query, items: slimItems, lang, createdAt: now()
+        }));
       }
       logStage('inline_search', inlineT0,
         'cache=' + (cacheHit ? 1 : 0) + ' session_reuse=' + (reuse ? 1 : 0));
@@ -2591,9 +2745,15 @@ export function createSearchChoice(deps) {
           msg = '📁 <b>' + escapeHtml(item.title || '') + '</b>';
         }
         const itemId = item[CATALOG[type].idKey] || '';
+        let openCb = 'sc:open:' + type + ':' + itemId + ':' + sessionId + ':' + i;
+        // Telegram caps callback_data at 64 bytes; oversized item
+        // ids fall back to the legacy session-only form.
+        if (new TextEncoder().encode(openCb).length > 64) {
+          openCb = 'sc:open:' + sessionId + ':' + i;
+        }
         return inlineArticle('c:' + type + ':' + sessionId + ':' + i, title, desc, item.cover_url, msg,
           [[btn(L.open_tracks, {
-            callback_data: 'sc:open:' + type + ':' + itemId + ':' + sessionId + ':' + i
+            callback_data: openCb
           }, 'success')]]);
       }));
     } catch (e) {
@@ -2616,9 +2776,8 @@ export function createSearchChoice(deps) {
     // Dedupe repeated chosen updates for the same inline message.
     const dedupeKey = 'sc_chosen_' + hashKey(
       String(cir.result_id || '') + '|' + String(cir.inline_message_id || userId));
-    const [flagOn, probedLang, deduped] = await Promise.all([
-      flagEnabled(env), langProbe(userId, env),
-      settingGet(env, dedupeKey).catch(() => null)
+    const [flagOn, probedLang] = await Promise.all([
+      flagEnabled(env), langProbe(userId, env)
     ]);
     const lang = resolveLang(probedLang, null);
     const L = str(lang);
@@ -2627,8 +2786,15 @@ export function createSearchChoice(deps) {
     };
     try {
       if (!flagOn) return;
-      if (deduped) return;
-      try { await settingSet(env, dedupeKey, '1'); } catch (e) {}
+      // Atomic claim: concurrent duplicate chosen updates cannot
+      // both proceed (separate get+set could).
+      try {
+        const claimRes = await env.MY_DB.prepare(
+          'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING'
+        ).bind(dedupeKey, String(now())).run();
+        if (claimRes && claimRes.meta
+            && Number(claimRes.meta.changes || 0) === 0) return;
+      } catch (e) { /* fail open: button fallback still dedupes */ }
       const cq = { id: 'chosen', from: cir.from,
         inline_message_id: cir.inline_message_id || null,
         // Usually absent on chosen results (then the top message is
@@ -2852,7 +3018,10 @@ export function createSearchChoice(deps) {
       finally { await releaseInFlight(env, claim); }
     })();
     inFlight.set(key, work);
-    const done = Promise.all([ackP, work.catch(() => {})]).finally(() => {
+    const done = Promise.all([ackP, work.catch(e => {
+      console.error('search_choice long callback error:',
+        e && e.message ? e.message : e);
+    })]).finally(() => {
       if (inFlight.get(key) === work) inFlight.delete(key);
     });
     await done;
