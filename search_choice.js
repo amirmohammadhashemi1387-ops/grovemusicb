@@ -293,7 +293,6 @@ export function createSearchChoice(deps) {
   // taps of the same action in this isolate; a D1 claim (below)
   // covers other isolates/requests.
   const inFlight = new Map();
-  const busyMarkups = new Map();
 
   // Valid user language only, or null. Lets callers fetch the language
   // in parallel with a session/draft read and still apply that
@@ -1051,12 +1050,17 @@ export function createSearchChoice(deps) {
     if (draftLoaded) session.kind = draftLoaded.draft.kind;
     try {
       const kb = { inline_keyboard: resultsRows(session, resultsId, page, lang) };
-      // Paging while a download runs: the new page becomes the rows a
-      // later busy-restore must return to (not the pre-download page),
-      // and still-busy buttons stay «Downloading...» on the new page.
-      const busyState = busyMarkups.get(chatId + ':' + cq.message.message_id);
-      if (busyState && busyState.busy.size) {
-        busyState.rows = kb.inline_keyboard;
+      // Paging while a download runs: persist the new page as the
+      // latest rows in D1 (download/page run in separate DO
+      // isolates, so in-memory state cannot see each other). The
+      // download restore then re-renders this page, not page 1.
+      const busyState = await mutateMarkupState(env,
+        markupKey(chatId, cq.message.message_id), null, (st) => {
+          if (!st) return false;
+          st.rows = kb.inline_keyboard;
+          return true;
+        }).catch(() => null);
+      if (busyState && Object.keys(busyState.busy || {}).length) {
         kb.inline_keyboard = renderBusyRows(busyState);
       }
       if (cq.message && cq.message.photo) {
@@ -1631,51 +1635,93 @@ export function createSearchChoice(deps) {
   // captured the first one's «Downloading...»/noop button and
   // restored it permanently — other buttons looked dead.) Markup
   // edits for one message are serialized on a promise chain.
+  function markupKey(chatId, messageId) {
+    return 'sc_markup_' + hashKey(chatId + ':' + messageId);
+  }
   function renderBusyRows(state) {
-    return state.rows.map(row => (Array.isArray(row) ? row : []).map(b => {
-      if (b && b.callback_data && state.busy.has(b.callback_data)) {
+    const busy = state.busy || {};
+    return (state.rows || []).map(row => (Array.isArray(row) ? row : []).map(b => {
+      if (b && b.callback_data && busy[b.callback_data]) {
         return Object.assign({}, b, {
-          text: state.labels.get(b.callback_data), callback_data: 'sc:noop' });
+          text: (state.labels || {})[b.callback_data], callback_data: 'sc:noop' });
       }
       return b;
     }));
   }
-  function enqueueMarkupEdit(state, env) {
-    const rows = renderBusyRows(state);
-    state.chain = state.chain.then(() => tgApi('editMessageReplyMarkup', {
-      chat_id: state.chatId, message_id: state.messageId,
-      reply_markup: { inline_keyboard: rows }
-    }, env).catch(() => {}));
-    return state.chain;
+  // Shared markup state in D1 with CAS: download and page callbacks
+  // run in separate Durable Object isolates. mutator(state|null)
+  // returns false to abort (no write). initialRows seeds a new state.
+  async function mutateMarkupState(env, key, initialRows, mutator) {
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const raw = await settingGet(env, key);
+      let state = null;
+      try { state = raw ? JSON.parse(raw) : null; } catch (e) { state = null; }
+      if (!state && initialRows) {
+        state = { rows: initialRows, busy: {}, labels: {}, version: 0 };
+      }
+      if (!mutator(state)) return state;
+      state.version = Number(state.version || 0) + 1;
+      state.updatedAt = now();
+      const value = JSON.stringify(state);
+      if (raw == null) {
+        const res = await env.MY_DB.prepare(
+          'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING'
+        ).bind(key, value).run();
+        if (res && res.meta && Number(res.meta.changes || 0) > 0) return state;
+        continue;
+      }
+      if (await settingCas(env, key, raw, value)) return state;
+    }
+    return null;
+  }
+  async function editMarkupFromState(env, key, chatId, messageId, state) {
+    let current = state;
+    for (let i = 0; i < 3 && current; i++) {
+      await tgApi('editMessageReplyMarkup', {
+        chat_id: chatId, message_id: messageId,
+        reply_markup: { inline_keyboard: renderBusyRows(current) }
+      }, env).catch(() => {});
+      // If a page tap landed while this edit was in flight, render
+      // the newer page instead of leaving the stale one on screen.
+      const raw = await settingGet(env, key).catch(() => null);
+      let latest = null;
+      try { latest = raw ? JSON.parse(raw) : null; } catch (e) { latest = null; }
+      if (!latest || Number(latest.version || 0) <= Number(current.version || 0)) break;
+      current = latest;
+    }
   }
   async function markButtonDownloading(cq, lang, env) {
     const msg = cq && cq.message;
     const rows = msg && msg.reply_markup && msg.reply_markup.inline_keyboard;
     if (!msg || !msg.chat || !msg.message_id || !Array.isArray(rows)
         || !cq.data) return async () => {};
-    const key = msg.chat.id + ':' + msg.message_id;
-    let state = busyMarkups.get(key);
-    if (!state) {
-      state = { chatId: msg.chat.id, messageId: msg.message_id,
-        rows, busy: new Map(), labels: new Map(), chain: Promise.resolve() };
-      busyMarkups.set(key, state);
-    }
-    if (!state.rows.flat().some(b => b && b.callback_data === cq.data)
-        && !state.busy.has(cq.data)) return async () => {};
-    state.busy.set(cq.data, (state.busy.get(cq.data) || 0) + 1);
-    state.labels.set(cq.data, str(lang).downloading_btn);
-    await enqueueMarkupEdit(state, env);
+    const key = markupKey(msg.chat.id, msg.message_id);
+    let marked = false;
+    const state = await mutateMarkupState(env, key, rows, (st) => {
+      if (!st.rows.flat().some(b => b && b.callback_data === cq.data)
+          && !(st.busy || {})[cq.data]) return false;
+      st.busy = st.busy || {}; st.labels = st.labels || {};
+      st.busy[cq.data] = (st.busy[cq.data] || 0) + 1;
+      st.labels[cq.data] = str(lang).downloading_btn;
+      marked = true;
+      return true;
+    }).catch(() => null);
+    if (!marked || !state) return async () => {};
+    await editMarkupFromState(env, key, msg.chat.id, msg.message_id, state);
     let restored = false;
     return async () => {
       if (restored) return;
       restored = true;
-      const left = (state.busy.get(cq.data) || 1) - 1;
-      if (left > 0) state.busy.set(cq.data, left);
-      else { state.busy.delete(cq.data); state.labels.delete(cq.data); }
-      await enqueueMarkupEdit(state, env);
-      if (!state.busy.size && busyMarkups.get(key) === state) {
-        busyMarkups.delete(key);
-      }
+      const latest = await mutateMarkupState(env, key, null, (st) => {
+        if (!st) return false;
+        st.busy = st.busy || {}; st.labels = st.labels || {};
+        const left = (st.busy[cq.data] || 1) - 1;
+        if (left > 0) st.busy[cq.data] = left;
+        else { delete st.busy[cq.data]; delete st.labels[cq.data]; }
+        return true;
+      }).catch(() => null);
+      // Restore only this button on the latest page rows.
+      if (latest) await editMarkupFromState(env, key, msg.chat.id, msg.message_id, latest);
     };
   }
   async function doDownload(cq, resultsId, index, env, origin, opts) {
