@@ -46,7 +46,7 @@ const SOURCE_LABEL = {
 // Feature texts follow the user's bot language (getUserLang).
 const STR = {
   fa: {
-    post_channel: '📣 پست در کانال', search: '🔍 جستجوی آهنگ',
+    post_channel: '📣 پست در کانال', search: '🔍 جستجوی آهنگ', search_fast: '⚡ سریع', search_exact: '🎯 دقیق', recognizing_exact: '🎯 در حال شناسایی دقیق نسخه…', exact_header: v => '🎯 نسخه دقیق' + (v ? ' (' + v + ')' : '') + '؛ فقط همون نسخه فرستاده می‌شه:',
     add_miniapp: '➕ افزودن به مینی‌اپ', prev_page: '⬅️ قبلی', next_page: 'بعدی ➡️',
     got_video: '🎬 ویدیو دریافت شد. چیکار کنم؟',
     got_audio: '🎵 فایل صوتی دریافت شد. چیکار کنم؟',
@@ -93,7 +93,7 @@ const STR = {
     error: '⚠️ خطا پیش اومد.'
   },
   en: {
-    post_channel: '📣 Post to channel', search: '🔍 Search song',
+    post_channel: '📣 Post to channel', search: '🔍 Search song', search_fast: '⚡ Fast', search_exact: '🎯 Exact', recognizing_exact: '🎯 Identifying the exact version…', exact_header: v => '🎯 Exact version' + (v ? ' (' + v + ')' : '') + '; only that version will be sent:',
     add_miniapp: '➕ Add to mini app', prev_page: '⬅️ Previous', next_page: 'Next ➡️',
     got_video: '🎬 Video received. What should I do?',
     got_audio: '🎵 Audio received. What should I do?',
@@ -140,7 +140,7 @@ const STR = {
     error: '⚠️ Something went wrong.'
   },
   ru: {
-    post_channel: '📣 Опубликовать в канале', search: '🔍 Найти песню',
+    post_channel: '📣 Опубликовать в канале', search: '🔍 Найти песню', search_fast: '⚡ Быстро', search_exact: '🎯 Точно', recognizing_exact: '🎯 Определяю точную версию…', exact_header: v => '🎯 Точная версия' + (v ? ' (' + v + ')' : '') + '; будет отправлена только она:',
     add_miniapp: '➕ Добавить в мини-приложение', prev_page: '⬅️ Назад', next_page: 'Вперёд ➡️',
     got_video: '🎬 Видео получено. Что сделать?',
     got_audio: '🎵 Аудио получено. Что сделать?',
@@ -187,7 +187,7 @@ const STR = {
     error: '⚠️ Что-то пошло не так.'
   },
   ar: {
-    post_channel: '📣 نشر في القناة', search: '🔍 بحث عن الأغنية',
+    post_channel: '📣 نشر في القناة', search: '🔍 بحث عن الأغنية', search_fast: '⚡ سريع', search_exact: '🎯 دقيق', recognizing_exact: '🎯 جارٍ التعرف على النسخة الدقيقة…', exact_header: v => '🎯 النسخة الدقيقة' + (v ? ' (' + v + ')' : '') + '؛ ستُرسل هذه النسخة فقط:',
     add_miniapp: '➕ إضافة إلى التطبيق المصغّر', prev_page: '⬅️ السابق', next_page: 'التالي ➡️',
     got_video: '🎬 تم استلام الفيديو. ماذا أفعل؟',
     got_audio: '🎵 تم استلام الصوت. ماذا أفعل؟',
@@ -535,8 +535,10 @@ export function createSearchChoice(deps) {
           try {
             if (i > 0 || b.url.includes('.ample.run')
           || b.url.includes('.instabox.tech')) {
-              try { await fetchFn(b.url + '/health',
-                { method: 'GET', signal: controllers[i].signal }); }
+              try { await Promise.race([
+                fetchFn(b.url + '/health',
+                  { method: 'GET', signal: controllers[i].signal }),
+                new Promise(r => setTimeout(r, 3000))]); }
               catch (e) { if (done) return; }
             }
             const timer = setTimeout(() => {
@@ -577,6 +579,12 @@ export function createSearchChoice(deps) {
           else finish(reject, failures[0] || new Error('no backend'));
         })();
       };
+      // Hard deadline: button must never stay Downloading forever.
+      timers.push(setTimeout(() => {
+        const resps = failures.filter(f => f && typeof f.status === 'number');
+        if (resps.length) finish(resolve, resps[0]);
+        else finish(reject, new Error('download_timeout'));
+      }, Math.min(timeoutMs || 300000, 180000)));
       launch(0);
     });
   }
@@ -586,12 +594,12 @@ export function createSearchChoice(deps) {
   // one recognizer and hits on another — Altare also has AudD/STT).
   // Staggered launch (next after 6s or on fast settle), first found
   // wins, not-found only after every backend answered.
-  async function backendRecognize(env, mediaUrl) {
+  async function backendRecognize(env, mediaUrl, mode) {
     const { backends } = backendConfig(env);
     if (!backends.length) return null;
     const controllers = backends.map(() => new AbortController());
     return await new Promise(resolve => {
-      let done = false, launched = 0, settled = 0, notFound = null;
+      let done = false, launched = 0, settled = 0, notFound = null; const exactHits = [];
       const timers = [];
       const finish = val => {
         if (done) return; done = true;
@@ -603,7 +611,7 @@ export function createSearchChoice(deps) {
         if (done || i >= backends.length || i < launched) return;
         launched = i + 1;
         if (i + 1 < backends.length) {
-          timers.push(setTimeout(() => launch(i + 1), 6000));
+          timers.push(setTimeout(() => launch(i + 1), mode === 'exact' ? 0 : 6000));
         }
         (async () => {
           const b = backends[i];
@@ -624,7 +632,7 @@ export function createSearchChoice(deps) {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json',
                   'X-Api-Key': b.key },
-                body: JSON.stringify({ url: mediaUrl }),
+                body: JSON.stringify({ url: mediaUrl, mode: mode === 'exact' ? 'exact' : 'fast' }),
                 signal: controllers[i].signal });
             } finally { clearTimeout(timer); }
             const rec = await resp.json().catch(() => null);
@@ -633,14 +641,33 @@ export function createSearchChoice(deps) {
               if (rec.found && String(rec.title || '').trim()) {
                 logStage('recognize_backend', Date.now(),
                   'winner=' + (i + 1) + ' method=' + (rec.method || ''));
-                finish(rec); return;
-              }
-              notFound = rec; // answered, no match: keep trying others
+                if (mode !== 'exact') { finish(rec); return; }
+                // Exact: collect votes/features from every backend;
+                // majority title wins, features from first exact hit.
+                exactHits.push(rec);
+                if (!notFound) notFound = rec;
+              } else if (!notFound) notFound = rec;
             }
           } catch (e) { if (done) return; }
           settled++;
           if (settled < launched) return;
           if (launched < backends.length) { launch(launched); return; }
+          if (mode === 'exact' && exactHits.length) {
+            const counts = {};
+            exactHits.forEach(h => {
+              const k = (h.artist || '') + '|' + (h.title || '');
+              counts[k] = (counts[k] || 0) + 1;
+            });
+            exactHits.sort((a, b) =>
+              (counts[(b.artist || '') + '|' + (b.title || '')] || 0) -
+              (counts[(a.artist || '') + '|' + (a.title || '')] || 0) ||
+              ((b.audio_features ? 1 : 0) - (a.audio_features ? 1 : 0)));
+            const best = exactHits[0];
+            const withFeat = exactHits.find(h => h.audio_features);
+            if (!best.audio_features && withFeat) best.audio_features = withFeat.audio_features;
+            best.exact_votes = counts[(best.artist || '') + '|' + (best.title || '')];
+            finish(best); return;
+          }
           finish(notFound); // null only when every backend errored
         })();
       };
@@ -709,11 +736,14 @@ export function createSearchChoice(deps) {
   }
 
   function choiceKeyboard(draftId, isAdmin, kind, lang, withMiniApp) {
-    const row = [];
+    const L = str(lang);
+    const rows = [];
     const primary = primaryButton(draftId, isAdmin, kind, lang);
-    if (primary) row.push(primary);
-    row.push(btn(str(lang).search, { callback_data: 'sc:search:' + draftId }, 'success'));
-    const rows = [row];
+    if (primary) rows.push([primary]);
+    rows.push([
+      btn(L.search_fast, { callback_data: 'sc:search:' + draftId }, 'success'),
+      btn(L.search_exact, { callback_data: 'sc:exact:' + draftId }, 'primary')
+    ]);
     if (withMiniApp) {
       rows.push([btn(str(lang).add_miniapp,
         { callback_data: 'sc:mini:' + draftId }, 'primary')]);
@@ -840,14 +870,10 @@ export function createSearchChoice(deps) {
         } : null,
         lang,
         createdAt: now(),
-        status: senderIsAdmin ? 'pending' : 'search'
+        status: 'pending'
       };
       await settingSet(env, 'sc_draft_' + draftId, JSON.stringify(draft));
-      if (!senderIsAdmin) {
-        try { await settingSet(env, 'sc_cool_' + senderId, String(now())); } catch (e) {}
-        await doSearch(draft, draftId, origin, env, probedLang);
-        return true;
-      }
+      // Non-admin also chooses Fast / Exact (no post question).
       await tgApi('sendMessage', {
         chat_id: m.chat.id,
         text: kind === 'video' ? str(draft.lang).got_video : str(draft.lang).got_audio,
@@ -912,16 +938,20 @@ export function createSearchChoice(deps) {
       resetDraftPending(env, draftId),
       langOf(draft.chatId, env, draft.lang, knownLang)
     ]);
-    const button = btn(str(lang).search, { callback_data: 'sc:search:' + draftId }, 'success');
+    const L = str(lang);
     await tgApi('sendMessage', {
       chat_id: draft.chatId,
       text,
       parse_mode: 'HTML',
-      reply_markup: { inline_keyboard: [[button]] }
+      reply_markup: { inline_keyboard: [[
+        btn(L.search_fast, { callback_data: 'sc:search:' + draftId }, 'success'),
+        btn(L.search_exact, { callback_data: 'sc:exact:' + draftId }, 'primary')
+      ]] }
     }, env);
   }
 
-  async function doSearch(draft, draftId, origin, env, knownLang) {
+  async function doSearch(draft, draftId, origin, env, knownLang, mode) {
+    mode = mode === 'exact' ? 'exact' : 'fast';
     const chatId = draft.chatId;
     const lang = await langOf(chatId, env, draft.lang, knownLang);
     const L = str(lang);
@@ -936,7 +966,7 @@ export function createSearchChoice(deps) {
     // recognition itself still waits for both, and search still waits
     // for the recognition result (no speculative backend quota use).
     const [, token] = await Promise.all([
-      tgApi('sendMessage', { chat_id: chatId, text: L.recognizing }, env),
+      tgApi('sendMessage', { chat_id: chatId, text: mode === 'exact' ? L.recognizing_exact : L.recognizing }, env),
       signAudioStreamToken(draft.fileId, 'worker_shazam', exp,
         env && env.BOT_TOKEN)
     ]);
@@ -946,7 +976,7 @@ export function createSearchChoice(deps) {
     let rec = null;
     const recT0 = Date.now();
     try {
-      rec = await backendRecognize(env, mediaUrl);
+      rec = await backendRecognize(env, mediaUrl, mode);
     } catch (e) { rec = null; }
     logStage('recognize', recT0, 'ok=' + (rec ? 1 : 0));
 
@@ -982,17 +1012,27 @@ export function createSearchChoice(deps) {
         // only a fallback. Version markers may live in the sent
         // file's own title/name/caption, not the recognized title.
         duration_ms: sentDurationMs || (rec.duration ? Math.round(Number(rec.duration) * 1000) : undefined),
-        exact_version: true,
+        exact_version: mode === 'exact',
+        exact_mode: mode === 'exact',
+        fast: mode === 'fast',
+        baseline_duration_ms: rec.duration ? Math.round(Number(rec.duration) * 1000) : undefined,
         version_hint: versionHint,
         sources: ['spotify', 'ytmusic', 'soundcloud', 'deezer', 'itunes'],
-        limit: SEARCH_LIMIT
+        limit: mode === 'exact' ? 30 : SEARCH_LIMIT
       }, 60000);
       search = await r.json().catch(() => null);
       if (!r.ok || !search || search.ok !== true) search = null;
     } catch (e) { search = null; }
     logStage('recognize_search', searchT0, 'ok=' + (search ? 1 : 0));
 
-    const results = search && Array.isArray(search.results) ? search.results : [];
+    let results = search && Array.isArray(search.results) ? search.results : [];
+    if (mode === 'exact') {
+      results = results.map(r => Object.assign({}, r, {
+        exact_required: true,
+        sent_features: rec.audio_features || null,
+        sent_duration_ms: sentDurationMs || null
+      }));
+    }
     if (!results.length) {
       await offerPostAgain(env, draft, draftId,
         L.identified_no_results(escapeHtml(artist), escapeHtml(title)), knownLang);
@@ -1015,7 +1055,11 @@ export function createSearchChoice(deps) {
 
     const session = {
       draftId, kind: draft.kind, isAdmin: draft.isAdmin !== false,
-      identified: { title, artist }, results, lang
+      identified: { title, artist }, results, lang, mode,
+      header: mode === 'exact'
+        ? L.results_header(escapeHtml(artist), escapeHtml(title)) + '\n' +
+          L.exact_header(((search.exact && search.exact.inferred_version_tags) || []).join(', '))
+        : undefined
     };
     await tgApi('sendMessage', {
       chat_id: chatId,
@@ -1280,7 +1324,11 @@ export function createSearchChoice(deps) {
     const prepP = o.prepare
       ? Promise.resolve().then(() => o.prepare({})).catch(() => null)
       : Promise.resolve(null);
-    const payload = { result_id: snapshot.result_id, snapshot };
+    const slim = { ...snapshot };
+    delete slim.match_reasons; delete slim.popularity; delete slim.score;
+    if (Array.isArray(slim.also_available))
+      slim.also_available = slim.also_available.slice(0, 5);
+    const payload = { result_id: snapshot.result_id, snapshot: slim };
     const backendT0 = Date.now();
     // Direct Telegram fetch: backend keeps the verified file and
     // returns a one-time URL; Telegram downloads it itself (<=20MB
@@ -2574,7 +2622,7 @@ export function createSearchChoice(deps) {
       ? cq.message.chat.id : cq.from.id, env)
       .then(v => { probedLang = v; return v; });
     try {
-      if (action === 'post' || action === 'search' || action === 'mini') {
+      if (action === 'post' || action === 'search' || action === 'exact' || action === 'mini') {
         const draftId = parts[2] || '';
         // Draft, membership and cooldown reads overlap the language
         // probe; owner/membership/cooldown are still enforced in
@@ -2582,9 +2630,9 @@ export function createSearchChoice(deps) {
         const [, loaded, member, lastRaw] = await Promise.all([
           langP,
           loadDraft(env, draftId),
-          action === 'search' ? membershipOk(cq.from.id, env)
+          (action === 'search' || action === 'exact') ? membershipOk(cq.from.id, env)
             : Promise.resolve(true),
-          (action === 'search' && !isAdminUser(cq.from.id))
+          ((action === 'search' || action === 'exact') && !isAdminUser(cq.from.id))
             ? settingGet(env, 'sc_cool_' + cq.from.id).catch(() => null)
             : Promise.resolve(null)
         ]);
@@ -2593,12 +2641,12 @@ export function createSearchChoice(deps) {
           await ack(L.not_yours, true);
           return true;
         }
-        if (action === 'search' && !member) {
+        if ((action === 'search' || action === 'exact') && !member) {
           await ack(L.join_first, true);
           if (sendForceJoin) await sendForceJoin((cq.message && cq.message.chat && cq.message.chat.id) || cq.from.id, env);
           return true;
         }
-        if (action === 'search' && !isAdminUser(cq.from.id)) {
+        if ((action === 'search' || action === 'exact') && !isAdminUser(cq.from.id)) {
           const last = Number(lastRaw || 0);
           if (now() - last < SEARCH_COOLDOWN_MS) {
             const wait = Math.ceil((SEARCH_COOLDOWN_MS - (now() - last)) / 1000);
@@ -2615,8 +2663,8 @@ export function createSearchChoice(deps) {
         }
         // Cooldown write overlaps the ack; the work starts after both.
         await Promise.all([
-          ack(action === 'search' ? L.search_started : L.preparing),
-          (action === 'search' && !isAdminUser(cq.from.id))
+          ack((action === 'search' || action === 'exact') ? L.search_started : L.preparing),
+          ((action === 'search' || action === 'exact') && !isAdminUser(cq.from.id))
             ? settingSet(env, 'sc_cool_' + cq.from.id, String(now()))
                 .catch(() => {})
             : Promise.resolve()
@@ -2624,7 +2672,7 @@ export function createSearchChoice(deps) {
         if (action === 'mini') {
           await doPost(Object.assign({}, claimed, { isAdmin: false }), origin, env);
         } else if (action === 'post') await doPost(claimed, origin, env);
-        else await doSearch(claimed, draftId, origin, env, probedLang);
+        else await doSearch(claimed, draftId, origin, env, probedLang, action === 'exact' ? 'exact' : 'fast');
         return true;
       }
 
