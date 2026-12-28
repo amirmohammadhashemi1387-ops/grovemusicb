@@ -276,14 +276,17 @@ export function createSearchChoice(deps) {
   } = deps;
   const fetchFn = deps.fetchFn || ((...args) => fetch(...args));
   const now = deps.now || (() => Date.now());
-  // Long work (download / GET ALL / ZIP / recognition search) stays
-  // awaited in its webhook request: ctx.waitUntil has a short
-  // post-response lifetime cap and can kill a long download.
-  // Parallelism comes from Telegram instead — setWebhook uses
-  // max_connections=40 (worker.js), so later updates arrive on other
-  // connections while this request is still running. inFlight
-  // dedupes repeat taps of the same action in this isolate; a D1
-  // claim (below) covers other isolates/requests.
+  // Long work (download / GET ALL / ZIP / recognition search) is
+  // awaited here, but this code no longer runs in the webhook
+  // request: worker.js hands long updates to a per-job Durable
+  // Object (GroveJobDO) and returns 200 at once, because Telegram
+  // delivers one chat's updates in order and would otherwise hold
+  // back every later button until the download finished
+  // (max_connections only parallelises across chats). No
+  // ctx.waitUntil either — its post-response cap can kill a long
+  // download; the DO alarm has no such cap. inFlight dedupes repeat
+  // taps of the same action in this isolate; a D1 claim (below)
+  // covers other isolates/requests.
   const inFlight = new Map();
   const busyMarkups = new Map();
 
@@ -382,13 +385,16 @@ export function createSearchChoice(deps) {
     catch (e) { return false; }
   }
 
-  // Backend list, in failover order:
-  //   1. DOWNLOADER_API_URLS (comma-separated) if set, else
-  //      DOWNLOADER_API_URL / default Altare — key DOWNLOADER_API_KEY.
-  //   2. DOWNLOADER_API_URL_2 (default Ample 1) — key DOWNLOADER_API_KEY_2;
+  // Backend list, in failover order: Ample 1, Ample 2, then Altare
+  // last. Altare runs an older backend (no embedded lyrics / cover
+  // date), so it is only a fallback until it is updated; the Ample
+  // backends carry the current feature set.
+  //   1. DOWNLOADER_API_URL_2 (default Ample 1) — key DOWNLOADER_API_KEY_2;
   //      included only when its key is set or URL_2 was given explicitly.
-  //   3. DOWNLOADER_API_URL_3 (default Ample 2) — key DOWNLOADER_API_KEY_3;
+  //   2. DOWNLOADER_API_URL_3 (default Ample 2) — key DOWNLOADER_API_KEY_3;
   //      included only when its key is set or URL_3 was given explicitly.
+  //   3. DOWNLOADER_API_URLS (comma-separated) if set, else
+  //      DOWNLOADER_API_URL / default Altare — key DOWNLOADER_API_KEY.
   // Extra URLs from DOWNLOADER_API_URLS reuse the secondary key.
   function backendList(env) {
     const e = env || {};
@@ -402,17 +408,17 @@ export function createSearchChoice(deps) {
     const push = (url, k) => {
       if (url && !list.some(b => b.url === url)) list.push({ url, key: k });
     };
-    if (listed.length) {
-      listed.forEach((u, i) => push(u, i === 0 ? key : (key2 || key)));
-    } else {
-      push(clean(e.DOWNLOADER_API_URL) || DEFAULT_BACKEND_URL, key);
-    }
     if (key2 || e.DOWNLOADER_API_URL_2) {
       push(clean(e.DOWNLOADER_API_URL_2) || DEFAULT_BACKEND_URL_2, key2 || key);
     }
     if (key3 || e.DOWNLOADER_API_URL_3) {
       push(clean(e.DOWNLOADER_API_URL_3) || DEFAULT_BACKEND_URL_3,
         key3 || key2 || key);
+    }
+    if (listed.length) {
+      listed.forEach((u, i) => push(u, i === 0 ? key : (key2 || key)));
+    } else {
+      push(clean(e.DOWNLOADER_API_URL) || DEFAULT_BACKEND_URL, key);
     }
     return list;
   }
@@ -438,7 +444,7 @@ export function createSearchChoice(deps) {
     let lastResp = null;
     for (let i = 0; i < backends.length; i++) {
       const b = backends[i];
-      if (i > 0) {
+      if (i > 0 || b.url.includes('.ample.run')) {
         try {
           const ping = { method: 'GET' };
           if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
@@ -502,7 +508,7 @@ export function createSearchChoice(deps) {
         (async () => {
           const b = backends[i];
           try {
-            if (i > 0) {
+            if (i > 0 || b.url.includes('.ample.run')) {
               try { await fetchFn(b.url + '/health',
                 { method: 'GET', signal: controllers[i].signal }); }
               catch (e) { if (done) return; }
@@ -1116,7 +1122,9 @@ export function createSearchChoice(deps) {
     if (!snapshot || !snapshot.result_id) return { ok: false, error: 'dl_unavailable' };
     const duration = Number(snapshot.duration_ms) > 0
       ? Math.round(Number(snapshot.duration_ms) / 1000) : undefined;
-    const cacheKey = 'sc_cache_' + hashKey(snapshot.result_id);
+    // v2: files cached before embedded lyrics/cover-date existed must
+    // not be reused; old sc_cache_ rows are simply orphaned.
+    const cacheKey = 'sc_cache_v2_' + hashKey(snapshot.result_id);
     const cacheT0 = Date.now();
     const cachedFileId = await settingGet(env, cacheKey).catch(() => null);
     logStage('download_cache', cacheT0, 'hit=' + (cachedFileId ? 1 : 0));
@@ -2495,10 +2503,10 @@ export function createSearchChoice(deps) {
   }
 
   // Long actions: ack at once (stops the button spinner), then keep
-  // the work awaited in this webhook request — never ctx.waitUntil,
-  // whose post-response cap can kill long downloads. Other buttons
-  // still process concurrently because setWebhook max_connections=40
-  // lets Telegram deliver their updates on parallel connections.
+  // the work awaited — inside the per-job Durable Object worker.js
+  // queued this update into, not the webhook request, so the chat's
+  // other buttons are delivered and handled meanwhile. Never
+  // ctx.waitUntil (post-response cap can kill long downloads).
   // Repeat taps of the same action while it runs are acked and
   // ignored (no duplicate file). ctx is accepted for call-site
   // compatibility and deliberately unused for long work.

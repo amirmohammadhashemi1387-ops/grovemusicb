@@ -7167,6 +7167,55 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
  * @param {any} [ctx]
  * @returns {Promise<Response>}
  */
+// Telegram delivers updates from one chat IN ORDER: while a webhook
+// request for that chat is still running (a download), later updates
+// from the same chat — other buttons, messages — are held back, no
+// matter what max_connections says (40 is Telegram's default anyway;
+// it only parallelises across chats). So long work must not run in
+// the webhook request at all: it is handed to a per-job Durable
+// Object (GroveJobDO below, alarm-driven, no waitUntil lifetime cap)
+// and the webhook returns 200 immediately, freeing the chat.
+export function isLongBotUpdate(update) {
+  if (!update) return false;
+  if (update.chosen_inline_result) return true;
+  const cq = update.callback_query;
+  if (cq) return /^sc:(dl|all|zip|open|search|post|mini):/.test(String(cq.data || ''));
+  const m = update.message;
+  if (m && m.chat && m.chat.type === 'private') {
+    if (m.audio || m.video || m.video_note) return true;
+    if (m.document && (/^audio\//i.test(m.document.mime_type || '')
+      || /\.(mp3|m4a|ogg|wav|flac|aac)$/i.test(m.document.file_name || ''))) return true;
+  }
+  return false;
+}
+
+async function enqueueLongUpdate(update, origin, env) {
+  if (!env || !env.GROVE_JOBS || typeof env.GROVE_JOBS.newUniqueId !== 'function') return false;
+  try {
+    const cq = update.callback_query;
+    if (cq && /^sc:(dl|all|zip|open):/.test(String(cq.data || ''))) {
+      // Stop the button spinner now; the job's own ack later is a
+      // harmless duplicate. 'search'/'post' keep their specific
+      // alerts inside the job (alarm fires ~immediately).
+      await tgApi('answerCallbackQuery', {
+        callback_query_id: cq.id, text: '⬇️', show_alert: false
+      }, env).catch(() => {});
+    }
+    // One DO instance per job: downloads run in parallel with each
+    // other and never queue behind one another for the same user.
+    const stub = env.GROVE_JOBS.get(env.GROVE_JOBS.newUniqueId());
+    const res = await stub.fetch('https://grove-job/enqueue', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ update, origin })
+    });
+    return !!(res && res.ok);
+  } catch (e) {
+    console.error('enqueueLongUpdate failed, handling inline:', e && e.message ? e.message : e);
+    return false;
+  }
+}
+
 export async function handleBotRequest(req, env, ctx = null) {
   if (req.method !== 'POST') {
     return new Response('Grove Music Bot is active & running.', { status: 200 });
@@ -7190,6 +7239,17 @@ export async function handleBotRequest(req, env, ctx = null) {
       } catch (e) {}
     }
     
+    // Long work goes to a per-job Durable Object; returning 200 now
+    // is what unblocks the rest of this chat's buttons/messages
+    // (Telegram delivers one chat's updates in order). Jobs re-enter
+    // here with x-grove-job and run inline. No DO binding (local /
+    // not yet migrated) falls back to the old inline behaviour.
+    if (req.headers.get('x-grove-job') !== '1' && isLongBotUpdate(update)) {
+      if (await enqueueLongUpdate(update, origin, env)) {
+        return new Response('OK', { status: 200 });
+      }
+    }
+
     // ✅ ذخیره خودکار پست‌های کانال (اگر ادمین مستقیماً فایل صوتی در کانال بفرستد)
     if (update.channel_post) {
       const cp = update.channel_post;
@@ -7535,6 +7595,37 @@ export async function handleBotRequest(req, env, ctx = null) {
   return new Response('OK', { status: 200 });
 }
 
+// Per-job Durable Object: stores one long update and processes it
+// from alarm(), outside any webhook request — no 30s waitUntil cap,
+// and the chat's later updates are delivered meanwhile. The job is
+// deleted before processing so an alarm retry can never send the
+// same file twice (the D1 in-flight claim in search_choice is the
+// second guard).
+export class GroveJobDO {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+  }
+  async fetch(req) {
+    const job = await req.json();
+    await this.state.storage.put('job', job);
+    await this.state.storage.setAlarm(Date.now() + 1);
+    return Response.json({ ok: true });
+  }
+  async alarm() {
+    const job = await this.state.storage.get('job');
+    if (!job || !job.update) return;
+    await this.state.storage.delete('job');
+    const origin = (job.origin && /^https?:\/\//i.test(job.origin))
+      ? job.origin : 'https://grovemusicb.numberpey1.workers.dev';
+    await handleBotRequest(new Request(origin + '/', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-grove-job': '1' },
+      body: JSON.stringify(job.update)
+    }), this.env, null);
+  }
+}
+
 export const groveMusicWorker = {
   /**
    * @param {Request} req
@@ -7703,9 +7794,9 @@ export async function ensureWebhookForCurrentToken(env) {
     url: 'https://grovemusicb.numberpey1.workers.dev/',
     secret_token: env.TELEGRAM_WEBHOOK_SECRET || undefined,
     allowed_updates: ['message', 'channel_post', 'callback_query', 'inline_query', 'chosen_inline_result', 'chat_member', 'my_chat_member'],
-    // Long downloads stay awaited in their webhook request (waitUntil
-    // would cap them); 40 parallel connections let Telegram deliver
-    // other updates/buttons while a download is still running.
+    // 40 is Telegram's default and only parallelises across chats;
+    // one chat's updates arrive in order, so unblocking buttons
+    // during a download is done by the GroveJobDO queue, not this.
     // webhook_token_hash_v4 forces one re-register with this setting.
     max_connections: 40,
     drop_pending_updates: false,
