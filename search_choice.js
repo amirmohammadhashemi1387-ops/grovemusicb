@@ -504,10 +504,13 @@ export function createSearchChoice(deps) {
   // embeds cover/lyrics before responding, so the body can stream
   // straight to Telegram); losers aborted, never sent. 409 only
   // when ALL launched backends exact-fail.
-  async function backendDownloadRace(env, payload, timeoutMs) {
+  async function backendDownloadRace(env, payload, timeoutMs, path) {
+    path = path || '/download-result';
     const { backends } = backendConfig(env);
     if (backends.length === 1) {
-      return await backendPost(env, '/download-result', payload, timeoutMs);
+      const single = await backendPost(env, path, payload, timeoutMs);
+      try { single._backendUrl = backends[0].url; } catch (e) {}
+      return single;
     }
     const controllers = backends.map(() => new AbortController());
     return await new Promise((resolve, reject) => {
@@ -543,7 +546,7 @@ export function createSearchChoice(deps) {
             timers.push(timer);
             let resp;
             try {
-              resp = await fetchFn(b.url + '/download-result', {
+              resp = await fetchFn(b.url + path, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json',
                   'X-Api-Key': b.key },
@@ -556,6 +559,7 @@ export function createSearchChoice(deps) {
                 && resp.headers.get('content-length'));
               if (len === 0) throw new Error('empty');
               logStage('backend_race', Date.now(), 'winner=' + (i + 1));
+              try { resp._backendUrl = b.url; } catch (e) {}
               finish(resolve, resp, i); return;
             }
             failures.push(resp);
@@ -1207,55 +1211,59 @@ export function createSearchChoice(deps) {
     const prepP = o.prepare
       ? Promise.resolve().then(() => o.prepare({})).catch(() => null)
       : Promise.resolve(null);
-    let resp;
+    const payload = { result_id: snapshot.result_id, snapshot };
     const backendT0 = Date.now();
+    // Direct Telegram fetch: backend keeps the verified file and
+    // returns a one-time URL; Telegram downloads it itself (<=20MB
+    // by URL), skipping the Worker transfer leg. Any failure falls
+    // back to the streaming upload below. Old backends without the
+    // endpoint (404/throw) fall back immediately.
+    let urlInfo = null;
+    let resp = null;
     try {
-      resp = await backendDownloadRace(env,
-        { result_id: snapshot.result_id, snapshot }, 300000);
-    } catch (e) {
-      logStage('download_backend', backendT0, 'ok=0');
-      await statusP; // keep status-before-error message order
-      return fail('dl_no_service');
-    }
-    if (resp.status === 409) {
-      // Mismatch / no exact match: send NOTHING, keep other buttons usable.
-      logStage('download_backend', backendT0, 'ok=0');
-      await statusP;
-      return fail('dl_no_exact');
-    }
-    if (!resp.ok) {
-      logStage('download_backend', backendT0, 'ok=0');
-      await statusP;
-      return fail('dl_unavailable');
-    }
-    // Stream the verified file to Telegram without buffering it in
-    // the Worker: backend->Worker and Worker->Telegram transfers
-    // overlap. Only when the backend gave no usable body/length do
-    // we fall back to buffering (same file, same checks).
-    const size = Number(resp.headers && resp.headers.get
-      && resp.headers.get('content-length'));
-    let bytes = null;
-    if (!(resp.body && size > 0)) {
-      try { bytes = await resp.arrayBuffer(); }
-      catch (e) {
+      const urlResp = await backendDownloadRace(env, payload, 300000,
+        '/download-result-url');
+      if (urlResp && urlResp.status === 409) {
         logStage('download_backend', backendT0, 'ok=0');
         await statusP;
+        return fail('dl_no_exact');
+      }
+      if (urlResp && urlResp.ok) {
+        const info = await urlResp.json().catch(() => null);
+        if (info && (info.file_url || info.file_path)
+            && Number(info.size) > 0) {
+          urlInfo = info;
+          urlInfo._backendUrl = urlResp._backendUrl || '';
+        }
+      }
+    } catch (e) { /* fall back to streaming upload */ }
+    if (!urlInfo) {
+      try {
+        resp = await backendDownloadRace(env, payload, 300000);
+      } catch (e) {
+        logStage('download_backend', backendT0, 'ok=0');
+        await statusP; // keep status-before-error message order
         return fail('dl_no_service');
       }
-      if (!bytes || !bytes.byteLength) {
+      if (resp.status === 409) {
         logStage('download_backend', backendT0, 'ok=0');
         await statusP;
-        return fail('dl_no_service');
+        return fail('dl_no_exact');
+      }
+      if (!resp.ok) {
+        logStage('download_backend', backendT0, 'ok=0');
+        await statusP;
+        return fail('dl_unavailable');
       }
     }
     logStage('download_backend', backendT0, 'ok=1');
-    const extRaw = String((resp.headers && resp.headers.get &&
-      resp.headers.get('x-file-ext')) || 'mp3').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const extRaw = String((urlInfo && urlInfo.file_ext)
+      || (resp && resp.headers && resp.headers.get
+        && resp.headers.get('x-file-ext')) || 'mp3')
+      .toLowerCase().replace(/[^a-z0-9]/g, '');
     const ext = ['mp3','m4a','mp4','flac','ogg','opus','webm','wav'].includes(extRaw) ? extRaw : 'mp3';
     const mime = { mp3:'audio/mpeg', m4a:'audio/mp4', mp4:'audio/mp4', flac:'audio/flac',
       ogg:'audio/ogg', opus:'audio/ogg', webm:'audio/webm', wav:'audio/wav' }[ext];
-    const blob = bytes ? new Blob([bytes], { type: mime })
-      : { stream: resp.body, size, type: mime };
     const filename = ([snapshot.artist, snapshot.title].filter(Boolean).join(' - ')
       || 'song').replace(/[\\/:*?"<>|]/g, '').slice(0, 80) + '.' + ext;
     const coverWaitT0 = Date.now();
@@ -1281,12 +1289,62 @@ export function createSearchChoice(deps) {
       try { cardPending = await o.beforeSend(); } catch (e) {}
       logStage('card', cardT0, 'cached=0');
     }
-    let sent;
-    const upT0 = Date.now();
-    try {
-      sent = await tgApiForm('sendAudio', fields,
+    // Streaming upload of a verified response body (fallback path,
+    // also used for >20MB files Telegram will not fetch by URL).
+    const uploadStream = async (streamResp, knownSize) => {
+      const size = Number(knownSize)
+        || Number(streamResp.headers && streamResp.headers.get
+          && streamResp.headers.get('content-length'));
+      let blob;
+      if (streamResp.body && size > 0) {
+        blob = { stream: streamResp.body, size, type: mime };
+      } else {
+        const bytes = await streamResp.arrayBuffer();
+        if (!bytes || !bytes.byteLength) throw new Error('empty');
+        blob = new Blob([bytes], { type: mime });
+      }
+      return await tgApiForm('sendAudio', fields,
         'audio', blob, filename, env, extraFiles);
-    } catch (e) {
+    };
+    let sent = null;
+    const upT0 = Date.now();
+    if (urlInfo) {
+      const fileUrl = urlInfo.file_url
+        || (String(urlInfo._backendUrl || '').replace(/\/+$/, '')
+          + urlInfo.file_path);
+      if (Number(urlInfo.size) <= 20 * 1024 * 1024) {
+        try {
+          sent = await tgApi('sendAudio', {
+            chat_id: chatId,
+            audio: fileUrl,
+            title: snapshot.title || undefined,
+            performer: snapshot.artist || undefined,
+            duration,
+            thumbnail: String(snapshot.cover_url || '').startsWith('https://')
+              ? upgradeCoverUrl(snapshot.cover_url) : undefined
+          }, env);
+          logStage('upload', upT0, 'via=url');
+        } catch (e) { sent = null; }
+      }
+      if (!sent) {
+        // Fallback: stream the same temp file through the Worker.
+        try {
+          const fr = await fetchFn(fileUrl, { method: 'GET' });
+          if (fr && fr.ok) sent = await uploadStream(fr, urlInfo.size);
+        } catch (e) { sent = null; }
+      }
+      if (!sent) {
+        // Temp file already consumed/gone: re-download and stream.
+        try {
+          const again = await backendDownloadRace(env, payload, 300000);
+          if (again && again.ok) sent = await uploadStream(again, 0);
+        } catch (e) { sent = null; }
+      }
+    } else {
+      try { sent = await uploadStream(resp, 0); }
+      catch (e) { sent = null; }
+    }
+    if (!sent) {
       logStage('upload', upT0, 'ok=0');
       if (cardPending) { try { await cardPending; } catch (e2) {} }
       return fail('dl_no_service');
