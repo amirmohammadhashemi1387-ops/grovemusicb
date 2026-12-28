@@ -581,6 +581,73 @@ export function createSearchChoice(deps) {
     });
   }
 
+  // Recognition across ALL backends: a fast 200 {found:false} from the
+  // first server must not end the search (video audio often fails on
+  // one recognizer and hits on another — Altare also has AudD/STT).
+  // Staggered launch (next after 6s or on fast settle), first found
+  // wins, not-found only after every backend answered.
+  async function backendRecognize(env, mediaUrl) {
+    const { backends } = backendConfig(env);
+    if (!backends.length) return null;
+    const controllers = backends.map(() => new AbortController());
+    return await new Promise(resolve => {
+      let done = false, launched = 0, settled = 0, notFound = null;
+      const timers = [];
+      const finish = val => {
+        if (done) return; done = true;
+        timers.forEach(clearTimeout);
+        controllers.forEach(c => { try { c.abort(); } catch (e) {} });
+        resolve(val);
+      };
+      const launch = i => {
+        if (done || i >= backends.length || i < launched) return;
+        launched = i + 1;
+        if (i + 1 < backends.length) {
+          timers.push(setTimeout(() => launch(i + 1), 6000));
+        }
+        (async () => {
+          const b = backends[i];
+          try {
+            if (i > 0 || b.url.includes('.ample.run')
+                || b.url.includes('.instabox.tech')) {
+              try {
+                await fetchFn(b.url + '/health',
+                  { method: 'GET', signal: controllers[i].signal });
+              } catch (e) { if (done) return; }
+            }
+            const timer = setTimeout(() => {
+              try { controllers[i].abort(); } catch (e) {} }, 150000);
+            timers.push(timer);
+            let resp;
+            try {
+              resp = await fetchFn(b.url + '/recognize-search', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json',
+                  'X-Api-Key': b.key },
+                body: JSON.stringify({ url: mediaUrl }),
+                signal: controllers[i].signal });
+            } finally { clearTimeout(timer); }
+            const rec = await resp.json().catch(() => null);
+            if (done) return;
+            if (resp.ok && rec && rec.ok === true) {
+              if (rec.found && String(rec.title || '').trim()) {
+                logStage('recognize_backend', Date.now(),
+                  'winner=' + (i + 1) + ' method=' + (rec.method || ''));
+                finish(rec); return;
+              }
+              notFound = rec; // answered, no match: keep trying others
+            }
+          } catch (e) { if (done) return; }
+          settled++;
+          if (settled < launched) return;
+          if (launched < backends.length) { launch(launched); return; }
+          finish(notFound); // null only when every backend errored
+        })();
+      };
+      launch(0);
+    });
+  }
+
   // Cache/wake warming: after a search, ping every backend health in
   // parallel (fire-and-forget) so sleeping Ample apps are awake by
   // the time the user taps download. No speculative downloads.
@@ -879,9 +946,7 @@ export function createSearchChoice(deps) {
     let rec = null;
     const recT0 = Date.now();
     try {
-      const r = await backendPost(env, '/recognize-search', { url: mediaUrl }, 120000);
-      rec = await r.json().catch(() => null);
-      if (!r.ok || !rec || rec.ok !== true) rec = null;
+      rec = await backendRecognize(env, mediaUrl);
     } catch (e) { rec = null; }
     logStage('recognize', recT0, 'ok=' + (rec ? 1 : 0));
 
@@ -919,7 +984,7 @@ export function createSearchChoice(deps) {
         duration_ms: sentDurationMs || (rec.duration ? Math.round(Number(rec.duration) * 1000) : undefined),
         exact_version: true,
         version_hint: versionHint,
-        sources: ['spotify', 'ytmusic', 'soundcloud'],
+        sources: ['spotify', 'ytmusic', 'soundcloud', 'deezer', 'itunes'],
         limit: SEARCH_LIMIT
       }, 60000);
       search = await r.json().catch(() => null);
