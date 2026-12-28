@@ -733,6 +733,13 @@ export function createSearchChoice(deps) {
       return;
     }
 
+    const sentSecs = Number((draft.audio && draft.audio.duration) ||
+      (draft.video && draft.video.duration) || 0);
+    const sentDurationMs = sentSecs > 0 ? Math.round(sentSecs * 1000) : 0;
+    const versionHint = [
+      draft.audio && draft.audio.title, draft.audio && draft.audio.file_name,
+      draft.video && draft.video.file_name, draft.caption
+    ].filter(Boolean).join(' ').slice(0, 300);
     let search = null;
     const searchT0 = Date.now();
     try {
@@ -740,7 +747,13 @@ export function createSearchChoice(deps) {
         query: (title + ' ' + artist).trim(),
         title,
         artist,
-        duration_ms: rec.duration ? Math.round(Number(rec.duration) * 1000) : undefined,
+        // Sent media duration is the version fingerprint (sped/
+        // slowed/live differ from studio); recognized duration is
+        // only a fallback. Version markers may live in the sent
+        // file's own title/name/caption, not the recognized title.
+        duration_ms: sentDurationMs || (rec.duration ? Math.round(Number(rec.duration) * 1000) : undefined),
+        exact_version: true,
+        version_hint: versionHint,
         sources: ['spotify', 'ytmusic', 'soundcloud'],
         limit: SEARCH_LIMIT
       }, 60000);
