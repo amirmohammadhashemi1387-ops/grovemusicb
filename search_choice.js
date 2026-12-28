@@ -276,6 +276,16 @@ export function createSearchChoice(deps) {
   } = deps;
   const fetchFn = deps.fetchFn || ((...args) => fetch(...args));
   const now = deps.now || (() => Date.now());
+  // Long work (download / GET ALL / ZIP / recognition search) stays
+  // awaited in its webhook request: ctx.waitUntil has a short
+  // post-response lifetime cap and can kill a long download.
+  // Parallelism comes from Telegram instead — setWebhook uses
+  // max_connections=40 (worker.js), so later updates arrive on other
+  // connections while this request is still running. inFlight
+  // dedupes repeat taps of the same action in this isolate; a D1
+  // claim (below) covers other isolates/requests.
+  const inFlight = new Map();
+  const busyMarkups = new Map();
 
   // Valid user language only, or null. Lets callers fetch the language
   // in parallel with a session/draft read and still apply that
@@ -329,6 +339,28 @@ export function createSearchChoice(deps) {
     ).bind(newValue, key, oldValue).run();
     const changes = res && res.meta ? Number(res.meta.changes || 0) : 0;
     return changes > 0;
+  }
+
+  // Cross-isolate duplicate guard for one long action (same user +
+  // same callback data). INSERT ... DO NOTHING is the atomic claim;
+  // a stale claim (isolate killed mid-download) can be reclaimed via
+  // CAS after INFLIGHT_TTL_MS so retries are never blocked forever.
+  const INFLIGHT_TTL_MS = 15 * 60 * 1000;
+  async function claimInFlight(env, key) {
+    const dbKey = 'sc_inflight_' + hashKey(key);
+    try {
+      const res = await env.MY_DB.prepare(
+        'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING'
+      ).bind(dbKey, String(now())).run();
+      if (res && res.meta && Number(res.meta.changes || 0) > 0) return dbKey;
+      const old = await settingGet(env, dbKey).catch(() => null);
+      if (old != null && now() - Number(old || 0) > INFLIGHT_TTL_MS
+          && await settingCas(env, dbKey, old, String(now()))) return dbKey;
+      return null;
+    } catch (e) { return dbKey; /* fail open: in-memory guard still applies */ }
+  }
+  async function releaseInFlight(env, dbKey) {
+    if (dbKey) await settingDelete(env, dbKey);
   }
 
   async function flagEnabled(env) {
@@ -439,6 +471,97 @@ export function createSearchChoice(deps) {
     throw lastErr || new Error('no backend configured');
   }
 
+  // Hedged race for /download-result: primary starts immediately,
+  // second only if no success after 5s, third after another 5s
+  // (a fast failure launches the next at once). First verified 200
+  // with fully-read body wins; losers aborted, never sent. 409 only
+  // when ALL launched backends exact-fail.
+  async function backendDownloadRace(env, payload, timeoutMs) {
+    const { backends } = backendConfig(env);
+    if (backends.length === 1) {
+      const resp = await backendPost(env, '/download-result', payload, timeoutMs);
+      if (resp.ok) resp._bytes = await resp.arrayBuffer();
+      return resp;
+    }
+    const controllers = backends.map(() => new AbortController());
+    return await new Promise((resolve, reject) => {
+      const failures = []; const timers = [];
+      let done = false, launched = 0, settled = 0;
+      const finish = (fn, val) => {
+        if (done) return; done = true;
+        timers.forEach(clearTimeout);
+        controllers.forEach(c => { try { c.abort(); } catch (e) {} });
+        fn(val);
+      };
+      const launch = i => {
+        if (done || i >= backends.length || i < launched) return;
+        launched = i + 1;
+        if (i + 1 < backends.length) {
+          timers.push(setTimeout(() => launch(i + 1), 5000));
+        }
+        (async () => {
+          const b = backends[i];
+          try {
+            if (i > 0) {
+              try { await fetchFn(b.url + '/health',
+                { method: 'GET', signal: controllers[i].signal }); }
+              catch (e) { if (done) return; }
+            }
+            const timer = setTimeout(() => {
+              try { controllers[i].abort(); } catch (e) {} },
+              timeoutMs || 300000);
+            timers.push(timer);
+            let resp;
+            try {
+              resp = await fetchFn(b.url + '/download-result', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json',
+                  'X-Api-Key': b.key },
+                body: JSON.stringify(payload),
+                signal: controllers[i].signal });
+            } finally { clearTimeout(timer); }
+            if (done) { try { resp.body && resp.body.cancel(); } catch (e) {} return; }
+            if (resp.ok) {
+              resp._bytes = await resp.arrayBuffer();
+              if (!resp._bytes || !resp._bytes.byteLength) throw new Error('empty');
+              logStage('backend_race', Date.now(), 'winner=' + (i + 1));
+              finish(resolve, resp); return;
+            }
+            failures.push(resp);
+          } catch (e) {
+            if (done) return;
+            failures.push(e);
+          }
+          settled++;
+          if (settled < launched) return;
+          if (launched < backends.length) { launch(launched); return; }
+          const resps = failures.filter(f => f && typeof f.status === 'number');
+          const exact = resps.filter(f => f.status === 409);
+          if (exact.length === backends.length) finish(resolve, exact[0]);
+          else if (resps.length) finish(resolve,
+            resps.find(f => f.status !== 409) || resps[0]);
+          else finish(reject, failures[0] || new Error('no backend'));
+        })();
+      };
+      launch(0);
+    });
+  }
+
+  // Cache/wake warming: after a search, ping every backend health in
+  // parallel (fire-and-forget) so sleeping Ample apps are awake by
+  // the time the user taps download. No speculative downloads.
+  function warmBackends(env) {
+    try {
+      backendConfig(env).backends.forEach(b => {
+        const init = { method: 'GET' };
+        if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+          init.signal = AbortSignal.timeout(20000);
+        }
+        Promise.resolve(fetchFn(b.url + '/health', init)).catch(() => {});
+      });
+    } catch (e) {}
+  }
+
   // ---- Draft lifecycle -----------------------------------------------------
   async function loadDraft(env, draftId) {
     const raw = await settingGet(env, 'sc_draft_' + draftId);
@@ -506,7 +629,7 @@ export function createSearchChoice(deps) {
   // (mysongs_upload/playlist/version/...) / error -> false, previous
   // behaviour unchanged. Leftover sc_awaiting_query never blocks media:
   // cleared first. Forwarded channel media treated like direct media.
-  async function maybeInterceptMedia(m, origin, env, senderIsAdmin) {
+  async function maybeInterceptMedia(m, origin, env, senderIsAdmin, ctx) {
     try {
       if (!m || !m.chat) return false;
       const kind = m.audio ? 'audio' : (m.video || m.video_note) ? 'video' : null;
@@ -893,6 +1016,14 @@ export function createSearchChoice(deps) {
     if (draftLoaded) session.kind = draftLoaded.draft.kind;
     try {
       const kb = { inline_keyboard: resultsRows(session, resultsId, page, lang) };
+      // Paging while a download runs: the new page becomes the rows a
+      // later busy-restore must return to (not the pre-download page),
+      // and still-busy buttons stay «Downloading...» on the new page.
+      const busyState = busyMarkups.get(chatId + ':' + cq.message.message_id);
+      if (busyState && busyState.busy.size) {
+        busyState.rows = kb.inline_keyboard;
+        kb.inline_keyboard = renderBusyRows(busyState);
+      }
       if (cq.message && cq.message.photo) {
         await tgApi('editMessageCaption', {
           chat_id: chatId,
@@ -1045,7 +1176,7 @@ export function createSearchChoice(deps) {
     let resp;
     const backendT0 = Date.now();
     try {
-      resp = await backendPost(env, '/download-result',
+      resp = await backendDownloadRace(env,
         { result_id: snapshot.result_id, snapshot }, 300000);
     } catch (e) {
       logStage('download_backend', backendT0, 'ok=0');
@@ -1064,7 +1195,7 @@ export function createSearchChoice(deps) {
       return fail('dl_unavailable');
     }
     let bytes;
-    try { bytes = await resp.arrayBuffer(); }
+    try { bytes = resp._bytes || await resp.arrayBuffer(); }
     catch (e) {
       logStage('download_backend', backendT0, 'ok=0');
       await statusP;
@@ -1387,33 +1518,60 @@ export function createSearchChoice(deps) {
     return [[btn(str(lang).downloading_btn,
       { callback_data: 'sc:noop' }, 'success')]];
   }
+  // Busy-button state per message, shared by concurrent downloads
+  // from the same list: each download marks only its own button and
+  // restores only its own. (Before, every download captured the
+  // current rows and restored them wholesale, so a second download
+  // captured the first one's «Downloading...»/noop button and
+  // restored it permanently — other buttons looked dead.) Markup
+  // edits for one message are serialized on a promise chain.
+  function renderBusyRows(state) {
+    return state.rows.map(row => (Array.isArray(row) ? row : []).map(b => {
+      if (b && b.callback_data && state.busy.has(b.callback_data)) {
+        return Object.assign({}, b, {
+          text: state.labels.get(b.callback_data), callback_data: 'sc:noop' });
+      }
+      return b;
+    }));
+  }
+  function enqueueMarkupEdit(state, env) {
+    const rows = renderBusyRows(state);
+    state.chain = state.chain.then(() => tgApi('editMessageReplyMarkup', {
+      chat_id: state.chatId, message_id: state.messageId,
+      reply_markup: { inline_keyboard: rows }
+    }, env).catch(() => {}));
+    return state.chain;
+  }
   async function markButtonDownloading(cq, lang, env) {
     const msg = cq && cq.message;
     const rows = msg && msg.reply_markup && msg.reply_markup.inline_keyboard;
     if (!msg || !msg.chat || !msg.message_id || !Array.isArray(rows)
         || !cq.data) return async () => {};
-    let found = false;
-    const busy = rows.map(row => (Array.isArray(row) ? row : []).map(b => {
-      if (!found && b && b.callback_data === cq.data) {
-        found = true;
-        return Object.assign({}, b, {
-          text: str(lang).downloading_btn, callback_data: 'sc:noop' });
-      }
-      return b;
-    }));
-    if (!found) return async () => {};
-    const target = { chat_id: msg.chat.id, message_id: msg.message_id };
-    await tgApi('editMessageReplyMarkup', Object.assign({}, target,
-      { reply_markup: { inline_keyboard: busy } }), env).catch(() => {});
+    const key = msg.chat.id + ':' + msg.message_id;
+    let state = busyMarkups.get(key);
+    if (!state) {
+      state = { chatId: msg.chat.id, messageId: msg.message_id,
+        rows, busy: new Map(), labels: new Map(), chain: Promise.resolve() };
+      busyMarkups.set(key, state);
+    }
+    if (!state.rows.flat().some(b => b && b.callback_data === cq.data)
+        && !state.busy.has(cq.data)) return async () => {};
+    state.busy.set(cq.data, (state.busy.get(cq.data) || 0) + 1);
+    state.labels.set(cq.data, str(lang).downloading_btn);
+    await enqueueMarkupEdit(state, env);
     let restored = false;
     return async () => {
       if (restored) return;
       restored = true;
-      await tgApi('editMessageReplyMarkup', Object.assign({}, target,
-        { reply_markup: { inline_keyboard: rows } }), env).catch(() => {});
+      const left = (state.busy.get(cq.data) || 1) - 1;
+      if (left > 0) state.busy.set(cq.data, left);
+      else { state.busy.delete(cq.data); state.labels.delete(cq.data); }
+      await enqueueMarkupEdit(state, env);
+      if (!state.busy.size && busyMarkups.get(key) === state) {
+        busyMarkups.delete(key);
+      }
     };
   }
-
   async function doDownload(cq, resultsId, index, env, origin, opts) {
     const loaded = await loadResultsSession(cq, resultsId, env,
       opts && opts.knownLang);
@@ -1762,6 +1920,7 @@ export function createSearchChoice(deps) {
 
   async function backendJson(env, path, payload, timeoutMs) {
     const r = await backendPost(env, path, payload, timeoutMs || 60000);
+    if (path === '/search' && r.ok) warmBackends(env);
     const data = await r.json().catch(() => null);
     if (!r.ok || !data || data.ok !== true) return null;
     return data;
@@ -2127,7 +2286,7 @@ export function createSearchChoice(deps) {
   // cover card + audio delivered once to the private chat; the top
   // inline track message is removed / marked ✅, never turned into
   // a duplicate audio. Album/playlist/artist -> photo collection card.
-  async function handleChosenInlineResult(cir, origin, env) {
+  async function handleChosenInlineResult(cir, origin, env, ctx) {
     const userId = Number(cir && cir.from && cir.from.id);
     if (!userId) return;
     const parts = String((cir && cir.result_id) || '').split(':');
@@ -2178,7 +2337,7 @@ export function createSearchChoice(deps) {
   }
 
   // ---- Callback routing ('sc:' prefix, owner-only, always ack) -------------
-  async function handleCallback(cq, origin, env) {
+  async function handleCallbackInner(cq, origin, env) {
     const ack = (txt, alert) => tgApi('answerCallbackQuery', {
       callback_query_id: cq.id, text: txt, show_alert: !!alert
     }, env).catch(() => {});
@@ -2333,6 +2492,45 @@ export function createSearchChoice(deps) {
       await ack(str(resolveLang(probedLang, null)).error, true);
       return true;
     }
+  }
+
+  // Long actions: ack at once (stops the button spinner), then keep
+  // the work awaited in this webhook request — never ctx.waitUntil,
+  // whose post-response cap can kill long downloads. Other buttons
+  // still process concurrently because setWebhook max_connections=40
+  // lets Telegram deliver their updates on parallel connections.
+  // Repeat taps of the same action while it runs are acked and
+  // ignored (no duplicate file). ctx is accepted for call-site
+  // compatibility and deliberately unused for long work.
+  const LONG_ACTIONS = { dl: '⬇️', all: '⬇️', zip: '🗜', open: '', search: null };
+  async function handleCallback(cq, origin, env, ctx) {
+    const action = String((cq && cq.data) || '').split(':')[1];
+    if (!(action in LONG_ACTIONS)) return handleCallbackInner(cq, origin, env);
+    const key = Number(cq.from && cq.from.id) + '|' + String(cq.data || '');
+    const ackNow = (txt) => tgApi('answerCallbackQuery', {
+      callback_query_id: cq.id, text: txt, show_alert: false
+    }, env).catch(() => {});
+    if (inFlight.has(key)) { await ackNow('⬇️'); return true; }
+    // dl/all/zip/open ack generically inside too; acking here first
+    // stops the button spinner immediately (the inner ack then fails
+    // harmlessly). 'search' keeps its specific alerts, so no pre-ack.
+    const ackP = LONG_ACTIONS[action] !== null
+      ? ackNow(LONG_ACTIONS[action] || undefined) : null;
+    const work = (async () => {
+      const claim = await claimInFlight(env, key);
+      if (!claim) { // same action already running elsewhere
+        if (!ackP) await ackNow('⬇️');
+        return;
+      }
+      try { await handleCallbackInner(cq, origin, env); }
+      finally { await releaseInFlight(env, claim); }
+    })();
+    inFlight.set(key, work);
+    const done = Promise.all([ackP, work.catch(() => {})]).finally(() => {
+      if (inFlight.get(key) === work) inFlight.delete(key);
+    });
+    await done;
+    return true;
   }
 
   return { maybeInterceptMedia, maybeInterceptText, maybePromptSearch, handleCallback, handleInlineQuery, handleChosenInlineResult, flagEnabled };

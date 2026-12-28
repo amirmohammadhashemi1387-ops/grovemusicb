@@ -6372,7 +6372,7 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
   // accessing cq.message here crashed before sc: routing (Download /
   // View buttons on via messages silently did nothing).
   if (data.startsWith('sc:')) {
-    return searchChoice.handleCallback(cq, origin, env);
+    return searchChoice.handleCallback(cq, origin, env, ctx);
   }
   const chatId = (cq.message && cq.message.chat && cq.message.chat.id) || actorId;
   const msgId = cq.message ? cq.message.message_id : null;
@@ -7421,7 +7421,7 @@ export async function handleBotRequest(req, env, ctx = null) {
       }
 
       if (m.audio) {
-        if (await searchChoice.maybeInterceptMedia(m, origin, env, senderIsAdmin)) {
+        if (await searchChoice.maybeInterceptMedia(m, origin, env, senderIsAdmin, ctx)) {
           // Choice buttons sent; post/mini-app/search from the callback.
         } else if (!senderIsAdmin) {
           await handleMySongsIncomingAudio(m, env, origin);
@@ -7434,7 +7434,7 @@ export async function handleBotRequest(req, env, ctx = null) {
           }
         }
       } else if (m.video || m.video_note) {
-        if (await searchChoice.maybeInterceptMedia(m, origin, env, senderIsAdmin)) {
+        if (await searchChoice.maybeInterceptMedia(m, origin, env, senderIsAdmin, ctx)) {
           return new Response('OK', { status: 200 });
         }
         if (!senderIsAdmin) return new Response('OK', { status: 200 });
@@ -7454,7 +7454,7 @@ export async function handleBotRequest(req, env, ctx = null) {
         const docName = m.document.file_name || '';
         const isAudioDoc = isAcceptedMySongsAudio(m.document) || /^audio\//i.test(m.document.mime_type || '') || /\.(mp3|m4a|ogg|wav|flac|aac)$/i.test(docName);
         if (isAudioDoc && await searchChoice.maybeInterceptMedia(
-          { ...m, audio: m.document }, origin, env, senderIsAdmin)) {
+          { ...m, audio: m.document }, origin, env, senderIsAdmin, ctx)) {
           // Admin post/search choice (or user direct search) for
           // audio sent as document; version/playlist flows fall through.
         } else if (!senderIsAdmin) {
@@ -7495,7 +7495,7 @@ export async function handleBotRequest(req, env, ctx = null) {
     } else if (update.inline_query) {
       await searchChoice.handleInlineQuery(update.inline_query, origin, env);
     } else if (update.chosen_inline_result) {
-      await searchChoice.handleChosenInlineResult(update.chosen_inline_result, origin, env);
+      await searchChoice.handleChosenInlineResult(update.chosen_inline_result, origin, env, ctx);
     } else if (update.callback_query) {
       await handleCallbackQuery(update.callback_query, origin, env, ctx);
     } else if (update.chat_member) {
@@ -7695,7 +7695,7 @@ export async function ensureWebhookForCurrentToken(env) {
   const tokenHash = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
   let stored = '';
   try {
-    const row = await env.MY_DB.prepare("SELECT value FROM settings WHERE key='webhook_token_hash_v3'").first();
+    const row = await env.MY_DB.prepare("SELECT value FROM settings WHERE key='webhook_token_hash_v4'").first();
     stored = row && row.value ? String(row.value) : '';
   } catch (e) {}
   if (stored === tokenHash) return { unchanged: true };
@@ -7703,10 +7703,15 @@ export async function ensureWebhookForCurrentToken(env) {
     url: 'https://grovemusicb.numberpey1.workers.dev/',
     secret_token: env.TELEGRAM_WEBHOOK_SECRET || undefined,
     allowed_updates: ['message', 'channel_post', 'callback_query', 'inline_query', 'chosen_inline_result', 'chat_member', 'my_chat_member'],
+    // Long downloads stay awaited in their webhook request (waitUntil
+    // would cap them); 40 parallel connections let Telegram deliver
+    // other updates/buttons while a download is still running.
+    // webhook_token_hash_v4 forces one re-register with this setting.
+    max_connections: 40,
     drop_pending_updates: false,
   }, env);
   if (!res || res.ok !== true) throw new Error('setWebhook not ok');
-  await env.MY_DB.prepare("INSERT INTO settings(key,value) VALUES('webhook_token_hash_v3',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tokenHash).run();
+  await env.MY_DB.prepare("INSERT INTO settings(key,value) VALUES('webhook_token_hash_v4',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tokenHash).run();
   try {
     const info = await tgApi('getWebhookInfo', {}, env);
     const r = (info && info.result) || {};
