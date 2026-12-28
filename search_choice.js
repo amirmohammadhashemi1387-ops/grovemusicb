@@ -388,14 +388,14 @@ export function createSearchChoice(deps) {
     catch (e) { return false; }
   }
 
-  // Backend list, in failover order: Ample 1, Ample 2, Instabox,
-  // then Altare last (kept last even though it is updated now).
-  //   1. DOWNLOADER_API_URL_2 (default Ample 1) — key DOWNLOADER_API_KEY_2;
-  //      included only when its key is set or URL_2 was given explicitly.
-  //   2. DOWNLOADER_API_URL_3 (default Ample 2) — key DOWNLOADER_API_KEY_3;
-  //      included only when its key is set or URL_3 was given explicitly.
-  //   3. DOWNLOADER_API_URL_4 (default Instabox) — key DOWNLOADER_API_KEY_4;
+  // Backend list, in failover order: Instabox first (strongest),
+  // Ample 1, Ample 2, then Altare last.
+  //   1. DOWNLOADER_API_URL_4 (default Instabox) — key DOWNLOADER_API_KEY_4;
   //      included only when its key is set or URL_4 was given explicitly.
+  //   2. DOWNLOADER_API_URL_2 (default Ample 1) — key DOWNLOADER_API_KEY_2;
+  //      included only when its key is set or URL_2 was given explicitly.
+  //   3. DOWNLOADER_API_URL_3 (default Ample 2) — key DOWNLOADER_API_KEY_3;
+  //      included only when its key is set or URL_3 was given explicitly.
   //   4. DOWNLOADER_API_URLS (comma-separated) if set, else
   //      DOWNLOADER_API_URL / default Altare — key DOWNLOADER_API_KEY.
   // Extra URLs from DOWNLOADER_API_URLS reuse the secondary key.
@@ -412,16 +412,16 @@ export function createSearchChoice(deps) {
     const push = (url, k) => {
       if (url && !list.some(b => b.url === url)) list.push({ url, key: k });
     };
+    if (key4 || e.DOWNLOADER_API_URL_4) {
+      push(clean(e.DOWNLOADER_API_URL_4) || DEFAULT_BACKEND_URL_4,
+        key4 || key3 || key2 || key);
+    }
     if (key2 || e.DOWNLOADER_API_URL_2) {
       push(clean(e.DOWNLOADER_API_URL_2) || DEFAULT_BACKEND_URL_2, key2 || key);
     }
     if (key3 || e.DOWNLOADER_API_URL_3) {
       push(clean(e.DOWNLOADER_API_URL_3) || DEFAULT_BACKEND_URL_3,
         key3 || key2 || key);
-    }
-    if (key4 || e.DOWNLOADER_API_URL_4) {
-      push(clean(e.DOWNLOADER_API_URL_4) || DEFAULT_BACKEND_URL_4,
-        key4 || key3 || key2 || key);
     }
     if (listed.length) {
       listed.forEach((u, i) => push(u, i === 0 ? key : (key2 || key)));
@@ -489,24 +489,26 @@ export function createSearchChoice(deps) {
   // Hedged race for /download-result: primary starts immediately,
   // each next backend (2nd, 3rd, 4th) only if no success after
   // another 5s (a fast failure launches the next at once). First
-  // verified 200
-  // with fully-read body wins; losers aborted, never sent. 409 only
+  // verified 200 wins at headers (backend verifies exact match and
+  // embeds cover/lyrics before responding, so the body can stream
+  // straight to Telegram); losers aborted, never sent. 409 only
   // when ALL launched backends exact-fail.
   async function backendDownloadRace(env, payload, timeoutMs) {
     const { backends } = backendConfig(env);
     if (backends.length === 1) {
-      const resp = await backendPost(env, '/download-result', payload, timeoutMs);
-      if (resp.ok) resp._bytes = await resp.arrayBuffer();
-      return resp;
+      return await backendPost(env, '/download-result', payload, timeoutMs);
     }
     const controllers = backends.map(() => new AbortController());
     return await new Promise((resolve, reject) => {
       const failures = []; const timers = [];
       let done = false, launched = 0, settled = 0;
-      const finish = (fn, val) => {
+      const finish = (fn, val, winner) => {
         if (done) return; done = true;
         timers.forEach(clearTimeout);
-        controllers.forEach(c => { try { c.abort(); } catch (e) {} });
+        // Never abort the winner: its body streams to Telegram.
+        controllers.forEach((c, i) => {
+          if (i !== winner) { try { c.abort(); } catch (e) {} }
+        });
         fn(val);
       };
       const launch = i => {
@@ -539,10 +541,11 @@ export function createSearchChoice(deps) {
             } finally { clearTimeout(timer); }
             if (done) { try { resp.body && resp.body.cancel(); } catch (e) {} return; }
             if (resp.ok) {
-              resp._bytes = await resp.arrayBuffer();
-              if (!resp._bytes || !resp._bytes.byteLength) throw new Error('empty');
+              const len = Number(resp.headers && resp.headers.get
+                && resp.headers.get('content-length'));
+              if (len === 0) throw new Error('empty');
               logStage('backend_race', Date.now(), 'winner=' + (i + 1));
-              finish(resolve, resp); return;
+              finish(resolve, resp, i); return;
             }
             failures.push(resp);
           } catch (e) {
@@ -1214,12 +1217,25 @@ export function createSearchChoice(deps) {
       await statusP;
       return fail('dl_unavailable');
     }
-    let bytes;
-    try { bytes = resp._bytes || await resp.arrayBuffer(); }
-    catch (e) {
-      logStage('download_backend', backendT0, 'ok=0');
-      await statusP;
-      return fail('dl_no_service');
+    // Stream the verified file to Telegram without buffering it in
+    // the Worker: backend->Worker and Worker->Telegram transfers
+    // overlap. Only when the backend gave no usable body/length do
+    // we fall back to buffering (same file, same checks).
+    const size = Number(resp.headers && resp.headers.get
+      && resp.headers.get('content-length'));
+    let bytes = null;
+    if (!(resp.body && size > 0)) {
+      try { bytes = await resp.arrayBuffer(); }
+      catch (e) {
+        logStage('download_backend', backendT0, 'ok=0');
+        await statusP;
+        return fail('dl_no_service');
+      }
+      if (!bytes || !bytes.byteLength) {
+        logStage('download_backend', backendT0, 'ok=0');
+        await statusP;
+        return fail('dl_no_service');
+      }
     }
     logStage('download_backend', backendT0, 'ok=1');
     const extRaw = String((resp.headers && resp.headers.get &&
@@ -1227,7 +1243,8 @@ export function createSearchChoice(deps) {
     const ext = ['mp3','m4a','mp4','flac','ogg','opus','webm','wav'].includes(extRaw) ? extRaw : 'mp3';
     const mime = { mp3:'audio/mpeg', m4a:'audio/mp4', mp4:'audio/mp4', flac:'audio/flac',
       ogg:'audio/ogg', opus:'audio/ogg', webm:'audio/webm', wav:'audio/wav' }[ext];
-    const blob = new Blob([bytes], { type: mime });
+    const blob = bytes ? new Blob([bytes], { type: mime })
+      : { stream: resp.body, size, type: mime };
     const filename = ([snapshot.artist, snapshot.title].filter(Boolean).join(' - ')
       || 'song').replace(/[\\/:*?"<>|]/g, '').slice(0, 80) + '.' + ext;
     const coverWaitT0 = Date.now();

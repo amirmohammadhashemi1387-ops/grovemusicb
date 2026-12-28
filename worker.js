@@ -699,8 +699,66 @@ async function tgApi(m, p, env) {
 }
 
 async function tgApiForm(m, fields, fileField, blob, filename, env, extraFiles) {
-  const f = new FormData();
   const payload = applyActiveChatTopic(m, fields);
+  // Streaming file ({stream,size,type}): build multipart manually so
+  // the file flows backend -> Worker -> Telegram without buffering.
+  if (blob && blob.stream) {
+    const boundary = '----grove' + Math.random().toString(36).slice(2)
+      + Date.now().toString(36);
+    const enc = new TextEncoder();
+    const esc = v => String(v).replace(/["\r\n]/g, '');
+    let head = '';
+    for (const [k, v] of Object.entries(payload)) {
+      head += '--' + boundary + '\r\nContent-Disposition: form-data; name="'
+        + esc(k) + '"\r\n\r\n' + String(v) + '\r\n';
+    }
+    head += '--' + boundary + '\r\nContent-Disposition: form-data; name="'
+      + esc(fileField) + '"; filename="' + esc(filename)
+      + '"\r\nContent-Type: ' + (blob.type || 'application/octet-stream')
+      + '\r\n\r\n';
+    const seq = [{ bytes: enc.encode(head) }, { stream: blob.stream }];
+    let total = seq[0].bytes.byteLength + Number(blob.size || 0);
+    if (extraFiles) {
+      for (const [k, v] of Object.entries(extraFiles)) {
+        if (v && v.blob) {
+          const ph = enc.encode('\r\n--' + boundary
+            + '\r\nContent-Disposition: form-data; name="' + esc(k)
+            + '"; filename="' + esc(v.filename || k)
+            + '"\r\nContent-Type: ' + (v.blob.type || 'application/octet-stream')
+            + '\r\n\r\n');
+          seq.push({ bytes: ph }, { stream: v.blob.stream() });
+          total += ph.byteLength + v.blob.size;
+        }
+      }
+    }
+    const tail = enc.encode('\r\n--' + boundary + '--\r\n');
+    seq.push({ bytes: tail });
+    total += tail.byteLength;
+    let stage = 0, reader = null;
+    const body = new ReadableStream({
+      async pull(controller) {
+        try {
+          while (stage < seq.length) {
+            const item = seq[stage];
+            if (item.bytes) { stage++; controller.enqueue(item.bytes); return; }
+            if (!reader) reader = item.stream.getReader();
+            const { done, value } = await reader.read();
+            if (!done) { controller.enqueue(value); return; }
+            reader = null; stage++;
+          }
+          controller.close();
+        } catch (e) { controller.error(e); }
+      }
+    });
+    const headers = { 'Content-Type': 'multipart/form-data; boundary=' + boundary };
+    if (Number(blob.size) > 0) headers['Content-Length'] = String(total);
+    const r = await fetch('https://api.telegram.org/bot' + cfg(env).BOT_TOKEN
+      + '/' + m, { method: 'POST', headers, body, duplex: 'half' });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.description || m + ' failed');
+    return d;
+  }
+  const f = new FormData();
   for (const [k, v] of Object.entries(payload)) f.append(k, String(v));
   f.append(fileField, blob, filename);
   // Optional extra file parts (e.g. sendAudio thumbnail via
