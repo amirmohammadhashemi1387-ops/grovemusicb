@@ -3980,21 +3980,36 @@ async function findArtworkFallback(a, t) {
   return null;
 }
 
-async function sendCoverPhoto(chatId, a, t, artUrl, caption, env, replyTo) {
+export async function sendCoverPhoto(chatId, a, t, artUrl, caption, env, replyTo) {
   const fb = await findArtworkFallback(a, t);
   const ph = 'https://placehold.co/600x600/171026/e879f9/png?text=' + encodeURIComponent(String(t || 'Grove').slice(0, 40));
   for (const u of [artUrl, fb, ph].filter(Boolean)) {
+    const params = { chat_id: String(chatId), caption, parse_mode: 'HTML' };
+    if (replyTo) params.reply_to_message_id = replyTo;
+    // Telegram fetches the cover itself first; this keeps the original
+    // photo+caption post even when the Worker cannot fetch the image.
+    try {
+      const r = await tgApi('sendPhoto', Object.assign({ photo: u }, params), env);
+      return r.result.message_id;
+    } catch (e) {
+      console.warn('Cover sendPhoto by URL failed:', e && e.message ? e.message : e);
+    }
     const b = await fetchImageBlob(u);
     if (!b) continue;
     try {
-      const params = { chat_id: String(chatId), caption, parse_mode: 'HTML' };
-      if (replyTo) params.reply_to_message_id = replyTo;
-      const r = await tgApiForm('sendPhoto', params, 'photo', b, 'cover.jpg', env);
+      const ext = /png/i.test(b.type || '') ? 'png' : /webp/i.test(b.type || '') ? 'webp' : 'jpg';
+      const r = await tgApiForm('sendPhoto', params, 'photo', b, 'cover.' + ext, env);
       return r.result.message_id;
-    } catch (e) {}
+    } catch (e) {
+      console.warn('Cover sendPhoto upload failed:', e && e.message ? e.message : e);
+    }
   }
   try {
-    const params = { chat_id: chatId, text: caption, parse_mode: 'HTML' };
+    const params = {
+      chat_id: chatId, text: caption, parse_mode: 'HTML',
+      disable_web_page_preview: true,
+      link_preview_options: { is_disabled: true }
+    };
     if (replyTo) params.reply_to_message_id = replyTo;
     const r = await tgApi('sendMessage', params, env);
     return r.result.message_id;
