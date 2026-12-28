@@ -1328,7 +1328,13 @@ export function createSearchChoice(deps) {
               ? upgradeCoverUrl(snapshot.cover_url) : undefined
           }, env);
           logStage('upload', upT0, 'via=url');
-        } catch (e) { sent = null; }
+        } catch (e) {
+          // Hi-res thumbnail often exceeds Telegram's 200KB limit:
+          // retry same URL without thumbnail before consuming fallback.
+          try { sent = await tgApi('sendAudio', { chat_id: chatId, audio: fileUrl,
+            title: snapshot.title || undefined, performer: snapshot.artist || undefined, duration }, env); }
+          catch (e2) { sent = null; }
+        }
       }
       if (!sent) {
         // Fallback: stream the same temp file through the Worker.
@@ -2271,7 +2277,7 @@ export function createSearchChoice(deps) {
     const userId = Number(iq.from && iq.from.id);
     const { type, query } = parseInlineQuery(iq.query);
     const answer = (results, extra) => tgApi('answerInlineQuery', Object.assign({
-      inline_query_id: iq.id, results, cache_time: 30, is_personal: true
+      inline_query_id: iq.id, results, cache_time: 300, is_personal: true
     }, extra || {}), env).catch(() => {});
     try {
       // Deterministic session id per user+type+query within a
@@ -2316,7 +2322,7 @@ export function createSearchChoice(deps) {
       try {
         if (cachedRaw) {
           const parsed = JSON.parse(cachedRaw);
-          if (now() - Number(parsed.at || 0) < 5 * 60 * 1000) {
+          if (now() - Number(parsed.at || 0) < 30 * 60 * 1000) {
             data = parsed.data;
             cacheHit = !!data;
           }
@@ -2327,7 +2333,7 @@ export function createSearchChoice(deps) {
         const backendT0 = Date.now();
         if (type === 'track') {
           data = await backendJson(env, '/search', {
-            query, sources: ['spotify', 'ytmusic', 'soundcloud'], limit: SEARCH_LIMIT
+            query, sources: ['spotify','ytmusic','soundcloud','deezer','itunes'], limit: 20, fast: true
           });
         } else {
           data = await backendJson(env, CATALOG[type].search,
