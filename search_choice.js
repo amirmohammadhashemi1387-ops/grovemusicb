@@ -829,10 +829,29 @@ export function createSearchChoice(deps) {
 
   // Cover art for sendAudio thumbnail: https only, jpeg/png, <=2MB.
   // Any failure returns null and the audio is sent without a cover.
+
+  // Largest known cover variant; original kept as fallback.
+  function upgradeCoverUrl(url) {
+    let u = String(url || '');
+    if (!u.startsWith('https://')) return u;
+    u = u.replace(/\/\d+x\d+bb\./, '/1200x1200bb.');
+    u = u.replace(/-(large|t300x300|badge|small|tiny|mini|stream)\.(jpg|png)/, '-t500x500.$2');
+    u = u.replace(/=w\d+-h\d+[^?]*/, '=w1200-h1200-l90-rj');
+    u = u.replace(/=s\d+[^?]*/, '=s1200');
+    u = u.replace(/\/vi\/([A-Za-z0-9_-]{11})\/(hq|mq|sd|default)[^/]*\.jpg/, '/vi/$1/maxresdefault.jpg');
+    return u;
+  }
+
   async function fetchCover(coverUrl) {
     const coverT0 = Date.now();
     try {
-      const url = String(coverUrl || '');
+      const candidates = [upgradeCoverUrl(coverUrl), String(coverUrl || '')].filter((v,i,a)=>v&&a.indexOf(v)===i);
+      for (const url of candidates) { try { const got = await fetchCoverOnce(url, coverT0); if (got) return got; } catch(e){} }
+      logStage('cover_fetch', coverT0, 'have=0'); return null;
+    } catch(e){ logStage('cover_fetch', coverT0, 'have=0'); return null; }
+  }
+  async function fetchCoverOnce(url, coverT0) {
+    try {
       if (!url.startsWith('https://')) { logStage('cover_fetch', coverT0, 'have=0'); return null; }
       const init = {};
       if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
@@ -1102,7 +1121,7 @@ export function createSearchChoice(deps) {
       const artist = String(snapshot.artist || 'Unknown Artist');
       const album = String(snapshot.album || '');
       const genre = String(snapshot.genre || '');
-      const artwork = String(snapshot.cover_url || '');
+      const artwork = upgradeCoverUrl(snapshot.cover_url);
       if (saveSongToIndex) {
         const id = await saveSongToIndex(String(fileId), title, artist,
           null, env, album, genre, artwork,
@@ -1192,7 +1211,7 @@ export function createSearchChoice(deps) {
       const kb = appUrl && appUrl.startsWith('https://')
         ? { inline_keyboard: [[btn(L.play_mini, { web_app: { url: appUrl } }, 'primary')]] }
         : undefined;
-      const cover = String(snapshot.cover_url || '');
+      const cover = upgradeCoverUrl(snapshot.cover_url);
       let sentMsg = null;
       if (cover.startsWith('https://')) {
         try {
@@ -1729,7 +1748,7 @@ export function createSearchChoice(deps) {
       header: caption, results, lang, collection
     };
     const kb = { inline_keyboard: resultsRows(session, resultsId, 0, lang) };
-    const cover = String(item.cover_url || '');
+    const cover = upgradeCoverUrl(item.cover_url);
     if (cover.startsWith('https://')) {
       try {
         await tgApi('sendPhoto', {
@@ -1955,7 +1974,9 @@ export function createSearchChoice(deps) {
           'cache=' + (cacheHit ? 1 : 0) + ' session_reuse=' + (reuse ? 1 : 0));
         return answer(items.map((res, i) => inlineArticle(
           't:' + sessionId + ':' + i, res.title || '🎵',
-          'Artist: ' + (res.artist || '-') + '\nAlbum: ' + (res.album || '-'),
+          'Artist: ' + (res.artist || '-')
+            + (fmtDuration(res.duration_ms)
+              ? '\n⏱ ' + fmtDuration(res.duration_ms) : ''),
           res.cover_url,
           '🎵 <b>' + escapeHtml([res.artist, res.title].filter(Boolean).join(' - ')) + '</b>'
             + (res.album ? '\n💿 ' + escapeHtml(res.album) : ''),
