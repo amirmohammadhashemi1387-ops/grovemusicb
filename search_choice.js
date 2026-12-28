@@ -30,6 +30,9 @@ const DEFAULT_BACKEND_URL = 'https://dl.grovemusic.kdns.fr';
 // only used when their key is set (or URL given explicitly).
 const DEFAULT_BACKEND_URL_2 = 'https://uzuzgbkt4def.ample.run';
 const DEFAULT_BACKEND_URL_3 = 'https://qtb2yf8rq5jn.ample.run';
+// Instabox auto-pauses after 30 idle minutes; a health ping wakes it.
+const DEFAULT_BACKEND_URL_4 =
+  'https://3000-agrlytmpstk6pmvyq4pl3tcsmy.instabox.tech';
 
 const SOURCE_LABEL = {
   spotify: '🟢 Spotify',
@@ -385,15 +388,15 @@ export function createSearchChoice(deps) {
     catch (e) { return false; }
   }
 
-  // Backend list, in failover order: Ample 1, Ample 2, then Altare
-  // last. Altare runs an older backend (no embedded lyrics / cover
-  // date), so it is only a fallback until it is updated; the Ample
-  // backends carry the current feature set.
+  // Backend list, in failover order: Ample 1, Ample 2, Instabox,
+  // then Altare last (kept last even though it is updated now).
   //   1. DOWNLOADER_API_URL_2 (default Ample 1) — key DOWNLOADER_API_KEY_2;
   //      included only when its key is set or URL_2 was given explicitly.
   //   2. DOWNLOADER_API_URL_3 (default Ample 2) — key DOWNLOADER_API_KEY_3;
   //      included only when its key is set or URL_3 was given explicitly.
-  //   3. DOWNLOADER_API_URLS (comma-separated) if set, else
+  //   3. DOWNLOADER_API_URL_4 (default Instabox) — key DOWNLOADER_API_KEY_4;
+  //      included only when its key is set or URL_4 was given explicitly.
+  //   4. DOWNLOADER_API_URLS (comma-separated) if set, else
   //      DOWNLOADER_API_URL / default Altare — key DOWNLOADER_API_KEY.
   // Extra URLs from DOWNLOADER_API_URLS reuse the secondary key.
   function backendList(env) {
@@ -402,6 +405,7 @@ export function createSearchChoice(deps) {
     const key = String(e.DOWNLOADER_API_KEY || '');
     const key2 = String(e.DOWNLOADER_API_KEY_2 || '');
     const key3 = String(e.DOWNLOADER_API_KEY_3 || '');
+    const key4 = String(e.DOWNLOADER_API_KEY_4 || '');
     const listed = String(e.DOWNLOADER_API_URLS || '')
       .split(',').map(clean).filter(Boolean);
     const list = [];
@@ -414,6 +418,10 @@ export function createSearchChoice(deps) {
     if (key3 || e.DOWNLOADER_API_URL_3) {
       push(clean(e.DOWNLOADER_API_URL_3) || DEFAULT_BACKEND_URL_3,
         key3 || key2 || key);
+    }
+    if (key4 || e.DOWNLOADER_API_URL_4) {
+      push(clean(e.DOWNLOADER_API_URL_4) || DEFAULT_BACKEND_URL_4,
+        key4 || key3 || key2 || key);
     }
     if (listed.length) {
       listed.forEach((u, i) => push(u, i === 0 ? key : (key2 || key)));
@@ -444,7 +452,8 @@ export function createSearchChoice(deps) {
     let lastResp = null;
     for (let i = 0; i < backends.length; i++) {
       const b = backends[i];
-      if (i > 0 || b.url.includes('.ample.run')) {
+      if (i > 0 || b.url.includes('.ample.run')
+          || b.url.includes('.instabox.tech')) {
         try {
           const ping = { method: 'GET' };
           if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
@@ -478,8 +487,9 @@ export function createSearchChoice(deps) {
   }
 
   // Hedged race for /download-result: primary starts immediately,
-  // second only if no success after 5s, third after another 5s
-  // (a fast failure launches the next at once). First verified 200
+  // each next backend (2nd, 3rd, 4th) only if no success after
+  // another 5s (a fast failure launches the next at once). First
+  // verified 200
   // with fully-read body wins; losers aborted, never sent. 409 only
   // when ALL launched backends exact-fail.
   async function backendDownloadRace(env, payload, timeoutMs) {
@@ -508,7 +518,8 @@ export function createSearchChoice(deps) {
         (async () => {
           const b = backends[i];
           try {
-            if (i > 0 || b.url.includes('.ample.run')) {
+            if (i > 0 || b.url.includes('.ample.run')
+          || b.url.includes('.instabox.tech')) {
               try { await fetchFn(b.url + '/health',
                 { method: 'GET', signal: controllers[i].signal }); }
               catch (e) { if (done) return; }
