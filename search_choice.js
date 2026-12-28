@@ -26,9 +26,10 @@ const SEARCH_COOLDOWN_MS = 20 * 1000; // non-admins only
 const RESULTS_PAGE_SIZE = 8;
 const SEARCH_LIMIT = 24;
 const DEFAULT_BACKEND_URL = 'https://dl.grovemusic.kdns.fr';
-// Secondary (Ample) sleeps when idle and wakes on first request; only
-// used when DOWNLOADER_API_KEY_2 is set (or URL_2 given explicitly).
+// Secondary/tertiary (Ample) sleep when idle and wake on first request;
+// only used when their key is set (or URL given explicitly).
 const DEFAULT_BACKEND_URL_2 = 'https://uzuzgbkt4def.ample.run';
+const DEFAULT_BACKEND_URL_3 = 'https://qtb2yf8rq5jn.ample.run';
 
 const SOURCE_LABEL = {
   spotify: '🟢 Spotify',
@@ -352,14 +353,17 @@ export function createSearchChoice(deps) {
   // Backend list, in failover order:
   //   1. DOWNLOADER_API_URLS (comma-separated) if set, else
   //      DOWNLOADER_API_URL / default Altare — key DOWNLOADER_API_KEY.
-  //   2. DOWNLOADER_API_URL_2 (default Ample) — key DOWNLOADER_API_KEY_2;
+  //   2. DOWNLOADER_API_URL_2 (default Ample 1) — key DOWNLOADER_API_KEY_2;
   //      included only when its key is set or URL_2 was given explicitly.
+  //   3. DOWNLOADER_API_URL_3 (default Ample 2) — key DOWNLOADER_API_KEY_3;
+  //      included only when its key is set or URL_3 was given explicitly.
   // Extra URLs from DOWNLOADER_API_URLS reuse the secondary key.
   function backendList(env) {
     const e = env || {};
     const clean = u => String(u || '').trim().replace(/\/+$/, '');
     const key = String(e.DOWNLOADER_API_KEY || '');
     const key2 = String(e.DOWNLOADER_API_KEY_2 || '');
+    const key3 = String(e.DOWNLOADER_API_KEY_3 || '');
     const listed = String(e.DOWNLOADER_API_URLS || '')
       .split(',').map(clean).filter(Boolean);
     const list = [];
@@ -374,6 +378,10 @@ export function createSearchChoice(deps) {
     if (key2 || e.DOWNLOADER_API_URL_2) {
       push(clean(e.DOWNLOADER_API_URL_2) || DEFAULT_BACKEND_URL_2, key2 || key);
     }
+    if (key3 || e.DOWNLOADER_API_URL_3) {
+      push(clean(e.DOWNLOADER_API_URL_3) || DEFAULT_BACKEND_URL_3,
+        key3 || key2 || key);
+    }
     return list;
   }
 
@@ -381,7 +389,7 @@ export function createSearchChoice(deps) {
     const list = backendList(env);
     const first = list[0] || { url: DEFAULT_BACKEND_URL, key: '' };
     // key = any configured key, so "not configured" checks pass when
-    // only the secondary is set up.
+    // only a fallback backend is set up.
     const anyKey = (list.find(b => b.key) || {}).key || '';
     return { url: first.url, key: anyKey, backends: list };
   }
