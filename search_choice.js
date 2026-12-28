@@ -46,7 +46,7 @@ const SOURCE_LABEL = {
 // Feature texts follow the user's bot language (getUserLang).
 const STR = {
   fa: {
-    post_channel: '📣 پست در کانال', search: '🔍 جستجوی آهنگ', search_fast: '⚡ سریع', search_exact: '🎯 دقیق', recognizing_exact: '🎯 در حال شناسایی دقیق نسخه…', exact_header: v => '🎯 نسخه دقیق' + (v ? ' (' + v + ')' : '') + '؛ فقط همون نسخه فرستاده می‌شه:',
+    post_channel: '📣 پست در کانال', search: '🔍 جستجوی آهنگ', search_fast: '⚡ سریع', search_exact: '🎯 دقیق', search_both: '⚡🎯 هر دو', recognizing_both: '⚡🎯 در حال شناسایی سریع و دقیق…', both_header: '⚡🎯 نتایج سریع و دقیق (دقیق اول):', recognizing_exact: '🎯 در حال شناسایی دقیق نسخه…', exact_header: v => '🎯 نسخه دقیق' + (v ? ' (' + v + ')' : '') + '؛ فقط همون نسخه فرستاده می‌شه:',
     add_miniapp: '➕ افزودن به مینی‌اپ', prev_page: '⬅️ قبلی', next_page: 'بعدی ➡️',
     got_video: '🎬 ویدیو دریافت شد. چیکار کنم؟',
     got_audio: '🎵 فایل صوتی دریافت شد. چیکار کنم؟',
@@ -93,7 +93,7 @@ const STR = {
     error: '⚠️ خطا پیش اومد.'
   },
   en: {
-    post_channel: '📣 Post to channel', search: '🔍 Search song', search_fast: '⚡ Fast', search_exact: '🎯 Exact', recognizing_exact: '🎯 Identifying the exact version…', exact_header: v => '🎯 Exact version' + (v ? ' (' + v + ')' : '') + '; only that version will be sent:',
+    post_channel: '📣 Post to channel', search: '🔍 Search song', search_fast: '⚡ Fast', search_exact: '🎯 Exact', search_both: '⚡🎯 Both', recognizing_both: '⚡🎯 Identifying fast and exact…', both_header: '⚡🎯 Fast + exact results (exact first):', recognizing_exact: '🎯 Identifying the exact version…', exact_header: v => '🎯 Exact version' + (v ? ' (' + v + ')' : '') + '; only that version will be sent:',
     add_miniapp: '➕ Add to mini app', prev_page: '⬅️ Previous', next_page: 'Next ➡️',
     got_video: '🎬 Video received. What should I do?',
     got_audio: '🎵 Audio received. What should I do?',
@@ -140,7 +140,7 @@ const STR = {
     error: '⚠️ Something went wrong.'
   },
   ru: {
-    post_channel: '📣 Опубликовать в канале', search: '🔍 Найти песню', search_fast: '⚡ Быстро', search_exact: '🎯 Точно', recognizing_exact: '🎯 Определяю точную версию…', exact_header: v => '🎯 Точная версия' + (v ? ' (' + v + ')' : '') + '; будет отправлена только она:',
+    post_channel: '📣 Опубликовать в канале', search: '🔍 Найти песню', search_fast: '⚡ Быстро', search_exact: '🎯 Точно', search_both: '⚡🎯 Оба', recognizing_both: '⚡🎯 Быстрое и точное распознавание…', both_header: '⚡🎯 Быстрые и точные результаты (точные первыми):', recognizing_exact: '🎯 Определяю точную версию…', exact_header: v => '🎯 Точная версия' + (v ? ' (' + v + ')' : '') + '; будет отправлена только она:',
     add_miniapp: '➕ Добавить в мини-приложение', prev_page: '⬅️ Назад', next_page: 'Вперёд ➡️',
     got_video: '🎬 Видео получено. Что сделать?',
     got_audio: '🎵 Аудио получено. Что сделать?',
@@ -187,7 +187,7 @@ const STR = {
     error: '⚠️ Что-то пошло не так.'
   },
   ar: {
-    post_channel: '📣 نشر في القناة', search: '🔍 بحث عن الأغنية', search_fast: '⚡ سريع', search_exact: '🎯 دقيق', recognizing_exact: '🎯 جارٍ التعرف على النسخة الدقيقة…', exact_header: v => '🎯 النسخة الدقيقة' + (v ? ' (' + v + ')' : '') + '؛ ستُرسل هذه النسخة فقط:',
+    post_channel: '📣 نشر في القناة', search: '🔍 بحث عن الأغنية', search_fast: '⚡ سريع', search_exact: '🎯 دقيق', search_both: '⚡🎯 كلاهما', recognizing_both: '⚡🎯 جارٍ التعرف السريع والدقيق…', both_header: '⚡🎯 نتائج سريعة ودقيقة (الدقيقة أولاً):', recognizing_exact: '🎯 جارٍ التعرف على النسخة الدقيقة…', exact_header: v => '🎯 النسخة الدقيقة' + (v ? ' (' + v + ')' : '') + '؛ ستُرسل هذه النسخة فقط:',
     add_miniapp: '➕ إضافة إلى التطبيق المصغّر', prev_page: '⬅️ السابق', next_page: 'التالي ➡️',
     got_video: '🎬 تم استلام الفيديو. ماذا أفعل؟',
     got_audio: '🎵 تم استلام الصوت. ماذا أفعل؟',
@@ -719,11 +719,34 @@ export function createSearchChoice(deps) {
     return ok ? next : null;
   }
 
-  async function resetDraftPending(env, draftId) {
+  // Fast and Exact are independent: tapping one never locks the
+  // other. Each mode may start once per draft (double-tap guard);
+  // status stays pending so the other button remains usable.
+  async function claimSearchMode(env, draftId, mode, preloaded) {
+    let loaded = preloaded !== undefined ? preloaded : await loadDraft(env, draftId);
+    for (let i = 0; i < 5; i++) {
+      if (!loaded) return null;
+      const { raw, draft } = loaded;
+      if (now() - Number(draft.createdAt || 0) > DRAFT_TTL_MS) {
+        await settingDelete(env, 'sc_draft_' + draftId); return null;
+      }
+      const started = Array.isArray(draft.modes_started) ? draft.modes_started : [];
+      if (started.includes(mode)) return null;
+      if (draft.status !== 'pending' && draft.status !== 'search' && draft.status !== 'exact') return null;
+      const next = Object.assign({}, draft, { status: 'pending', modes_started: started.concat(mode) });
+      if (await settingCas(env, 'sc_draft_' + draftId, raw, JSON.stringify(next))) return next;
+      loaded = await loadDraft(env, draftId);
+    }
+    return null;
+  }
+
+  async function resetDraftPending(env, draftId, mode) {
     const loaded = await loadDraft(env, draftId);
     if (!loaded) return false;
     if (now() - Number(loaded.draft.createdAt || 0) > DRAFT_TTL_MS) return false;
-    const next = Object.assign({}, loaded.draft, { status: 'pending' });
+    const started = (Array.isArray(loaded.draft.modes_started) ? loaded.draft.modes_started : [])
+      .filter(m => m !== mode);
+    const next = Object.assign({}, loaded.draft, { status: 'pending', modes_started: started });
     return settingCas(env, 'sc_draft_' + draftId, loaded.raw, JSON.stringify(next));
   }
 
@@ -933,9 +956,9 @@ export function createSearchChoice(deps) {
   }
 
   // ---- «جستجوی آهنگ»: recognize -> search -> result buttons -----------------
-  async function offerPostAgain(env, draft, draftId, text, knownLang) {
+  async function offerPostAgain(env, draft, draftId, text, knownLang, mode) {
     const [, lang] = await Promise.all([
-      resetDraftPending(env, draftId),
+      resetDraftPending(env, draftId, mode),
       langOf(draft.chatId, env, draft.lang, knownLang)
     ]);
     const L = str(lang);
@@ -951,14 +974,14 @@ export function createSearchChoice(deps) {
   }
 
   async function doSearch(draft, draftId, origin, env, knownLang, mode) {
-    mode = mode === 'exact' ? 'exact' : 'fast';
+    mode = (mode === 'exact' || mode === 'both') ? mode : 'fast';
     const chatId = draft.chatId;
     const lang = await langOf(chatId, env, draft.lang, knownLang);
     const L = str(lang);
     const { key } = backendConfig(env);
     if (!key) {
       await offerPostAgain(env, draft, draftId,
-        L.not_configured, knownLang);
+        L.not_configured, knownLang, mode);
       return;
     }
     const exp = Math.floor(now() / 1000) + 600;
@@ -966,30 +989,38 @@ export function createSearchChoice(deps) {
     // recognition itself still waits for both, and search still waits
     // for the recognition result (no speculative backend quota use).
     const [, token] = await Promise.all([
-      tgApi('sendMessage', { chat_id: chatId, text: mode === 'exact' ? L.recognizing_exact : L.recognizing }, env),
+      tgApi('sendMessage', { chat_id: chatId, text: mode === 'exact' ? L.recognizing_exact : mode === 'both' ? L.recognizing_both : L.recognizing }, env),
       signAudioStreamToken(draft.fileId, 'worker_shazam', exp,
         env && env.BOT_TOKEN)
     ]);
     const mediaUrl = origin + '/audio/' + encodeURIComponent(draft.fileId) +
       (token ? ('?st=' + encodeURIComponent(token) + '&exp=' + exp + '&suid=worker_shazam') : '');
 
-    let rec = null;
+    let rec = null, recFast = null, recExact = null;
     const recT0 = Date.now();
     try {
-      rec = await backendRecognize(env, mediaUrl, mode);
+      if (mode === 'both') {
+        [recFast, recExact] = await Promise.all([
+          backendRecognize(env, mediaUrl, 'fast').catch(() => null),
+          backendRecognize(env, mediaUrl, 'exact').catch(() => null)
+        ]);
+        rec = (recExact && recExact.found && recExact.title) ? recExact : recFast;
+      } else {
+        rec = await backendRecognize(env, mediaUrl, mode);
+      }
     } catch (e) { rec = null; }
     logStage('recognize', recT0, 'ok=' + (rec ? 1 : 0));
 
     if (!rec) {
       await offerPostAgain(env, draft, draftId,
-        L.recognize_failed, knownLang);
+        L.recognize_failed, knownLang, mode);
       return;
     }
     const title = String(rec.title || '').trim();
     const artist = String(rec.artist || '').trim();
     if (!rec.found || !title) {
       await offerPostAgain(env, draft, draftId,
-        L.not_found, knownLang);
+        L.not_found, knownLang, mode);
       return;
     }
 
@@ -1000,42 +1031,57 @@ export function createSearchChoice(deps) {
       draft.audio && draft.audio.title, draft.audio && draft.audio.file_name,
       draft.video && draft.video.file_name, draft.caption
     ].filter(Boolean).join(' ').slice(0, 300);
-    let search = null;
+    const runSearch = async (m, r0) => {
+      if (!r0 || !r0.found || !String(r0.title || '').trim()) return null;
+      const t = String(r0.title).trim(), a = String(r0.artist || '').trim();
+      try {
+        const r = await backendPost(env, '/search', {
+          query: (t + ' ' + a).trim(), title: t, artist: a,
+          duration_ms: sentDurationMs || (r0.duration ? Math.round(Number(r0.duration) * 1000) : undefined),
+          exact_version: m === 'exact', exact_mode: m === 'exact', fast: m === 'fast',
+          baseline_duration_ms: r0.duration ? Math.round(Number(r0.duration) * 1000) : undefined,
+          version_hint: versionHint,
+          sources: ['spotify', 'ytmusic', 'soundcloud', 'deezer', 'itunes'],
+          limit: m === 'exact' ? 30 : SEARCH_LIMIT
+        }, 60000);
+        const j = await r.json().catch(() => null);
+        return (r.ok && j && j.ok === true) ? j : null;
+      } catch (e) { return null; }
+    };
     const searchT0 = Date.now();
-    try {
-      const r = await backendPost(env, '/search', {
-        query: (title + ' ' + artist).trim(),
-        title,
-        artist,
-        // Sent media duration is the version fingerprint (sped/
-        // slowed/live differ from studio); recognized duration is
-        // only a fallback. Version markers may live in the sent
-        // file's own title/name/caption, not the recognized title.
-        duration_ms: sentDurationMs || (rec.duration ? Math.round(Number(rec.duration) * 1000) : undefined),
-        exact_version: mode === 'exact',
-        exact_mode: mode === 'exact',
-        fast: mode === 'fast',
-        baseline_duration_ms: rec.duration ? Math.round(Number(rec.duration) * 1000) : undefined,
-        version_hint: versionHint,
-        sources: ['spotify', 'ytmusic', 'soundcloud', 'deezer', 'itunes'],
-        limit: mode === 'exact' ? 30 : SEARCH_LIMIT
-      }, 60000);
-      search = await r.json().catch(() => null);
-      if (!r.ok || !search || search.ok !== true) search = null;
-    } catch (e) { search = null; }
-    logStage('recognize_search', searchT0, 'ok=' + (search ? 1 : 0));
-
-    let results = search && Array.isArray(search.results) ? search.results : [];
-    if (mode === 'exact') {
-      results = results.map(r => Object.assign({}, r, {
+    let search = null, results = [];
+    if (mode === 'both') {
+      const [sFast, sExact] = await Promise.all([runSearch('fast', recFast), runSearch('exact', recExact)]);
+      search = sExact || sFast;
+      const exactResults = ((sExact && sExact.results) || []).map(r => Object.assign({}, r, {
         exact_required: true,
-        sent_features: rec.audio_features || null,
-        sent_duration_ms: sentDurationMs || null
+        sent_features: (recExact && recExact.audio_features) || null,
+        sent_duration_ms: sentDurationMs || null, _mode: 'exact'
       }));
+      const fastResults = ((sFast && sFast.results) || []).map(r => Object.assign({}, r, { _mode: 'fast' }));
+      const seen = new Set();
+      for (const r of exactResults.concat(fastResults)) {
+        const k1 = String(r.result_id || '');
+        const k2 = [r.source, r.track_id || r.id || '', String(r.artist || '').toLowerCase().trim(),
+          String(r.title || '').toLowerCase().trim(), r.duration_ms || ''].join('|');
+        if ((k1 && seen.has(k1)) || seen.has(k2)) continue;
+        if (k1) seen.add(k1); seen.add(k2); results.push(r);
+      }
+      results = results.slice(0, 40);
+    } else {
+      search = await runSearch(mode, rec);
+      results = search && Array.isArray(search.results) ? search.results : [];
+      if (mode === 'exact') {
+        results = results.map(r => Object.assign({}, r, {
+          exact_required: true, sent_features: rec.audio_features || null,
+          sent_duration_ms: sentDurationMs || null
+        }));
+      }
     }
+    logStage('recognize_search', searchT0, 'ok=' + (results.length ? 1 : 0));
     if (!results.length) {
       await offerPostAgain(env, draft, draftId,
-        L.identified_no_results(escapeHtml(artist), escapeHtml(title)), knownLang);
+        L.identified_no_results(escapeHtml(artist), escapeHtml(title)), knownLang, mode);
       return;
     }
 
@@ -1058,8 +1104,10 @@ export function createSearchChoice(deps) {
       identified: { title, artist }, results, lang, mode,
       header: mode === 'exact'
         ? L.results_header(escapeHtml(artist), escapeHtml(title)) + '\n' +
-          L.exact_header(((search.exact && search.exact.inferred_version_tags) || []).join(', '))
-        : undefined
+          L.exact_header(((search && search.exact && search.exact.inferred_version_tags) || []).join(', '))
+        : mode === 'both'
+          ? L.results_header(escapeHtml(artist), escapeHtml(title)) + '\n' + L.both_header
+          : undefined
     };
     await tgApi('sendMessage', {
       chat_id: chatId,
@@ -2646,7 +2694,10 @@ export function createSearchChoice(deps) {
           if (sendForceJoin) await sendForceJoin((cq.message && cq.message.chat && cq.message.chat.id) || cq.from.id, env);
           return true;
         }
-        if ((action === 'search' || action === 'exact') && !isAdminUser(cq.from.id)) {
+        const thisMode = action === 'exact' ? 'exact' : 'fast';
+        const otherModeStarted = loaded && Array.isArray(loaded.draft.modes_started)
+          && loaded.draft.modes_started.length && !loaded.draft.modes_started.includes(thisMode);
+        if ((action === 'search' || action === 'exact') && !isAdminUser(cq.from.id) && !otherModeStarted) {
           const last = Number(lastRaw || 0);
           if (now() - last < SEARCH_COOLDOWN_MS) {
             const wait = Math.ceil((SEARCH_COOLDOWN_MS - (now() - last)) / 1000);
@@ -2654,9 +2705,9 @@ export function createSearchChoice(deps) {
             return true;
           }
         }
-        const claimed = await claimDraft(env, draftId,
-          (action === 'post' || action === 'mini') ? ['pending', 'search'] : ['pending'], action,
-          loaded);
+        const claimed = (action === 'search' || action === 'exact')
+          ? await claimSearchMode(env, draftId, thisMode, loaded)
+          : await claimDraft(env, draftId, ['pending', 'search'], action, loaded);
         if (!claimed) {
           await ack(L.already_done, true);
           return true;
