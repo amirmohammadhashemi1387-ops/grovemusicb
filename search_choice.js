@@ -1040,6 +1040,8 @@ export function createSearchChoice(deps) {
           duration_ms: sentDurationMs || (r0.duration ? Math.round(Number(r0.duration) * 1000) : undefined),
           exact_version: m === 'exact', exact_mode: m === 'exact', fast: m === 'fast',
           baseline_duration_ms: r0.duration ? Math.round(Number(r0.duration) * 1000) : undefined,
+          identity_spotify_id: r0.spotify_id || undefined,
+          identity_isrc: r0.isrc || undefined,
           version_hint: versionHint,
           sources: ['spotify', 'ytmusic', 'soundcloud', 'deezer', 'itunes'],
           limit: m === 'exact' ? 30 : SEARCH_LIMIT
