@@ -26,6 +26,9 @@ const SEARCH_COOLDOWN_MS = 20 * 1000; // non-admins only
 const RESULTS_PAGE_SIZE = 8;
 const SEARCH_LIMIT = 24;
 const DEFAULT_BACKEND_URL = 'https://dl.grovemusic.kdns.fr';
+// Secondary (Ample) sleeps when idle and wakes on first request; only
+// used when DOWNLOADER_API_KEY_2 is set (or URL_2 given explicitly).
+const DEFAULT_BACKEND_URL_2 = 'https://uzuzgbkt4def.ample.run';
 
 const SOURCE_LABEL = {
   spotify: '🟢 Spotify',
@@ -346,24 +349,86 @@ export function createSearchChoice(deps) {
     catch (e) { return false; }
   }
 
-  function backendConfig(env) {
-    const url = String((env && env.DOWNLOADER_API_URL) || DEFAULT_BACKEND_URL)
-      .replace(/\/+$/, '');
-    const key = String((env && env.DOWNLOADER_API_KEY) || '');
-    return { url, key };
+  // Backend list, in failover order:
+  //   1. DOWNLOADER_API_URLS (comma-separated) if set, else
+  //      DOWNLOADER_API_URL / default Altare — key DOWNLOADER_API_KEY.
+  //   2. DOWNLOADER_API_URL_2 (default Ample) — key DOWNLOADER_API_KEY_2;
+  //      included only when its key is set or URL_2 was given explicitly.
+  // Extra URLs from DOWNLOADER_API_URLS reuse the secondary key.
+  function backendList(env) {
+    const e = env || {};
+    const clean = u => String(u || '').trim().replace(/\/+$/, '');
+    const key = String(e.DOWNLOADER_API_KEY || '');
+    const key2 = String(e.DOWNLOADER_API_KEY_2 || '');
+    const listed = String(e.DOWNLOADER_API_URLS || '')
+      .split(',').map(clean).filter(Boolean);
+    const list = [];
+    const push = (url, k) => {
+      if (url && !list.some(b => b.url === url)) list.push({ url, key: k });
+    };
+    if (listed.length) {
+      listed.forEach((u, i) => push(u, i === 0 ? key : (key2 || key)));
+    } else {
+      push(clean(e.DOWNLOADER_API_URL) || DEFAULT_BACKEND_URL, key);
+    }
+    if (key2 || e.DOWNLOADER_API_URL_2) {
+      push(clean(e.DOWNLOADER_API_URL_2) || DEFAULT_BACKEND_URL_2, key2 || key);
+    }
+    return list;
   }
 
+  function backendConfig(env) {
+    const list = backendList(env);
+    const first = list[0] || { url: DEFAULT_BACKEND_URL, key: '' };
+    // key = any configured key, so "not configured" checks pass when
+    // only the secondary is set up.
+    const anyKey = (list.find(b => b.key) || {}).key || '';
+    return { url: first.url, key: anyKey, backends: list };
+  }
+
+  // Sequential failover for every backend POST (search / download /
+  // recognize / catalog / zip): try primary; on network error, 429 or
+  // 5xx try the next backend. Any other status (200, 409 exact-match,
+  // 401, 413...) returns immediately — a successful download is never
+  // duplicated on the secondary. Before a secondary attempt, a health
+  // ping wakes the sleeping Ample app (result ignored).
   async function backendPost(env, path, payload, timeoutMs) {
-    const { url, key } = backendConfig(env);
-    const init = {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Api-Key': key },
-      body: JSON.stringify(payload)
-    };
-    if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
-      init.signal = AbortSignal.timeout(timeoutMs || 60000);
+    const { backends } = backendConfig(env);
+    let lastErr = null;
+    let lastResp = null;
+    for (let i = 0; i < backends.length; i++) {
+      const b = backends[i];
+      if (i > 0) {
+        try {
+          const ping = { method: 'GET' };
+          if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+            ping.signal = AbortSignal.timeout(20000);
+          }
+          await fetchFn(b.url + '/health', ping);
+        } catch (e) { /* wake ping only; the POST decides */ }
+        logStage('backend_failover', Date.now(), 'to=' + (i + 1) + ' path=' + path);
+      }
+      const init = {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Api-Key': b.key },
+        body: JSON.stringify(payload)
+      };
+      if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+        init.signal = AbortSignal.timeout(timeoutMs || 60000);
+      }
+      try {
+        const resp = await fetchFn(b.url + path, init);
+        if (resp.status === 429 || resp.status >= 500) {
+          lastResp = resp;
+          continue;
+        }
+        return resp;
+      } catch (e) {
+        lastErr = e;
+      }
     }
-    return fetchFn(url + path, init);
+    if (lastResp) return lastResp;
+    throw lastErr || new Error('no backend configured');
   }
 
   // ---- Draft lifecycle -----------------------------------------------------
