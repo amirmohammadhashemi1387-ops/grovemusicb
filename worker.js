@@ -3390,6 +3390,8 @@ const DUP_SONG_TEXT = {
     btn_sync: '🔄 سینک دکمه کانال',
     btn_view_channel: '📢 مشاهده در کانال',
     btn_post_channel: '📢 پست در کانال',
+    btn_repost_channel: '📢 پست مجدد در کانال',
+    reposted_ok: '✅ آهنگ دوباره در کانال پست شد.',
     posting: '⏳ در حال پست در کانال...',
     posted_ok: '✅ آهنگ در کانال پست شد.',
     already_posted: '✅ این آهنگ قبلاً در کانال پست شده است.',
@@ -3428,6 +3430,8 @@ const DUP_SONG_TEXT = {
     btn_sync: '🔄 Sync channel button',
     btn_view_channel: '📢 View in Channel',
     btn_post_channel: '📢 Post to Channel',
+    btn_repost_channel: '📢 Repost to Channel',
+    reposted_ok: '✅ Song reposted to channel.',
     posting: '⏳ Posting to channel...',
     posted_ok: '✅ Song posted to channel.',
     already_posted: '✅ This song is already posted to the channel.',
@@ -3466,6 +3470,8 @@ const DUP_SONG_TEXT = {
     btn_sync: '🔄 Синхронизировать кнопку канала',
     btn_view_channel: '📢 Открыть в канале',
     btn_post_channel: '📢 Опубликовать в канале',
+    btn_repost_channel: '📢 Опубликовать снова',
+    reposted_ok: '✅ Трек опубликован в канале снова.',
     posting: '⏳ Публикация в канале...',
     posted_ok: '✅ Трек опубликован в канале.',
     already_posted: '✅ Этот трек уже опубликован в канале.',
@@ -3504,6 +3510,8 @@ const DUP_SONG_TEXT = {
     btn_sync: '🔄 مزامنة زر القناة',
     btn_view_channel: '📢 عرض في القناة',
     btn_post_channel: '📢 نشر في القناة',
+    btn_repost_channel: '📢 إعادة النشر في القناة',
+    reposted_ok: '✅ تمت إعادة نشر الأغنية في القناة.',
     posting: '⏳ جارٍ النشر في القناة...',
     posted_ok: '✅ تم نشر الأغنية في القناة.',
     already_posted: '✅ هذه الأغنية منشورة بالفعل في القناة.',
@@ -3528,7 +3536,7 @@ function dupSongText(lang) {
   return DUP_SONG_TEXT[lang] || DUP_SONG_TEXT.fa;
 }
 
-function buildDuplicateCardKeyboard(tD, song, songKey, hasVersions, hasChannel, token) {
+export function buildDuplicateCardKeyboard(tD, song, songKey, hasVersions, hasChannel, token) {
   const kbRows = [];
   if (hasChannel && CHANNEL_USERNAME) {
     kbRows.push([btn(tD.btn_view_channel, { url: buildChannelLink(Number(song.channel_msg_id)) }, 'success')]);
@@ -3536,7 +3544,9 @@ function buildDuplicateCardKeyboard(tD, song, songKey, hasVersions, hasChannel, 
     kbRows.push([btn(tD.btn_post_channel, { callback_data: 'duppost-' + token }, 'primary')]);
   }
   if (token) {
-    kbRows.push([btn(tD.btn_update, { callback_data: 'dupupd-' + token }, 'success')]);
+    const updRow = [btn(tD.btn_update, { callback_data: 'dupupd-' + token }, 'success')];
+    if (hasChannel) updRow.push(btn(tD.btn_repost_channel, { callback_data: 'duprepost-' + token }, 'primary'));
+    kbRows.push(updRow);
     kbRows.push([
       btn(tD.btn_edit, { callback_data: 'dupedit-' + token }, 'primary'),
       btn(tD.btn_genre, { callback_data: 'dupgenre-' + token }, 'primary')
@@ -6948,7 +6958,8 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
     return;
   }
 
-  if (action === 'duppost') {
+  if (action === 'duppost' || action === 'duprepost') {
+    const isRepost = action === 'duprepost';
     const tD = dupSongText(l);
     const tokenData = await getDupMetaToken(env, uid);
     if (!tokenData) return ack(tD.expired, true);
@@ -6974,18 +6985,29 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
         ...(kb ? { reply_markup: kb } : {})
       }, env);
     };
-    if (Number(existing.channel_msg_id) > 0) return notifyAlreadyPosted(existing);
+    if (!isRepost && Number(existing.channel_msg_id) > 0) return notifyAlreadyPosted(existing);
 
-    // Atomically claim the row so concurrent taps cannot double-post.
+    // Atomically claim so concurrent taps cannot double-post. A repost keeps
+    // the old channel_msg_id until the new post succeeds, so it claims via a
+    // settings row instead of overwriting the link to the existing post.
     let claimed = false;
+    const repostClaimKey = 'duprepost_claim_' + uid;
     try {
-      const claim = await env.MY_DB.prepare('UPDATE songs SET channel_msg_id=-1 WHERE rowid=? AND (channel_msg_id IS NULL OR channel_msg_id <= 0)').bind(rowId).run();
-      claimed = !!(claim && claim.meta && Number(claim.meta.changes) === 1);
+      if (isRepost) {
+        const claim = await env.MY_DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING')
+          .bind(repostClaimKey, String(Date.now())).run();
+        claimed = !!(claim && claim.meta && Number(claim.meta.changes) === 1);
+      } else {
+        const claim = await env.MY_DB.prepare('UPDATE songs SET channel_msg_id=-1 WHERE rowid=? AND (channel_msg_id IS NULL OR channel_msg_id <= 0)').bind(rowId).run();
+        claimed = !!(claim && claim.meta && Number(claim.meta.changes) === 1);
+      }
     } catch (e) {}
     if (!claimed) {
-      let again = null;
-      try { again = await env.MY_DB.prepare('SELECT rowid AS id, * FROM songs WHERE rowid=?').bind(rowId).first(); } catch (e) {}
-      if (again && Number(again.channel_msg_id) > 0) return notifyAlreadyPosted(again);
+      if (!isRepost) {
+        let again = null;
+        try { again = await env.MY_DB.prepare('SELECT rowid AS id, * FROM songs WHERE rowid=?').bind(rowId).first(); } catch (e) {}
+        if (again && Number(again.channel_msg_id) > 0) return notifyAlreadyPosted(again);
+      }
       return ack(tD.post_busy, true);
     }
 
@@ -6999,8 +7021,8 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
         artist, title, album: existing.album || '', genre: existing.genre || '', lyrics
       });
       const postData = {
-        fileId: existing.file_id,
-        fileUniqueId: existing.file_unique_id || '',
+        fileId: (isRepost && tokenData.fileId) || existing.file_id,
+        fileUniqueId: (isRepost && tokenData.fileUniqueId) || existing.file_unique_id || '',
         artist, title,
         album: existing.album || '',
         releaseDate: 'N/A',
@@ -7013,6 +7035,10 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
         rowId
       };
       const sentId = await publishPending(postData, env);
+      if (isRepost && Number(sentId) > 0) {
+        // Point the song row at the newest post; the old post stays in channel.
+        try { await env.MY_DB.prepare('UPDATE songs SET channel_msg_id=? WHERE rowid=?').bind(Number(sentId), rowId).run(); } catch (e) {}
+      }
       let updated = null;
       try { updated = await env.MY_DB.prepare('SELECT rowid AS id, * FROM songs WHERE rowid=?').bind(rowId).first(); } catch (e) {}
       const postedMsgId = Number(updated && updated.channel_msg_id) > 0 ? Number(updated.channel_msg_id) : (Number(sentId) || 0);
@@ -7039,13 +7065,19 @@ async function handleCallbackQuery(cq, origin, env, ctx = null) {
       const viewKbNow = viewKb(postedMsgId);
       return tgApi('sendMessage', {
         chat_id: chatId,
-        text: '✅ <b>' + escapeHtml(cardSong.artist || artist) + ' - ' + escapeHtml(cardSong.title || title) + '</b>\n' + tD.posted_ok,
+        text: '✅ <b>' + escapeHtml(cardSong.artist || artist) + ' - ' + escapeHtml(cardSong.title || title) + '</b>\n' + (isRepost ? tD.reposted_ok : tD.posted_ok),
         parse_mode: 'HTML',
         ...(viewKbNow ? { reply_markup: viewKbNow } : {})
       }, env);
     } catch (e) {
-      try { await env.MY_DB.prepare('UPDATE songs SET channel_msg_id=NULL WHERE rowid=? AND channel_msg_id=-1').bind(rowId).run(); } catch (_) {}
+      if (!isRepost) {
+        try { await env.MY_DB.prepare('UPDATE songs SET channel_msg_id=NULL WHERE rowid=? AND channel_msg_id=-1').bind(rowId).run(); } catch (_) {}
+      }
       return tgApi('sendMessage', { chat_id: chatId, text: tD.post_failed, parse_mode: 'HTML' }, env);
+    } finally {
+      if (isRepost) {
+        try { await env.MY_DB.prepare('DELETE FROM settings WHERE key=?').bind(repostClaimKey).run(); } catch (_) {}
+      }
     }
   }
 
