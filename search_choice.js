@@ -33,6 +33,8 @@ const DEFAULT_BACKEND_URL_3 = 'https://qtb2yf8rq5jn.ample.run';
 // Instabox auto-pauses after 30 idle minutes; a health ping wakes it.
 const DEFAULT_BACKEND_URL_4 =
   'https://3000-agrlytmpstk6pmvyq4pl3tcsmy.instabox.tech';
+const DEFAULT_BACKEND_URL_5 =
+  'https://3000-agrlzttaljxn6tavdhyy5pklli.instabox.tech';
 
 const SOURCE_LABEL = {
   spotify: '🟢 Spotify',
@@ -388,15 +390,19 @@ export function createSearchChoice(deps) {
     catch (e) { return false; }
   }
 
-  // Backend list, in failover order: Instabox first (strongest),
-  // Ample 1, Ample 2, then Altare last.
-  //   1. DOWNLOADER_API_URL_4 (default Instabox) — key DOWNLOADER_API_KEY_4;
+  // Backend list, in failover order: Instabox 1 first (strongest),
+  // Instabox 2, Ample 1, Ample 2, then Altare last.
+  //   1. DOWNLOADER_API_URL_4 (default Instabox 1) — key DOWNLOADER_API_KEY_4;
   //      included only when its key is set or URL_4 was given explicitly.
-  //   2. DOWNLOADER_API_URL_2 (default Ample 1) — key DOWNLOADER_API_KEY_2;
+  //   2. DOWNLOADER_API_URL_5 (default Instabox 2) — key
+  //      DOWNLOADER_API_KEY_5; included when KEY_5 is set, when KEY_4
+  //      is present as its fallback key, or when URL_5 is explicit
+  //      (key then falls back to KEY_4/3/2/main).
+  //   3. DOWNLOADER_API_URL_2 (default Ample 1) — key DOWNLOADER_API_KEY_2;
   //      included only when its key is set or URL_2 was given explicitly.
-  //   3. DOWNLOADER_API_URL_3 (default Ample 2) — key DOWNLOADER_API_KEY_3;
+  //   4. DOWNLOADER_API_URL_3 (default Ample 2) — key DOWNLOADER_API_KEY_3;
   //      included only when its key is set or URL_3 was given explicitly.
-  //   4. DOWNLOADER_API_URLS (comma-separated) if set, else
+  //   5. DOWNLOADER_API_URLS (comma-separated) if set, else
   //      DOWNLOADER_API_URL / default Altare — key DOWNLOADER_API_KEY.
   // Extra URLs from DOWNLOADER_API_URLS reuse the secondary key.
   function backendList(env) {
@@ -406,6 +412,7 @@ export function createSearchChoice(deps) {
     const key2 = String(e.DOWNLOADER_API_KEY_2 || '');
     const key3 = String(e.DOWNLOADER_API_KEY_3 || '');
     const key4 = String(e.DOWNLOADER_API_KEY_4 || '');
+    const key5 = String(e.DOWNLOADER_API_KEY_5 || '');
     const listed = String(e.DOWNLOADER_API_URLS || '')
       .split(',').map(clean).filter(Boolean);
     const list = [];
@@ -415,6 +422,10 @@ export function createSearchChoice(deps) {
     if (key4 || e.DOWNLOADER_API_URL_4) {
       push(clean(e.DOWNLOADER_API_URL_4) || DEFAULT_BACKEND_URL_4,
         key4 || key3 || key2 || key);
+    }
+    if (key5 || key4 || e.DOWNLOADER_API_URL_5) {
+      push(clean(e.DOWNLOADER_API_URL_5) || DEFAULT_BACKEND_URL_5,
+        key5 || key4 || key3 || key2 || key);
     }
     if (key2 || e.DOWNLOADER_API_URL_2) {
       push(clean(e.DOWNLOADER_API_URL_2) || DEFAULT_BACKEND_URL_2, key2 || key);
