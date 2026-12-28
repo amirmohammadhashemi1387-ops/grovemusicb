@@ -1519,19 +1519,65 @@ export function buildGenreSearchQuery(artist, title) {
 
 const MATCH_STOP_WORDS = new Set(['feat', 'ft', 'featuring', 'remix', 'slowed', 'reverb', 'sped', 'nightcore', 'official', 'audio', 'video', 'lyric', 'lyrics', 'music', 'version', 'edit', 'bass', 'boosted', 'original', 'prod']);
 
+const MATCH_FOLD = {
+  'ي': 'ی', 'ك': 'ک', 'ة': 'ه', 'ؤ': 'و', 'إ': 'ا', 'أ': 'ا', 'آ': 'ا',
+  'ٱ': 'ا', 'ى': 'ی', 'ئ': 'ی', 'ۀ': 'ه', 'ھ': 'ه', 'ہ': 'ه', 'ے': 'ی',
+  'ں': 'ن', 'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ø': 'o', 'đ': 'd',
+  'ð': 'd', 'þ': 'th', 'ł': 'l', 'ħ': 'h', 'ŋ': 'n', 'ı': 'i',
+  'ſ': 's', 'ς': 'σ', 'ך': 'כ', 'ם': 'מ', 'ן': 'נ', 'ף': 'פ', 'ץ': 'צ',
+};
+// Non-ASCII decimal digit blocks -> ASCII digit.
+const DIGIT_BLOCKS = [0x0660, 0x06F0, 0x07C0, 0x0966, 0x09E6, 0x0A66,
+  0x0AE6, 0x0B66, 0x0BE6, 0x0C66, 0x0CE6, 0x0D66, 0x0DE6, 0x0E50,
+  0x0ED0, 0x0F20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0,
+  0x1A80, 0x1A90, 0x1B50, 0x1BB0, 0x1C40, 0x1C50, 0xA620, 0xA8D0,
+  0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0, 0xFF10];
+
 export function normalizeMatchText(value) {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/ي/g, 'ی')
-    .replace(/ك/g, 'ک')
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+  // Mirror backend normalize(): fold equivalent spellings in every
+  // script, drop only optional diacritics/vocalisation, and keep
+  // meaningful combining marks (Indic vowel signs, Thai tones,
+  // Japanese dakuten) instead of splitting/merging those words.
+  let text = String(value || '').normalize('NFKC').toLowerCase();
+  text = [...text].map((ch) => {
+    if (MATCH_FOLD[ch]) return MATCH_FOLD[ch];
+    const code = ch.codePointAt(0);
+    if (code >= 0x30A1 && code <= 0x30F6) {
+      return String.fromCodePoint(code - 0x60); // katakana -> hiragana
+    }
+    for (const base of DIGIT_BLOCKS) {
+      if (code >= base && code <= base + 9) return String(code - base);
+    }
+    return ch;
+  }).join('');
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f\u0483-\u0489\u0591-\u05bd\u05bf\u05c1-\u05c2\u05c4-\u05c7\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e4\u06e7-\u06e8\u06ea-\u06ed\u0711\u0730-\u074a\u07a6-\u07b0\u07eb-\u07f3\u0816-\u0828\u0859-\u085b\u08d3-\u08ff\u1ab0-\u1ace\u1dc0-\u1dff\u20d0-\u20f0\ufe00-\ufe0f\ufe20-\ufe2f\u0640\ufeff\u00ad\u200d]/g, '')
+    .normalize('NFC')
+    .replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ')
     .trim();
 }
 
 function matchTokens(value) {
-  return normalizeMatchText(value).split(' ').filter((t) => t.length >= 2 && !MATCH_STOP_WORDS.has(t));
+  const tokens = [];
+  for (const token of normalizeMatchText(value).split(' ')) {
+    if (!token || MATCH_STOP_WORDS.has(token)) continue;
+    // Single Han/kana/Hangul characters are whole words.
+    if (token.length < 2
+        && !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(token)) {
+      continue;
+    }
+    tokens.push(token);
+    // No-space scripts: character bigrams expose artist/title parts.
+    const chars = [...token];
+    if (chars.length >= 3
+        && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(token)) {
+      for (let i = 0; i + 1 < chars.length; i++) {
+        tokens.push(chars[i] + chars[i + 1]);
+      }
+    }
+  }
+  return tokens;
 }
 
 function stemToken(token) {
