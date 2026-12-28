@@ -1474,10 +1474,11 @@ export function createSearchChoice(deps) {
     let sent = null;
     const upT0 = Date.now();
     if (urlInfo) {
-      const fileUrl = urlInfo.file_url
-        || (String(urlInfo._backendUrl || '').replace(/\/+$/, '')
-          + urlInfo.file_path);
-      if (Number(urlInfo.size) <= 20 * 1024 * 1024) {
+      const rawUrl = String(urlInfo.file_url || '');
+      const fileUrl = rawUrl.startsWith('https://') ? rawUrl
+        : (urlInfo._backendUrl && String(urlInfo.file_path || '').startsWith('/')
+          ? String(urlInfo._backendUrl).replace(/\/+$/, '') + urlInfo.file_path : '');
+      if (fileUrl && Number(urlInfo.size) <= 20 * 1024 * 1024) {
         try {
           sent = await tgApi('sendAudio', {
             chat_id: chatId,
@@ -1500,6 +1501,7 @@ export function createSearchChoice(deps) {
       if (!sent) {
         // Fallback: stream the same temp file through the Worker.
         try {
+          if (!fileUrl) throw new Error('missing_file_url');
           const fr = await fetchFn(fileUrl, { method: 'GET' });
           if (fr && fr.ok) sent = await uploadStream(fr, urlInfo.size);
         } catch (e) { sent = null; }
