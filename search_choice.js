@@ -1122,9 +1122,10 @@ export function createSearchChoice(deps) {
     if (!snapshot || !snapshot.result_id) return { ok: false, error: 'dl_unavailable' };
     const duration = Number(snapshot.duration_ms) > 0
       ? Math.round(Number(snapshot.duration_ms) / 1000) : undefined;
-    // v2: files cached before embedded lyrics/cover-date existed must
-    // not be reused; old sc_cache_ rows are simply orphaned.
-    const cacheKey = 'sc_cache_v2_' + hashKey(snapshot.result_id);
+    // v3: files cached before the extension fix (e.g. an m4a container
+    // sent as .mp3, hiding embedded lyrics in players) must not be
+    // reused; old sc_cache_/sc_cache_v2_ rows are simply orphaned.
+    const cacheKey = 'sc_cache_v3_' + hashKey(snapshot.result_id);
     const cacheT0 = Date.now();
     const cachedFileId = await settingGet(env, cacheKey).catch(() => null);
     logStage('download_cache', cacheT0, 'hit=' + (cachedFileId ? 1 : 0));
