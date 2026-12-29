@@ -683,11 +683,25 @@ export function createSearchChoice(deps) {
       try { resp._backendUrl = b.url; } catch (e) {}
       return resp;
     });
-    const settled = await Promise.allSettled(attempts);
-    for (const r of settled) {
-      if (r.status === 'fulfilled' && r.value) return r.value;
-    }
-    return null;
+    // First hit wins immediately; a cold download must not wait for
+    // the slowest sleeping backend. All-miss is only believed for
+    // 350ms, then the normal race starts (it hedges to warm
+    // backends anyway).
+    return await new Promise(resolve => {
+      let done = false, settled = 0;
+      const finish = v => { if (!done) { done = true; resolve(v); } };
+      const timer = setTimeout(() => finish(null), 350);
+      attempts.forEach(a => a.then(v => {
+        if (v) { clearTimeout(timer); finish(v); return; }
+        if (++settled >= attempts.length) {
+          clearTimeout(timer); finish(null);
+        }
+      }).catch(() => {
+        if (++settled >= attempts.length) {
+          clearTimeout(timer); finish(null);
+        }
+      }));
+    });
   }
 
   // Recognition across ALL backends: a fast 200 {found:false} from the
@@ -808,12 +822,12 @@ export function createSearchChoice(deps) {
   // queue 1-concurrent/max-8 with failure cooldown. Skipped when a
   // Telegram file_id is already cached. GROVE_PREFETCH=0 disables.
   // Fire-and-forget: never delays results or a real download.
-  // v5 file_id cache: v4 could hold a remix file (also_available
+  // v6 file_id cache: older caches could hold a remix file (also_available
   // copy with same cover) or a lyric-less file forever. Entries are
-  // JSON {file_id, lyrics, ts}; lyric-less entries expire in 6h so a
+  // JSON {file_id, lyrics, ts}; lyric-less entries expire in 30m so a
   // transient lyrics-lookup failure is retried, not locked in.
-  const FILE_CACHE_PREFIX = 'sc_cache_v5_';
-  const FILE_CACHE_NO_LYRICS_TTL_MS = 6 * 3600 * 1000;
+  const FILE_CACHE_PREFIX = 'sc_cache_v6_';
+  const FILE_CACHE_NO_LYRICS_TTL_MS = 30 * 60 * 1000;
   function parseFileCache(raw) {
     if (!raw) return null;
     try {
@@ -1593,7 +1607,7 @@ export function createSearchChoice(deps) {
     if (!snapshot || !snapshot.result_id) return { ok: false, error: 'dl_unavailable' };
     const duration = Number(snapshot.duration_ms) > 0
       ? Math.round(Number(snapshot.duration_ms) / 1000) : undefined;
-    // v5: v4 could serve a remix also_available file (same cover)
+    // v6: older caches could serve a remix also_available file (same cover)
     // or a lyric-less file forever; both orphaned. also_available
     // hits must match title/artist/tags/duration/ISRC, not just cover.
     const cacheKeys = fileCacheKeys(snapshot);
