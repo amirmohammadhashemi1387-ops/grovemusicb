@@ -91,6 +91,7 @@ const STR = {
     zip_failed: '⚠️ ساخت ZIP انجام نشد؛ GET ALL رو امتحان کن.',
     zip_too_large: '⚠️ حجم ZIP از حد تلگرام بیشتر شد؛ GET ALL رو امتحان کن.',
     open_failed: '⚠️ لیست آهنگ‌ها گرفته نشد؛ دوباره امتحان کن.',
+    quality_prompt: '🎧 کدوم کیفیت رو می‌خوای؟', quality_high: '🎵 کیفیت بالا', quality_normal: '⚡ عادی (سریع‌تر، ۱۲۸)', downloading_normal: '⚡ در حال دانلود نسخه عادی…',
     error: '⚠️ خطا پیش اومد.'
   },
   en: {
@@ -138,6 +139,7 @@ const STR = {
     zip_failed: '⚠️ ZIP failed; try GET ALL.',
     zip_too_large: '⚠️ ZIP is larger than Telegram allows; try GET ALL.',
     open_failed: '⚠️ Could not load the track list; try again.',
+    quality_prompt: '🎧 Which quality do you want?', quality_high: '🎵 High quality', quality_normal: '⚡ Normal (faster, 128k)', downloading_normal: '⚡ Downloading normal version…',
     error: '⚠️ Something went wrong.'
   },
   ru: {
@@ -185,6 +187,7 @@ const STR = {
     zip_failed: '⚠️ ZIP не удалось; попробуйте GET ALL.',
     zip_too_large: '⚠️ ZIP больше лимита Telegram; попробуйте GET ALL.',
     open_failed: '⚠️ Не удалось загрузить список треков; попробуйте ещё раз.',
+    quality_prompt: '🎧 Какое качество нужно?', quality_high: '🎵 Высокое качество', quality_normal: '⚡ Обычное (быстрее, 128k)', downloading_normal: '⚡ Скачиваю обычную версию…',
     error: '⚠️ Что-то пошло не так.'
   },
   ar: {
@@ -232,6 +235,7 @@ const STR = {
     zip_failed: '⚠️ فشل ZIP؛ جرّب GET ALL.',
     zip_too_large: '⚠️ حجم ZIP أكبر من حد تيليغرام؛ جرّب GET ALL.',
     open_failed: '⚠️ تعذر تحميل قائمة المقاطع؛ حاول مجدداً.',
+    quality_prompt: '🎧 أي جودة تريد؟', quality_high: '🎵 جودة عالية', quality_normal: '⚡ عادية (أسرع، 128k)', downloading_normal: '⚡ جارٍ تنزيل النسخة العادية…',
     error: '⚠️ حدث خطأ.'
   }
 };
@@ -575,7 +579,8 @@ export function createSearchChoice(deps) {
         if (done || i >= backends.length || i < launched) return;
         launched = i + 1;
         if (i + 1 < backends.length) {
-          timers.push(setTimeout(() => launch(i + 1), 1500));
+          timers.push(setTimeout(() => launch(i + 1),
+            payload && payload.quality === 'normal' ? 750 : 1500));
         }
         (async () => {
           const b = backends[i];
@@ -857,11 +862,14 @@ export function createSearchChoice(deps) {
     if (snap.isrc && c.isrc && String(snap.isrc) !== String(c.isrc)) return false;
     return true;
   }
-  function fileCacheKeys(snap) {
-    return [FILE_CACHE_PREFIX + hashKey(snap.result_id),
+  function fileCacheKeys(snap, quality) {
+    // High keeps the existing v6 keys; normal is a different file
+    // (128k) and must never serve/be served as high, or vice versa.
+    const suffix = quality === 'normal' ? '_normal' : '';
+    return [FILE_CACHE_PREFIX + hashKey(snap.result_id) + suffix,
       ...(Array.isArray(snap.also_available)
         ? snap.also_available.filter(c => copyMatchesSnapshot(snap, c))
-          .map(c => FILE_CACHE_PREFIX + hashKey(c.result_id)) : [])];
+          .map(c => FILE_CACHE_PREFIX + hashKey(c.result_id) + suffix) : [])];
   }
   const prefetchSeen = new Map();
   function prefetchPopular(env, results) {
@@ -1610,7 +1618,8 @@ export function createSearchChoice(deps) {
     // v6: older caches could serve a remix also_available file (same cover)
     // or a lyric-less file forever; both orphaned. also_available
     // hits must match title/artist/tags/duration/ISRC, not just cover.
-    const cacheKeys = fileCacheKeys(snapshot);
+    const quality = o.quality === 'normal' ? 'normal' : 'high';
+    const cacheKeys = fileCacheKeys(snapshot, quality);
     const cacheT0 = Date.now();
     const cachedHits = await Promise.all(cacheKeys.map(k =>
       settingGet(env, k).catch(() => null)));
@@ -1670,7 +1679,7 @@ export function createSearchChoice(deps) {
     // download succeeds and before the audio upload, so a 409/failure
     // still sends no card and no file, exactly as before.
     const statusP = quiet ? Promise.resolve()
-      : tgApi('sendMessage', { chat_id: chatId, text: L.downloading }, env)
+      : tgApi('sendMessage', { chat_id: chatId, text: quality === 'normal' ? (L.downloading_normal || L.downloading) : L.downloading }, env)
           .catch(() => {});
     const coverP = fetchCover(snapshot.cover_url);
     const prepP = o.prepare
@@ -1680,7 +1689,7 @@ export function createSearchChoice(deps) {
     delete slim.match_reasons; delete slim.popularity; delete slim.score;
     if (Array.isArray(slim.also_available))
       slim.also_available = slim.also_available.slice(0, 5);
-    const payload = { result_id: snapshot.result_id, snapshot: slim };
+    const payload = { result_id: snapshot.result_id, snapshot: slim, quality };
     const backendT0 = Date.now();
     // Direct Telegram fetch: backend keeps the verified file and
     // returns a one-time URL; Telegram downloads it itself (<=20MB
@@ -2081,7 +2090,9 @@ export function createSearchChoice(deps) {
     let prepared = null;
     let indexPending = null;
     const deferIndex = !!(hookOpts && hookOpts.deferIndex);
+    const skipIndex = !!(hookOpts && hookOpts.quality === 'normal');
     const runIndex = async (fileId) => {
+      if (skipIndex) return; // 128k file must not enter the library
       const idxT0 = Date.now();
       indexedId = await indexSearchSong(env, userId, snapshot, fileId);
       if (indexedId && cardMsgId) {
@@ -2237,6 +2248,7 @@ export function createSearchChoice(deps) {
     };
   }
   async function doDownload(cq, resultsId, index, env, origin, opts) {
+    const quality = opts && opts.quality === 'normal' ? 'normal' : 'high';
     const loaded = await loadResultsSession(cq, resultsId, env,
       opts && opts.knownLang);
     if (!loaded) return;
@@ -2263,8 +2275,9 @@ export function createSearchChoice(deps) {
       const restoreBtn = await markButtonDownloading(cq, loaded.lang, env);
       try {
         await downloadOne(loaded.chatId, snapshot, loaded.lang, env,
-          cardHooks(loaded.chatId, cq.from.id, snapshot, loaded.lang, env, origin, resultsId,
-            !loaded.session.collection));
+          Object.assign({ quality },
+            cardHooks(loaded.chatId, cq.from.id, snapshot, loaded.lang, env, origin, resultsId,
+              !loaded.session.collection, { quality })));
       } finally {
         await restoreBtn();
       }
@@ -2301,13 +2314,13 @@ export function createSearchChoice(deps) {
     // into a duplicate audio player (Lyc): it is deleted when its
     // chat/message id is available, otherwise edited to a minimal
     // ✅, and left as-is only if both fail.
-    const statusP = editInlineText(label + '\n' + L.downloading, downloadingKb(loaded.lang));
+    const statusP = editInlineText(label + '\n' + (quality === 'normal' ? (L.downloading_normal || L.downloading) : L.downloading), downloadingKb(loaded.lang));
     const hooks = cardHooks(cq.from.id, cq.from.id, snapshot, loaded.lang,
-      env, origin, resultsId, undefined, { deferIndex: true });
+      env, origin, resultsId, undefined, { deferIndex: true, quality });
     let res;
     try {
       res = await downloadOne(cq.from.id, snapshot, loaded.lang, env,
-        Object.assign({ quiet: true }, hooks));
+        Object.assign({ quiet: true, quality }, hooks));
     } catch (e) {
       console.error('search_choice inline download error:',
         e && e.message ? e.message : e);
@@ -2340,7 +2353,7 @@ export function createSearchChoice(deps) {
   }
 
   // GET ALL: every collection track, sequentially, exact path only.
-  async function doGetAllInner(cq, resultsId, env, knownLang) {
+  async function doGetAllInner(cq, resultsId, env, knownLang, quality) {
     const loaded = await loadResultsSession(cq, resultsId, env, knownLang);
     if (!loaded) return;
     const { session, lang, chatId } = loaded;
@@ -2367,7 +2380,8 @@ export function createSearchChoice(deps) {
       const track = tracks[i];
       for (let attempt = 0; attempt < 2 && !outcome.ok; attempt++) {
         try { outcome = await downloadOne(chatId, track, lang, env,
-          { quiet: true, onFileId: (fid) => {
+          { quiet: true, quality, onFileId: (fid) => {
+            if (quality === 'normal') return;
             indexPending.push(indexSearchSong(env, cq.from.id, track, fid)
               .catch(() => null));
           } }); }
@@ -2401,7 +2415,7 @@ export function createSearchChoice(deps) {
   }
 
   // Download ZIP: backend zips exact downloads; worker sends document.
-  async function doZipInner(cq, resultsId, env, knownLang) {
+  async function doZipInner(cq, resultsId, env, knownLang, quality) {
     const loaded = await loadResultsSession(cq, resultsId, env, knownLang);
     if (!loaded) return;
     const { session, lang, chatId } = loaded;
@@ -2431,7 +2445,7 @@ export function createSearchChoice(deps) {
     let resp;
     const zipT0 = Date.now();
     try {
-      resp = await backendPost(env, '/download-zip', { snapshots }, 900000);
+      resp = await backendPost(env, '/download-zip', { snapshots, quality }, 900000);
     } catch (e) {
       logStage('zip_backend', zipT0, 'ok=0');
       await statusP;
@@ -2482,13 +2496,62 @@ export function createSearchChoice(deps) {
     const restoreBtn = await markButtonDownloading(cq, lang, env);
     try { return await fn(); } finally { await restoreBtn(); }
   }
-  async function doGetAll(cq, resultsId, env, knownLang) {
+  async function doGetAll(cq, resultsId, env, knownLang, quality) {
     return withDownloadingButton(cq, env, knownLang,
-      () => doGetAllInner(cq, resultsId, env, knownLang));
+      () => doGetAllInner(cq, resultsId, env, knownLang, quality));
   }
-  async function doZip(cq, resultsId, env, knownLang) {
+  async function doZip(cq, resultsId, env, knownLang, quality) {
     return withDownloadingButton(cq, env, knownLang,
-      () => doZipInner(cq, resultsId, env, knownLang));
+      () => doZipInner(cq, resultsId, env, knownLang, quality));
+  }
+
+  // Quality choice (Lyc, 2026-12-29): tapping a track / GET ALL /
+  // ZIP first asks High (current exact best-audio MP3) or Normal
+  // (same exact recording, ~128k, faster). Asked every time, never
+  // remembered. kind: 'dl' (one track), 'all', 'zip'.
+  function qualityKeyboard(kind, resultsId, index, lang) {
+    const L = str(lang);
+    const cb = q => kind === 'dl'
+      ? 'sc:q:' + q + ':' + resultsId + ':' + index
+      : 'sc:q' + (kind === 'all' ? 'a' : 'z') + ':' + q + ':' + resultsId;
+    return [[
+      btn(L.quality_high, { callback_data: cb('h') }, 'primary'),
+      btn(L.quality_normal, { callback_data: cb('n') }, 'success')
+    ]];
+  }
+  async function askQuality(cq, kind, resultsId, index, env, knownLang) {
+    const loaded = await loadResultsSession(cq, resultsId, env, knownLang);
+    if (!loaded) return;
+    const L = str(loaded.lang);
+    const snap = kind === 'dl' ? (loaded.session.results || [])[index] : null;
+    if (kind === 'dl' && (!snap || !snap.result_id)) {
+      if (cq.inline_message_id) {
+        await tgApi('editMessageText', {
+          inline_message_id: cq.inline_message_id, text: L.expired,
+          reply_markup: { inline_keyboard: [] }
+        }, env).catch(() => {});
+      } else {
+        await tgApi('sendMessage', { chat_id: loaded.chatId, text: L.expired }, env).catch(() => {});
+      }
+      return;
+    }
+    const label = snap
+      ? '🎵 <b>' + escapeHtml([snap.artist, snap.title].filter(Boolean).join(' - ') || '🎵') + '</b>\n'
+      : '';
+    const kb = { inline_keyboard: qualityKeyboard(kind, resultsId, index, loaded.lang) };
+    if (cq.inline_message_id) {
+      try {
+        await tgApi('editMessageText', {
+          inline_message_id: cq.inline_message_id,
+          text: label + L.quality_prompt, parse_mode: 'HTML', reply_markup: kb
+        }, env);
+        return;
+      } catch (e) { /* fall through to private prompt */ }
+    }
+    await tgApi('sendMessage', {
+      chat_id: cq.from.id, text: label + L.quality_prompt,
+      parse_mode: 'HTML', reply_markup: kb
+    }, env).catch(() => {});
   }
 
   // BACK: return to the 2x2 search menu for the original query.
@@ -3011,8 +3074,10 @@ export function createSearchChoice(deps) {
         // chat/message id is available.
         message: cir.message || null };
       if (parts[0] === 't' && parts[1]) {
-        await doDownload(cq, parts[1], Number(parts[2]), env, origin,
-          { direct: true, knownLang: probedLang });
+        // Ask quality before any file is sent (Lyc); the prompt
+        // buttons carry the download from here.
+        await askQuality(cq, 'dl', parts[1], Number(parts[2]), env,
+          probedLang);
         return;
       }
       if (parts[0] === 'c' && CATALOG[parts[1]] && parts[2]) {
@@ -3156,16 +3221,18 @@ export function createSearchChoice(deps) {
         return true;
       }
 
-      if (action === 'all') {
-        const ackP = ack('⬇️');
-        await doGetAll(cq, parts[2] || '', env, langP);
+      if (action === 'all' || action === 'zip') {
+        const ackP = ack();
+        await askQuality(cq, action, parts[2] || '', 0, env, langP);
         await ackP;
         return true;
       }
 
-      if (action === 'zip') {
-        const ackP = ack('🗜');
-        await doZip(cq, parts[2] || '', env, langP);
+      if (action === 'qa' || action === 'qz') {
+        const ackP = ack('⬇️');
+        const quality = parts[2] === 'n' ? 'normal' : 'high';
+        if (action === 'qa') await doGetAll(cq, parts[3] || '', env, langP, quality);
+        else await doZip(cq, parts[3] || '', env, langP, quality);
         await ackP;
         return true;
       }
@@ -3178,9 +3245,16 @@ export function createSearchChoice(deps) {
       }
 
       if (action === 'dl') {
+        const ackP = ack();
+        await askQuality(cq, 'dl', parts[2] || '', Number(parts[3]), env, langP);
+        await ackP;
+        return true;
+      }
+
+      if (action === 'q') {
         const ackP = ack('⬇️');
-        await doDownload(cq, parts[2] || '', Number(parts[3]), env, origin,
-          { knownLang: langP });
+        await doDownload(cq, parts[3] || '', Number(parts[4]), env, origin,
+          { knownLang: langP, quality: parts[2] === 'n' ? 'normal' : 'high' });
         await ackP;
         return true;
       }
@@ -3203,7 +3277,7 @@ export function createSearchChoice(deps) {
   // Repeat taps of the same action while it runs are acked and
   // ignored (no duplicate file). ctx is accepted for call-site
   // compatibility and deliberately unused for long work.
-  const LONG_ACTIONS = { dl: '⬇️', all: '⬇️', zip: '🗜', open: '', search: null };
+  const LONG_ACTIONS = { q: '⬇️', qa: '⬇️', qz: '🗜', open: '', search: null };
   async function handleCallback(cq, origin, env, ctx) {
     const action = String((cq && cq.data) || '').split(':')[1];
     if (!(action in LONG_ACTIONS)) return handleCallbackInner(cq, origin, env);

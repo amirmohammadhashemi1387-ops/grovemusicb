@@ -7330,7 +7330,7 @@ export function isLongBotUpdate(update) {
   if (!update) return false;
   if (update.chosen_inline_result) return true;
   const cq = update.callback_query;
-  if (cq) return /^sc:(dl|all|zip|open|search|post|mini):/.test(String(cq.data || ''));
+  if (cq) return /^sc:(dl|all|zip|q|qa|qz|open|search|post|mini):/.test(String(cq.data || ''));
   const m = update.message;
   if (m && m.chat && m.chat.type === 'private') {
     if (m.audio || m.video || m.video_note) return true;
@@ -7347,9 +7347,10 @@ export function isLongBotUpdate(update) {
 // moves, and the file is sent when their turn comes.
 export function isDownloadUpdate(update) {
   if (!update) return false;
-  if (update.chosen_inline_result) return true;
+  // Chosen inline only prompts for quality now; the quality tap
+  // (sc:q/qa/qz) is the download that queues.
   const cq = update.callback_query;
-  return !!(cq && /^sc:(dl|all|zip):/.test(String(cq.data || '')));
+  return !!(cq && /^sc:(q|qa|qz):/.test(String(cq.data || '')));
 }
 
 export function downloadQueueCapacity(env) {
@@ -7360,7 +7361,7 @@ export function downloadQueueCapacity(env) {
 export function downloadJobWeight(update) {
   const data = String(update && update.callback_query
     && update.callback_query.data || '');
-  return /^sc:(all|zip):/.test(data) ? 2 : 1;
+  return /^sc:(qa|qz):/.test(data) ? 2 : 1;
 }
 
 // Fair order for pending jobs: repeatedly pick the job whose user
@@ -7389,7 +7390,7 @@ async function enqueueLongUpdate(update, origin, env) {
   if (!env || !env.GROVE_JOBS || typeof env.GROVE_JOBS.newUniqueId !== 'function') return false;
   try {
     const cq = update.callback_query;
-    if (cq && /^sc:(dl|all|zip|open):/.test(String(cq.data || ''))) {
+    if (cq && /^sc:(q|qa|qz|open):/.test(String(cq.data || ''))) {
       // Stop the button spinner now; the job's own ack later is a
       // harmless duplicate. 'search'/'post' keep their specific
       // alerts inside the job (alarm fires ~immediately).
