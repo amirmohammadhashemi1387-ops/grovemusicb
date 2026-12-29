@@ -656,6 +656,40 @@ export function createSearchChoice(deps) {
     });
   }
 
+  // Shared-cache probe: verified-result caches are per-backend, so a
+  // track warmed on backend 3 was invisible to a tap race that starts
+  // cold on backend 1 (hedge reaches #3 at +3s, after duplicate cold
+  // downloads launched). Probe every backend cache-only in parallel
+  // (no download, no server load beyond a disk lookup); first hit
+  // wins. All-miss costs one parallel round trip, then the normal
+  // hedged race runs unchanged. GROVE_CACHE_PROBE=0 disables.
+  async function backendCacheProbe(env, payload) {
+    if (String((env || {}).GROVE_CACHE_PROBE || '1') === '0') return null;
+    const { backends } = backendConfig(env);
+    if (!backends.length) return null;
+    const body = JSON.stringify({ ...payload, cache_only: true });
+    const attempts = backends.map(async b => {
+      const init = { method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Api-Key': b.key },
+        body };
+      if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+        init.signal = AbortSignal.timeout(900);
+      }
+      const resp = await fetchFn(b.url + '/download-result-url', init);
+      if (!resp || resp.status !== 200) {
+        try { resp && resp.body && resp.body.cancel(); } catch (e) {}
+        return null;
+      }
+      try { resp._backendUrl = b.url; } catch (e) {}
+      return resp;
+    });
+    const settled = await Promise.allSettled(attempts);
+    for (const r of settled) {
+      if (r.status === 'fulfilled' && r.value) return r.value;
+    }
+    return null;
+  }
+
   // Recognition across ALL backends: a fast 200 {found:false} from the
   // first server must not end the search (video audio often fails on
   // one recognizer and hits on another — Altare also has AudD/STT).
@@ -1643,8 +1677,9 @@ export function createSearchChoice(deps) {
     let resp = null;
     let lyricsEmbedded = false;
     try {
-      const urlResp = await backendDownloadRace(env, payload, 300000,
-        '/download-result-url');
+      const urlResp = await backendCacheProbe(env, payload)
+        || await backendDownloadRace(env, payload, 300000,
+          '/download-result-url');
       if (urlResp && urlResp.status === 409) {
         logStage('download_backend', backendT0, 'ok=0');
         await statusP;
