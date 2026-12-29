@@ -751,7 +751,7 @@ export function createSearchChoice(deps) {
 
   // Cache/wake warming: after a search, ping every backend health in
   // parallel (fire-and-forget) so sleeping Ample apps are awake by
-  // the time the user taps download. No speculative downloads.
+  // the time the user taps download.
   function warmBackends(env) {
     try {
       backendConfig(env).backends.forEach(b => {
@@ -762,6 +762,75 @@ export function createSearchChoice(deps) {
         Promise.resolve(fetchFn(b.url + '/health', init)).catch(() => {});
       });
     } catch (e) {}
+  }
+
+
+  // Popular-track cache warming (Lyc approved 2026-12-29): after a
+  // track search, background-prefetch only the most popular results
+  // so their verified backend cache is warm at tap time. Bounded:
+  // top GROVE_PREFETCH_TOP (default 2, max 3) of the first 8 results
+  // with popularity >= GROVE_PREFETCH_MIN_POPULARITY (default 0.45),
+  // first 2 download backends only, isolate dedupe 30 min, backend
+  // queue 1-concurrent/max-8 with failure cooldown. Skipped when a
+  // Telegram file_id is already cached. GROVE_PREFETCH=0 disables.
+  // Fire-and-forget: never delays results or a real download.
+  const prefetchSeen = new Map();
+  function prefetchPopular(env, results) {
+    try {
+      if (!env || String(env.GROVE_PREFETCH || '1') === '0') return;
+      if (!Array.isArray(results) || !results.length) return;
+      const topN = Math.max(0, Math.min(3,
+        parseInt(env.GROVE_PREFETCH_TOP || '2', 10) || 2));
+      const minPop = Number(env.GROVE_PREFETCH_MIN_POPULARITY || 0.45);
+      if (!topN) return;
+      const cands = results.slice(0, 8)
+        .map((r, i) => ({ r, i }))
+        .filter(({ r }) => r && r.result_id && r.downloadable !== false
+          && Number(r.popularity || 0) >= (Number.isFinite(minPop) ? minPop : 0.45))
+        .sort((a, b) => Number(b.r.popularity || 0) - Number(a.r.popularity || 0)
+          || a.i - b.i)
+        .slice(0, topN);
+      if (!cands.length) return;
+      const backends = backendConfig(env, 'download').backends.slice(0, 2);
+      if (!backends.length) return;
+      const nowMs = Date.now();
+      for (const [k, at] of prefetchSeen) {
+        if (nowMs - at > 30 * 60 * 1000) prefetchSeen.delete(k);
+      }
+      for (const { r } of cands) {
+        const seenKey = String(r.result_id) + '|' + String(r.cover_url || '');
+        if (prefetchSeen.has(seenKey)) continue;
+        if (prefetchSeen.size >= 256) prefetchSeen.clear();
+        prefetchSeen.set(seenKey, nowMs);
+        (async () => {
+          try {
+            const keys = ['sc_cache_v4_' + hashKey(r.result_id),
+              ...(Array.isArray(r.also_available) ? r.also_available
+                .filter(c => c && c.result_id
+                  && String(c.cover_url || '') === String(r.cover_url || ''))
+                .map(c => 'sc_cache_v4_' + hashKey(c.result_id)) : [])];
+            const hits = await Promise.all(keys.map(k =>
+              settingGet(env, k).catch(() => null)));
+            if (hits.some(Boolean)) return; // file_id already instant
+            const slim = Object.assign({}, r);
+            delete slim.match_reasons; delete slim.popularity; delete slim.score;
+            await Promise.all(backends.map(b => {
+              const init = { method: 'POST',
+                headers: { 'Content-Type': 'application/json',
+                  'X-Api-Key': b.key },
+                body: JSON.stringify({ result_id: r.result_id, snapshot: slim }) };
+              if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+                init.signal = AbortSignal.timeout(15000);
+              }
+              return Promise.resolve(fetchFn(b.url + '/prefetch-result', init))
+                .then(resp => { try { resp.body && resp.body.cancel(); } catch (e) {} })
+                .catch(() => {});
+            }));
+            logStage('prefetch', nowMs, 'queued=1');
+          } catch (e) { /* warming only */ }
+        })();
+      }
+    } catch (e) { /* warming only */ }
   }
 
   // ---- Draft lifecycle -----------------------------------------------------
@@ -1216,6 +1285,7 @@ export function createSearchChoice(deps) {
       parse_mode: 'HTML',
       reply_markup: { inline_keyboard: resultsRows(session, resultsId, 0, lang) }
     }, env);
+    prefetchPopular(env, results);
   }
 
   // ---- Results pagination (8 per page, prev/next when more pages) -------
@@ -2436,6 +2506,10 @@ export function createSearchChoice(deps) {
     const r = await backendPost(env, path, payload, timeoutMs || 60000);
     if (path === '/search' && r.ok) warmBackends(env);
     const data = await r.json().catch(() => null);
+    if (r.ok && data && Array.isArray(data.results)
+        && (path === '/search' || path.endsWith('-tracks'))) {
+      prefetchPopular(env, data.results);
+    }
     if (!r.ok || !data || data.ok !== true) return null;
     return data;
   }
