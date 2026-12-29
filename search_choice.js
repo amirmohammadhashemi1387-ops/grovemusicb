@@ -458,8 +458,31 @@ export function createSearchChoice(deps) {
     return list;
   }
 
-  function backendConfig(env) {
-    const list = backendList(env);
+  // Circuit breaker: a backend that just 5xx'd (e.g. its IP is
+  // YouTube-blocked and every download burns ~14s before failing)
+  // goes to the BACK of the order for 5 minutes instead of leading
+  // every race. Success clears it; after cooldown it is half-open
+  // (normal order again, one real request decides).
+  const backendDownUntil = new Map();
+  function noteBackendResult(url, ok, kind) {
+    // Scoped by kind: a download-IP-blocked backend still searches
+    // fine, so only download failures demote it for downloads.
+    const k = (kind || 'download') + '|' + url;
+    try {
+      if (ok) backendDownUntil.delete(k);
+      else backendDownUntil.set(k, Date.now() + 5 * 60 * 1000);
+    } catch (e) {}
+  }
+  function orderBackends(list, kind) {
+    const now = Date.now();
+    const down = b => backendDownUntil.get((kind || 'download') + '|' + b.url) > now;
+    const up = list.filter(b => !down(b));
+    const dn = list.filter(down);
+    return up.length ? up.concat(dn) : list;
+  }
+
+  function backendConfig(env, kind) {
+    const list = orderBackends(backendList(env), kind);
     const first = list[0] || { url: DEFAULT_BACKEND_URL, key: '' };
     // key = any configured key, so "not configured" checks pass when
     // only a fallback backend is set up.
@@ -474,7 +497,7 @@ export function createSearchChoice(deps) {
   // duplicated on the secondary. Before a secondary attempt, a health
   // ping wakes the sleeping Ample app (result ignored).
   async function backendPost(env, path, payload, timeoutMs) {
-    const { backends } = backendConfig(env);
+    const { backends } = backendConfig(env, path.includes('download') ? 'download' : 'other');
     let lastErr = null;
     let lastResp = null;
     for (let i = 0; i < backends.length; i++) {
@@ -482,12 +505,15 @@ export function createSearchChoice(deps) {
       const attemptT0 = Date.now();
       if (i > 0 || b.url.includes('.ample.run')
           || b.url.includes('.instabox.tech')) {
+        // Wake ping is fire-and-forget: awaiting it added a full
+        // round trip (~1s live) before every search/download, and
+        // the POST itself wakes a sleeping app anyway.
         try {
           const ping = { method: 'GET' };
           if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
             ping.signal = AbortSignal.timeout(20000);
           }
-          await fetchFn(b.url + '/health', ping);
+          Promise.resolve(fetchFn(b.url + '/health', ping)).catch(() => {});
         } catch (e) { /* wake ping only; the POST decides */ }
         logStage(i > 0 ? 'backend_failover' : 'backend_warmup', attemptT0,
           'to=' + (i + 1) + ' path=' + path);
@@ -502,7 +528,9 @@ export function createSearchChoice(deps) {
       }
       try {
         const resp = await fetchFn(b.url + path, init);
+        if (resp.status < 500) noteBackendResult(b.url, true, path.includes('download') ? 'download' : 'other');
         if (resp.status === 429 || resp.status >= 500) {
+          if (resp.status >= 500) noteBackendResult(b.url, false, path.includes('download') ? 'download' : 'other');
           lastResp = resp;
           continue;
         }
@@ -517,7 +545,7 @@ export function createSearchChoice(deps) {
 
   // Hedged race for /download-result: primary starts immediately,
   // each next backend (2nd, 3rd, 4th) only if no success after
-  // another 5s (a fast failure launches the next at once). First
+  // another 2.5s (a fast failure launches the next at once). First
   // verified 200 wins at headers (backend verifies exact match and
   // embeds cover/lyrics before responding, so the body can stream
   // straight to Telegram); losers aborted, never sent. 409 only
@@ -547,7 +575,7 @@ export function createSearchChoice(deps) {
         if (done || i >= backends.length || i < launched) return;
         launched = i + 1;
         if (i + 1 < backends.length) {
-          timers.push(setTimeout(() => launch(i + 1), 5000));
+          timers.push(setTimeout(() => launch(i + 1), 2500));
         }
         (async () => {
           const b = backends[i];
@@ -555,11 +583,12 @@ export function createSearchChoice(deps) {
           try {
             if (i > 0 || b.url.includes('.ample.run')
           || b.url.includes('.instabox.tech')) {
-              try { await Promise.race([
-                fetchFn(b.url + '/health',
-                  { method: 'GET', signal: controllers[i].signal }),
-                new Promise(r => setTimeout(r, 3000))]); }
-              catch (e) { if (done) return; }
+              // Fire-and-forget wake ping (was awaited up to 3s
+              // before the download POST even started).
+              try {
+                Promise.resolve(fetchFn(b.url + '/health',
+                  { method: 'GET' })).catch(() => {});
+              } catch (e) {}
             }
             const timer = setTimeout(() => {
               try { controllers[i].abort(); } catch (e) {} },
@@ -575,6 +604,8 @@ export function createSearchChoice(deps) {
                 signal: controllers[i].signal });
             } finally { clearTimeout(timer); }
             if (done) { try { resp.body && resp.body.cancel(); } catch (e) {} return; }
+            if (resp.status < 500) noteBackendResult(b.url, true);
+            else noteBackendResult(b.url, false);
             if (resp.status === 200) {
               // Missing Content-Length (chunked) is not empty;
               // only an explicit zero length is.
