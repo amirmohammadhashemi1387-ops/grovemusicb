@@ -7340,6 +7340,51 @@ export function isLongBotUpdate(update) {
   return false;
 }
 
+// Fair download queue: downloads run in parallel up to capacity;
+// only when every slot is busy do further downloads queue (FIFO,
+// with per-user fairness so one user cannot monopolise the slots).
+// Queued users get a position notice that updates as the queue
+// moves, and the file is sent when their turn comes.
+export function isDownloadUpdate(update) {
+  if (!update) return false;
+  if (update.chosen_inline_result) return true;
+  const cq = update.callback_query;
+  return !!(cq && /^sc:(dl|all|zip):/.test(String(cq.data || '')));
+}
+
+export function downloadQueueCapacity(env) {
+  const n = parseInt(env && env.GROVE_DOWNLOAD_CONCURRENCY, 10);
+  return Number.isFinite(n) ? Math.min(10, Math.max(1, n)) : 4;
+}
+
+export function downloadJobWeight(update) {
+  const data = String(update && update.callback_query
+    && update.callback_query.data || '');
+  return /^sc:(all|zip):/.test(data) ? 2 : 1;
+}
+
+// Fair order for pending jobs: repeatedly pick the job whose user
+// currently holds the fewest slots (active + already picked),
+// oldest first on ties. Returns jobs in admission order.
+export function fairQueueOrder(pending, activeByUser) {
+  const counts = { ...(activeByUser || {}) };
+  const rest = [...(pending || [])].sort(
+    (a, b) => (a.enqueuedAt - b.enqueuedAt)
+      || ((a.seq || 0) - (b.seq || 0))
+      || String(a.id).localeCompare(String(b.id)));
+  const order = [];
+  while (rest.length) {
+    let best = 0;
+    for (let i = 1; i < rest.length; i++) {
+      if ((counts[rest[i].userId] || 0) < (counts[rest[best].userId] || 0)) best = i;
+    }
+    const [job] = rest.splice(best, 1);
+    counts[job.userId] = (counts[job.userId] || 0) + (job.weight || 1);
+    order.push(job);
+  }
+  return order;
+}
+
 async function enqueueLongUpdate(update, origin, env) {
   if (!env || !env.GROVE_JOBS || typeof env.GROVE_JOBS.newUniqueId !== 'function') return false;
   try {
@@ -7352,8 +7397,28 @@ async function enqueueLongUpdate(update, origin, env) {
         callback_query_id: cq.id, text: '⬇️', show_alert: false
       }, env).catch(() => {});
     }
-    // One DO instance per job: downloads run in parallel with each
-    // other and never queue behind one another for the same user.
+    if (isDownloadUpdate(update)
+        && typeof env.GROVE_JOBS.idFromName === 'function') {
+      // One global queue DO admits downloads up to capacity in
+      // parallel and queues the rest fairly with position notices.
+      const cq = update.callback_query;
+      const userId = (cq && cq.from && cq.from.id)
+        || (update.chosen_inline_result
+          && update.chosen_inline_result.from
+          && update.chosen_inline_result.from.id) || 0;
+      const chatId = (cq && cq.message && cq.message.chat
+          && cq.message.chat.id) || userId;
+      const stub = env.GROVE_JOBS.get(
+        env.GROVE_JOBS.idFromName('grove-download-queue'));
+      const res = await stub.fetch('https://grove-job/enqueue-queue', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ update, origin, userId, chatId })
+      });
+      return !!(res && res.ok);
+    }
+    // One DO instance per non-download job: recognition/search run
+    // in parallel and never queue behind downloads.
     const stub = env.GROVE_JOBS.get(env.GROVE_JOBS.newUniqueId());
     const res = await stub.fetch('https://grove-job/enqueue', {
       method: 'POST',
@@ -7756,14 +7821,155 @@ export class GroveJobDO {
   constructor(state, env) {
     this.state = state;
     this.env = env;
+    this._active = new Map(); // jobId -> {userId, weight}
+    this._runJob = null; // injectable for tests
+    this._notify = null; // injectable for tests
+    this._queueLock = Promise.resolve();
+  }
+  // Serialize every queue read-modify-write: concurrent enqueues /
+  // completions interleaving at storage awaits would otherwise
+  // overwrite each other's queue snapshot and lose jobs.
+  _withQueueLock(fn) {
+    const run = this._queueLock.then(fn, fn);
+    this._queueLock = run.then(() => {}, () => {});
+    return run;
   }
   async fetch(req) {
+    const url = new URL(req.url);
     const job = await req.json();
+    if (url.pathname === '/enqueue-queue') {
+      return this._withQueueLock(async () => {
+        const queue = (await this.state.storage.get('queue')) || [];
+        const entry = {
+          id: 'q' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+          update: job.update, origin: job.origin,
+          userId: job.userId || 0, chatId: job.chatId || job.userId || 0,
+          weight: downloadJobWeight(job.update),
+          // Monotonic within the stored queue (assigned under the
+          // lock) so same-millisecond arrivals keep true FIFO order
+          // instead of sorting by random id.
+          seq: queue.reduce((m, j) => Math.max(m, j.seq || 0), 0) + 1,
+          enqueuedAt: Date.now(), status: 'pending',
+          noticeMsgId: null, noticePos: null, attempts: 0
+        };
+        queue.push(entry);
+        await this.state.storage.put('queue', queue);
+        await this._pumpLocked();
+        const after = (await this.state.storage.get('queue')) || [];
+        const mine = after.find((j) => j.id === entry.id);
+        return Response.json({ ok: true,
+          queued: !!(mine && mine.status === 'pending'),
+          position: mine ? mine.noticePos : null });
+      });
+    }
     await this.state.storage.put('job', job);
     await this.state.storage.setAlarm(Date.now() + 1);
     return Response.json({ ok: true });
   }
+  async _sendNotice(job, text) {
+    try {
+      if (this._notify) return await this._notify(job, text);
+      if (job.noticeMsgId) {
+        await tgApi('editMessageText', { chat_id: job.chatId,
+          message_id: job.noticeMsgId, text }, this.env);
+        return job.noticeMsgId;
+      }
+      const r = await tgApi('sendMessage',
+        { chat_id: job.chatId, text }, this.env);
+      return r && r.result && r.result.message_id;
+    } catch (e) { return job.noticeMsgId; }
+  }
+  async _pump() {
+    return this._withQueueLock(() => this._pumpLocked());
+  }
+  async _pumpLocked() {
+    let queue = (await this.state.storage.get('queue')) || [];
+    // Recover jobs a crashed/evicted instance left running.
+    const now = Date.now();
+    for (const job of queue) {
+      if (job.status === 'running' && !this._active.has(job.id)
+          && now - (job.startedAt || 0) > 240000) {
+        job.status = job.attempts >= 2 ? 'done' : 'pending';
+        job.attempts = (job.attempts || 0) + 1;
+      }
+    }
+    queue = queue.filter((j) => j.status !== 'done');
+    const capacity = downloadQueueCapacity(this.env);
+    const activeWeight = () => [...this._active.values()]
+      .reduce((n, a) => n + a.weight, 0);
+    const activeByUser = {};
+    for (const a of this._active.values()) {
+      activeByUser[a.userId] = (activeByUser[a.userId] || 0) + a.weight;
+    }
+    const pending = queue.filter((j) => j.status === 'pending');
+    const order = fairQueueOrder(pending, activeByUser);
+    const started = [];
+    for (const job of order) {
+      if (activeWeight() + job.weight > capacity
+          && this._active.size > 0) break;
+      job.status = 'running';
+      job.startedAt = now;
+      this._active.set(job.id, { userId: job.userId, weight: job.weight });
+      started.push(job);
+    }
+    // Position notices for everyone still waiting (1 = next).
+    const waiting = order.filter((j) => j.status === 'pending');
+    for (let i = 0; i < waiting.length; i++) {
+      const job = waiting[i];
+      if (job.noticePos !== i + 1) {
+        job.noticePos = i + 1;
+        job.noticeMsgId = await this._sendNotice(job,
+          `⏳ در صف دانلود هستی؛ نفر ${i + 1}ی. نوبتت که شد فایل ارسال می‌شه.\n`
+          + `Queue position: ${i + 1}. Your file will be sent when your turn comes.`);
+      }
+    }
+    await this.state.storage.put('queue', queue);
+    for (const job of started) {
+      if (job.noticeMsgId) {
+        job.noticeMsgId = await this._sendNotice(job,
+          '⬇️ نوبتت شد؛ در حال دانلود…\nYour turn — downloading…');
+        const q2 = (await this.state.storage.get('queue')) || [];
+        const mine = q2.find((j) => j.id === job.id);
+        if (mine) { mine.noticeMsgId = job.noticeMsgId; mine.noticePos = null; }
+        await this.state.storage.put('queue', q2);
+      }
+      const run = (async () => {
+        try {
+          if (this._runJob) await this._runJob(job);
+          else {
+            const origin = (job.origin && /^https?:\/\//i.test(job.origin))
+              ? job.origin : 'https://grovemusicb.numberpey1.workers.dev';
+            await handleBotRequest(new Request(origin + '/', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json',
+                'x-grove-job': '1' },
+              body: JSON.stringify(job.update)
+            }), this.env, null);
+          }
+        } catch (e) {
+          console.error('queued download failed:', e && e.message ? e.message : e);
+        } finally {
+          await this._withQueueLock(async () => {
+            this._active.delete(job.id);
+            const q3 = ((await this.state.storage.get('queue')) || [])
+              .filter((j) => j.id !== job.id);
+            await this.state.storage.put('queue', q3);
+            await this._pumpLocked();
+          });
+        }
+      })();
+      if (this.state.waitUntil) this.state.waitUntil(run);
+    }
+    if (queue.some((j) => j.status === 'pending'
+        || j.status === 'running')) {
+      // Watchdog: recover stale running jobs even if no new
+      // download arrives to trigger a pump.
+      await this.state.storage.setAlarm(Date.now() + 60000);
+    }
+  }
   async alarm() {
+    const queue = await this.state.storage.get('queue');
+    if (queue && queue.length) { await this._pump(); return; }
     const job = await this.state.storage.get('job');
     if (!job || !job.update) return;
     await this.state.storage.delete('job');
