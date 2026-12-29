@@ -86,7 +86,7 @@ const STR = {
     total_tracks: n => 'مجموع آهنگ‌ها: ' + n,
     get_all: 'GET ALL ⬇️', download_zip: 'Download ZIP 🗜', back_btn: 'BACK ⬅️',
     get_all_progress: (d, t) => '⬇️ در حال ارسال آهنگ‌ها… ' + d + '/' + t,
-    get_all_done: (ok, f) => '✅ ' + ok + ' آهنگ ارسال شد' + (f ? '؛ ' + f + ' آهنگ نسخه دقیقش پیدا نشد و ارسال نشد.' : '.'),
+    get_all_done: (ok, f, svc) => '✅ ' + ok + ' آهنگ ارسال شد' + (f ? '؛ ' + f + ' آهنگ نسخه دقیقش پیدا نشد.' : '') + (svc ? '؛ ' + svc + ' آهنگ به‌خاطر خطای سرور ارسال نشد، دوباره امتحان کن.' : '.'),
     zip_preparing: '🗜 در حال ساخت فایل ZIP…',
     zip_failed: '⚠️ ساخت ZIP انجام نشد؛ GET ALL رو امتحان کن.',
     zip_too_large: '⚠️ حجم ZIP از حد تلگرام بیشتر شد؛ GET ALL رو امتحان کن.',
@@ -133,7 +133,7 @@ const STR = {
     total_tracks: n => 'Total tracks: ' + n,
     get_all: 'GET ALL ⬇️', download_zip: 'Download ZIP 🗜', back_btn: 'BACK ⬅️',
     get_all_progress: (d, t) => '⬇️ Sending tracks… ' + d + '/' + t,
-    get_all_done: (ok, f) => '✅ Sent ' + ok + ' track(s)' + (f ? '; ' + f + ' had no exact copy and were not sent.' : '.'),
+    get_all_done: (ok, f, svc) => '✅ Sent ' + ok + ' track(s)' + (f ? '; ' + f + ' had no exact copy.' : '') + (svc ? '; ' + svc + ' failed on the server, try again.' : '.'),
     zip_preparing: '🗜 Preparing ZIP file…',
     zip_failed: '⚠️ ZIP failed; try GET ALL.',
     zip_too_large: '⚠️ ZIP is larger than Telegram allows; try GET ALL.',
@@ -180,7 +180,7 @@ const STR = {
     total_tracks: n => 'Всего треков: ' + n,
     get_all: 'GET ALL ⬇️', download_zip: 'Download ZIP 🗜', back_btn: 'BACK ⬅️',
     get_all_progress: (d, t) => '⬇️ Отправляю треки… ' + d + '/' + t,
-    get_all_done: (ok, f) => '✅ Отправлено треков: ' + ok + (f ? '; без точной копии и не отправлено: ' + f + '.' : '.'),
+    get_all_done: (ok, f, svc) => '✅ Отправлено треков: ' + ok + (f ? '; без точной копии: ' + f + '.' : '') + (svc ? '; ошибка сервера: ' + svc + ', попробуйте ещё.' : '.'),
     zip_preparing: '🗜 Готовлю ZIP…',
     zip_failed: '⚠️ ZIP не удалось; попробуйте GET ALL.',
     zip_too_large: '⚠️ ZIP больше лимита Telegram; попробуйте GET ALL.',
@@ -227,7 +227,7 @@ const STR = {
     total_tracks: n => 'مجموع المقاطع: ' + n,
     get_all: 'GET ALL ⬇️', download_zip: 'Download ZIP 🗜', back_btn: 'BACK ⬅️',
     get_all_progress: (d, t) => '⬇️ جارٍ إرسال المقاطع… ' + d + '/' + t,
-    get_all_done: (ok, f) => '✅ تم إرسال ' + ok + ' مقطع' + (f ? '؛ ' + f + ' لم توجد نسختها الدقيقة ولم تُرسل.' : '.'),
+    get_all_done: (ok, f, svc) => '✅ تم إرسال ' + ok + ' مقطع' + (f ? '؛ ' + f + ' لم توجد نسختها الدقيقة.' : '') + (svc ? '؛ ' + svc + ' فشل بسبب الخادم، حاول مجدداً.' : '.'),
     zip_preparing: '🗜 جارٍ تجهيز ملف ZIP…',
     zip_failed: '⚠️ فشل ZIP؛ جرّب GET ALL.',
     zip_too_large: '⚠️ حجم ZIP أكبر من حد تيليغرام؛ جرّب GET ALL.',
@@ -774,6 +774,47 @@ export function createSearchChoice(deps) {
   // queue 1-concurrent/max-8 with failure cooldown. Skipped when a
   // Telegram file_id is already cached. GROVE_PREFETCH=0 disables.
   // Fire-and-forget: never delays results or a real download.
+  // v5 file_id cache: v4 could hold a remix file (also_available
+  // copy with same cover) or a lyric-less file forever. Entries are
+  // JSON {file_id, lyrics, ts}; lyric-less entries expire in 6h so a
+  // transient lyrics-lookup failure is retried, not locked in.
+  const FILE_CACHE_PREFIX = 'sc_cache_v5_';
+  const FILE_CACHE_NO_LYRICS_TTL_MS = 6 * 3600 * 1000;
+  function parseFileCache(raw) {
+    if (!raw) return null;
+    try {
+      const v = JSON.parse(raw);
+      if (v && v.file_id) {
+        if (!v.lyrics && Date.now() - Number(v.ts || 0)
+            > FILE_CACHE_NO_LYRICS_TTL_MS) return null;
+        return String(v.file_id);
+      }
+    } catch (e) { /* plain v4 value: orphaned by prefix bump */ }
+    return null;
+  }
+  function normTitleKey(x) {
+    return String(x || '').toLowerCase().normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9\u0600-\u06FF]+/g, ' ')
+      .trim();
+  }
+  function copyMatchesSnapshot(snap, c) {
+    if (!c || !c.result_id) return false;
+    if (String(c.cover_url || '') !== String(snap.cover_url || '')) return false;
+    if (normTitleKey(c.title) !== normTitleKey(snap.title)) return false;
+    if (normTitleKey(c.artist) !== normTitleKey(snap.artist)) return false;
+    const tags = a => (Array.isArray(a) ? a.slice().sort().join(',') : '');
+    if (tags(c.version_tags) !== tags(snap.version_tags)) return false;
+    if (snap.duration_ms && c.duration_ms
+        && Math.abs(Number(snap.duration_ms) - Number(c.duration_ms)) > 12000) return false;
+    if (snap.isrc && c.isrc && String(snap.isrc) !== String(c.isrc)) return false;
+    return true;
+  }
+  function fileCacheKeys(snap) {
+    return [FILE_CACHE_PREFIX + hashKey(snap.result_id),
+      ...(Array.isArray(snap.also_available)
+        ? snap.also_available.filter(c => copyMatchesSnapshot(snap, c))
+          .map(c => FILE_CACHE_PREFIX + hashKey(c.result_id)) : [])];
+  }
   const prefetchSeen = new Map();
   function prefetchPopular(env, results) {
     try {
@@ -804,14 +845,10 @@ export function createSearchChoice(deps) {
         prefetchSeen.set(seenKey, nowMs);
         (async () => {
           try {
-            const keys = ['sc_cache_v4_' + hashKey(r.result_id),
-              ...(Array.isArray(r.also_available) ? r.also_available
-                .filter(c => c && c.result_id
-                  && String(c.cover_url || '') === String(r.cover_url || ''))
-                .map(c => 'sc_cache_v4_' + hashKey(c.result_id)) : [])];
+            const keys = fileCacheKeys(r);
             const hits = await Promise.all(keys.map(k =>
               settingGet(env, k).catch(() => null)));
-            if (hits.some(Boolean)) return; // file_id already instant
+            if (hits.some(h => parseFileCache(h))) return;
             const slim = Object.assign({}, r);
             delete slim.match_reasons; delete slim.popularity; delete slim.score;
             await Promise.all(backends.map(b => {
@@ -1522,23 +1559,14 @@ export function createSearchChoice(deps) {
     if (!snapshot || !snapshot.result_id) return { ok: false, error: 'dl_unavailable' };
     const duration = Number(snapshot.duration_ms) > 0
       ? Math.round(Number(snapshot.duration_ms) / 1000) : undefined;
-    // v4: files cached before the extension fix (e.g. an m4a container
-    // sent as .mp3, hiding embedded lyrics in players) must not be
-    // reused; old sc_cache_/sc_cache_v2_ rows are simply orphaned.
-    const cacheKey = 'sc_cache_v4_' + hashKey(snapshot.result_id);
-    // Same recording already delivered via a merged also_available
-    // copy (same displayed cover, so the embedded art still matches
-    // the card) is an instant file_id hit instead of a re-download.
-    const cacheKeys = [cacheKey, ...(Array.isArray(snapshot.also_available)
-      ? snapshot.also_available
-          .filter(c => c && c.result_id
-            && String(c.cover_url || '') === String(snapshot.cover_url || ''))
-          .map(c => 'sc_cache_v4_' + hashKey(c.result_id))
-      : [])];
+    // v5: v4 could serve a remix also_available file (same cover)
+    // or a lyric-less file forever; both orphaned. also_available
+    // hits must match title/artist/tags/duration/ISRC, not just cover.
+    const cacheKeys = fileCacheKeys(snapshot);
     const cacheT0 = Date.now();
     const cachedHits = await Promise.all(cacheKeys.map(k =>
       settingGet(env, k).catch(() => null)));
-    const cachedFileId = cachedHits.find(Boolean) || null;
+    const cachedFileId = cachedHits.map(parseFileCache).find(Boolean) || null;
     logStage('download_cache', cacheT0, 'hit=' + (cachedFileId ? 1 : 0));
     if (cachedFileId) {
       // Index (file_id known) and cover-card preparation (dedupe
@@ -1613,6 +1641,7 @@ export function createSearchChoice(deps) {
     // endpoint (404/throw) fall back immediately.
     let urlInfo = null;
     let resp = null;
+    let lyricsEmbedded = false;
     try {
       const urlResp = await backendDownloadRace(env, payload, 300000,
         '/download-result-url');
@@ -1625,6 +1654,7 @@ export function createSearchChoice(deps) {
         const info = await urlResp.json().catch(() => null);
         if (info && (info.file_url || info.file_path)
             && Number(info.size) > 0) {
+          lyricsEmbedded = !!info.lyrics_embedded;
           urlInfo = info;
           urlInfo._backendUrl = urlResp._backendUrl || '';
         }
@@ -1648,6 +1678,8 @@ export function createSearchChoice(deps) {
         await statusP;
         return fail('dl_unavailable');
       }
+      lyricsEmbedded = !!(resp.headers && resp.headers.get
+        && resp.headers.get('x-lyrics-embedded') === '1');
     }
     logStage('download_backend', backendT0, 'ok=1');
     const extRaw = String((urlInfo && urlInfo.file_ext)
@@ -1738,7 +1770,11 @@ export function createSearchChoice(deps) {
         // Temp file already consumed/gone: re-download and stream.
         try {
           const again = await backendDownloadRace(env, payload, 300000);
-          if (again && again.ok) sent = await uploadStream(again, 0);
+          if (again && again.ok) {
+            lyricsEmbedded = !!(again.headers && again.headers.get
+              && again.headers.get('x-lyrics-embedded') === '1');
+            sent = await uploadStream(again, 0);
+          }
         } catch (e) { sent = null; }
       }
     } else {
@@ -1757,7 +1793,9 @@ export function createSearchChoice(deps) {
       // Cache write, indexing (+ card-button edit) and the card
       // dedupe write are independent of each other: run together.
       await Promise.all([
-        Promise.all(cacheKeys.map(k => settingSet(env, k, fileId).catch(() => {}))),
+        Promise.all(cacheKeys.map(k => settingSet(env, k,
+          JSON.stringify({ file_id: fileId, lyrics: lyricsEmbedded,
+            ts: Date.now() })).catch(() => {}))),
         o.onFileId
           ? Promise.resolve().then(() => o.onFileId(fileId)).catch(() => {})
           : Promise.resolve(),
@@ -2267,7 +2305,7 @@ export function createSearchChoice(deps) {
       chat_id: chatId, text: L.get_all_progress(0, tracks.length)
     }, env).catch(() => null);
     const progressId = progress && progress.result && progress.result.message_id;
-    let ok = 0, failed = 0;
+    let ok = 0, failed = 0, failedService = 0;
     // Tracks still download/send strictly one by one in order.
     // Only the bookkeeping overlaps: indexing a sent track runs
     // while the next track downloads, and a progress edit runs
@@ -2276,15 +2314,21 @@ export function createSearchChoice(deps) {
     const indexPending = [];
     let progressPending = null;
     for (let i = 0; i < tracks.length; i++) {
-      let sent = false;
+      let outcome = { ok: false, error: 'dl_no_service' };
       const track = tracks[i];
-      try { sent = (await downloadOne(chatId, track, lang, env,
-        { quiet: true, onFileId: (fid) => {
-          indexPending.push(indexSearchSong(env, cq.from.id, track, fid)
-            .catch(() => null));
-        } })).ok; }
-      catch (e) { sent = false; }
-      if (sent) ok++; else failed++;
+      for (let attempt = 0; attempt < 2 && !outcome.ok; attempt++) {
+        try { outcome = await downloadOne(chatId, track, lang, env,
+          { quiet: true, onFileId: (fid) => {
+            indexPending.push(indexSearchSong(env, cq.from.id, track, fid)
+              .catch(() => null));
+          } }); }
+        catch (e) { outcome = { ok: false, error: 'dl_no_service' }; }
+        // Only a service failure retries; no-exact is a verdict.
+        if (!outcome.ok && outcome.error === 'dl_no_exact') break;
+      }
+      if (outcome.ok) ok++;
+      else if (outcome.error === 'dl_no_exact') failed++;
+      else failedService++;
       if (progressId && (i + 1) % 3 === 0 && i + 1 < tracks.length) {
         if (progressPending) await progressPending;
         progressPending = tgApi('editMessageText', {
@@ -2295,7 +2339,7 @@ export function createSearchChoice(deps) {
     }
     if (progressPending) await progressPending;
     await Promise.all(indexPending);
-    const doneText = L.get_all_done(ok, failed);
+    const doneText = L.get_all_done(ok, failed, failedService);
     if (progressId) {
       await tgApi('editMessageText', {
         chat_id: chatId, message_id: progressId, text: doneText
