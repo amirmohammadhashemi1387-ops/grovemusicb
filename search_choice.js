@@ -545,7 +545,7 @@ export function createSearchChoice(deps) {
 
   // Hedged race for /download-result: primary starts immediately,
   // each next backend (2nd, 3rd, 4th) only if no success after
-  // another 2.5s (a fast failure launches the next at once). First
+  // another 1.5s (a fast failure launches the next at once). First
   // verified 200 wins at headers (backend verifies exact match and
   // embeds cover/lyrics before responding, so the body can stream
   // straight to Telegram); losers aborted, never sent. 409 only
@@ -575,7 +575,7 @@ export function createSearchChoice(deps) {
         if (done || i >= backends.length || i < launched) return;
         launched = i + 1;
         if (i + 1 < backends.length) {
-          timers.push(setTimeout(() => launch(i + 1), 2500));
+          timers.push(setTimeout(() => launch(i + 1), 1500));
         }
         (async () => {
           const b = backends[i];
@@ -1456,8 +1456,19 @@ export function createSearchChoice(deps) {
     // sent as .mp3, hiding embedded lyrics in players) must not be
     // reused; old sc_cache_/sc_cache_v2_ rows are simply orphaned.
     const cacheKey = 'sc_cache_v4_' + hashKey(snapshot.result_id);
+    // Same recording already delivered via a merged also_available
+    // copy (same displayed cover, so the embedded art still matches
+    // the card) is an instant file_id hit instead of a re-download.
+    const cacheKeys = [cacheKey, ...(Array.isArray(snapshot.also_available)
+      ? snapshot.also_available
+          .filter(c => c && c.result_id
+            && String(c.cover_url || '') === String(snapshot.cover_url || ''))
+          .map(c => 'sc_cache_v4_' + hashKey(c.result_id))
+      : [])];
     const cacheT0 = Date.now();
-    const cachedFileId = await settingGet(env, cacheKey).catch(() => null);
+    const cachedHits = await Promise.all(cacheKeys.map(k =>
+      settingGet(env, k).catch(() => null)));
+    const cachedFileId = cachedHits.find(Boolean) || null;
     logStage('download_cache', cacheT0, 'hit=' + (cachedFileId ? 1 : 0));
     if (cachedFileId) {
       // Index (file_id known) and cover-card preparation (dedupe
@@ -1500,7 +1511,7 @@ export function createSearchChoice(deps) {
             .test(String(e && e.message || e))) {
           return fail('dl_no_service');
         }
-        await settingDelete(env, cacheKey);
+        await Promise.all(cacheKeys.map(k => settingDelete(env, k).catch(() => {})));
       }
     }
     const { key } = backendConfig(env);
@@ -1676,7 +1687,7 @@ export function createSearchChoice(deps) {
       // Cache write, indexing (+ card-button edit) and the card
       // dedupe write are independent of each other: run together.
       await Promise.all([
-        settingSet(env, cacheKey, fileId).catch(() => { /* cache only */ }),
+        Promise.all(cacheKeys.map(k => settingSet(env, k, fileId).catch(() => {}))),
         o.onFileId
           ? Promise.resolve().then(() => o.onFileId(fileId)).catch(() => {})
           : Promise.resolve(),
