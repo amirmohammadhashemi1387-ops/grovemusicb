@@ -580,7 +580,7 @@ export function createSearchChoice(deps) {
         launched = i + 1;
         if (i + 1 < backends.length) {
           timers.push(setTimeout(() => launch(i + 1),
-            payload && payload.quality === 'normal' ? 750 : 1500));
+            payload && payload.quality === 'normal' ? 250 : 1500));
         }
         (async () => {
           const b = backends[i];
@@ -695,7 +695,7 @@ export function createSearchChoice(deps) {
     return await new Promise(resolve => {
       let done = false, settled = 0;
       const finish = v => { if (!done) { done = true; resolve(v); } };
-      const timer = setTimeout(() => finish(null), 350);
+      const timer = setTimeout(() => finish(null), payload && payload.quality === 'normal' ? 100 : 350);
       attempts.forEach(a => a.then(v => {
         if (v) { clearTimeout(timer); finish(v); return; }
         if (++settled >= attempts.length) {
