@@ -3805,7 +3805,7 @@ async function handleRoomApi(req, env, url, action) {
     const room = await roomLoad(env, roomId);
     const payload = await roomStatePayload(env, room, access.authId, 0);
     payload.token = token;
-    payload.shareUrl = 'https://t.me/grovemusicbot?startapp=room_' + token;
+    payload.shareUrl = 't.me/grovemusicbot?startapp=room_' + token;
     return json(payload);
   }
 
@@ -4224,7 +4224,7 @@ async function handleRoomApi(req, env, url, action) {
     } else if (act === 'rotate') {
       const token = roomRandomToken(24);
       room.token_hash = await roomSha256Hex(token);
-      extra = { token, shareUrl: 'https://t.me/grovemusicbot?startapp=room_' + token };
+      extra = { token, shareUrl: 't.me/grovemusicbot?startapp=room_' + token };
     } else if (act === 'kick') {
       const members = await roomMembers(env, room.id);
       let target = null;
@@ -4353,7 +4353,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v228"';
+    const shellEtag = '"grove-shell-20261230v229"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -8971,9 +8971,9 @@ export function buildMiniAppHTML() {
 
     .room-home-row{display:flex;gap:8px;margin:12px 14px 4px;align-items:stretch}
     .room-home-row .room-home-card{flex:1;min-width:0;width:auto;margin:0}
-    .room-my-btn{flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:10px 13px;border-radius:20px;background:linear-gradient(135deg,rgba(168,85,247,.22),rgba(56,189,248,.18));border:1px solid var(--border-light);color:var(--text);font-weight:800;font-size:12.5px;cursor:pointer}
+    .room-my-btn{flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:10px 13px;border-radius:20px;background:linear-gradient(135deg,color-mix(in srgb,var(--primary) 24%,transparent),color-mix(in srgb,var(--accent-cyan) 18%,transparent));border:1px solid color-mix(in srgb,var(--primary) 42%,var(--border-light));color:var(--text);font-weight:800;font-size:12.5px;cursor:pointer;box-shadow:0 8px 22px color-mix(in srgb,var(--primary) 18%,transparent);transition:background .3s ease,border-color .3s ease,box-shadow .3s ease}
     .room-my-btn .room-home-icon{font-size:20px}
-    .room-home-card{display:flex;align-items:center;gap:12px;width:calc(100% - 28px);margin:12px 14px 4px;padding:14px 16px;border-radius:20px;background:linear-gradient(135deg,rgba(56,189,248,.22),rgba(168,85,247,.20));border:1px solid var(--border-light);color:var(--text);text-align:start;cursor:pointer}
+    .room-home-card{display:flex;align-items:center;gap:12px;width:calc(100% - 28px);margin:12px 14px 4px;padding:14px 16px;border-radius:20px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent-cyan) 22%,transparent),color-mix(in srgb,var(--primary) 22%,transparent),color-mix(in srgb,var(--accent) 16%,transparent));border:1px solid color-mix(in srgb,var(--primary) 42%,var(--border-light));color:var(--text);text-align:start;cursor:pointer;box-shadow:0 8px 22px color-mix(in srgb,var(--primary) 18%,transparent);transition:background .3s ease,border-color .3s ease,box-shadow .3s ease}
     .room-home-icon{font-size:26px;line-height:1}
     .room-home-meta{display:flex;flex-direction:column;gap:2px;min-width:0}
     .room-home-label{font-weight:800;font-size:15px}
@@ -10925,6 +10925,16 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        (room view 590, join/My Rooms/name gates 595), not under them. */
     .confirm-dialog{z-index:700}
 
+    /* v229 copy-link icon morphs to a check, then back. */
+    .room-copy-btn{position:relative}
+    .room-copy-btn svg{transition:opacity .22s ease,transform .28s cubic-bezier(.34,1.56,.64,1)}
+    .room-copy-btn .room-copy-icon-check{position:absolute;inset:0;margin:auto;opacity:0;transform:scale(.4) rotate(-30deg)}
+    .room-copy-btn.copied .room-copy-icon-copy{opacity:0;transform:scale(.4) rotate(30deg)}
+    .room-copy-btn.copied .room-copy-icon-check{opacity:1;transform:scale(1) rotate(0deg)}
+
+    /* v229 room fit: html/body never wider than the visible viewport. */
+    html,body{max-width:100%;overflow-x:clip}
+
   </style>
 </head>
 <body>
@@ -12057,7 +12067,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
         <div id="roomSubtitle" class="room-header-sub"></div>
       </div>
       <button id="roomShareBtn" class="room-header-btn room-share-btn" type="button" data-i18n="roomShare">Share</button>
-      <button id="roomCopyLinkBtn" class="room-header-btn room-copy-btn" type="button" aria-live="polite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span data-i18n="copyLink">Copy link</span></button>
+      <button id="roomCopyLinkBtn" class="room-header-btn room-copy-btn" type="button" aria-live="polite"><svg class="room-copy-icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><svg class="room-copy-icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span data-i18n="copyLink">Copy link</span></button>
       <button id="roomLeaveBtn" class="room-header-btn danger" type="button" data-i18n="roomLeave">Leave</button>
     </div>
     <div id="roomNotice" class="room-notice"></div>
@@ -12180,7 +12190,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v228';
+      var base = '/app/app.js?v=20261230v229';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13378,8 +13388,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var visualW = vv && vv.width ? vv.width : layoutW;
       // The visible width can never exceed the layout width. In the
       // official client an invite launch may report a wider layout
-      // viewport than what is actually on screen; pin to the smaller.
-      var w = Math.min(layoutW || visualW, visualW || layoutW);
+      // viewport than what is actually on screen; pin to the smallest
+      // sane candidate. screen.width is the device CSS width and stays
+      // truthful even when the WebView layout/visual viewport is stale
+      // or zoomed (official Telegram startapp launches).
+      var candidates = [layoutW, visualW];
+      try {
+        var sw = window.screen && window.screen.width;
+        if (sw && sw >= 280 && sw <= 600) candidates.push(sw);
+      } catch (eScreen) {}
+      candidates = candidates.filter(function (x) { return x && x > 0; });
+      var w = candidates.length ? Math.min.apply(null, candidates) : 0;
       if (w > 0) {
         var px = Math.floor(w) + 'px';
         document.documentElement.style.setProperty('--grove-vvw', px);
@@ -13389,13 +13408,27 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         ['roomView', 'roomJoinGate', 'roomMyGate', 'roomNameGate'].forEach(function (id) {
           var el = document.getElementById(id);
           if (!el) return;
-          el.style.left = '0px';
-          el.style.right = 'auto';
-          el.style.width = px;
-          el.style.maxWidth = px;
+          el.style.setProperty('left', '0px', 'important');
+          el.style.setProperty('right', 'auto', 'important');
+          el.style.setProperty('width', px, 'important');
+          el.style.setProperty('max-width', px, 'important');
           if (id === 'roomView') el.classList.toggle('room-narrow', w < 400);
         });
       }
+      // Measured auto-fit: if room content is still wider than the
+      // visible width (whatever the WebView reports), scale the room
+      // down just enough to fit instead of clipping both sides.
+      try {
+        var rv = document.getElementById('roomView');
+        if (rv && w > 0 && rv.classList.contains('open')) {
+          rv.style.zoom = '';
+          var need = 0;
+          rv.querySelectorAll('.room-header,.room-tabs,.room-body,.room-pick-box').forEach(function (n) {
+            need = Math.max(need, n.scrollWidth || 0, n.offsetWidth || 0);
+          });
+          if (need > w + 1) rv.style.zoom = String(Math.max(0.7, w / need));
+        }
+      } catch (eFit) {}
       if (window.scrollX) window.scrollTo(0, window.scrollY || 0);
       if (document.documentElement.scrollLeft) document.documentElement.scrollLeft = 0;
       if (document.body && document.body.scrollLeft) document.body.scrollLeft = 0;
@@ -29352,12 +29385,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     roomState.roomId = data.room.id;
     if (token) {
       roomState.token = token;
-      roomState.shareUrl = shareUrl || ('https://t.me/grovemusicbot?startapp=room_' + token);
+      roomState.shareUrl = roomTmeLink(shareUrl, token);
       try { safeStore.set('gm_room_token_' + roomState.roomId, token); } catch (e2) {}
     } else if (!roomState.token) {
       try {
         var saved = safeStore.get('gm_room_token_' + roomState.roomId, '');
-        if (saved) { roomState.token = saved; roomState.shareUrl = 'https://t.me/grovemusicbot?startapp=room_' + saved; }
+        if (saved) { roomState.token = saved; roomState.shareUrl = 't.me/grovemusicbot?startapp=room_' + saved; }
       } catch (e3) {}
     }
     roomState.reactionCursor = Number(data.reactionCursor) || 0;
@@ -29484,7 +29517,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     roomState.data = data;
     if (data.token) {
       roomState.token = data.token;
-      roomState.shareUrl = data.shareUrl || roomState.shareUrl;
+      roomState.shareUrl = data.shareUrl ? roomTmeLink(data.shareUrl, roomState.token) : roomState.shareUrl;
       try { safeStore.set('gm_room_token_' + roomState.roomId, data.token); } catch (e) {}
     }
     if (data.room.closed) {
@@ -30130,6 +30163,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       sub.textContent = t('roomCreateSub');
     }
   }
+  // User-visible/copied room link is always the bare t.me startapp link,
+  // never https://... (strip scheme from any older payload).
+  function roomTmeLink(url, token) {
+    var tok = token || ((String(url || '').match(/room_([a-zA-Z0-9_-]{8,64})/) || [])[1] || '');
+    if (tok) return 't.me/grovemusicbot?startapp=room_' + tok;
+    return String(url || '').replace(/^https?:\/\//i, '');
+  }
   function roomShare() {
     var doShare = function (url) {
       if (!url) return;
@@ -30144,7 +30184,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         } catch (eInline) {}
       }
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(url).then(function () { showToast(t('roomLinkCopied'), '🔗'); }).catch(function () {});
+        navigator.clipboard.writeText(roomTmeLink(url, token)).then(function () { showToast(t('roomLinkCopied'), '🔗'); }).catch(function () {});
       }
     };
     if (roomState.shareUrl) { doShare(roomState.shareUrl); return; }
@@ -30186,7 +30226,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function roomCopyLink() {
     var doCopy = function (url) {
       if (!url) { showToast(t('copyLinkErr'), '⚠️'); return; }
-      copyRoomLinkText(url).then(function (ok) {
+      copyRoomLinkText(roomTmeLink(url, roomState.token)).then(function (ok) {
         if (ok) {
           roomCopyFeedback(true);
           showToast(t('roomLinkCopied'), '🔗');
@@ -30252,11 +30292,27 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       showToast(t('roomCreated'), '🎧');
     }).catch(function () { done(); showToast(t('accessError'), '⚠️'); });
   }
+  var roomCreateChecking = false;
   function createRoomFlow() {
     if (roomState.active) { openRoomView(); return; }
     if (!hasTelegramIdentity()) { openBotForIdentity(); return; }
-    // Choose the name first; the room is created only after that.
-    openRoomNameGate('create', null);
+    if (roomCreateChecking) return;
+    roomCreateChecking = true;
+    // Capacity first: if the owned-rooms limit is already full, say so
+    // right here on the create tap — never after choosing a name.
+    roomApi('my_rooms', {}).then(function (data) {
+      roomCreateChecking = false;
+      if (data && data.ok && data.limit != null && (data.ownedOpen || 0) >= data.limit) {
+        showToast(t('roomLimitMsg'), '⚠️');
+        openMyRooms();
+        return;
+      }
+      // Choose the name first; the room is created only after that.
+      openRoomNameGate('create', null);
+    }).catch(function () {
+      roomCreateChecking = false;
+      openRoomNameGate('create', null);
+    });
   }
   function closeMyRooms() {
     var gate = roomEl('roomMyGate');
