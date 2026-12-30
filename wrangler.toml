@@ -43,3 +43,4 @@ enabled = true
 
 [vars]
 DOWNLOADER_API_URL_6 = "https://media-api.go.altare.global"
+INFO_CACHE_OVERFLOW_URL = "https://grove-info-cache.lycorising.workers.dev"

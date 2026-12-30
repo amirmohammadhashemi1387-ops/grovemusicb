@@ -8118,6 +8118,17 @@ export const groveMusicWorker = {
       console.error('scheduled channel button update error:', e);
     }
 
+    // Register Grove's public key on the overflow info-cache Worker
+    // (second Cloudflare account) as soon as possible after deploy;
+    // no-op once registered.
+    try {
+      if (searchChoice.ensureInfoOverflow) {
+        await searchChoice.ensureInfoOverflow(env);
+      }
+    } catch (e) {
+      console.error('info overflow register error:', e);
+    }
+
     // Daily metadata ingestion (popular/new track information only,
     // no audio): runs only on its dedicated daily cron trigger; the
     // function itself also guards once-per-day in D1.
