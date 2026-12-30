@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v306"';
+    const shellEtag = '"grove-shell-20261231v307"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -11284,7 +11284,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-view.room-chat-open .room-notice:not(.visible),.room-view.room-chat-open .room-notice:empty{display:none!important;margin:0;padding:0}
     .room-view.room-chat-open .room-pick-box{display:none!important}
     .room-view.room-chat-open .room-tabs{top:auto;margin-top:0;box-shadow:0 -14px 0 14px var(--bg,#0e0a18)}
-    .room-view.room-chat-open .room-body{overflow:hidden;clip-path:inset(0);isolation:isolate;margin-top:0}
+    .room-view.room-chat-open .room-body{overflow:hidden;margin-top:0}
     .room-view.room-chat-open .room-chat-page{position:relative;z-index:0}
     @media (prefers-reduced-motion:reduce){.room-view.room-chat-open{transition:none}.room-chat-msg.msg-enter{animation:none}}
 
@@ -12590,7 +12590,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v306';
+      var base = '/app/app.js?v=20261231v307';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13738,6 +13738,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var lastSafeBotCss = '';
   function syncTgSafeAreas() {
     try {
+      // v306: freeze safe areas while keyboard moves; a mid-flight
+      // --safe-top change shifts header/tabs and the whole column.
+      if ((document.activeElement && document.activeElement.id === 'roomChatInput') || (window.__groveKbTotal || 0) > 0 || window.__groveKbAnim) return;
       var root = document.documentElement;
       var tgSafeTop = (TG && TG.safeAreaInset && Number(TG.safeAreaInset.top)) || 0;
       var tgContentTop = (TG && TG.contentSafeAreaInset && Number(TG.contentSafeAreaInset.top)) || 0;
@@ -13874,7 +13877,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var estKb = window.__groveKbH || 0;
         try { estKb = estKb || Number(localStorage.getItem('groveKbH')) || 0; } catch (eCk) {}
         if (!(estKb >= 200 && estKb <= 500)) estKb = Math.round(Math.max(260, Math.min(380, (baseline || 700) * 0.40)));
-        if (chatFocused && kb > 24 && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt > 350) {
+        if (chatFocused && kb > 24 && tgStable > 300 && baseline - tgStable > 100 && layoutShrink > 24) {
           window.__groveKbH = kb; try { localStorage.setItem('groveKbH', String(kb)); } catch (eSk) {}
         }
         var wasKbFocused = !!window.__groveKbWasFocused;
@@ -13895,7 +13898,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // transform. If WAAPI is unavailable, the old rAF write in
         // applyKbFrame remains as fallback.
         var kbPageEl = function () { var cv = document.querySelector('.room-view.room-chat-open.open'); return cv ? cv.querySelector('.room-chat-page') : null; };
-        var kbPadRaw = function (total) { return total - (kbFrozen ? 0 : layoutShrink) - (window.__groveSafeBottomPx || 0); };
+        var kbPadRaw = function (total) { return total <= 0 ? 0 : total - (kbFrozen ? 0 : layoutShrink) - (window.__groveSafeBottomPx || 0) + 3; };
         var kbTransformFor = function (pad) { return Math.abs(pad) > 0.05 ? 'translate3d(0,' + (-pad).toFixed(2) + 'px,0)' : ''; };
         var cancelKbWaapi = function (commitPad) {
           var w = window.__groveKbWaapi;
@@ -13954,7 +13957,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // and the input still looks focused in the resize frame.
         var prevShrink = window.__groveKbPrevShrink || 0;
         window.__groveKbPrevShrink = layoutShrink;
-        if (prevShrink > 24 && layoutShrink < 24 && curTotal > 0 && !(window.__groveKbAnim && window.__groveKbAnim.to === 0)) {
+        if (!kbFrozen && prevShrink > 24 && layoutShrink < 24 && curTotal > 0 && !(window.__groveKbAnim && window.__groveKbAnim.to === 0)) {
           window.__groveKbAnim = null;
           cancelKbWaapi(0);
           window.__groveKbTotal = 0;
@@ -13967,43 +13970,30 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         try { reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (eRm) {}
         var startKbAnim = function (to, dur, delay) {
           if (reduceMotion || Math.abs(to - curTotal) < 2) { window.__groveKbAnim = null; window.__groveKbTotal = to; curTotal = to; cancelKbWaapi(to <= 0 ? 0 : Math.max(0, kbPadRaw(to))); return; }
-          window.__groveKbAnim = { start: nowKbAnim, from: curTotal, to: to, dur: dur, delay: delay || 0 };
-          startKbWaapi(curTotal, to, dur, delay || 0, 0);
+          // v306: anchor open animation to the real focus timestamp.
+          // sync can run a frame or more after focusin; starting the
+          // clock at sync time left the composer behind the IME for
+          // that whole lag. WAAPI gets the elapsed offset instead.
+          var origin = (to > 24 && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt < 200) ? window.__groveKbFocusAt : nowKbAnim;
+          window.__groveKbAnim = { start: origin, from: curTotal, to: to, dur: dur, delay: delay || 0 };
+          startKbWaapi(curTotal, to, dur, delay || 0, nowKbAnim - origin);
         };
-        // v300 timing refinement: Lyc reported v299 was closer.
-        // Android's synced IME animation is 285ms with
-        // PathInterpolator(.2,0,0,1); v299 used 20+240ms with
-        // (.4,0,.2,1), reaching the top a little before the IME and
-        // with a faster mid-flight. Use a 30ms focus-to-IME offset
-        // plus the platform 285ms curve. Overlay-keyboard hide uses
-        // Android's 200ms unsynced IME duration; native-resize hide
-        // still snaps with the viewport above.
-        // v304 settle-synced finish + learned duration (Lyc: v301
-        // closer, not complete). Diag logs: TG viewportStable (IME
-        // settled) arrives 124-329ms after focus, usually BEFORE the
-        // fixed 30+285ms animation ends, so the keyboard had arrived
-        // while the composer was still rising -- the remaining
-        // separation. Now: (1) learn this device's focus->stable time
-        // (EMA, persisted) and use it as the next open duration;
-        // (2) when stable-shrink lands mid-animation, finish the
-        // remaining travel in 70ms from the current eased position;
-        // (3) when stable-full-height lands on close (back gesture:
-        // 55-104ms before native expand/focusout in logs), start the
-        // 70ms fall immediately instead of hanging until expand snap.
-        var kbLearnedDur = 0;
-        try { kbLearnedDur = Number(localStorage.getItem('groveKbDur')) || 0; } catch (eKd) {}
-        if (!(kbLearnedDur >= 150 && kbLearnedDur <= 420)) kbLearnedDur = 0;
-        var kbOpenDelay = kbLearnedDur ? 15 : 30;
-        var kbOpenDur = kbLearnedDur ? Math.max(190, Math.min(300, kbLearnedDur - kbOpenDelay)) : 285;
+        // v306 ROOT FIX: v304 treated TG viewportStable as "IME
+        // settled" and accelerated the composer (learned duration +
+        // 70ms settle-finish + 70ms close fall). Diag logs show the
+        // stable signal arrives 124-329ms after focus and BEFORE the
+        // native resize -- it is not the end of IME travel, so those
+        // accelerations drove the composer ahead of / away from the
+        // keyboard. One platform-synced animation only: Android sync
+        // IME is 285ms PathInterpolator(.2,0,0,1) (InsetsController
+        // ANIMATION_DURATION_SYNC_IME_MS), anchored to focus time.
+        // Close starts on the earliest signal (stable full-height on
+        // back gesture, blur otherwise) and falls 200ms (unsync IME
+        // duration); with the frozen room the native expand no
+        // longer snaps it (see expand guard above).
+        var kbOpenDelay = 30;
+        var kbOpenDur = 285;
         var kbStableShrunk = !!(tgStable > 300 && baseline - tgStable > 100);
-        if (chatFocused && kbStableShrunk && window.__groveKbFocusAt && window.__groveKbDurFor !== window.__groveKbFocusAt) {
-          var kbSample = nowKbAnim - window.__groveKbFocusAt;
-          if (kbSample >= 90 && kbSample <= 600) {
-            window.__groveKbDurFor = window.__groveKbFocusAt;
-            var kbEma = kbLearnedDur ? Math.round(kbLearnedDur * 0.5 + kbSample * 0.5) : kbSample;
-            try { localStorage.setItem('groveKbDur', String(kbEma)); } catch (eKd2) {}
-          }
-        }
         var kbEasedNow = function (a) {
           var pr2 = (nowKbAnim - a.start - a.delay) / a.dur;
           if (pr2 >= 1) return a.to;
@@ -14012,21 +14002,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           for (var bi2 = 0; bi2 < 12; bi2++) { tt2 = (lo2 + hi2) / 2; var bx2 = 3 * (1 - tt2) * (1 - tt2) * tt2 * 0.2 + tt2 * tt2 * tt2; if (bx2 < pr2) lo2 = tt2; else hi2 = tt2; }
           return a.from + (a.to - a.from) * (3 * (1 - tt2) * tt2 * tt2 + tt2 * tt2 * tt2);
         };
-        if (chatFocused && kbStableShrunk && window.__groveKbAnim && window.__groveKbAnim.to > 24 && !window.__groveKbAnim.settled && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt > 60 && (window.__groveKbAnim.start + window.__groveKbAnim.delay + window.__groveKbAnim.dur - nowKbAnim) > 80) {
-          var kbSettleTo = window.__groveKbAnim.to;
-          curTotal = kbEasedNow(window.__groveKbAnim);
-          window.__groveKbTotal = curTotal;
-          startKbAnim(kbSettleTo, 70, 0);
-          if (window.__groveKbAnim) window.__groveKbAnim.settled = true;
-        } else if (curTotal > 24 && tgStable >= baseline - 2 && layoutShrink > 24 && !(window.__groveKbAnim && window.__groveKbAnim.to === 0) && (chatFocused || wasKbFocused) && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 500)) {
+        if (curTotal > 24 && tgStable >= baseline - 2 && layoutShrink > 24 && !(window.__groveKbAnim && window.__groveKbAnim.to === 0) && (chatFocused || wasKbFocused) && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 500)) {
           if (window.__groveKbAnim) { curTotal = kbEasedNow(window.__groveKbAnim); window.__groveKbTotal = curTotal; }
           window.__groveKbClosedAt = nowKbAnim;
           window.__groveKbBlurAt = nowKbAnim;
-          startKbAnim(0, 70, 0);
-          if (window.__groveKbAnim) window.__groveKbAnim.settled = true;
+          startKbAnim(0, 200, 0);
         }
         if (chatFocused && !wasKbFocused && !kbJustClosed && !window.__groveKbAnim) startKbAnim(kb > 24 ? kb : estKb, kbOpenDur, kbOpenDelay);
-        else if (!chatFocused && wasKbFocused) {
+        else if (!chatFocused && wasKbFocused && !(window.__groveKbAnim && window.__groveKbAnim.to === 0)) {
           window.__groveKbBlurAt = nowKbAnim;
           // Blur while the WebView is still natively shrunk: a pad
           // fall animation is invisible (pad is already 0, composer
@@ -14053,7 +14036,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             curTotal = a.from + (a.to - a.from) * eased;
           }
           window.__groveKbTotal = curTotal;
-        } else if (chatFocused && !kbJustClosed && kb > 24 && Math.abs(kb - curTotal) > 10 && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt > 400) {
+        } else if (chatFocused && !kbJustClosed && kb > 24 && Math.abs(kb - curTotal) > 2 && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt > 400) {
           startKbAnim(kb, 140, 0);
           curTotal = window.__groveKbTotal || curTotal;
         } else if (!chatFocused && curTotal !== 0 && !window.__groveKbAnim) {
@@ -14075,7 +14058,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           }
         }
         var targetKb = Math.round(curTotal);
-        var targetKbPad = Math.max(0, curTotal - (kbFrozen ? 0 : layoutShrink) - (window.__groveSafeBottomPx || 0));
+        var targetKbPad = Math.max(0, kbPadRaw(curTotal));
         if (curTotal === 0) targetKbPad = 0;
         var targetVvh = baseline ? Math.max(240, Math.round(baseline - curTotal)) : prevVvh;
         var chatView0 = document.querySelector('.room-view.room-chat-open.open');
@@ -14113,7 +14096,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         window.__groveKbCur = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
         if (chatView0) { chatView0.classList.remove('kb-anim'); chatView0.classList.toggle('kb-open', targetKbPad > 0); }
         applyKbFrame(targetKb, targetVvh, targetKbPad);
-        if (window.__groveKbAnim && !window.__groveKbAnimRaf) { window.__groveKbAnimRaf = true; requestAnimationFrame(function () { window.__groveKbAnimRaf = false; syncVisualViewportVars(); }); }
+        if (window.__groveKbAnim && !window.__groveKbAnimTimer) { var kbAnimEnd = window.__groveKbAnim.start + window.__groveKbAnim.delay + window.__groveKbAnim.dur - nowKbAnim; window.__groveKbAnimTimer = setTimeout(function () { window.__groveKbAnimTimer = null; syncVisualViewportVars(); }, Math.max(30, kbAnimEnd + 20)); }
       } catch (eKb) {}
       if (window.scrollX) window.scrollTo(0, window.scrollY || 0);
       if (document.documentElement.scrollLeft) document.documentElement.scrollLeft = 0;
@@ -14155,8 +14138,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   window.addEventListener('resize', function () { reanchorFixedChrome(); }, { passive: true });
   function groveKbFrameSync(until) { if (window.__groveKbRaf) cancelAnimationFrame(window.__groveKbRaf); var step = function () { syncVisualViewportVars(); if (Date.now() < until) window.__groveKbRaf = requestAnimationFrame(step); }; window.__groveKbRaf = requestAnimationFrame(step); }
   try { if (navigator.virtualKeyboard && /Android/i.test(navigator.userAgent || '')) { /* v291: do NOT set overlaysContent=true -- in Telegram WebView it disables native viewport resize while geometrychange may never fire, detaching the composer. Listener only. */ navigator.virtualKeyboard.addEventListener('geometrychange', function (e) { try { window.__groveVkH = (e.target && e.target.boundingRect && e.target.boundingRect.height) || 0; } catch (eVk) { window.__groveVkH = 0; } syncVisualViewportVars(); }); } } catch (eVkBoot) {}
-  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbFocusAt = Date.now(); window.__groveKbMeasured = false; window.__groveKbClosedAt = 0; syncVisualViewportVars(); groveKbFrameSync(Date.now() + 900); } }, true);
-  document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'roomChatInput') { syncVisualViewportVars(); groveKbFrameSync(Date.now() + 700); setTimeout(syncVisualViewportVars, 60); setTimeout(syncVisualViewportVars, 350); setTimeout(function () { syncVisualViewportVars(); try { var cl = document.getElementById('roomChatList'); if (cl && window.__groveKbPinChat !== false) cl.scrollTop = cl.scrollHeight; window.__groveKbPinChat = undefined; } catch (ePin) {} }, 800); } }, true);
+  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbFocusAt = Date.now(); window.__groveKbMeasured = false; window.__groveKbClosedAt = 0; syncVisualViewportVars(); setTimeout(syncVisualViewportVars, 420); setTimeout(syncVisualViewportVars, 700); } }, true);
+  document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'roomChatInput') { syncVisualViewportVars(); setTimeout(syncVisualViewportVars, 60); setTimeout(syncVisualViewportVars, 220); setTimeout(syncVisualViewportVars, 350); setTimeout(function () { syncVisualViewportVars(); try { var cl = document.getElementById('roomChatList'); if (cl && window.__groveKbPinChat !== false) cl.scrollTop = cl.scrollHeight; window.__groveKbPinChat = undefined; } catch (ePin) {} }, 800); } }, true);
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', function () { syncVisualViewportVars(); }, { passive: true });
     window.visualViewport.addEventListener('scroll', function () { reanchorFixedChrome(); }, { passive: true });
