@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v312"';
+    const shellEtag = '"grove-shell-20261231v313"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -12605,7 +12605,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v312';
+      var base = '/app/app.js?v=20261231v313';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -29893,7 +29893,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     progressRaf: 0, progressPos: null, progressQueueId: 0, progressLastFrame: 0, scrubRatio: null, scrubFrame: 0,
     scrubPointerId: null, scrubRect: null, scrubOffset: 0, scrubQueueId: 0, pendingSeek: null, deferredRoomData: null, scrubReturn: false,
     preloadQueueId: 0, preloadUrl: '', preloadAudio: null, needsResume: false,
-    chatReply: null, chatReplyRenderedSig: '', replaceQueueId: 0, appliedStateAt: 0, pollInFlight: false, clockRtt: 0, chatBaseSig: '', chatKeyboardOpen: false, chatFocusIntentUntil: 0,
+    chatReply: null, chatReplyRenderedSig: '', pendingChat: [], replaceQueueId: 0, appliedStateAt: 0, pollInFlight: false, clockRtt: 0, chatBaseSig: '', chatKeyboardOpen: false, chatFocusIntentUntil: 0,
     listenCountedQueueId: 0, tabsSig: '', tintKey: '', tintCols: null, loadedSongId: 0, sessionSeq: 0,
     optimistic: false, enterSeq: 0, myRoomsCache: null, myRoomMeta: {}
   };
@@ -30416,6 +30416,31 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     if (pendingSeek && (incomingVersion > (roomState.appliedVersion || 0) || Date.now() >= pendingSeek.until)) roomState.pendingSeek = null;
     if (incomingVersion) roomState.appliedVersion = Math.max(roomState.appliedVersion || 0, incomingVersion);
+    // v313: a poll that started before send must not delete the optimistic
+    // bubble (it visibly refreshed and vanished, then reappeared as the
+    // server copy). Keep pending own messages appended until an incoming
+    // payload actually contains their server copy (matched once, in order).
+    if (roomState.pendingChat && roomState.pendingChat.length && data.room) {
+      var incomingChat = data.room.chat || [];
+      var claimed = {};
+      roomState.pendingChat = roomState.pendingChat.filter(function (pc) {
+        if (Date.now() - pc.at > 30000) return false;
+        var match = incomingChat.filter(function (c) {
+          return c.isMe && !claimed[c.id] && c.text === pc.msg.text &&
+            (Number(c.replyToId) || 0) === (Number(pc.msg.replyToId) || 0) &&
+            !(roomState.chatKnownIds && roomState.chatKnownIds[c.id]);
+        })[0];
+        if (match) { claimed[match.id] = 1; pc.realId = match.id; roomState.chatTempReal = roomState.chatTempReal || {}; roomState.chatTempReal[pc.msg.id] = match; return false; }
+        return true;
+      });
+      if (roomState.pendingChat.length) {
+        data.room.chat = incomingChat.concat(roomState.pendingChat.map(function (pc) { return pc.msg; }));
+      }
+    }
+    if (data.room && data.room.chat) {
+      roomState.chatKnownIds = roomState.chatKnownIds || {};
+      data.room.chat.forEach(function (c) { if (Number(c.id) > 0) roomState.chatKnownIds[c.id] = 1; });
+    }
     roomState.data = data;
     if (!roomState.optimistic && data.room && data.room.id) {
       // Cache last confirmed payload so re-entering this room paints
@@ -30840,6 +30865,23 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (maxSeen > (Number(roomState.chatSeenId) || 0)) roomState.chatSeenId = maxSeen;
         var desired = {};
         chats.forEach(function (c) { desired[String(c.id)] = c; });
+        // v313: morph the optimistic temp bubble into its server copy in
+        // place (same DOM node, no remove + msg-enter refresh flicker).
+        if (roomState.chatTempReal) {
+          Object.keys(roomState.chatTempReal).forEach(function (tempId) {
+            var real = roomState.chatTempReal[tempId];
+            var tempNode = roomEl('roomChatMsg-' + tempId);
+            if (tempNode && real && desired[String(real.id)] && !roomEl('roomChatMsg-' + real.id)) {
+              tempNode.id = 'roomChatMsg-' + real.id;
+              tempNode.setAttribute('data-room-msg', String(real.id));
+              tempNode.setAttribute('data-chat-sig', roomChatMsgSig(real));
+              tempNode.classList.remove('msg-enter');
+              var nameEl = tempNode.querySelector('.room-chat-name');
+              if (nameEl) nameEl.innerHTML = escapeHtmlLocal(real.name) + (real.isAdmin ? ' ' + roomIcon('star') : '');
+            }
+            delete roomState.chatTempReal[tempId];
+          });
+        }
         var hasNewMessage = chats.some(function (c) { return !roomEl('roomChatMsg-' + c.id); });
         Array.prototype.slice.call(existingChatList.children).forEach(function (node) {
           var mid = node.getAttribute && node.getAttribute('data-room-msg');
@@ -31673,10 +31715,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // Optimistic: own message appears instantly; server payload replaces it.
     var tempId = -Date.now();
     if (roomState.data && roomState.data.room) {
-      roomState.data.room.chat = (roomState.data.room.chat || []).concat([{
+      var tempMsg = {
         id: tempId, name: roomDisplayName() || t('roomYou'), text: text, isMe: true, isAdmin: !!(roomState.data.room.isHost || roomState.data.room.isOwner || roomState.data.room.isAdmin),
         replyToId: reply ? reply.id : 0, replyName: reply ? reply.name : '', replyText: reply ? reply.text : ''
-      }]);
+      };
+      roomState.pendingChat = (roomState.pendingChat || []).concat([{ msg: tempMsg, at: Date.now() }]);
+      roomState.data.room.chat = (roomState.data.room.chat || []).concat([tempMsg]);
       roomState.renderSig = '';
       renderRoom();
       var ci = roomEl('roomChatInput');
@@ -31688,7 +31732,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         applyRoomData(data);
       } else {
         if (roomState.data && roomState.data.room) {
-          roomState.data.room.chat = (roomState.data.room.chat || []).filter(function (c) { return c.id !== tempId; });
+          roomState.pendingChat = (roomState.pendingChat || []).filter(function (pc) { return pc.msg.id !== tempId; });
+          roomState.pendingChat = (roomState.pendingChat || []).filter(function (pc) { return pc.msg.id !== tempId; });
+        roomState.data.room.chat = (roomState.data.room.chat || []).filter(function (c) { return c.id !== tempId; });
           roomState.renderSig = '';
           renderRoom();
         }
@@ -31697,6 +31743,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
     }).catch(function () {
       if (roomState.data && roomState.data.room) {
+        roomState.pendingChat = (roomState.pendingChat || []).filter(function (pc) { return pc.msg.id !== tempId; });
         roomState.data.room.chat = (roomState.data.room.chat || []).filter(function (c) { return c.id !== tempId; });
         roomState.renderSig = '';
         renderRoom();
