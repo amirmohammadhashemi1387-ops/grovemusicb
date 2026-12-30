@@ -839,6 +839,10 @@ async function resolveAuthenticatedUserId(req, bodyObj, urlObj, env) {
 async function resolveSessionAccess(req, bodyObj, urlObj, env, opts = {}) {
   const botToken = env && env.BOT_TOKEN ? String(env.BOT_TOKEN) : '';
   const authId = await resolveAuthenticatedUserId(req, bodyObj, urlObj, env);
+  const initDataForProfile = req.headers.get('x-telegram-init-data') || '';
+  const verifiedProfile = authId && initDataForProfile && botToken && botToken !== 'mock-token' &&
+    String(await verifyTelegramInitData(initDataForProfile, botToken) || '') === String(authId)
+    ? extractUserProfileFromInitData(initDataForProfile) : { displayName: '' };
   if (authId) {
     if (isAdminUser(authId)) {
       return {
@@ -850,6 +854,7 @@ async function resolveSessionAccess(req, bodyObj, urlObj, env, opts = {}) {
         accessState: 'member',
         transient: false,
         guestToken: '',
+        displayName: verifiedProfile.displayName || '',
       };
     }
     // Playback-token issuance deliberately skips membership verification. The
@@ -864,6 +869,7 @@ async function resolveSessionAccess(req, bodyObj, urlObj, env, opts = {}) {
         accessState: 'guest_preview',
         transient: false,
         guestToken: '',
+        displayName: verifiedProfile.displayName || '',
       };
     }
     const member = await checkChannelMembershipDetailed(authId, env, { bypassCache: Boolean(opts && opts.bypassCache) });
@@ -878,6 +884,7 @@ async function resolveSessionAccess(req, bodyObj, urlObj, env, opts = {}) {
         transient: false,
         memberStatus: member.status || (member.stale ? 'stale-grace' : ''),
         guestToken: '',
+        displayName: verifiedProfile.displayName || member.displayName || '',
       };
     }
     if (member.transient) {
@@ -892,6 +899,7 @@ async function resolveSessionAccess(req, bodyObj, urlObj, env, opts = {}) {
         error: member.error || 'TG_UNAVAILABLE',
         memberStatus: member.status || '',
         guestToken: '',
+        displayName: verifiedProfile.displayName || member.displayName || '',
       };
     }
     return {
@@ -904,6 +912,7 @@ async function resolveSessionAccess(req, bodyObj, urlObj, env, opts = {}) {
       transient: false,
       memberStatus: member.status || '',
       guestToken: '',
+      displayName: verifiedProfile.displayName || member.displayName || '',
     };
   }
 
@@ -3559,7 +3568,7 @@ async function roomStatePayload(env, room, viewerId, reactionCursor) {
   const queued = queueRows.filter((q) => q.status === 'queued');
   const memberViews = await Promise.all(members.map(async (m) => ({
       key: await roomMemberKey(env, room.id, m.user_id),
-      name: m.display_name || 'Guest',
+      name: (String(m.display_name || '').trim() && m.display_name !== 'Guest') ? m.display_name : (String(m.user_id) === String(room.host_id) ? 'Host' : 'Guest'),
       present: !m.left && (now - (Number(m.last_seen) || 0)) <= ROOM_PRESENT_MS,
       isHost: String(m.user_id) === String(room.host_id),
       isAdmin: String(m.user_id) === String(room.host_id) || roomIsAdminMember(room, m),
@@ -3589,7 +3598,7 @@ async function roomStatePayload(env, room, viewerId, reactionCursor) {
       for (let i = 0; i < count; i++) {
         const mm = order[(start + i) % order.length];
         upcomingPickers.push({
-          name: mm.display_name || 'Guest',
+          name: (String(mm.display_name || '').trim() && mm.display_name !== 'Guest') ? mm.display_name : (String(mm.user_id) === String(room.host_id) ? 'Host' : 'Guest'),
           isMe: String(mm.user_id) === String(viewerId),
           isHost: String(mm.user_id) === String(room.host_id),
           current: i === 0 && String(mm.user_id) === String(room.pick_user_id || ''),
@@ -3597,13 +3606,26 @@ async function roomStatePayload(env, room, viewerId, reactionCursor) {
       }
     }
   }
-  const songView = (q) => q ? {
-    queueId: q.id, id: q.song_id, title: q.title || '', artist: q.artist || '',
-    album: q.album || '', genre: q.genre || '', artwork_url: q.artwork_url || '',
-    channel_msg_id: q.channel_msg_id || 0, duration: Number(q.duration_sec) || 0,
-    pickerName: q.picker_name || '',
-    pickerIsMine: String(q.picker_id || '') === String(viewerId),
-  } : null;
+  const meaningfulName = (name) => {
+    const clean = String(name || '').trim();
+    return clean && clean !== 'Guest' ? clean : '';
+  };
+  const songView = (q) => {
+    if (!q) return null;
+    const pickerMember = members.find((m) => String(m.user_id) === String(q.picker_id || ''));
+    const pickerIsHost = Boolean(q.picker_id) && String(q.picker_id) === String(room.host_id);
+    // Old queue rows stored the fallback "Guest" even for the host because a
+    // rejoin overwrote the member name. Resolve identity by picker_id first.
+    const pickerName = meaningfulName(pickerMember && pickerMember.display_name) ||
+      meaningfulName(q.picker_name) || (pickerIsHost ? 'Host' : 'Guest');
+    return {
+      queueId: q.id, id: q.song_id, title: q.title || '', artist: q.artist || '',
+      album: q.album || '', genre: q.genre || '', artwork_url: q.artwork_url || '',
+      channel_msg_id: q.channel_msg_id || 0, duration: Number(q.duration_sec) || 0,
+      pickerName, pickerIsHost,
+      pickerIsMine: String(q.picker_id || '') === String(viewerId),
+    };
+  };
   const reactions = [];
   const cursor = Number(reactionCursor) || 0;
   const chatEnabled = room.chat_enabled == null ? false : Boolean(room.chat_enabled);
@@ -3681,7 +3703,7 @@ async function handleRoomApi(req, env, url, action) {
     await env.MY_DB.prepare("UPDATE rooms SET closed=1, playback_state='idle', version=version+1 WHERE host_id=? AND closed=0")
       .bind(String(access.authId)).run();
     const profile = extractUserProfileFromInitData(req.headers.get('x-telegram-init-data') || '');
-    const displayName = roomCleanName(profile.displayName || body.displayName, 'Host');
+    const displayName = roomCleanName(access.displayName || profile.displayName || body.displayName, 'Host');
     const roomId = roomRandomToken(9);
     const token = roomRandomToken(24);
     const mode = ['host', 'delegate', 'rotation'].includes(String(body.mode)) ? String(body.mode) : 'host';
@@ -3704,7 +3726,9 @@ async function handleRoomApi(req, env, url, action) {
   if (!access.authId) return json({ ok: false, error: 'AUTH_REQUIRED' }, 401);
   const userId = String(access.authId);
   const profile = extractUserProfileFromInitData(req.headers.get('x-telegram-init-data') || '');
-  const displayName = roomCleanName(profile.displayName || body.displayName, 'Guest');
+  const verifiedName = (profile.id && String(profile.id) === userId) ? profile.displayName : '';
+  const suppliedName = roomCleanName(access.displayName || verifiedName || body.displayName, '');
+  const displayName = suppliedName && suppliedName !== 'Guest' ? suppliedName : '';
 
   if (action === 'join') {
     if (!roomRateOk('join:' + userId, 30, 60 * 1000)) return json({ ok: false, error: 'RATE_LIMIT' }, 429);
@@ -3733,13 +3757,15 @@ async function handleRoomApi(req, env, url, action) {
         .bind(room.id).first();
       await env.MY_DB.prepare(
         'INSERT INTO room_members(room_id, user_id, display_name, join_seq, joined_at, last_seen, kicked, left) VALUES(?,?,?,?,?,?,0,0)'
-      ).bind(room.id, userId, displayName, (Number(seqRow && seqRow.s) || 0) + 1, now, now).run();
+      ).bind(room.id, userId, displayName || (String(room.host_id) === userId ? 'Host' : 'Guest'), (Number(seqRow && seqRow.s) || 0) + 1, now, now).run();
       room.members_version = (room.members_version || 1) + 1;
       room.last_activity_at = now;
       await roomSave(env, room);
     } else {
+      const keptName = displayName || (String(existing.display_name || '').trim() && existing.display_name !== 'Guest'
+        ? existing.display_name : (String(room.host_id) === userId ? 'Host' : 'Guest'));
       await env.MY_DB.prepare('UPDATE room_members SET display_name=?, last_seen=?, left=0 WHERE room_id=? AND user_id=?')
-        .bind(displayName, now, room.id, userId).run();
+        .bind(keptName, now, room.id, userId).run();
     }
     room = await roomTick(env, await roomLoad(env, room.id), Date.now());
     return json(await roomStatePayload(env, room, userId, 0));
@@ -3750,7 +3776,7 @@ async function handleRoomApi(req, env, url, action) {
   if (!room) return json({ ok: false, error: 'ROOM_NOT_FOUND' }, 404);
   const memberRow = await roomRequireMember(env, room, userId);
   if (!memberRow) return json({ ok: false, error: 'NOT_IN_ROOM' }, 403);
-  if (displayName && displayName !== 'Guest' && memberRow.display_name !== displayName) {
+  if (displayName && memberRow.display_name !== displayName) {
     memberRow.display_name = displayName;
     await env.MY_DB.prepare('UPDATE room_members SET display_name=? WHERE room_id=? AND user_id=?')
       .bind(displayName, room.id, userId).run().catch(() => {});
@@ -3814,7 +3840,7 @@ async function handleRoomApi(req, env, url, action) {
       .bind(room.id).first();
     await env.MY_DB.prepare(
       "INSERT INTO room_queue(room_id, song_id, picker_id, picker_name, status, position, created_at, idem_key) VALUES(?,?,?,?,'queued',?,?,?)"
-    ).bind(room.id, songId, userId, displayName, (Number(posRow && posRow.p) || 0) + 1, now, idem).run();
+    ).bind(room.id, songId, userId, displayName || (String(memberRow.display_name || '').trim() && memberRow.display_name !== 'Guest' ? memberRow.display_name : (isHost ? 'Host' : 'Guest')), (Number(posRow && posRow.p) || 0) + 1, now, idem).run();
     if (room.mode === 'delegate' && !isHost) {
       await env.MY_DB.prepare('UPDATE room_members SET last_pick_at=? WHERE room_id=? AND user_id=?')
         .bind(now, room.id, userId).run();
@@ -3843,7 +3869,7 @@ async function handleRoomApi(req, env, url, action) {
     if (!roomRateOk('chat:' + userId, 20, 60 * 1000)) return json({ ok: false, error: 'RATE_LIMIT' }, 429);
     await env.MY_DB.prepare(
       'INSERT INTO room_chat(room_id, user_id, display_name, is_admin, text, created_at) VALUES(?,?,?,?,?,?)'
-    ).bind(room.id, userId, String(meRow.display_name || body.displayName || 'Guest').slice(0, 60),
+    ).bind(room.id, userId, String(displayName || (meRow.display_name !== 'Guest' ? meRow.display_name : '') || (String(room.host_id) === userId ? 'Host' : 'Guest')).slice(0, 60),
       senderIsAdmin ? 1 : 0, text, now).run();
     room.last_activity_at = now;
     await roomSave(env, room);
@@ -3927,7 +3953,13 @@ async function handleRoomApi(req, env, url, action) {
     if (!roomRateOk('control:' + userId, 120, 60 * 1000)) return json({ ok: false, error: 'RATE_LIMIT' }, 429);
     let extra = {};
     if (act === 'pause' && room.playback_state === 'playing') {
-      room.base_position = roomCurrentPosition(room, now);
+      const serverPos = roomCurrentPosition(room, now);
+      const clientPos = Number(body.position);
+      // Owner sends the exact local position at the end of its short fade.
+      // Accept it only near the server clock so pause/resume never jumps by
+      // the request latency, while a bogus position cannot seek the room.
+      room.base_position = Number.isFinite(clientPos) && Math.abs(clientPos - serverPos) <= 3
+        ? Math.max(0, clientPos) : serverPos;
       room.playback_state = 'paused'; room.started_at = 0;
     } else if (act === 'resume' && room.playback_state === 'paused') {
       room.playback_state = 'playing'; room.started_at = now + 600;
@@ -4046,7 +4078,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v201"';
+    const shellEtag = '"grove-shell-20261230v203"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -8620,6 +8652,9 @@ export function buildMiniAppHTML() {
     .room-header-sub{font-size:11.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .room-header-btn{flex:none;padding:7px 12px;border-radius:999px;background:var(--surface,#1b1630);border:1px solid var(--border-light);color:var(--text);font-weight:700;font-size:12.5px;cursor:pointer}
     .room-header-btn.danger{color:#fb7185}
+    .room-header-btn.copied{background:rgba(34,197,94,.18);border-color:rgba(74,222,128,.65);color:#86efac}
+    .room-copy-btn{display:inline-flex;align-items:center;gap:5px}
+    .room-copy-btn svg{width:14px;height:14px;flex:none}
     .room-tabs{position:sticky;top:52px;z-index:5;display:flex;gap:4px;margin:2px 12px 6px;padding:4px;border-radius:16px;background:var(--surface,#1b1630);border:1px solid var(--border-light)}
     .room-tab{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;gap:5px;padding:9px 4px;border:0;border-radius:12px;background:transparent;color:var(--text-muted);font-weight:800;font-size:13px;cursor:pointer;white-space:nowrap}
     .room-tab.active{background:linear-gradient(135deg,rgba(56,189,248,.32),rgba(168,85,247,.32));color:var(--text)}
@@ -8629,6 +8664,34 @@ export function buildMiniAppHTML() {
     .room-body{padding:2px 14px 8px;max-width:560px;width:100%;margin:0 auto;box-sizing:border-box}
     .room-page{display:flex;flex-direction:column}
     .room-player-page{gap:10px;padding-bottom:6px;min-width:0}
+    .room-player-page{gap:9px}
+    .room-now{align-items:stretch;gap:0;padding:13px 14px 12px;border-radius:24px;background:linear-gradient(145deg,rgba(15,23,42,.72),rgba(30,27,75,.58) 58%,rgba(8,6,20,.82));border-color:rgba(255,255,255,.16);box-shadow:0 16px 38px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.10)}
+    .room-now::after{background:linear-gradient(115deg,rgba(5,8,22,.20),rgba(5,8,22,.58) 62%,rgba(5,8,22,.78))}
+    .room-hero-top{margin-bottom:12px}
+    .room-live-pill,.room-chip{padding:5px 9px;font-size:11px;border-radius:999px;background:rgba(5,8,22,.42);border-color:rgba(255,255,255,.15)}
+    .room-player-main{display:grid;grid-template-columns:132px minmax(0,1fr);align-items:start;gap:14px;width:100%;min-width:0}
+    .room-cover-wrap{width:132px;margin:0}
+    .room-cover{border-radius:20px;box-shadow:0 14px 30px rgba(0,0,0,.48)}
+    .room-cover-glow{border-radius:24px;opacity:.55}
+    .room-song-info{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:5px;min-width:0;padding-top:3px;text-align:start}
+    .room-song-kicker{font-size:10px;font-weight:900;letter-spacing:.13em;text-transform:uppercase;color:#7dd3fc}
+    .room-song-title{margin:0;font-size:20px;line-height:1.28;text-align:start;letter-spacing:-.02em}
+    .room-song-artist{font-size:13.5px;line-height:1.45;text-align:start;color:rgba(255,255,255,.76)}
+    .room-now .room-queue-picker{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border-radius:999px;background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.12);font-size:11px;white-space:normal;overflow-wrap:anywhere}
+    .room-meta-chips{justify-content:flex-start;gap:5px;margin-top:2px}
+    .room-meta-chips .room-chip{justify-content:flex-start;text-align:start;line-height:1.35}
+    .room-progress{width:100%;height:34px;margin-top:11px}
+    .room-times{width:100%}
+    .room-seek-hint{align-self:flex-start;font-size:10.5px;opacity:.85}
+    .room-status{align-self:flex-start;margin-top:6px}
+    .room-listeners,.room-queue-preview{border-radius:18px;padding:11px 13px;background:linear-gradient(145deg,rgba(255,255,255,.055),rgba(255,255,255,.025));box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+    .room-play-controls{gap:8px}
+    .room-play-btn{max-width:none;padding:14px 12px;border-radius:17px;background:linear-gradient(135deg,#0ea5e9,#8b5cf6);box-shadow:0 10px 24px rgba(99,102,241,.34)}
+    .room-skip-btn{max-width:none;padding:14px 10px;border-radius:17px;background:rgba(255,255,255,.055)}
+    .room-pick-cta{border-radius:18px;padding:11px 13px;background:linear-gradient(135deg,rgba(14,165,233,.88),rgba(139,92,246,.88));box-shadow:0 10px 24px rgba(56,189,248,.22)}
+    .room-pick-cta-icon{width:38px;height:38px;border-radius:12px}
+    .room-shortcut{border-radius:14px;padding:10px 7px;background:rgba(255,255,255,.045)}
+    @media (max-width:380px){.room-player-main{grid-template-columns:108px minmax(0,1fr);gap:11px}.room-cover-wrap{width:108px}.room-song-title{font-size:17px}.room-song-artist{font-size:12.5px}.room-now{padding:12px}.room-hero-chips{display:none}}
     .room-now{position:relative;display:flex;flex-direction:column;align-items:center;gap:5px;padding:12px 16px 14px;border-radius:28px;overflow:hidden;background:linear-gradient(160deg,rgba(56,189,248,.20),rgba(168,85,247,.16) 55%,rgba(255,255,255,.03));border:1px solid var(--border-light);box-shadow:0 18px 44px rgba(0,0,0,.38);box-sizing:border-box;min-width:0}
     .room-hero-bg{position:absolute;inset:-40px;width:calc(100% + 80px);height:calc(100% + 80px);object-fit:cover;filter:blur(46px) saturate(1.5);opacity:.5;pointer-events:none}
     .room-now::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,6,20,.18),rgba(8,6,20,.55) 72%,rgba(8,6,20,.72));pointer-events:none}
@@ -8658,15 +8721,13 @@ export function buildMiniAppHTML() {
     .room-song-artist{font-size:14px;line-height:1.55;color:rgba(255,255,255,.78);text-align:center;max-width:100%;white-space:normal;overflow:visible;overflow-wrap:anywhere;word-break:break-word}
     .room-meta-chips{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;max-width:100%;margin-top:4px}
     .room-now .room-queue-picker{padding:4px 11px;border-radius:999px;background:rgba(8,6,20,.45);border:1px solid rgba(255,255,255,.16);color:rgba(255,255,255,.85);font-size:11.5px;max-width:100%;box-sizing:border-box}
-    .room-progress{position:relative;width:calc(100% - 22px);height:34px;margin-top:8px;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent}
-    .room-progress::before{content:'';position:absolute;left:0;right:0;top:50%;height:8px;transform:translateY(-50%);border-radius:99px;background:rgba(255,255,255,.15)}
-    .room-progress-fill{position:absolute;inset-inline-start:0;top:50%;height:8px;transform:translateY(-50%);border-radius:99px;background:linear-gradient(90deg,#38bdf8,#a855f7);transition:width .9s linear;min-width:8px;max-width:100%}
-    .room-progress.scrubbing .room-progress-fill{transition:none}
-    .room-progress-thumb{position:absolute;inset-inline-end:-10px;top:50%;width:20px;height:20px;transform:translateY(-50%);border-radius:50%;background:#fff;border:3px solid #38bdf8;box-shadow:0 2px 10px rgba(0,0,0,.5);pointer-events:none;box-sizing:border-box}
-    .room-progress.scrubbing .room-progress-thumb{width:26px;height:26px;inset-inline-end:-13px;border-color:#a855f7}
-    .room-seek-bubble{position:absolute;inset-inline-end:0;bottom:30px;transform:translateX(50%);background:#111827;color:#fff;border:1px solid rgba(255,255,255,.25);padding:3px 10px;border-radius:99px;font-size:13px;font-weight:800;font-variant-numeric:tabular-nums;opacity:0;pointer-events:none;white-space:nowrap}
-    [dir="rtl"] .room-seek-bubble{transform:translateX(-50%)}
-    .room-progress.scrubbing .room-seek-bubble{opacity:1}
+    .room-progress{--room-pct:0;position:relative;width:calc(100% - 22px);height:38px;margin-top:8px;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent;direction:ltr;contain:layout style}
+    .room-progress::before{content:'';position:absolute;left:0;right:0;top:50%;height:8px;transform:translateY(-50%);border-radius:99px;background:rgba(255,255,255,.15);box-shadow:inset 0 1px 3px rgba(0,0,0,.45)}
+    .room-progress-fill{position:absolute;left:0;top:50%;width:100%;height:8px;transform:translateY(-50%) scaleX(var(--room-pct));transform-origin:left center;border-radius:99px;background:linear-gradient(90deg,#38bdf8,#818cf8,#a855f7);box-shadow:0 0 14px rgba(56,189,248,.45),0 0 24px rgba(168,85,247,.28);will-change:transform;pointer-events:none}
+    .room-progress-thumb{position:absolute;left:calc(var(--room-pct) * 100%);top:50%;width:20px;height:20px;transform:translate(-50%,-50%) scale(1);border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,#dbeafe 55%,#93c5fd);border:3px solid #38bdf8;box-shadow:0 0 0 4px rgba(56,189,248,.16),0 0 18px rgba(56,189,248,.75),0 3px 12px rgba(0,0,0,.55);pointer-events:none;box-sizing:border-box;will-change:left,transform;transition:transform .16s ease,box-shadow .16s ease,border-color .16s ease}
+    .room-progress.scrubbing .room-progress-thumb{transform:translate(-50%,-50%) scale(1.28);border-color:#c084fc;box-shadow:0 0 0 7px rgba(168,85,247,.20),0 0 28px rgba(168,85,247,.95),0 4px 16px rgba(0,0,0,.6)}
+    .room-seek-bubble{position:absolute;left:calc(var(--room-pct) * 100%);bottom:34px;transform:translate(-50%,4px) scale(.96);background:rgba(17,24,39,.96);color:#fff;border:1px solid rgba(255,255,255,.25);padding:3px 10px;border-radius:99px;font-size:13px;font-weight:800;font-variant-numeric:tabular-nums;opacity:0;pointer-events:none;white-space:nowrap;box-shadow:0 8px 24px rgba(0,0,0,.45);transition:opacity .14s ease,transform .14s ease}
+    .room-progress.scrubbing .room-seek-bubble{opacity:1;transform:translate(-50%,0) scale(1)}
     .room-progress.locked{cursor:default}
     .room-times{width:calc(100% - 22px);display:flex;justify-content:space-between;font-size:12.5px;color:rgba(255,255,255,.72);font-variant-numeric:tabular-nums;margin-top:-3px;direction:ltr}
     .room-times span:first-child{color:#fff;font-weight:800}
@@ -11443,6 +11504,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
         <div id="roomSubtitle" class="room-header-sub"></div>
       </div>
       <button id="roomShareBtn" class="room-header-btn" type="button" data-i18n="roomShare">Share</button>
+      <button id="roomCopyLinkBtn" class="room-header-btn room-copy-btn" type="button" aria-live="polite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span data-i18n="copyLink">Copy link</span></button>
       <button id="roomLeaveBtn" class="room-header-btn danger" type="button" data-i18n="roomLeave">Leave</button>
     </div>
     <div id="roomNotice" class="room-notice"></div>
@@ -11547,7 +11609,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v201';
+      var base = '/app/app.js?v=20261230v203';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -28153,7 +28215,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     savedPersonal: null, searchTimer: 0, endedSentFor: 0, viewOpen: false,
     joinPending: null, renderSig: '', scrubbing: false,
     page: 'player', chatSeenId: 0, chatDraft: '', chatJustOpened: false, intentionalPauseUntil: 0, appliedVersion: 0,
-    pickQuery: null, pickOffset: 0, pickTotal: 0, pickLoading: false, pickDone: false, pickSeq: 0, pickIds: {}
+    pickQuery: null, pickOffset: 0, pickTotal: 0, pickLoading: false, pickDone: false, pickSeq: 0, pickIds: {},
+    fadeTimer: 0, fadeToken: 0, resumeTimer: 0, pendingToggle: null,
+    progressRaf: 0, progressPos: null, progressQueueId: 0, progressLastFrame: 0, scrubRatio: null, scrubFrame: 0
   };
   window.__groveRoomActive = false;
   window.__roomCoverFallback = function (img) {
@@ -28233,7 +28297,122 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var m = Math.floor(sec / 60), s = sec % 60;
     return m + ':' + (s < 10 ? '0' : '') + s;
   }
+  function cancelRoomFade() {
+    roomState.fadeToken++;
+    if (roomState.fadeTimer) { clearInterval(roomState.fadeTimer); roomState.fadeTimer = 0; }
+  }
+  function roomFadeTo(target, duration, done) {
+    cancelRoomFade();
+    var token = roomState.fadeToken;
+    var from = Math.max(0, Math.min(1, Number(audio.volume) || 0));
+    var to = Math.max(0, Math.min(1, Number(target) || 0));
+    var started = Date.now();
+    if (Math.abs(from - to) < 0.01 || duration <= 0) {
+      try { audio.volume = to; } catch (e) {}
+      if (done) done();
+      return;
+    }
+    roomState.fadeTimer = setInterval(function () {
+      if (token !== roomState.fadeToken) return;
+      var ratio = Math.min(1, (Date.now() - started) / duration);
+      var eased = ratio * ratio * (3 - 2 * ratio);
+      try { audio.volume = from + (to - from) * eased; } catch (e2) {}
+      if (ratio >= 1) {
+        clearInterval(roomState.fadeTimer); roomState.fadeTimer = 0;
+        if (done && token === roomState.fadeToken) done();
+      }
+    }, 16);
+  }
+  function roomFadeOutPause() {
+    roomState.intentionalPauseUntil = Date.now() + 2500;
+    if (audio.paused) { cancelRoomFade(); try { audio.volume = 0; } catch (e) {} setPlayingVisuals(false); return; }
+    roomFadeTo(0, 180, function () {
+      var room = roomState.data && roomState.data.room;
+      if (!roomState.active || !room || room.playbackState === 'playing') return;
+      roomState.intentionalPauseUntil = Date.now() + 2500;
+      try { audio.pause(); } catch (e2) {}
+      setPlayingVisuals(false);
+    });
+    setPlayingVisuals(false);
+  }
+  function roomFadeInPlay() {
+    if (!roomState.active || !roomState.data || roomState.data.room.playbackState !== 'playing') return;
+    beginPlaybackIntent(true);
+    if (audio.paused) {
+      cancelRoomFade();
+      try { audio.volume = 0; } catch (e) {}
+      var p = audio.play(); if (p && p.catch) p.catch(function () {});
+    }
+    roomFadeTo(1, 240);
+    setPlayingVisuals(true);
+  }
+  function scheduleRoomResume(startedAt) {
+    if (roomState.resumeTimer) clearTimeout(roomState.resumeTimer);
+    var delay = Math.max(0, (Number(startedAt) || 0) - roomServerNow());
+    if (!audio.paused) { roomFadeTo(1, 180); setPlayingVisuals(true); return; }
+    try { audio.volume = 0; } catch (e) {}
+    roomState.resumeTimer = setTimeout(function () {
+      roomState.resumeTimer = 0;
+      roomFadeInPlay();
+    }, delay);
+    setPlayingVisuals(true);
+  }
 
+  function paintRoomProgress(pos, dur) {
+    var progress = roomEl('roomProgress');
+    if (!progress || !(dur > 0)) return;
+    var ratio = Math.max(0, Math.min(1, (Number(pos) || 0) / dur));
+    progress.style.setProperty('--room-pct', String(ratio));
+    progress.setAttribute('aria-valuenow', String(Math.round(Number(pos) || 0)));
+    var times = document.querySelector('.room-times span');
+    if (times) {
+      var label = roomFmtTime(pos);
+      if (times.textContent !== label) times.textContent = label;
+    }
+  }
+  function roomProgressFrame(now) {
+    roomState.progressRaf = 0;
+    if (!roomState.active || !roomState.viewOpen || !roomState.data || roomState.page !== 'player') {
+      roomState.progressLastFrame = 0;
+      return;
+    }
+    var room = roomState.data.room;
+    var current = room.current;
+    if (current) {
+      var dur = Number(current.duration) || (Number.isFinite(audio.duration) ? audio.duration : 0);
+      if (dur > 0) {
+        if (roomState.scrubbing && roomState.scrubRatio != null) {
+          roomState.progressPos = roomState.scrubRatio * dur;
+          paintRoomProgress(roomState.progressPos, dur);
+        } else {
+          var target = Math.max(0, Math.min(dur, roomExpectedPosition(room)));
+          var dt = roomState.progressLastFrame ? Math.min(0.1, Math.max(0, (now - roomState.progressLastFrame) / 1000)) : 0;
+          if (roomState.progressQueueId !== current.queueId || roomState.progressPos == null ||
+              Math.abs(target - roomState.progressPos) > 1.5) {
+            roomState.progressPos = target;
+          } else if (room.playbackState === 'playing' && roomServerNow() >= (Number(room.startedAt) || 0)) {
+            // Advance by frame time, then gently pull toward the room clock.
+            // No 1s steps, no width transition fighting the update.
+            roomState.progressPos += dt * (Number(audio.playbackRate) || 1);
+            roomState.progressPos += (target - roomState.progressPos) * 0.045;
+          } else {
+            roomState.progressPos += (target - roomState.progressPos) * 0.22;
+            if (Math.abs(target - roomState.progressPos) < 0.002) roomState.progressPos = target;
+          }
+          roomState.progressQueueId = current.queueId;
+          paintRoomProgress(roomState.progressPos, dur);
+        }
+      }
+    }
+    roomState.progressLastFrame = now;
+    roomState.progressRaf = requestAnimationFrame(roomProgressFrame);
+  }
+  function ensureRoomProgressLoop() {
+    if (!roomState.progressRaf && roomState.active && roomState.viewOpen) {
+      roomState.progressLastFrame = 0;
+      roomState.progressRaf = requestAnimationFrame(roomProgressFrame);
+    }
+  }
   function openRoomView() {
     var view = roomEl('roomView');
     if (!view) return;
@@ -28241,6 +28420,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     view.setAttribute('aria-hidden', 'false');
     roomState.viewOpen = true;
     renderRoom();
+    ensureRoomProgressLoop();
   }
   function closeRoomView() {
     var view = roomEl('roomView');
@@ -28287,6 +28467,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       roomApi('control', { roomId: roomState.roomId, act: 'leave' }).catch(function () {});
     }
     if (roomState.pollTimer) { clearTimeout(roomState.pollTimer); roomState.pollTimer = 0; }
+    if (roomState.resumeTimer) { clearTimeout(roomState.resumeTimer); roomState.resumeTimer = 0; }
+    cancelRoomFade(); roomState.pendingToggle = null;
+    try { audio.volume = 1; } catch (e0) {}
     roomState.active = false;
     window.__groveRoomActive = false;
     roomState.data = null; roomState.roomId = ''; roomState.token = ''; roomState.shareUrl = '';
@@ -28344,6 +28527,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // A slow poll started before pause/resume must not overwrite newer state
     // and pause audio again. Equal versions still carry members/chat updates.
     if (incomingVersion && roomState.appliedVersion && incomingVersion < roomState.appliedVersion) return;
+    var pending = roomState.pendingToggle;
+    if (pending && Date.now() < pending.until && incomingVersion <= (roomState.appliedVersion || 0) &&
+        data.room.playbackState !== pending.state) {
+      // Poll began before the owner's toggle: do not let its old playing/
+      // paused state restart or stop audio while the control is in flight.
+      scheduleRoomPoll(700);
+      return;
+    }
+    if (pending && incomingVersion > (roomState.appliedVersion || 0)) roomState.pendingToggle = null;
     if (incomingVersion) roomState.appliedVersion = Math.max(roomState.appliedVersion || 0, incomingVersion);
     roomState.data = data;
     if (data.token) {
@@ -28358,13 +28550,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     syncRoomAudio(data.room);
     renderRoom();
+    ensureRoomProgressLoop();
   }
   function syncRoomAudio(room) {
     if (!roomState.unlocked) return;
     var current = room.current;
     if (!current || room.playbackState === 'waiting' || room.playbackState === 'idle') {
-      if (!audio.paused) { roomState.intentionalPauseUntil = Date.now() + 1200; try { audio.pause(); } catch (e) {} }
-      setPlayingVisuals(false);
+      if (roomState.resumeTimer) { clearTimeout(roomState.resumeTimer); roomState.resumeTimer = 0; }
+      roomFadeOutPause();
       return;
     }
     if (roomState.capBlockedQueueId === current.queueId) return;
@@ -28375,39 +28568,37 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     var expected = roomExpectedPosition(room);
     if (room.playbackState === 'paused') {
-      if (!audio.paused) { roomState.intentionalPauseUntil = Date.now() + 1200; try { audio.pause(); } catch (e2) {} }
-      if (Math.abs((Number(audio.currentTime) || 0) - expected) > 1.2) {
-        try { audio.currentTime = expected; } catch (e3) {}
-      }
-      setPlayingVisuals(false);
+      if (roomState.resumeTimer) { clearTimeout(roomState.resumeTimer); roomState.resumeTimer = 0; }
+      // Fade out and keep this client's exact currentTime. Never seek on a
+      // pause toggle; small clock differences are corrected by rate on resume.
+      roomFadeOutPause();
       return;
     }
     if (room.playbackState === 'playing') {
       var startsIn = (Number(room.startedAt) || 0) - roomServerNow();
-      if (startsIn > 350) {
-        if (!audio.paused) { roomState.intentionalPauseUntil = Date.now() + 1200; try { audio.pause(); } catch (e4) {} }
-        try { audio.currentTime = expected; } catch (e5) {}
-        setTimeout(function () { if (roomState.active && roomState.data) syncRoomAudio(roomState.data.room); }, startsIn);
+      if (startsIn > 40) {
+        // Shared future start: owner and members wait paused at their exact
+        // position, then fade in together. If this client somehow kept
+        // playing through a missed pause, do not stop/seek it now.
+        scheduleRoomResume(room.startedAt);
         return;
       }
       var drift = (Number(audio.currentTime) || 0) - expected;
-      if (Math.abs(drift) > 2.5 && audio.readyState >= 2 && !audio.seeking) {
+      // A late poll after resume can be seconds behind the room clock.
+      // Correct by playback rate, not an audible seek; only a large
+      // discontinuity (track/seek recovery) may seek.
+      if (Math.abs(drift) > 6 && audio.readyState >= 2 && !audio.seeking) {
         try { audio.currentTime = expected; } catch (e6) {}
         drift = 0;
       }
       try {
-        audio.playbackRate = Math.abs(drift) < 0.12 ? 1 : Math.max(0.97, Math.min(1.03, 1 - drift * 0.02));
+        audio.playbackRate = Math.abs(drift) < 0.08 ? 1 : Math.max(0.94, Math.min(1.06, 1 - drift * 0.025));
       } catch (e7) {}
-      if (audio.paused || audio.seeking) {
-        beginPlaybackIntent(true);
-        var playRoom = function () {
-          if (!roomState.active || !roomState.data || roomState.data.room.playbackState !== 'playing') return;
-          var p = audio.play(); if (p && p.catch) p.catch(function () {});
-        };
-        if (audio.seeking) audio.addEventListener('seeked', playRoom, { once: true });
-        else playRoom();
+      if (audio.seeking) {
+        audio.addEventListener('seeked', function () { roomFadeInPlay(); }, { once: true });
+      } else {
+        roomFadeInPlay();
       }
-      setPlayingVisuals(true);
     }
   }
   function loadRoomTrack(room, current) {
@@ -28445,6 +28636,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         try { updatePlayerUI(song); } catch (e) {}
         isMediaSourceTransitioning = true;
         suppressEndDetectionUntil = Date.now() + 2500;
+        cancelRoomFade();
+        if (roomState.resumeTimer) { clearTimeout(roomState.resumeTimer); roomState.resumeTimer = 0; }
+        try { audio.volume = 1; } catch (eVol) {}
         audio.src = data.streamUrl;
         audio.playbackRate = 1;
         var onMeta = function () {
@@ -28493,13 +28687,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var room = roomState.data.room;
     extra = extra || {};
     if (act === 'pause' && room.playbackState === 'playing') {
-      room.basePosition = roomExpectedPosition(room);
-      room.playbackState = 'paused'; room.startedAt = 0; roomState.intentionalPauseUntil = Date.now() + 1500;
-      try { audio.pause(); } catch (e) {}
-      setPlayingVisuals(false);
+      // Position at the end of the 180ms fade; sent to the server so every
+      // client resumes from the owner's exact audible stopping point.
+      room.basePosition = Math.max(0, (Number(audio.currentTime) || roomExpectedPosition(room)) + 0.18);
+      room.playbackState = 'paused'; room.startedAt = 0;
+      roomState.pendingToggle = { state: 'paused', until: Date.now() + 5000 };
+      if (roomState.resumeTimer) { clearTimeout(roomState.resumeTimer); roomState.resumeTimer = 0; }
+      roomFadeOutPause();
+      extra.position = room.basePosition;
     } else if (act === 'resume' && room.playbackState === 'paused') {
-      room.playbackState = 'playing'; room.startedAt = roomServerNow();
-      syncRoomAudio(room);
+      // Match the server's shared start (now+600ms). Do not start locally
+      // first: the old flow played, then the response paused+seeked it.
+      room.playbackState = 'playing'; room.startedAt = roomServerNow() + 600;
+      roomState.pendingToggle = { state: 'playing', until: Date.now() + 5000 };
+      scheduleRoomResume(room.startedAt);
     } else if (act === 'skip') {
       if (room.queue.length) {
         room.current = room.queue.shift();
@@ -28544,17 +28745,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     renderRoom();
   }
   function roomControl(act, extra) {
+    extra = extra || {};
     roomOptimistic(act, extra);
-    var payload = Object.assign({ roomId: roomState.roomId, act: act, reactionCursor: roomState.reactionCursor }, extra || {});
+    var payload = Object.assign({ roomId: roomState.roomId, act: act, reactionCursor: roomState.reactionCursor }, extra);
     return roomApi('control', payload).then(function (data) {
       if (!data || !data.ok) {
+        roomState.pendingToggle = null;
         showToast(roomErrorText(data && data.error), '⚠️');
         pollRoom();
         return data;
       }
+      roomState.pendingToggle = null;
       applyRoomData(data);
       return data;
-    }).catch(function () { showToast(t('accessError'), '⚠️'); pollRoom(); });
+    }).catch(function () { roomState.pendingToggle = null; showToast(t('accessError'), '⚠️'); pollRoom(); });
   }
   function roomPageList(room) {
     var pages = [
@@ -28652,15 +28856,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         '<span class="room-hero-chips"><span class="room-chip">' + escapeHtmlLocal(modeLabel) + '</span>' +
         (room.locked ? '<span class="room-chip" aria-label="' + escapeHtmlLocal(t('roomLock')) + '">' + roomIcon('lock') + '</span>' : '') +
         '</span></div>' +
-        '<div class="room-cover-wrap">' +
+        '<div class="room-player-main"><div class="room-cover-wrap">' +
         (cover ? '<img class="room-cover-glow" src="' + escapeHtmlLocal(cover) + '" alt="" aria-hidden="true" onerror="this.remove()">' : '') +
         '<div class="room-cover">' + (cover ? '<img src="' + escapeHtmlLocal(cover) + '" alt="" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-size="640" data-cover-id="' + escapeHtmlLocal(current ? String(current.id) : '') + '" data-cover-title="' + escapeHtmlLocal(current ? current.title : '') + '" data-cover-artist="' + escapeHtmlLocal(current ? current.artist : '') + '">' : roomIcon('music')) +
-        '</div></div>' +
+        '</div></div><div class="room-song-info"><div class="room-song-kicker">' + escapeHtmlLocal(heroState) + '</div>' +
         '<div class="room-song-title">' + escapeHtmlLocal(current ? current.title : t('roomNoSong')) + '</div>' +
         '<div class="room-song-artist">' + escapeHtmlLocal(current ? current.artist : '') + '</div>' +
         (current && current.pickerName ? '<div class="room-queue-picker">' + roomIcon('user') + ' ' + escapeHtmlLocal(t('roomPickedBy', { name: current.pickerName })) + '</div>' : '') +
         (metaChips ? '<div class="room-meta-chips">' + metaChips + '</div>' : '') +
-        '<div class="room-progress' + (room.isHost && current ? '' : ' locked') + '" id="roomProgress" role="slider" aria-label="' + escapeHtmlLocal(t('roomSeekHint')) + '"><div class="room-progress-fill" style="width:' + pct + '%"><span class="room-progress-thumb"></span><span class="room-seek-bubble" id="roomSeekBubble"></span></div></div>' +
+        '</div></div>' +
+        '<div class="room-progress' + (room.isHost && current ? '' : ' locked') + '" id="roomProgress" role="slider" aria-valuemin="0" aria-valuemax="' + Math.round(dur || 0) + '" aria-valuenow="' + Math.round(expected || 0) + '" aria-label="' + escapeHtmlLocal(t('roomSeekHint')) + '" style="--room-pct:' + Math.max(0, Math.min(1, (Number(pct) || 0) / 100)) + '"><div class="room-progress-fill"></div><span class="room-progress-thumb"></span><span class="room-seek-bubble" id="roomSeekBubble"></span></div>' +
         '<div class="room-times"><span>' + roomFmtTime(expected) + '</span><span>' + (dur ? roomFmtTime(dur) : '--:--') + '</span></div>' +
         (room.isHost && current ? '<div class="room-seek-hint">↔ ' + escapeHtmlLocal(t('roomSeekHint')) + '</div>' : '') +
         (room.mode === 'rotation' && room.pickerName && statusLine ? '<div class="room-status">' + escapeHtmlLocal(statusLine) +
@@ -28880,6 +29085,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     var shareBtn = roomEl('roomShareBtn');
     if (shareBtn) shareBtn.style.display = roomState.shareUrl || room.isHost ? '' : 'none';
+    var copyBtn = roomEl('roomCopyLinkBtn');
+    if (copyBtn) copyBtn.style.display = roomState.shareUrl || room.isHost ? '' : 'none';
   }
   function updateRoomHomeCard() {
     var label = roomEl('roomHomeLabel');
@@ -28910,6 +29117,56 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (roomState.shareUrl) { doShare(roomState.shareUrl); return; }
     // Host without a known link (e.g. rejoined): rotate to mint a fresh one.
     roomControl('rotate').then(function () { doShare(roomState.shareUrl); });
+  }
+  function roomCopyFeedback(ok) {
+    var btn = roomEl('roomCopyLinkBtn');
+    if (!btn) return;
+    var label = btn.querySelector('span');
+    if (label) label.textContent = ok ? t('roomLinkCopied') : t('copyLink');
+    btn.classList.toggle('copied', Boolean(ok));
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(function () {
+      btn.classList.remove('copied');
+      if (label) label.textContent = t('copyLink');
+    }, 1800);
+  }
+  function copyRoomLinkText(url) {
+    var fallback = function () {
+      var ta = document.createElement('textarea');
+      ta.value = url;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed'; ta.style.opacity = '0'; ta.style.pointerEvents = 'none';
+      document.body.appendChild(ta);
+      ta.focus(); ta.select();
+      try { ta.setSelectionRange(0, ta.value.length); } catch (e) {}
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e2) {}
+      ta.remove();
+      return ok;
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(url).then(function () { return true; })
+        .catch(function () { return fallback(); });
+    }
+    return Promise.resolve(fallback());
+  }
+  function roomCopyLink() {
+    var doCopy = function (url) {
+      if (!url) { showToast(t('copyLinkErr'), '⚠️'); return; }
+      copyRoomLinkText(url).then(function (ok) {
+        if (ok) {
+          roomCopyFeedback(true);
+          showToast(t('roomLinkCopied'), '🔗');
+          try { if (TG && TG.HapticFeedback) TG.HapticFeedback.notificationOccurred('success'); } catch (e) {}
+        } else if (typeof window.prompt === 'function') {
+          window.prompt(t('copyLink'), url);
+        } else {
+          showToast(t('copyLinkErr'), '⚠️');
+        }
+      });
+    };
+    if (roomState.shareUrl) { doCopy(roomState.shareUrl); return; }
+    roomControl('rotate').then(function () { doCopy(roomState.shareUrl); });
   }
   function createRoomFlow() {
     if (roomState.active) { openRoomView(); return; }
@@ -29048,6 +29305,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (leave) leave.addEventListener('click', function () { roomExitSession(true); });
     var share = roomEl('roomShareBtn');
     if (share) share.addEventListener('click', roomShare);
+    var copyLink = roomEl('roomCopyLinkBtn');
+    if (copyLink) copyLink.addEventListener('click', roomCopyLink);
     var joinBtn = roomEl('roomJoinBtn');
     if (joinBtn) joinBtn.addEventListener('click', function () {
       var gate = roomEl('roomJoinGate');
@@ -29132,20 +29391,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // preview bubble, seek fires on release.
     function roomSeekRatio(progress, clientX) {
       var rect = progress.getBoundingClientRect();
-      var ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-      if (document.documentElement.dir === 'rtl' || getComputedStyle(progress).direction === 'rtl') ratio = 1 - ratio;
-      return ratio;
+      return Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
     }
     function roomSeekPreview(progress, ratio) {
       var room = roomState.data && roomState.data.room;
       if (!room || !room.current) return;
       var dur = Number(room.current.duration) || (Number.isFinite(audio.duration) ? audio.duration : 0);
-      var fill = progress.querySelector('.room-progress-fill');
-      if (fill) fill.style.width = (ratio * 100) + '%';
+      roomState.scrubRatio = ratio;
+      paintRoomProgress(ratio * dur, dur);
       var bubble = progress.querySelector('.room-seek-bubble');
       if (bubble) bubble.textContent = roomFmtTime(ratio * dur) + (dur ? ' / ' + roomFmtTime(dur) : '');
-      var times = document.querySelector('.room-times span');
-      if (times) times.textContent = roomFmtTime(ratio * dur);
     }
     if (body) body.addEventListener('pointerdown', function (e) {
       var progress = e.target.closest('#roomProgress');
@@ -29157,14 +29412,26 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       progress.classList.add('scrubbing');
       try { progress.setPointerCapture(e.pointerId); } catch (e2) {}
       roomSeekPreview(progress, roomSeekRatio(progress, e.clientX));
-      var move = function (ev) { roomSeekPreview(progress, roomSeekRatio(progress, ev.clientX)); };
+      var move = function (ev) {
+        roomState.scrubRatio = roomSeekRatio(progress, ev.clientX);
+        if (!roomState.scrubFrame) {
+          roomState.scrubFrame = requestAnimationFrame(function () {
+            roomState.scrubFrame = 0;
+            if (roomState.scrubbing) roomSeekPreview(progress, roomState.scrubRatio);
+          });
+        }
+      };
       var up = function (ev) {
         progress.removeEventListener('pointermove', move);
         progress.removeEventListener('pointerup', up);
         progress.removeEventListener('pointercancel', up);
+        if (roomState.scrubFrame) { cancelAnimationFrame(roomState.scrubFrame); roomState.scrubFrame = 0; }
         progress.classList.remove('scrubbing');
         roomState.scrubbing = false;
+        if (ev.type === 'pointercancel') { roomState.scrubRatio = null; roomState.progressPos = null; return; }
         var ratio = roomSeekRatio(progress, ev.clientX);
+        roomState.scrubRatio = null;
+        roomState.progressPos = ratio * dur;
         roomControl('seek', { position: Math.round(ratio * dur) });
       };
       progress.addEventListener('pointermove', move);
@@ -29199,7 +29466,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           queueId: -(Date.now() % 100000000) - Math.floor(Math.random() * 1000), id: songId,
           title: item.getAttribute('data-title') || '',
           artist: item.getAttribute('data-artist') || '',
-          artwork_url: '', pickerName: '', pickerIsMine: true, duration: 0
+          artwork_url: '', pickerName: roomDisplayName() || ((roomState.data.room.members || []).find(function (m) { return m.isMe; }) || {}).name || (roomState.data.room.isHost ? 'Host' : 'Guest'), pickerIsMine: true, duration: 0
         });
         renderRoom();
       }
@@ -29227,15 +29494,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
     // Progress bar + countdown tick without re-rendering the whole room.
     setInterval(function () {
-      if (!roomState.active || !roomState.viewOpen || !roomState.data || roomState.scrubbing) return;
+      if (!roomState.active || !roomState.viewOpen || !roomState.data) return;
+      ensureRoomProgressLoop();
       var room = roomState.data.room;
-      var fill = document.querySelector('#roomProgress .room-progress-fill');
-      if (fill && room.current) {
-        var dur = Number(room.current.duration) || (Number.isFinite(audio.duration) ? audio.duration : 0);
-        if (dur > 0) fill.style.width = Math.max(0, Math.min(100, roomExpectedPosition(room) / dur * 100)) + '%';
-      }
-      var times = document.querySelector('.room-times span');
-      if (times && room.current) times.textContent = roomFmtTime(roomExpectedPosition(room));
       if (room.pickCooldownUntil) {
         var left = Math.ceil((room.pickCooldownUntil - roomServerNow()) / 1000);
         var notice = roomEl('roomPickNotice');
