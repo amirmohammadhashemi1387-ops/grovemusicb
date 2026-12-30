@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v278"';
+    const shellEtag = '"grove-shell-20261230v279"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11204,7 +11204,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        themselves frame-by-frame; any CSS/JS easing on top lags and
        squashes. Only overlay-fallback pad (no native motion to
        follow) transitions. */
-    .room-view.room-chat-open.kb-anim{transition:padding-bottom .25s cubic-bezier(.22,1,.36,1)}
+    .room-view.room-chat-open{transition:padding-bottom .25s cubic-bezier(.22,1,.36,1)}
     @media (prefers-reduced-motion:reduce){.room-view.room-chat-open{transition:none}.room-chat-msg.msg-enter{animation:none}}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -12504,7 +12504,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v278';
+      var base = '/app/app.js?v=20261230v279';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13735,14 +13735,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (kb < 24) kb = 0;
         if (chatFocused) {
           if (!window.__groveKbFocusAt) window.__groveKbFocusAt = Date.now();
-          if (kb === 0) {
-            if (Date.now() - window.__groveKbFocusAt > 350) {
-              kbFallback = true;
-              kb = Math.round(Math.max(260, Math.min(380, baseline * 0.40)));
-              vvH = Math.max(240, baseline - kb);
-            } else if (!window.__groveKbTimer) {
-              window.__groveKbTimer = setTimeout(function () { window.__groveKbTimer = null; syncVisualViewportVars(); }, 400);
-            }
+          if (kb === 0 && window.__groveKbMode !== 'native') {
+            // v279: apply overlay inset IMMEDIATELY on focus (cached
+            // height from last open) so composer rides with keyboard
+            // from frame one; waiting 350ms made it lag then jump.
+            kbFallback = true;
+            var cachedKb = window.__groveKbH || 0;
+            try { cachedKb = cachedKb || Number(localStorage.getItem('groveKbH')) || 0; } catch (eCk) {}
+            kb = Math.round(cachedKb >= 200 && cachedKb <= 500 ? cachedKb : Math.max(260, Math.min(380, baseline * 0.40)));
+            vvH = Math.max(240, baseline - kb);
           }
         } else {
           window.__groveKbFocusAt = 0;
@@ -13753,6 +13754,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // baseline), that shrink IS the keyboard space — padding must
         // not add it a second time. Only the un-resized remainder
         // (overlay keyboard, incl. the fallback estimate) needs pad.
+        if (kb > 0 && !kbFallback) { window.__groveKbMode = (baseline - (innerH || baseline)) > 24 ? 'native' : 'overlay'; window.__groveKbH = kb; try { localStorage.setItem('groveKbH', String(kb)); } catch (eSk) {} }
         var layoutShrink = baseline ? Math.max(0, baseline - (innerH || baseline)) : 0;
         var kbPad = Math.max(0, Math.min(kb, kb - layoutShrink));
         // v275 exact close fix: overlay pad exists ONLY while the chat
@@ -13855,8 +13857,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   setTimeout(handleTgViewportOrFullscreen, 220);
   setTimeout(reanchorFixedChrome, 600);
   window.addEventListener('resize', reanchorFixedChrome, { passive: true });
-  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbFocusAt = Date.now(); syncVisualViewportVars(); setTimeout(syncVisualViewportVars, 450); } }, true);
-  document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'roomChatInput') { syncVisualViewportVars(); setTimeout(syncVisualViewportVars, 60); setTimeout(syncVisualViewportVars, 350); setTimeout(function () { syncVisualViewportVars(); try { var cl = document.getElementById('roomChatList'); if (cl && window.__groveKbPinChat !== false) cl.scrollTop = cl.scrollHeight; window.__groveKbPinChat = undefined; } catch (ePin) {} }, 800); } }, true);
+  function groveKbFrameSync(until) { if (window.__groveKbRaf) cancelAnimationFrame(window.__groveKbRaf); var step = function () { syncVisualViewportVars(); if (Date.now() < until) window.__groveKbRaf = requestAnimationFrame(step); }; window.__groveKbRaf = requestAnimationFrame(step); }
+  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbFocusAt = Date.now(); syncVisualViewportVars(); groveKbFrameSync(Date.now() + 700); } }, true);
+  document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'roomChatInput') { syncVisualViewportVars(); groveKbFrameSync(Date.now() + 700); setTimeout(syncVisualViewportVars, 60); setTimeout(syncVisualViewportVars, 350); setTimeout(function () { syncVisualViewportVars(); try { var cl = document.getElementById('roomChatList'); if (cl && window.__groveKbPinChat !== false) cl.scrollTop = cl.scrollHeight; window.__groveKbPinChat = undefined; } catch (ePin) {} }, 800); } }, true);
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', syncVisualViewportVars, { passive: true });
     window.visualViewport.addEventListener('scroll', reanchorFixedChrome, { passive: true });
