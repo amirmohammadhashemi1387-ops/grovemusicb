@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v284"';
+    const shellEtag = '"grove-shell-20261230v285"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11239,8 +11239,17 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     /* v280 attach tuning: Android keyboard animates ~300ms ease-in-out
        starting ~45ms after focus; match it on open (delay only while
        kb-open), close follows immediately with no delay. */
-    .room-view.room-chat-open{transition:padding-bottom .25s cubic-bezier(.2,0,0,1)}
-    .room-view.room-chat-open.kb-open{transition:padding-bottom .25s cubic-bezier(.2,0,0,1)}
+    /* v285: NO CSS transition on padding-bottom. The rAF sync retargeted
+       it every frame from fresh viewport signals, so the composer
+       trailed the keyboard and its previous position ghosted over the
+       messages (video). JS now eases --grove-kb-pad deterministically
+       from the focus/blur edge; layout follows 1:1 each frame.
+       Backdrop blur on the moving composer row also left a ghost
+       trail in the WebView — removed, row is opaque. */
+    .room-view.room-chat-open{transition:none}
+    .room-view.room-chat-open.kb-open{transition:none}
+    .room-chat-composer{position:relative;z-index:2}
+    .room-chat-row{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--surface,#1e1a30)}
     @media (prefers-reduced-motion:reduce){.room-view.room-chat-open{transition:none}.room-chat-msg.msg-enter{animation:none}}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -12540,7 +12549,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v284';
+      var base = '/app/app.js?v=20261230v285';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13814,6 +13823,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           kb = 0; kbPad = 0; kbFallback = false;
           if (baseline) vvH = baseline;
         }
+        var wasKbFocused = !!window.__groveKbWasFocused;
         window.__groveKbWasFocused = chatFocused;
         // v263 ease keyboard/viewport changes instead of snapping the
         // whole chat column (fallback overlay inset especially). The
@@ -13833,6 +13843,25 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // the composer sits exactly 8px above the keyboard top.
         if (prevKbPad === 0) { try { var compEl = document.querySelector('.room-chat-composer'); if (compEl) window.__groveSafeBottomPx = Math.max(0, (parseFloat(getComputedStyle(compEl).marginBottom) || 8) - 8); } catch (eSafe) {} }
         if (targetKbPad > 0) targetKbPad = Math.max(0, targetKbPad - (window.__groveSafeBottomPx || 0));
+        // v285 deterministic pad animation from the focus/blur edge.
+        // One eased value, never retargeted by a CSS transition: open
+        // rides up with the keyboard, close rides down with it, and
+        // the composer has exactly one position per frame (no ghost
+        // duplicate, no overlap trail over the messages). Desired pad
+        // already subtracts native layout shrink, so on native-resize
+        // keyboards pad eases to ~0 while inset:0 carries the column.
+        var nowKbAnim = Date.now();
+        if (chatFocused && !wasKbFocused) window.__groveKbAnim = { start: nowKbAnim, from: prevKbPad };
+        if (!chatFocused && wasKbFocused) window.__groveKbAnim = { start: nowKbAnim, from: prevKbPad };
+        if (window.__groveKbAnim && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+          var kbAnimP = (nowKbAnim - window.__groveKbAnim.start) / 250;
+          if (kbAnimP < 1) {
+            var kbAnimE = 1 - Math.pow(1 - Math.max(0, kbAnimP), 3);
+            targetKbPad = window.__groveKbAnim.from + (targetKbPad - window.__groveKbAnim.from) * kbAnimE;
+          } else {
+            window.__groveKbAnim = null;
+          }
+        }
         // v280: freeze the pad target during the first 350ms of opening.
         // Measured kb arriving mid-animation retargeted the CSS
         // transition every frame, so the composer trailed the keyboard
