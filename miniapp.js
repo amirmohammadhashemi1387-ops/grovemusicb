@@ -4389,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v246"';
+    const shellEtag = '"grove-shell-20261230v247"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -4976,15 +4976,19 @@ export async function handleMiniApp(req, env, ctx) {
     const songId = parseInt(String((body && body.songId) || '0'), 10) || 0;
     if (!songId) return json({ ok: false, error: 'MISSING_SONG' }, 400);
 
-    const access = await resolveSessionAccess(req, body, url, env);
+    let access = await resolveSessionAccess(req, body, url, env);
     if (access.transient) {
-      return json({
-        ok: false,
-        transient: true,
-        error: 'TG_UNAVAILABLE',
-        accessState: 'tg_unavailable',
-        guestToken: access.guestToken || '',
-      }, 503);
+      // A temporary Telegram membership-check failure must not make the
+      // play button dead. Issue the stream under the normal guest-preview
+      // allowance instead; premium/member actions still verify normally.
+      access = {
+        ...access,
+        isMember: false,
+        isAdmin: false,
+        accessState: 'guest_preview',
+        transient: false,
+        membershipCheckTransient: true,
+      };
     }
 
     let song = null;
@@ -5037,6 +5041,7 @@ export async function handleMiniApp(req, env, ctx) {
       expiresAt: expSec,
       accessState: access.accessState,
       isMember: access.isMember,
+      membershipCheckTransient: Boolean(access.membershipCheckTransient),
       guestToken: access.guestToken || '',
       guestPreview,
     });
@@ -12278,7 +12283,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v246';
+      var base = '/app/app.js?v=20261230v247';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13232,7 +13237,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   (function installTransientFetchRetry() {
     if (window.__groveFetchRetryInstalled || typeof window.fetch !== 'function') return;
     var nativeFetch = window.fetch.bind(window);
-    var safePostPaths = new Set(['/api/app/me', '/api/app/lyrics/translate', '/api/app/lang', '/api/app/prefs/lyrics-style']);
+    var safePostPaths = new Set(['/api/app/me', '/api/app/stream-token', '/api/app/lyrics/translate', '/api/app/lang', '/api/app/prefs/lyrics-style']);
     var wrappedFetch = function (input, init) {
       var rawUrl = typeof input === 'string' ? input : (input && input.url) || '';
       var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
@@ -15207,10 +15212,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function showToast(text, icon, undoCallback, opts) {
     opts = opts || {};
     var container = document.getElementById('toastContainer');
+    if (!undoCallback && !(opts && opts.variant)) {
+      var existingToasts = container.querySelectorAll('.toast-card[data-toast-text]');
+      for (var ti = 0; ti < existingToasts.length; ti++) {
+        if (existingToasts[ti].dataset.toastText === String(text || '') && typeof existingToasts[ti].__groveRefreshToast === 'function') {
+          existingToasts[ti].__groveRefreshToast();
+          return;
+        }
+      }
+    }
     while (container.children.length >= 3) {
       container.removeChild(container.firstChild);
     }
     var card = document.createElement('div');
+    card.dataset.toastText = String(text || '');
     var isShuffleVariant = opts.variant === 'shuffle';
     card.className = isShuffleVariant ? 'toast-card toast-shuffle' : 'toast-card';
     var main = document.createElement('div');
@@ -15245,6 +15260,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (!dismissed) removeCard(0);
       }, Math.max(800, Number(delayMs) || autoDismissMs));
     }
+    card.__groveRefreshToast = function () {
+      toastShownAt = Date.now();
+      scheduleAutoDismiss(autoDismissMs);
+    };
     function removeCard(dir) {
       if (dismissed) return;
       dismissed = true;
@@ -19634,11 +19653,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       return;
     }
     initAudioContext(true);
-    if (audio.paused && !audio.currentSrc && !audio.getAttribute('src')) {
+    if (audio.paused && (!audio.currentSrc && !audio.getAttribute('src') || audio.error || (audio.readyState === 0 && !(playbackWanted && playbackStartPending)))) {
       var resumeSong = state.currentSong;
       var resumePos = Number(state._restoredPlaybackPosition) || 0;
       state._restoredPlaybackPosition = 0;
-      if (resumeSong.stream_url && (String(resumeSong.stream_url).indexOf('blob:') === 0 ||
+      if (resumeSong.stream_url && (audio.error || audio.readyState === 0 || String(resumeSong.stream_url).indexOf('blob:') === 0 ||
           (/[?&]exp=(\d+)/.test(String(resumeSong.stream_url)) &&
            Number(String(resumeSong.stream_url).match(/[?&]exp=(\d+)/)[1]) * 1000 < Date.now()))) {
         delete resumeSong.stream_url;
