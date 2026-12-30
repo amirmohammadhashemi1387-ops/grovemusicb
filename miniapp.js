@@ -4078,7 +4078,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v203"';
+    const shellEtag = '"grove-shell-20261230v204"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -8692,6 +8692,21 @@ export function buildMiniAppHTML() {
     .room-pick-cta-icon{width:38px;height:38px;border-radius:12px}
     .room-shortcut{border-radius:14px;padding:10px 7px;background:rgba(255,255,255,.045)}
     @media (max-width:380px){.room-player-main{grid-template-columns:108px minmax(0,1fr);gap:11px}.room-cover-wrap{width:108px}.room-song-title{font-size:17px}.room-song-artist{font-size:12.5px}.room-now{padding:12px}.room-hero-chips{display:none}}
+    .room-now{--fp-c1:var(--primary);--fp-c2:var(--accent);--fp-c3:var(--accent-cyan);border-radius:30px;padding:14px;background:radial-gradient(90% 70% at 8% 0%,color-mix(in srgb,var(--fp-c1) 34%,transparent),transparent 58%),radial-gradient(80% 65% at 100% 18%,color-mix(in srgb,var(--fp-c2) 26%,transparent),transparent 60%),radial-gradient(85% 70% at 50% 115%,color-mix(in srgb,var(--fp-c3) 22%,transparent),transparent 62%),linear-gradient(180deg,color-mix(in srgb,var(--fp-c1) 24%,#07070c),#050509 72%);border-color:rgba(255,255,255,.17)}
+    .room-cover-wrap.cover-glass-stage{width:142px;height:142px;padding:4px;border-radius:24px}
+    .room-cover.cover-art-view{border-radius:20px}
+    .room-now.playing .room-cover-wrap{transform:scale(1.015)}
+    .room-cover-wrap{transition:transform .24s cubic-bezier(.22,1,.36,1)}
+    .room-song-title.player-title{white-space:normal;overflow:visible;text-overflow:clip;font-size:21px;font-weight:850;letter-spacing:-.025em}
+    .room-song-artist.player-artist{white-space:normal;overflow:visible;text-overflow:clip}
+    .room-player-dock{margin:14px -14px -14px;padding:13px 16px 15px;border-radius:26px 26px 0 0;background:linear-gradient(180deg,color-mix(in srgb,var(--fp-c1) 28%,rgba(16,17,24,.82)),color-mix(in srgb,var(--fp-c2) 18%,rgba(9,10,15,.96)) 58%,rgba(7,8,12,.99));border-top:1px solid color-mix(in srgb,var(--fp-c1) 30%,rgba(255,255,255,.22));box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 -10px 26px rgba(0,0,0,.30)}
+    .room-player-dock .room-progress{margin-top:0}
+    .room-player-dock .room-play-controls{align-items:center;justify-content:center;gap:18px;padding-top:10px}
+    .room-player-dock .room-play-btn{flex:none;width:66px;height:66px;max-width:66px;padding:0;border-radius:50%;font-size:0;background:radial-gradient(circle at 32% 28%,color-mix(in srgb,var(--fp-c2) 56%,rgba(255,255,255,.34)),color-mix(in srgb,var(--fp-c1) 82%,#181a24 18%));border:1.5px solid rgba(255,255,255,.28);box-shadow:0 0 34px color-mix(in srgb,var(--fp-c1) 46%,transparent),0 10px 26px rgba(0,0,0,.48)}
+    .room-player-dock .room-play-btn .room-icon{width:28px;height:28px}
+    .room-player-dock .room-skip-btn{flex:none;width:52px;height:52px;max-width:52px;padding:0;border-radius:50%;font-size:0;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
+    .room-player-dock .room-skip-btn .room-icon{width:23px;height:23px}
+    @media (max-width:380px){.room-cover-wrap.cover-glass-stage{width:112px;height:112px}.room-player-main{grid-template-columns:112px minmax(0,1fr)}}
     .room-now{position:relative;display:flex;flex-direction:column;align-items:center;gap:5px;padding:12px 16px 14px;border-radius:28px;overflow:hidden;background:linear-gradient(160deg,rgba(56,189,248,.20),rgba(168,85,247,.16) 55%,rgba(255,255,255,.03));border:1px solid var(--border-light);box-shadow:0 18px 44px rgba(0,0,0,.38);box-sizing:border-box;min-width:0}
     .room-hero-bg{position:absolute;inset:-40px;width:calc(100% + 80px);height:calc(100% + 80px);object-fit:cover;filter:blur(46px) saturate(1.5);opacity:.5;pointer-events:none}
     .room-now::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,6,20,.18),rgba(8,6,20,.55) 72%,rgba(8,6,20,.72));pointer-events:none}
@@ -11609,7 +11624,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v203';
+      var base = '/app/app.js?v=20261230v204';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -28856,21 +28871,22 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         '<span class="room-hero-chips"><span class="room-chip">' + escapeHtmlLocal(modeLabel) + '</span>' +
         (room.locked ? '<span class="room-chip" aria-label="' + escapeHtmlLocal(t('roomLock')) + '">' + roomIcon('lock') + '</span>' : '') +
         '</span></div>' +
-        '<div class="room-player-main"><div class="room-cover-wrap">' +
+        '<div class="room-player-main"><div class="room-cover-wrap cover-glass-stage">' +
         (cover ? '<img class="room-cover-glow" src="' + escapeHtmlLocal(cover) + '" alt="" aria-hidden="true" onerror="this.remove()">' : '') +
-        '<div class="room-cover">' + (cover ? '<img src="' + escapeHtmlLocal(cover) + '" alt="" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-size="640" data-cover-id="' + escapeHtmlLocal(current ? String(current.id) : '') + '" data-cover-title="' + escapeHtmlLocal(current ? current.title : '') + '" data-cover-artist="' + escapeHtmlLocal(current ? current.artist : '') + '">' : roomIcon('music')) +
+        '<div class="room-cover cover-art-view">' + (cover ? '<img src="' + escapeHtmlLocal(cover) + '" alt="" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-size="640" data-cover-id="' + escapeHtmlLocal(current ? String(current.id) : '') + '" data-cover-title="' + escapeHtmlLocal(current ? current.title : '') + '" data-cover-artist="' + escapeHtmlLocal(current ? current.artist : '') + '">' : roomIcon('music')) +
         '</div></div><div class="room-song-info"><div class="room-song-kicker">' + escapeHtmlLocal(heroState) + '</div>' +
-        '<div class="room-song-title">' + escapeHtmlLocal(current ? current.title : t('roomNoSong')) + '</div>' +
-        '<div class="room-song-artist">' + escapeHtmlLocal(current ? current.artist : '') + '</div>' +
+        '<div class="room-song-title player-title">' + escapeHtmlLocal(current ? current.title : t('roomNoSong')) + '</div>' +
+        '<div class="room-song-artist player-artist">' + escapeHtmlLocal(current ? current.artist : '') + '</div>' +
         (current && current.pickerName ? '<div class="room-queue-picker">' + roomIcon('user') + ' ' + escapeHtmlLocal(t('roomPickedBy', { name: current.pickerName })) + '</div>' : '') +
         (metaChips ? '<div class="room-meta-chips">' + metaChips + '</div>' : '') +
         '</div></div>' +
-        '<div class="room-progress' + (room.isHost && current ? '' : ' locked') + '" id="roomProgress" role="slider" aria-valuemin="0" aria-valuemax="' + Math.round(dur || 0) + '" aria-valuenow="' + Math.round(expected || 0) + '" aria-label="' + escapeHtmlLocal(t('roomSeekHint')) + '" style="--room-pct:' + Math.max(0, Math.min(1, (Number(pct) || 0) / 100)) + '"><div class="room-progress-fill"></div><span class="room-progress-thumb"></span><span class="room-seek-bubble" id="roomSeekBubble"></span></div>' +
+        '<div class="room-player-dock"><div class="room-progress' + (room.isHost && current ? '' : ' locked') + '" id="roomProgress" role="slider" aria-valuemin="0" aria-valuemax="' + Math.round(dur || 0) + '" aria-valuenow="' + Math.round(expected || 0) + '" aria-label="' + escapeHtmlLocal(t('roomSeekHint')) + '" style="--room-pct:' + Math.max(0, Math.min(1, (Number(pct) || 0) / 100)) + '"><div class="room-progress-fill"></div><span class="room-progress-thumb"></span><span class="room-seek-bubble" id="roomSeekBubble"></span></div>' +
         '<div class="room-times"><span>' + roomFmtTime(expected) + '</span><span>' + (dur ? roomFmtTime(dur) : '--:--') + '</span></div>' +
         (room.isHost && current ? '<div class="room-seek-hint">↔ ' + escapeHtmlLocal(t('roomSeekHint')) + '</div>' : '') +
         (room.mode === 'rotation' && room.pickerName && statusLine ? '<div class="room-status">' + escapeHtmlLocal(statusLine) +
           (turnLeft ? ' · ' + turnLeft + 's' : '') + '</div>' : '') +
-        '</div>';
+        (room.isHost ? '<div class="room-play-controls"><button type="button" class="room-play-btn" aria-label="' + escapeHtmlLocal(room.playbackState === 'paused' ? t('roomResume') : t('roomPause')) + '" data-room-act="' + (room.playbackState === 'paused' ? 'resume' : 'pause') + '">' + roomIcon(room.playbackState === 'paused' ? 'play' : 'pause') + escapeHtmlLocal(room.playbackState === 'paused' ? t('roomResume') : t('roomPause')) + '</button><button type="button" class="room-skip-btn" aria-label="' + escapeHtmlLocal(t('roomSkip')) + '" data-room-act="skip">' + roomIcon('skip') + escapeHtmlLocal(t('roomSkip')) + '</button></div>' : '') +
+        '</div></div>';
       // Who is listening right now -> People page.
       html += '<button type="button" class="room-listeners" data-room-page="people">' +
         '<span class="room-avatars">' + shownMembers.map(function (m, i) {
@@ -28884,14 +28900,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         '<span class="room-listeners-names">' +
         escapeHtmlLocal(presentMembers.map(function (m) { return m.name; }).join(' · ')) + '</span></span>' +
         '<span class="room-chevron" aria-hidden="true">›</span></button>';
-      if (room.isHost) {
-        html += '<div class="room-play-controls">' +
-          '<button type="button" class="room-play-btn" data-room-act="' + (room.playbackState === 'paused' ? 'resume' : 'pause') + '">' +
-          roomIcon(room.playbackState === 'paused' ? 'play' : 'pause') +
-          escapeHtmlLocal(room.playbackState === 'paused' ? t('roomResume') : t('roomPause')) + '</button>' +
-          '<button type="button" class="room-skip-btn" data-room-act="skip">' + roomIcon('skip') + ' ' + escapeHtmlLocal(t('roomSkip')) + '</button>' +
-          '</div>';
-      }
       // Pick-song CTA: the pick search itself lives on the Queue page.
       html += '<button type="button" class="room-pick-cta' + (room.canPick ? '' : ' ghost') + '" data-room-page="queue">' +
         '<span class="room-pick-cta-icon" aria-hidden="true">' + roomIcon('music') + '</span>' +
