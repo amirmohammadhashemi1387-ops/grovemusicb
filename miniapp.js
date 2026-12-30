@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v283"';
+    const shellEtag = '"grove-shell-20261230v284"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -8073,7 +8073,7 @@ export async function handleMiniApp(req, env, ctx) {
 
 export function buildMiniAppHTML() {
   return `<!DOCTYPE html>
-<html lang="fa" dir="rtl">
+<html lang="fa" dir="ltr">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
@@ -11309,7 +11309,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
       };
       var t=document.getElementById('groveBootText');if(t)t.textContent=texts[lang][0];
       var b=document.getElementById('groveBootRetryBtn');if(b)b.textContent=texts[lang][1];
-      var boot=document.getElementById('groveBootLoading');if(boot)boot.dir=(lang==='fa'||lang==='ar')?'rtl':'ltr';
+      var boot=document.getElementById('groveBootLoading');if(boot)boot.dir=(lang==='ar')?'rtl':'ltr';
     }catch(e){}})();
   </script>
   <header class="top-header">
@@ -12540,7 +12540,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v283';
+      var base = '/app/app.js?v=20261230v284';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13591,7 +13591,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var isAr = navLang === 'ar';
     var isRu = navLang === 'ru';
     document.documentElement.lang = isFa ? 'fa' : isAr ? 'ar' : isRu ? 'ru' : 'en';
-    document.documentElement.dir = (isFa || isAr) ? 'rtl' : 'ltr';
+    document.documentElement.dir = isAr ? 'rtl' : 'ltr'; // Persian UI stays LTR
     var msg = isFa
       ? 'این اپلیکیشن فقط از طریق ربات تلگرام Grove Music قابل اجراست.'
       : isAr
@@ -14687,7 +14687,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   function applyI18n() {
     document.documentElement.lang = currentLang;
-    document.documentElement.dir = (currentLang === 'fa' || currentLang === 'ar') ? 'rtl' : 'ltr';
+    document.documentElement.dir = currentLang === 'ar' ? 'rtl' : 'ltr'; // Persian text, LTR layout
     document.querySelectorAll('[data-i18n]').forEach(function (el) {
       if (el.id === 'miniTitle' && state.currentSong) return;
       var k = el.getAttribute('data-i18n');
@@ -24291,7 +24291,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     panel.id = 'mySongsTelegramFallback';
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-live', 'polite');
-    panel.style.cssText = 'position:fixed;left:14px;right:14px;bottom:calc(var(--safe-bottom, 0px) + 18px);z-index:10020;padding:16px;border-radius:18px;background:rgba(16,20,34,.98);border:1px solid rgba(255,255,255,.18);box-shadow:0 14px 42px rgba(0,0,0,.58);color:#fff;font-family:inherit;direction:' + (lang === 'fa' || lang === 'ar' ? 'rtl' : 'ltr') + ';';
+    panel.style.cssText = 'position:fixed;left:14px;right:14px;bottom:calc(var(--safe-bottom, 0px) + 18px);z-index:10020;padding:16px;border-radius:18px;background:rgba(16,20,34,.98);border:1px solid rgba(255,255,255,.18);box-shadow:0 14px 42px rgba(0,0,0,.58);color:#fff;font-family:inherit;direction:' + (lang === 'ar' ? 'rtl' : 'ltr') + ';';
     var title = document.createElement('div');
     title.textContent = copy.title;
     title.style.cssText = 'font-size:14px;font-weight:800;margin:0 28px 6px 0;';
