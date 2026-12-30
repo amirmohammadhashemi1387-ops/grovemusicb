@@ -4389,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v254"';
+    const shellEtag = '"grove-shell-20261230v255"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12314,7 +12314,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v254';
+      var base = '/app/app.js?v=20261230v255';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -29233,7 +29233,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     scrubPointerId: null, scrubRect: null, scrubOffset: 0, scrubQueueId: 0, pendingSeek: null, deferredRoomData: null, scrubReturn: false,
     preloadQueueId: 0, preloadUrl: '', preloadAudio: null, needsResume: false,
     chatReply: null, chatReplyRenderedSig: '', replaceQueueId: 0, appliedStateAt: 0, pollInFlight: false, clockRtt: 0, chatBaseSig: '', chatKeyboardOpen: false, chatFocusIntentUntil: 0,
-    listenCountedQueueId: 0, tabsSig: '', tintKey: '', tintCols: null, loadedSongId: 0
+    listenCountedQueueId: 0, tabsSig: '', tintKey: '', tintCols: null, loadedSongId: 0, sessionSeq: 0
   };
   window.__groveRoomActive = false;
   window.__roomCoverFallback = function (img) {
@@ -29597,6 +29597,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       try { beginPlaybackIntent(false); audio.pause(); } catch (e) {}
       setPlayingVisuals(false);
     }
+    roomState.sessionSeq = (roomState.sessionSeq || 0) + 1;
     roomState.active = true;
     window.__groveRoomActive = true;
     roomState.roomId = data.room.id;
@@ -29622,12 +29623,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     updateRoomHomeCard();
   }
   function roomExitSession(notifyServer) {
+    // Invalidate every in-flight room callback (poll, track load, preload,
+    // control) so a late response can never resurrect room audio or fight
+    // personal playback after leaving.
+    roomState.sessionSeq = (roomState.sessionSeq || 0) + 1;
     if (notifyServer && roomState.roomId) {
       roomApi('control', { roomId: roomState.roomId, act: 'leave' }).catch(function () {});
     }
     if (roomState.pollTimer) { clearTimeout(roomState.pollTimer); roomState.pollTimer = 0; }
     if (roomState.resumeTimer) { clearTimeout(roomState.resumeTimer); roomState.resumeTimer = 0; }
-    cancelRoomFade(); roomState.pendingToggle = null;
+    if (roomState.searchTimer) { clearTimeout(roomState.searchTimer); roomState.searchTimer = 0; }
+    if (roomState.progressRaf) { try { cancelAnimationFrame(roomState.progressRaf); } catch (eRaf) {} roomState.progressRaf = 0; }
+    cancelRoomFade(); roomState.pendingToggle = null; roomState.intentionalPauseUntil = 0; roomState.endedSentFor = 0; roomState.pollInFlight = false; roomState.chatKeyboardOpen = false; roomState.reactionCursor = 0;
     try { audio.volume = 1; } catch (e0) {}
     try { if (roomState.roomId) safeStore.set('gm_room_token_' + roomState.roomId, ''); } catch (eTok) {}
     roomState.active = false;
@@ -29641,6 +29648,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'none'; } catch (eMs) {}
     roomState.unlocked = false; roomState.joinPending = null;
     closeRoomView();
+    isMediaSourceTransitioning = false;
     try {
       beginPlaybackIntent(false);
       audio.pause();
@@ -29652,9 +29660,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var saved = roomState.savedPersonal;
     roomState.savedPersonal = null;
     if (saved && saved.song) {
+      try { delete saved.song.stream_url; } catch (eStale) {}
       state.currentSong = saved.song;
       state._restoredPlaybackPosition = saved.pos || 0;
       try { updatePlayerUI(saved.song); } catch (e2) {}
+    } else if (state.currentSong) {
+      // No personal song was playing before the room: the displayed song is
+      // the room's. Keep it, but drop any room stream URL so pressing play
+      // fetches a fresh personal stream instead of erroring on a dead one.
+      try { delete state.currentSong.stream_url; } catch (eStale2) {}
+      state._restoredPlaybackPosition = 0;
     }
     updateRoomHomeCard();
   }
@@ -29666,9 +29681,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function pollRoom() {
     if (!roomState.active || !roomState.roomId || roomState.pollInFlight) return;
     roomState.pollInFlight = true;
+    var pollSeq = roomState.sessionSeq;
     var t0 = Date.now();
     return roomApi('state', { roomId: roomState.roomId, reactionCursor: roomState.reactionCursor, listenCountedQueueId: roomState.listenCountedQueueId || 0 })
       .then(function (data) {
+        if (pollSeq !== roomState.sessionSeq) return;
         roomState.pollInFlight = false;
         if (!roomState.active) return;
         if (!data || !data.ok) {
@@ -29697,10 +29714,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         applyRoomData(data);
         scheduleRoomPoll(roomState.viewOpen && !document.hidden ? 750 : 2000);
       })
-      .catch(function () { roomState.pollInFlight = false; if (roomState.active) scheduleRoomPoll(4000); });
+      .catch(function () { if (pollSeq !== roomState.sessionSeq) return; roomState.pollInFlight = false; if (roomState.active) scheduleRoomPoll(4000); });
   }
   function applyRoomData(data) {
-    if (!data || !data.room) return;
+    if (!roomState.active || !data || !data.room) return;
     var incomingVersion = Number(data.room.version) || 0;
     var incomingStateAt = Number(data.stateAt) || 0;
     if (incomingStateAt && roomState.appliedStateAt && incomingStateAt < roomState.appliedStateAt) return;
@@ -29807,6 +29824,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function loadRoomTrack(room, current) {
     roomState.loadingQueueId = current.queueId;
     var queueId = current.queueId;
+    var loadSeq = roomState.sessionSeq;
     (async function () {
       var roomKey = audioCacheRules ? audioCacheRules.getAudioCacheKey(current) : '';
       if (state.offlineCache && roomKey) {
@@ -29824,7 +29842,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       return fetchRoomStream(current.id);
     })()
       .then(function (data) {
-        if (!roomState.active) return;
+        if (!roomState.active || loadSeq !== roomState.sessionSeq) return;
         roomState.loadingQueueId = 0;
         if (!data || !data.ok || !data.streamUrl) {
           if (data && data.error === 'GUEST_PREVIEW_LIMIT') {
@@ -29867,7 +29885,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           if (Number.isFinite(audio.duration) && audio.duration > 5) {
             roomApi('duration', { songId: current.id, duration: Math.round(audio.duration) }).catch(function () {});
           }
-          if (!roomState.active || !roomState.data) return;
+          if (!roomState.active || !roomState.data || loadSeq !== roomState.sessionSeq) return;
           try { audio.currentTime = roomExpectedPosition(roomState.data.room); } catch (e2) {}
           syncRoomAudio(roomState.data.room);
         };
@@ -29875,6 +29893,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         audio.load();
       })
       .catch(function () {
+        if (loadSeq !== roomState.sessionSeq) return;
         roomState.loadingQueueId = 0;
         if (roomState.active) setTimeout(pollRoom, 4000);
       });
@@ -30929,7 +30948,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (e.target === nameGate) closeRoomNameGate();
     });
     var back = roomEl('roomBackBtn');
-    if (back) back.addEventListener('click', closeRoomView);
+    if (back) back.addEventListener('click', function () { roomExitSession(true); });
     var leave = roomEl('roomLeaveBtn');
     if (leave) leave.addEventListener('click', function () { roomExitSession(true); });
     var share = roomEl('roomShareBtn');
