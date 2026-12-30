@@ -3646,6 +3646,7 @@ async function roomStatePayload(env, room, viewerId, reactionCursor) {
   })));
   const me = members.find((m) => String(m.user_id) === String(viewerId));
   const isHost = String(viewerId) === String(room.host_id);
+  const isOwner = String(viewerId) === roomCreatorId(room);
   const isAdmin = isHost || roomIsAdminMember(room, me);
   const pickCooldownUntil = (!isHost && room.mode === 'delegate' && isAdmin && me && Number(me.last_pick_at))
     ? Number(me.last_pick_at) + ROOM_ADMIN_COOLDOWN_MS : 0;
@@ -3715,7 +3716,7 @@ async function roomStatePayload(env, room, viewerId, reactionCursor) {
   const pickerRow = members.find((m) => String(m.user_id) === String(room.pick_user_id || ''));
   // Rejoin requests are owner-only data; never expose them to members.
   let joinRequests = [];
-  if (isHost && !room.closed) {
+  if (isOwner && !room.closed) {
     try {
       const jr = await env.MY_DB.prepare(
         "SELECT user_id, display_name, created_at FROM room_join_requests WHERE room_id=? AND status='pending' ORDER BY created_at ASC LIMIT 50"
@@ -3744,7 +3745,7 @@ async function roomStatePayload(env, room, viewerId, reactionCursor) {
       pickDeadline: Number(room.pick_deadline) || 0,
       pickQueueId: Number(room.pick_queue_id) || 0,
       pickerName: pickerRow ? pickerRow.display_name : '',
-      isHost, isAdmin, canPick,
+      isHost, isOwner, isAdmin, canPick,
       pickCooldownUntil: pickCooldownUntil > now ? pickCooldownUntil : 0,
       queueMax: ROOM_QUEUE_MAX,
       upcomingPickers,
@@ -3988,6 +3989,7 @@ async function handleRoomApi(req, env, url, action) {
   }
   room = await roomTick(env, room, now);
   const isHost = String(room.host_id) === userId;
+  const isOwner = roomCreatorId(room) === userId;
   if (isHost && displayName && /^Host\s*·\s*Grove Room$/.test(String(room.name || ''))) {
     room.name = (displayName + ' · Grove Room').slice(0, 60);
     await env.MY_DB.prepare('UPDATE rooms SET name=? WHERE id=?').bind(room.name, room.id).run().catch(() => {});
@@ -4185,8 +4187,8 @@ async function handleRoomApi(req, env, url, action) {
       return json(await roomStatePayload(env, room, userId, body.reactionCursor));
     }
     if (act === 'chat_toggle') {
-      // Owner only: room admins cannot enable/disable member chat.
-      if (!isHost) {
+      // Creator only: acting host/admins cannot enable/disable member chat.
+      if (!isOwner) {
         return json({ ok: false, error: 'HOST_ONLY' }, 403);
       }
       room.chat_enabled = body.enabled ? 1 : 0;
@@ -4197,6 +4199,12 @@ async function handleRoomApi(req, env, url, action) {
     }
     // Host-only controls below.
     if (!isHost) return json({ ok: false, error: 'HOST_ONLY' }, 403);
+    // Creator-only: an acting host (host transferred while the creator is
+    // away) may pause/resume/skip/seek, never close/rename/lock/kick,
+    // change mode/admins, rotate the link, or decide join requests.
+    if (['mode','admin','delegate','lock','rotate','kick','request_accept','request_reject','close','rename'].includes(act) && !isOwner) {
+      return json({ ok: false, error: 'NOT_OWNER' }, 403);
+    }
     if (!roomRateOk('control:' + userId, 120, 60 * 1000)) return json({ ok: false, error: 'RATE_LIMIT' }, 429);
     let extra = {};
     if (act === 'pause' && room.playback_state === 'playing') {
@@ -4228,7 +4236,7 @@ async function handleRoomApi(req, env, url, action) {
       for (const m of members) {
         if ((await roomMemberKey(env, room.id, m.user_id)) === String(body.memberKey || '')) { target = m; break; }
       }
-      if (!target || String(target.user_id) === String(room.host_id)) return json({ ok: false, error: 'MEMBER_NOT_FOUND' }, 404);
+      if (!target || String(target.user_id) === roomCreatorId(room)) return json({ ok: false, error: 'MEMBER_NOT_FOUND' }, 404);
       const makeAdmin = act === 'delegate' ? true : !roomIsAdminMember(room, target);
       await env.MY_DB.prepare('UPDATE room_members SET is_admin=? WHERE room_id=? AND user_id=?')
         .bind(makeAdmin ? 1 : 0, room.id, String(target.user_id)).run();
@@ -4251,7 +4259,7 @@ async function handleRoomApi(req, env, url, action) {
       for (const m of members) {
         if ((await roomMemberKey(env, room.id, m.user_id)) === String(body.memberKey || '')) { target = m; break; }
       }
-      if (!target || String(target.user_id) === userId) return json({ ok: false, error: 'MEMBER_NOT_FOUND' }, 404);
+      if (!target || String(target.user_id) === userId || String(target.user_id) === roomCreatorId(room)) return json({ ok: false, error: 'MEMBER_NOT_FOUND' }, 404);
       await env.MY_DB.prepare('UPDATE room_members SET kicked=1, left=1, is_admin=0 WHERE room_id=? AND user_id=?')
         .bind(room.id, String(target.user_id)).run();
       if (String(room.delegate_id) === String(target.user_id)) room.delegate_id = '';
@@ -4373,7 +4381,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v239"';
+    const shellEtag = '"grove-shell-20261230v240"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12259,7 +12267,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v239';
+      var base = '/app/app.js?v=20261230v240';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -29482,6 +29490,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (roomState.resumeTimer) { clearTimeout(roomState.resumeTimer); roomState.resumeTimer = 0; }
     cancelRoomFade(); roomState.pendingToggle = null;
     try { audio.volume = 1; } catch (e0) {}
+    try { if (roomState.roomId) safeStore.set('gm_room_token_' + roomState.roomId, ''); } catch (eTok) {}
     roomState.active = false;
     window.__groveRoomActive = false;
     roomState.data = null; roomState.roomId = ''; roomState.token = ''; roomState.shareUrl = '';
@@ -29524,7 +29533,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         roomState.pollInFlight = false;
         if (!roomState.active) return;
         if (!data || !data.ok) {
-          if (data && (data.error === 'KICKED' || data.error === 'NOT_IN_ROOM')) {
+          if (data && (data.error === 'KICKED' || data.error === 'NOT_IN_ROOM' ||
+              data.error === 'ROOM_NOT_FOUND' || data.error === 'ROOM_CLOSED')) {
             showToast(roomErrorText(data.error), '⚠️');
             roomExitSession(false);
             return;
@@ -29845,7 +29855,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }).length;
       pages.push({ id: 'chat', label: t('roomChat'), count: '', badge: unread });
     }
-    pages.push({ id: 'people', label: t('roomTabPeople'), count: room.presentCount ? String(room.presentCount) : '', badge: (room.isHost && room.joinRequests) ? room.joinRequests.length : 0 });
+    pages.push({ id: 'people', label: t('roomTabPeople'), count: room.presentCount ? String(room.presentCount) : '', badge: (room.isOwner && room.joinRequests) ? room.joinRequests.length : 0 });
     return pages;
   }
   function roomScrollChatToNewest(list, smooth) {
@@ -30215,7 +30225,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     } else {
       // People + settings
       html += '<div class="room-page">';
-      if (room.isHost && room.joinRequests && room.joinRequests.length) {
+      if (room.isOwner && room.joinRequests && room.joinRequests.length) {
         html += '<div class="room-section-title">' + escapeHtmlLocal(t('roomRequests')) + ' (' + room.joinRequests.length + ')</div>';
         html += '<div class="room-members">' + room.joinRequests.map(function (r) {
           return '<div class="room-member"><span class="room-member-dot"></span>' +
@@ -30231,7 +30241,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         else if (m.isAdmin) badges += '<span class="room-badge dj">' + escapeHtmlLocal(t('roomDjBadge')) + '</span>';
         if (m.isPicker) badges += '<span class="room-badge">' + escapeHtmlLocal(t('roomPickerBadge')) + '</span>';
         var actions = '';
-        if (room.isHost && !m.isMe) {
+        if (room.isOwner && !m.isMe) {
           actions += '<button type="button" class="room-member-btn" data-room-admin="' + m.key + '">' +
             escapeHtmlLocal(t(m.isAdmin ? 'roomRemoveAdmin' : 'roomMakeDj')) + '</button>';
           actions += '<button type="button" class="room-member-btn danger" data-room-kick="' + m.key + '">' + escapeHtmlLocal(t('roomKick')) + '</button>';
@@ -30242,7 +30252,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           badges + actions + '</div>';
       }).join('') + '</div>';
       html += '<div class="room-section-title">' + escapeHtmlLocal(t('roomSettings')) + '</div>';
-      if (room.isHost) {
+      if (room.isOwner) {
         html += '<div class="room-card"><div class="room-setting-name">' + escapeHtmlLocal(t('roomPickMode')) + '</div>' +
           '<div class="room-mode-row">' + ['host', 'delegate', 'rotation'].map(function (m) {
             var label = m === 'host' ? t('roomModeHost') : (m === 'delegate' ? t('roomModeDelegate') : t('roomModeRotation'));
@@ -30255,13 +30265,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         '<div class="room-setting-meta"><div class="room-setting-name">💬 ' + escapeHtmlLocal(t('roomChatSetting')) + '</div>' +
         '<div class="room-setting-sub">' + escapeHtmlLocal(room.chatEnabled ? t('roomChatOnBtn') : t('roomChatOffBtn')) +
         ' · ' + escapeHtmlLocal(t('roomChatSettingSub')) + '</div></div>' +
-        (room.isHost
+        (room.isOwner
           ? '<button type="button" role="switch" aria-checked="' + (room.chatEnabled ? 'true' : 'false') +
             '" aria-label="' + escapeHtmlLocal(t('roomChatSetting')) + '" class="room-switch' + (room.chatEnabled ? ' on' : '') +
             '" data-room-chat-toggle="' + (room.chatEnabled ? '0' : '1') + '"></button>'
           : '') +
         '</div></div>';
-      if (room.isHost) {
+      if (room.isOwner) {
         html += '<div class="room-host-controls" style="margin-top:8px">' +
           '<button type="button" class="room-ctl-btn" data-room-act="lock" data-locked="' + (room.locked ? '0' : '1') + '">' +
           escapeHtmlLocal(room.locked ? t('roomUnlock') : t('roomLock')) + '</button>' +
@@ -30474,7 +30484,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   var roomCreateChecking = false;
   function createRoomFlow() {
-    if (roomState.active) { openRoomView(); return; }
+    if (roomState.active && roomState.roomId) {
+      // Never reopen a stale (deleted/closed) room from cached state:
+      // verify with the server first, exit if gone, then create fresh.
+      roomApi('state', { roomId: roomState.roomId }).then(function (data) {
+        if (data && data.ok && data.room && !data.room.closed) { applyRoomData(data); openRoomView(); return; }
+        roomExitSession(false);
+        createRoomFlow();
+      }).catch(function () { openRoomView(); });
+      return;
+    }
     if (!hasTelegramIdentity()) { openBotForIdentity(); return; }
     if (roomCreateChecking) return;
     roomCreateChecking = true;
