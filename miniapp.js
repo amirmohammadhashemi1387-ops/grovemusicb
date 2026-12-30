@@ -4389,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v259"';
+    const shellEtag = '"grove-shell-20261230v260"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11041,6 +11041,20 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-view.room-chat-open{height:var(--grove-vvh,100dvh);max-height:var(--grove-vvh,100dvh);bottom:auto}
     .room-chat-composer{transition:none}
     .room-chat{padding-bottom:calc(var(--room-composer-h,60px) + var(--safe-bottom) + 16px)}
+    /* v260 chat layout, root fix: ONE scroller. The room view is a flex
+       column sized to the visual viewport; header/tabs are fixed-height,
+       the body fills the rest, the message list is the only scroller and
+       the composer is a normal flex child at the bottom of that column
+       (not position:fixed + keyboard-height guessing). When the keyboard
+       shrinks the visual viewport the whole column shrinks with it, so
+       composer + newest messages ride above the keyboard and return when
+       it closes, with no ghost/overlap/stretch. */
+    .room-view.room-chat-open{overflow:hidden;padding-bottom:0}
+    .room-view.room-chat-open .room-header,.room-view.room-chat-open .room-tabs{flex:none;position:static}
+    .room-view.room-chat-open .room-body{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;padding-bottom:0}
+    .room-chat-page{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;min-height:0}
+    .room-chat{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:6px 2px 10px;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+    .room-chat-composer{position:static;flex:none;left:auto;right:auto;bottom:auto;width:100%;max-width:100%;margin:6px 0 calc(var(--safe-bottom) + 8px);box-sizing:border-box}
     .lyrics-line-sub.sub-enter{animation:lyricSubReveal .5s cubic-bezier(.22,1,.36,1)}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -12340,7 +12354,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v259';
+      var base = '/app/app.js?v=20261230v260';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13602,8 +13616,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           var chatView = document.querySelector('.room-view.room-chat-open.open');
           var chatInput = document.getElementById('roomChatInput');
           if (chatView && (kb > 0 || (chatInput && document.activeElement === chatInput))) {
-            chatView.scrollTop = chatView.scrollHeight;
-            requestAnimationFrame(function () { chatView.scrollTop = chatView.scrollHeight; });
+            var cl = document.getElementById('roomChatList');
+            if (cl) { cl.scrollTop = cl.scrollHeight; requestAnimationFrame(function () { cl.scrollTop = cl.scrollHeight; }); }
           }
         }
       } catch (eKb) {}
@@ -30077,42 +30091,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   function roomScrollChatToNewest(list, smooth) {
     if (!list) return;
-    // The room view itself is the scroller (overflow-y:auto); the chat
-    // list usually grows to full content height, so scrolling only the
-    // list was a no-op and chat opened mid-history. Force every
-    // scrollable ancestor (and the list) to the bottom, repeatedly,
-    // until layout, fonts and the fixed composer height have settled.
+    // v260: the message list is the only scroller; pin it to the bottom.
+    // No ancestor scrolling / scrollIntoView (those fought the fixed
+    // composer and left the newest message hidden behind it).
     var token = (roomState.chatScrollToken = (roomState.chatScrollToken || 0) + 1);
     var go = function () {
       if (token !== roomState.chatScrollToken || !list.isConnected || roomState.page !== 'chat') return;
-      var composer = document.querySelector('.room-chat-composer');
-      if (composer) {
-        var composerH = Math.ceil(composer.getBoundingClientRect().height || composer.offsetHeight || 60);
-        document.documentElement.style.setProperty('--room-composer-h', composerH + 'px');
-        // Composer sits safe-bottom+8 above the screen edge; leave only
-        // an 8px visual gap between the newest message and composer.
-        list.style.paddingBottom = 'calc(' + composerH + 'px + var(--safe-bottom) + 16px)';
-      }
-      var last = list.lastElementChild;
-      var node = list;
-      while (node && node !== document.body) {
-        if (node.scrollHeight > node.clientHeight + 1) {
-          node.scrollTop = node.scrollHeight;
-        }
-        node = node.parentElement;
-      }
       list.scrollTop = list.scrollHeight;
-      if (last && last.scrollIntoView) {
-        try { last.scrollIntoView({ block: 'end', behavior: smooth ? 'smooth' : 'auto' }); } catch (e) {}
-      }
-      // scrollIntoView may leave the room scroller short of the fixed
-      // composer; pin it to the absolute bottom again.
-      var view = document.querySelector('.room-view');
-      if (view) view.scrollTop = view.scrollHeight;
     };
     go();
     requestAnimationFrame(function () { go(); requestAnimationFrame(go); });
-    [60, 180, 400, 800].forEach(function (ms) { setTimeout(go, ms); });
+    [60, 180, 400].forEach(function (ms) { setTimeout(go, ms); });
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(go).catch(function () {});
   }
   function roomChatMsgSig(c) {
@@ -30932,7 +30921,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var tempId = -Date.now();
     if (roomState.data && roomState.data.room) {
       roomState.data.room.chat = (roomState.data.room.chat || []).concat([{
-        id: tempId, name: roomDisplayName() || t('roomYou'), text: text, isMe: true, isAdmin: false,
+        id: tempId, name: roomDisplayName() || t('roomYou'), text: text, isMe: true, isAdmin: !!(roomState.data.room.isHost || roomState.data.room.isOwner || roomState.data.room.isAdmin),
         replyToId: reply ? reply.id : 0, replyName: reply ? reply.name : '', replyText: reply ? reply.text : ''
       }]);
       roomState.renderSig = '';
@@ -31206,16 +31195,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         dx = ev.clientX - startX;
         var dy = ev.clientY - startY;
         if (!horizontal) {
-          if (Math.abs(dy) > 18 && Math.abs(dy) > Math.abs(dx) * 1.35) { tracking = false; cleanup(); reset(); return; }
-          if (Math.abs(dx) < 4 || Math.abs(dx) <= Math.abs(dy)) return;
+          if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx) * 1.6) { tracking = false; cleanup(); reset(); return; }
+          if (Math.abs(dx) < 3 || Math.abs(dx) <= Math.abs(dy) * 0.8) return;
           horizontal = true;
           msgEl.classList.add('swiping');
           try { msgEl.setPointerCapture(e.pointerId); } catch (e2) {}
         }
         if (ev.cancelable) ev.preventDefault();
-        var capped = Math.max(-48, Math.min(48, dx * 1.25));
+        var capped = Math.max(-64, Math.min(64, dx * 1.7));
         msgEl.style.transform = 'translateX(' + capped + 'px)';
-        if (icon) icon.style.opacity = String(Math.min(1, Math.abs(dx) / 24));
+        if (icon) icon.style.opacity = String(Math.min(1, Math.abs(dx) / 14));
       }
       function reset() {
         msgEl.classList.remove('swiping');
@@ -31226,7 +31215,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       function end(ev) {
         if (ev.pointerId !== e.pointerId) return;
         cleanup();
-        var armed = horizontal && Math.abs(dx) >= (ev.type === 'pointercancel' ? 36 : 24);
+        var armed = horizontal && Math.abs(dx) >= (ev.type === 'pointercancel' ? 20 : 14);
         reset();
         if (!armed || !roomState.data || !roomState.data.room) return;
         var rid = Number(msgEl.getAttribute('data-room-msg')) || 0;
