@@ -4389,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v245"';
+    const shellEtag = '"grove-shell-20261230v246"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -8458,6 +8458,9 @@ export function buildMiniAppHTML() {
     .sheet-handle-zone, .sheet-header-row, .player-top-bar, .visualizer-area, .player-meta, #miniPlayer, #miniPlayer .mini-avatar, #miniPlayer .mini-info, #miniPlayer .mini-title, #miniPlayer .mini-artist, #miniPlayer .mini-controls { touch-action: none; }
     .mini-player.active { display: flex; }
     body.pl-detail-open .mini-player, body.shared-pl-open .mini-player, body.daily-mix-open .mini-player { bottom: calc(var(--safe-bottom) + 14px); }
+    body.artist-open .mini-player { z-index: 330; bottom: calc(var(--safe-bottom) + 14px); }
+    body.artist-open .artist-list { padding-bottom: 112px; }
+    .artist-back-btn svg, .artist-actions .home-play-all svg { flex: 0 0 auto; display: block; }
     .mini-player.context-lowered { bottom: calc(var(--safe-bottom) + 14px) !important; }
     .mini-wave-bar { position: absolute; top: 0; left: 10px; right: 10px; height: 3.5px; pointer-events: none; overflow: hidden; border-radius: 999px; background: var(--mini-bar-track, rgba(255, 255, 255, 0.12)); }
     .mini-progress-fill { width: 100%; height: 100%; border-radius: 999px; background: var(--mini-bar-fill, linear-gradient(90deg, #c084fc, #f472b6, #22d3ee)); box-shadow: 0 0 10px color-mix(in srgb, var(--primary) 75%, transparent); transform-origin: left center; transform: scaleX(0); transition: transform 0.14s linear; }
@@ -11562,12 +11565,12 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
 
   <div id="artistView" class="artist-view" aria-hidden="true">
     <div class="artist-view-head">
-      <button id="artistBackBtn" class="artist-back-btn" type="button">‹ <span data-i18n="navLib">Library</span></button>
+      <button id="artistBackBtn" class="artist-back-btn" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.5 5.5-6 6.5 6 6.5"/></svg><span data-i18n="navLib">Library</span></button>
       <div id="artistName" class="artist-name">—</div>
       <div id="artistMeta" class="artist-meta"></div>
       <div class="artist-actions">
-        <button id="artistPlayAllBtn" class="home-play-all" type="button">▶ <span data-i18n="playAll">Play All</span></button>
-        <button id="artistShuffleBtn" class="home-play-all" type="button">🔀 <span data-i18n="shuffle">Shuffle</span></button>
+        <button id="artistPlayAllBtn" class="home-play-all" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v13.72c0 .8.87 1.3 1.56.88l10.5-6.86a1.04 1.04 0 0 0 0-1.76L9.56 4.26A1.04 1.04 0 0 0 8 5.14z"/></svg><span data-i18n="playAll">Play All</span></button>
+        <button id="artistShuffleBtn" class="home-play-all" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3.5h4.5V8"/><path d="M4 20 20.5 3.5"/><path d="M16 20.5h4.5V16"/><path d="m14 14 6.5 6.5"/><path d="M4 4l5 5"/></svg><span data-i18n="shuffle">Shuffle</span></button>
       </div>
     </div>
     <div id="artistList" class="artist-list"></div>
@@ -12275,7 +12278,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v245';
+      var base = '/app/app.js?v=20261230v246';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -27246,6 +27249,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     document.getElementById('artistMeta').textContent = t('loading');
     document.getElementById('artistList').innerHTML = '';
     view.classList.add('open');
+    document.body.classList.add('artist-open');
     view.setAttribute('aria-hidden', 'false');
     document.body.classList.add('overlay-scroll-lock');
     pushOverlay('artistView', closeArtistView);
@@ -27274,6 +27278,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var view = document.getElementById('artistView');
     if (!view || !view.classList.contains('open')) return;
     view.classList.remove('open');
+    document.body.classList.remove('artist-open');
     view.setAttribute('aria-hidden', 'true');
     popOverlay('artistView');
     if (overlayStack.length === 0) document.body.classList.remove('overlay-scroll-lock');
