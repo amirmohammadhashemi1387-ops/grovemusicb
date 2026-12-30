@@ -227,7 +227,8 @@ async function ensureMiniAppSchemaInner(env) {
       "CREATE TABLE IF NOT EXISTS room_queue(id INTEGER PRIMARY KEY AUTOINCREMENT, room_id TEXT NOT NULL, song_id INTEGER NOT NULL, picker_id TEXT NOT NULL DEFAULT '', picker_name TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'queued', position INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0, started_at INTEGER NOT NULL DEFAULT 0, ended_at INTEGER NOT NULL DEFAULT 0, idem_key TEXT NOT NULL DEFAULT '')",
       "CREATE TABLE IF NOT EXISTS room_reactions(id INTEGER PRIMARY KEY AUTOINCREMENT, room_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)",
       "CREATE TABLE IF NOT EXISTS room_listens(room_id TEXT NOT NULL, queue_id INTEGER NOT NULL, user_id TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(room_id, queue_id, user_id))",
-      "CREATE TABLE IF NOT EXISTS room_chat(id INTEGER PRIMARY KEY AUTOINCREMENT, room_id TEXT NOT NULL, user_id TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '', is_admin INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT 0, reply_to_id INTEGER NOT NULL DEFAULT 0, reply_name TEXT NOT NULL DEFAULT '', reply_text TEXT NOT NULL DEFAULT '')"
+      "CREATE TABLE IF NOT EXISTS room_chat(id INTEGER PRIMARY KEY AUTOINCREMENT, room_id TEXT NOT NULL, user_id TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '', is_admin INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT 0, reply_to_id INTEGER NOT NULL DEFAULT 0, reply_name TEXT NOT NULL DEFAULT '', reply_text TEXT NOT NULL DEFAULT '')",
+      "CREATE TABLE IF NOT EXISTS room_join_requests(room_id TEXT NOT NULL, user_id TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', token_enc TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(room_id, user_id))"
     ];
 
     // 1. Ensure base tables exist (single batch round trip)
@@ -340,7 +341,8 @@ async function ensureMiniAppSchemaInner(env) {
       'CREATE INDEX IF NOT EXISTS idx_room_queue_room_status ON room_queue(room_id, status, position)',
       'CREATE INDEX IF NOT EXISTS idx_room_members_room_seen ON room_members(room_id, last_seen)',
       'CREATE INDEX IF NOT EXISTS idx_room_reactions_room ON room_reactions(room_id, id)',
-      'CREATE INDEX IF NOT EXISTS idx_room_chat_room ON room_chat(room_id, id)'
+      'CREATE INDEX IF NOT EXISTS idx_room_chat_room ON room_chat(room_id, id)',
+      'CREATE INDEX IF NOT EXISTS idx_room_join_requests_room_status ON room_join_requests(room_id, status, created_at)'
     ];
     await Promise.all(indexes.map(async (idxStmt) => {
       try {
@@ -3394,6 +3396,32 @@ async function roomMemberKey(env, roomId, userId) {
   roomMemberKeyCache.set(cacheKey, key);
   return key;
 }
+// The room link token is only stored hashed, so a kicked user's rejoin
+// request carries it AES-GCM-encrypted (key derived from BOT_TOKEN) purely
+// so the bot can DM the SAME link back if the owner accepts.
+async function roomTokenKey(env, roomId) {
+  const material = new TextEncoder().encode('grove-room-link:' + roomId + ':' + String((env && env.BOT_TOKEN) || ''));
+  const digest = await crypto.subtle.digest('SHA-256', material);
+  return crypto.subtle.importKey('raw', digest, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+async function roomEncryptToken(env, roomId, token) {
+  try {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await roomTokenKey(env, roomId), new TextEncoder().encode(token));
+    const bytes = new Uint8Array(iv.length + ct.byteLength);
+    bytes.set(iv); bytes.set(new Uint8Array(ct), iv.length);
+    let bin = ''; bytes.forEach((b) => { bin += String.fromCharCode(b); });
+    return btoa(bin);
+  } catch (e) { return ''; }
+}
+async function roomDecryptToken(env, roomId, enc) {
+  try {
+    const bin = atob(String(enc || ''));
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12) }, await roomTokenKey(env, roomId), bytes.slice(12));
+    return new TextDecoder().decode(pt);
+  } catch (e) { return ''; }
+}
 function roomCleanName(raw, fallback) {
   const clean = String(raw || '').replace(/[\x00-\x1f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
   return clean || fallback || 'Guest';
@@ -3667,6 +3695,20 @@ async function roomStatePayload(env, room, viewerId, reactionCursor) {
     }));
   } catch (e) { chat = []; }
   const pickerRow = members.find((m) => String(m.user_id) === String(room.pick_user_id || ''));
+  // Rejoin requests are owner-only data; never expose them to members.
+  let joinRequests = [];
+  if (isHost && !room.closed) {
+    try {
+      const jr = await env.MY_DB.prepare(
+        "SELECT user_id, display_name, created_at FROM room_join_requests WHERE room_id=? AND status='pending' ORDER BY created_at ASC LIMIT 50"
+      ).bind(room.id).all();
+      joinRequests = await Promise.all(((jr && jr.results) || []).map(async (r) => ({
+        key: await roomMemberKey(env, room.id, r.user_id),
+        name: roomCleanName(r.display_name, 'Guest'),
+        ts: Number(r.created_at) || 0,
+      })));
+    } catch (e) { joinRequests = []; }
+  }
   return {
     ok: true,
     serverNow: now,
@@ -3694,6 +3736,7 @@ async function roomStatePayload(env, room, viewerId, reactionCursor) {
       presentCount: memberViews.filter((m) => m.present).length,
       chatEnabled,
       chat,
+      joinRequests,
     },
     reactions, reactionCursor: cursor,
   };
@@ -3777,7 +3820,13 @@ async function handleRoomApi(req, env, url, action) {
     if (room.closed) return json({ ok: false, error: 'ROOM_CLOSED' }, 410);
     const existing = await env.MY_DB.prepare('SELECT * FROM room_members WHERE room_id=? AND user_id=?')
       .bind(room.id, userId).first();
-    if (existing && existing.kicked) return json({ ok: false, error: 'KICKED' }, 403);
+    if (existing && existing.kicked) {
+      const reqRow = await env.MY_DB.prepare('SELECT status FROM room_join_requests WHERE room_id=? AND user_id=?')
+        .bind(room.id, userId).first().catch(() => null);
+      return json({ ok: false, error: 'KICKED', canRequest: true,
+        requestStatus: reqRow ? String(reqRow.status || '') : '',
+        room: { name: room.name || '' } }, 403);
+    }
     if (room.locked && !existing) return json({ ok: false, error: 'ROOM_LOCKED' }, 403);
     if (!existing) {
       const present = await env.MY_DB.prepare(
@@ -3800,6 +3849,32 @@ async function handleRoomApi(req, env, url, action) {
     }
     room = await roomTick(env, await roomLoad(env, room.id), Date.now());
     return json(await roomStatePayload(env, room, userId, 0));
+  }
+
+  if (action === 'request_join') {
+    if (!roomRateOk('request_join:' + userId, 5, 60 * 60 * 1000)) return json({ ok: false, error: 'RATE_LIMIT' }, 429);
+    const token = String(body.token || '').trim();
+    if (!token) return json({ ok: false, error: 'ROOM_NOT_FOUND' }, 404);
+    const reqRoom = await env.MY_DB.prepare('SELECT * FROM rooms WHERE token_hash=?')
+      .bind(await roomSha256Hex(token)).first();
+    if (!reqRoom) return json({ ok: false, error: 'ROOM_NOT_FOUND' }, 404);
+    if (reqRoom.closed) return json({ ok: false, error: 'ROOM_CLOSED' }, 410);
+    const kickedRow = await env.MY_DB.prepare('SELECT * FROM room_members WHERE room_id=? AND user_id=?')
+      .bind(reqRoom.id, userId).first();
+    // Only a kicked (banned) user may request; everyone else just joins.
+    if (!kickedRow || !kickedRow.kicked) return json({ ok: false, error: 'NOT_KICKED' }, 403);
+    const reqName = displayName || (String(kickedRow.display_name || '').trim() && kickedRow.display_name !== 'Guest'
+      ? kickedRow.display_name : 'Guest');
+    await env.MY_DB.prepare(
+      "INSERT INTO room_join_requests(room_id, user_id, display_name, status, token_enc, created_at, updated_at) VALUES(?,?,?,'pending',?,?,?) " +
+      "ON CONFLICT(room_id, user_id) DO UPDATE SET display_name=excluded.display_name, status='pending', token_enc=excluded.token_enc, updated_at=excluded.updated_at"
+    ).bind(reqRoom.id, userId, reqName, await roomEncryptToken(env, reqRoom.id, token), now, now).run();
+    // Bump room version/activity so the owner's poll surfaces the request.
+    reqRoom.version = (reqRoom.version || 1) + 1;
+    reqRoom.members_version = (reqRoom.members_version || 1) + 1;
+    reqRoom.last_activity_at = now;
+    await roomSave(env, reqRoom);
+    return json({ ok: true, requested: true, requestStatus: 'pending' });
   }
 
   const roomId = String(body.roomId || '').trim();
@@ -4084,7 +4159,55 @@ async function handleRoomApi(req, env, url, action) {
       if (String(room.pick_user_id) === String(target.user_id)) {
         room.last_picker_id = String(target.user_id); room.pick_user_id = ''; room.pick_deadline = 0; room.pick_queue_id = 0;
       }
+      await env.MY_DB.prepare('DELETE FROM room_join_requests WHERE room_id=? AND user_id=?')
+        .bind(room.id, String(target.user_id)).run().catch(() => {});
       room.members_version = (room.members_version || 1) + 1;
+    } else if (act === 'request_accept' || act === 'request_reject') {
+      const pending = await env.MY_DB.prepare(
+        "SELECT * FROM room_join_requests WHERE room_id=? AND status='pending'"
+      ).bind(room.id).all();
+      let target = null;
+      for (const r of ((pending && pending.results) || [])) {
+        if ((await roomMemberKey(env, room.id, r.user_id)) === String(body.memberKey || '')) { target = r; break; }
+      }
+      if (!target) return json({ ok: false, error: 'REQUEST_NOT_FOUND' }, 404);
+      const targetId = String(target.user_id);
+      if (act === 'request_reject') {
+        await env.MY_DB.prepare("UPDATE room_join_requests SET status='rejected', token_enc='', updated_at=? WHERE room_id=? AND user_id=?")
+          .bind(now, room.id, targetId).run();
+      } else {
+        // Unban only; the user rejoins through the same room link.
+        await env.MY_DB.prepare('UPDATE room_members SET kicked=0, left=1, is_admin=0 WHERE room_id=? AND user_id=?')
+          .bind(room.id, targetId).run();
+        await env.MY_DB.prepare("UPDATE room_join_requests SET status='accepted', token_enc='', updated_at=? WHERE room_id=? AND user_id=?")
+          .bind(now, room.id, targetId).run();
+        room.members_version = (room.members_version || 1) + 1;
+        // Bot DM with the same room link (token decrypted from the request
+        // and re-verified against the room hash; a rotated link is dropped).
+        let shareUrl = '';
+        const token = await roomDecryptToken(env, room.id, target.token_enc);
+        if (token && (await roomSha256Hex(token)) === String(room.token_hash)) {
+          shareUrl = 'https://t.me/grovemusicbot?startapp=room_' + token;
+        }
+        extra = { dmSent: false };
+        const chatId = Number(targetId);
+        if (Number.isSafeInteger(chatId) && chatId > 0 && env.BOT_TOKEN) {
+          const langRow = await env.MY_DB.prepare('SELECT lang FROM user_states WHERE chat_id=?')
+            .bind(chatId).first().catch(() => null);
+          const fa = !langRow || String(langRow.lang || 'fa') === 'fa';
+          const roomLabel = roomCleanName(room.name, 'Grove Room');
+          try {
+            const dm = await tgApiLocal('sendMessage', {
+              chat_id: chatId,
+              text: fa
+                ? '✅ درخواستت برای ورود دوباره به روم «' + roomLabel + '» قبول شد. حالا می‌تونی با همون لینک روم وارد بشی.'
+                : '✅ Your request to rejoin the room "' + roomLabel + '" was accepted. You can now join with the same room link.',
+              reply_markup: shareUrl ? { inline_keyboard: [[{ text: fa ? '🎧 ورود به روم' : '🎧 Join the room', url: shareUrl }]] } : undefined,
+            }, env);
+            extra.dmSent = Boolean(dm && dm.ok);
+          } catch (e) { extra.dmSent = false; }
+        }
+      }
     } else if (act === 'close') {
       room.closed = 1; room.playback_state = 'idle';
     } else if (act === 'rename') {
@@ -4151,7 +4274,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v220"';
+    const shellEtag = '"grove-shell-20261230v222"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -10664,6 +10787,18 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
       .room-tabs{width:calc(100% - 20px)}
     }
 
+    /* v222 invite-link launch containment: a t.me startapp launch can start
+       in Telegram's compact sheet / with a stale layout viewport wider than
+       the visual viewport, so 100%/100vw made the room look zoomed and cut
+       off at both sides. Pin the room and join gate to the *visual*
+       viewport width/offset synced from JS (--grove-vvw/--grove-vv-left),
+       never wider than 100dvw. */
+    .room-view,.room-join-gate{left:var(--grove-vv-left,0px);right:auto;width:min(100dvw,var(--grove-vvw,100dvw));max-width:min(100dvw,var(--grove-vvw,100dvw));min-width:0;box-sizing:border-box;overflow-x:clip;transform:none}
+    .room-join-gate{padding-inline:max(16px,env(safe-area-inset-left,0px)) max(16px,env(safe-area-inset-right,0px))}
+    .room-join-card{width:100%;max-width:min(380px,100%)}
+    .room-header,.room-tabs,.room-body,.room-pick-box{max-width:100%}
+    .room-body,.room-pick-box{width:min(100%,560px)}
+
   </style>
 </head>
 <body>
@@ -11895,7 +12030,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v220';
+      var base = '/app/app.js?v=20261230v222';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13081,8 +13216,29 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       reanchorFixedChromeNow();
     });
   }
+  // v222: sync the visual viewport (what the user actually sees) into CSS
+  // vars. Invite-link (startapp) launches can begin compact/zoomed with a
+  // layout viewport wider than the visual one; fixed room surfaces sized
+  // from 100%/100vw then overflow both sides. Also clear any horizontal
+  // scroll offset left over from that launch.
+  function syncVisualViewportVars() {
+    try {
+      var vv = window.visualViewport;
+      var w = vv && vv.width ? vv.width : (document.documentElement.clientWidth || window.innerWidth || 0);
+      var left = vv && vv.offsetLeft ? vv.offsetLeft : 0;
+      if (w > 0) {
+        document.documentElement.style.setProperty('--grove-vvw', Math.floor(w) + 'px');
+        document.documentElement.style.setProperty('--grove-vv-left', Math.round(left) + 'px');
+      }
+      if (window.scrollX) window.scrollTo(0, window.scrollY || 0);
+      if (document.documentElement.scrollLeft) document.documentElement.scrollLeft = 0;
+      if (document.body && document.body.scrollLeft) document.body.scrollLeft = 0;
+    } catch (e) {}
+  }
+  window.__groveSyncVisualViewport = syncVisualViewportVars;
   function reanchorFixedChromeNow() {
     try {
+      syncVisualViewportVars();
       syncTgSafeAreas();
       syncTopHeaderHeight();
       var bNav = document.querySelector('.bottom-nav');
@@ -13114,6 +13270,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   window.addEventListener('resize', reanchorFixedChrome, { passive: true });
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', reanchorFixedChrome, { passive: true });
+    window.visualViewport.addEventListener('scroll', reanchorFixedChrome, { passive: true });
   }
   if (TG && TG.onEvent) {
     try {
@@ -13280,7 +13437,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       favTitle: 'آهنگ‌های مورد علاقه', plTitle: 'پلی‌لیست‌ها', plPlaceholder: 'نام پلی‌لیست جدید...', plCreate: 'ساخت',
       queueTitle: 'صف پخش جاری', queueSearchPlaceholder: 'جستجو در صف پخش...', clearQueue: 'پاکسازی صف', selectAll: 'انتخاب همه', addToQueue: '+ صف', cancel: 'انصراف', save: 'ذخیره', delete: 'حذف', remove: 'حذف از صف',
       noTrack: 'آهنگی انتخاب نشده', nowPlaying: 'در حال پخش', lyrics: 'متن ترانه', rhythmGame: 'بازی ریتمیک', fav: 'علاقه‌مندی', sendTg: 'تلگرام',
-      shareSongTitle: 'اشتراک‌گذاری آهنگ', copyLink: 'کپی لینک', linkCopied: 'لینک آهنگ کپی شد', copyLinkErr: 'کپی لینک ناموفق بود', forwardTelegram: 'ارسال به...', shareCaption: 'گوش دادن در Grove Music', homeNewest: 'تازه‌ترین‌ها', homeTrending: 'ترند هفته', homeToday: 'پیشنهاد امروز', sharePrivateBlocked: 'این آهنگ خصوصی است و لینک اشتراک عمومی ندارد', continueListening: 'ادامهٔ گوش دادن', clearHistory: 'پاک کردن تاریخچهٔ پخش', historyCleared: 'تاریخچهٔ پخش پاک شد', radio: 'رادیو', radioStarted: 'رادیو شروع شد؛ آهنگ‌های مشابه در صف‌اند', radioEmpty: 'آهنگ مشابهی پیدا نشد', sleepTimer: 'تایمر خواب', sleepOff: 'خاموش', sleepEndOfTrack: 'پایان این آهنگ', sleepSet: 'تایمر خواب تنظیم شد', sleepCancelled: 'تایمر خواب لغو شد', sleepDone: 'تایمر خواب: پخش متوقف شد', minutesShort: '{n} دقیقه', recentSearches: 'جستجوهای اخیر', clearSearchHistory: 'پاک کردن جستجوها', searchSuggestions: 'پیشنهادها', playbackSpeed: 'سرعت پخش', activityTitle: 'فعالیت من', roomTitle: 'اتاق زنده', roomCreate: 'اتاق زنده بساز', roomCreateSub: 'با دوستات هم‌زمان گوش بده، لینک بفرست بیان', roomOpen: 'اتاق زندهٔ تو', roomJoinListen: 'ورود و گوش دادن', roomShare: 'اشتراک لینک', roomLeave: 'خروج', roomShareText: 'بیا تو اتاق زندهٔ Grove با هم آهنگ گوش بدیم 🎧', roomLinkCopied: 'لینک اتاق کپی شد', roomCreated: 'اتاق ساخته شد؛ لینکش رو بفرست برای دوستات', roomPresent: 'نفر حاضر', roomMembers: 'اعضا', roomQueue: 'صف آهنگ‌ها', roomQueueEmpty: 'صف خالیه', roomNoSong: 'هنوز آهنگی انتخاب نشده', roomWaitingPick: 'منتظر انتخاب آهنگ…', roomTurnOf: 'نوبت {name} است که آهنگ انتخاب کند', roomNextTurnOf: 'آهنگ بعدی را {name} انتخاب می‌کند', roomPickedBy: 'افزوده‌شده توسط {name}', roomPaused: 'پخش متوقف است', roomPickSong: 'انتخاب آهنگ', roomSearchPick: 'جستجوی آهنگ یا خواننده…', roomPass: 'رد کردن نوبت', roomPicked: 'به صف اضافه شد', roomNoResults: 'آهنگی پیدا نشد', roomModeHost: 'فقط مالک', roomModeDelegate: 'ادمین‌ها', roomModeRotation: 'چرخشی نوبتی', roomDelegateHint: 'از لیست اعضا ادمین انتخاب کن؛ هر ادمین بعد از افزودن آهنگ ۳۰ ثانیه صبر می‌کند و فقط آهنگ خودش را می‌تواند حذف کند', roomMakeDj: 'ادمین کن', roomRemoveAdmin: 'حذف ادمین', roomPickerBadge: 'نوبت اوست', roomUpcomingPickers: 'نوبت‌های بعدی', roomCooldownWait: 'تا {n} ثانیه دیگر می‌توانی آهنگ اضافه کنی', roomKick: 'اخراج', roomHostBadge: 'مالک', roomDjBadge: 'ادمین', roomYou: 'تو', roomPause: 'توقف', roomResume: 'ادامه', roomSkip: 'رد کردن آهنگ', roomLock: 'قفل اتاق', roomUnlock: 'باز کردن قفل', roomClose: 'بستن اتاق', roomGuestCap: 'سقف آهنگ رایگان امروزت تمام شد؛ برای ادامه در کانال عضو شو', roomMemberOnly: 'ساختن اتاق فقط برای عضوهای کاناله', roomClosedMsg: 'این اتاق بسته شده', roomKickedMsg: 'از این اتاق اخراج شدی', roomFullMsg: 'اتاق پره', roomLockedMsg: 'اتاق قفله و عضو جدید نمی‌گیره', roomNotFound: 'اتاق پیدا نشد؛ لینک شاید عوض شده', roomAlreadyQueued: 'این آهنگ الان توی صفه یا در حال پخشه', roomNotYourTurn: 'الان نوبت انتخاب تو نیست', roomQueueFull: 'صف پره', roomRemoveQueue: 'حذف از صف', roomSeekHint: 'نوار را بکش تا جلو یا عقب بروی', roomChat: 'گفتگو', roomChatPh: 'پیام بنویس…', roomChatSend: 'ارسال', roomChatOff: 'گفتگو برای اعضا خاموشه', roomChatOnBtn: 'گفتگو: روشن', roomChatOffBtn: 'گفتگو: خاموش', roomTabPlayer: 'پخش', roomTabQueue: 'صف', roomTabPeople: 'اعضا', roomSettings: 'تنظیمات روم', roomPickMode: 'چه کسی آهنگ انتخاب کند؟', roomChatSetting: 'گفتگوی اعضا', roomChatSettingSub: 'وقتی روشن باشد، صفحهٔ گفتگو برای همهٔ اعضا باز می‌شود', roomChatEmpty: 'هنوز پیامی نیست؛ اولین پیام را بفرست', roomChatEnable: 'روشن کردن گفتگو', roomNextUp: 'آهنگ بعدی', roomNowPlaying: 'در حال پخش', roomReplaceSong: 'تعویض آهنگ', roomReplaceHint: '{name} می‌تواند آهنگ صف‌شده‌اش را عوض کند', roomReplaceMine: 'می‌توانی آهنگت را عوض کنی؛ انتخاب بعدی جای همان آهنگ می‌نشیند', roomDoneTurn: 'تمام شد، نوبت بعدی', roomChatReply: 'پاسخ', roomReplyingTo: 'پاسخ به {name}', roomCancelReply: 'لغو پاسخ', roomReplaced: 'آهنگ عوض شد', statsTitle: 'آمار شنیدن من (۷ روز)', statsWeekMinutes: '{n} دقیقه', statsTracks: '{n} پخش', statsTopGenre: 'سبک محبوب', statsTopArtist: 'خوانندهٔ محبوب', statsGuestNote: 'بر اساس تاریخچهٔ همین دستگاه', statsEmpty: 'هنوز آماری نیست؛ چند آهنگ گوش بده', viewArtist: 'مشاهدهٔ خواننده',
+      shareSongTitle: 'اشتراک‌گذاری آهنگ', copyLink: 'کپی لینک', linkCopied: 'لینک آهنگ کپی شد', copyLinkErr: 'کپی لینک ناموفق بود', forwardTelegram: 'ارسال به...', shareCaption: 'گوش دادن در Grove Music', homeNewest: 'تازه‌ترین‌ها', homeTrending: 'ترند هفته', homeToday: 'پیشنهاد امروز', sharePrivateBlocked: 'این آهنگ خصوصی است و لینک اشتراک عمومی ندارد', continueListening: 'ادامهٔ گوش دادن', clearHistory: 'پاک کردن تاریخچهٔ پخش', historyCleared: 'تاریخچهٔ پخش پاک شد', radio: 'رادیو', radioStarted: 'رادیو شروع شد؛ آهنگ‌های مشابه در صف‌اند', radioEmpty: 'آهنگ مشابهی پیدا نشد', sleepTimer: 'تایمر خواب', sleepOff: 'خاموش', sleepEndOfTrack: 'پایان این آهنگ', sleepSet: 'تایمر خواب تنظیم شد', sleepCancelled: 'تایمر خواب لغو شد', sleepDone: 'تایمر خواب: پخش متوقف شد', minutesShort: '{n} دقیقه', recentSearches: 'جستجوهای اخیر', clearSearchHistory: 'پاک کردن جستجوها', searchSuggestions: 'پیشنهادها', playbackSpeed: 'سرعت پخش', activityTitle: 'فعالیت من', roomTitle: 'اتاق زنده', roomCreate: 'اتاق زنده بساز', roomCreateSub: 'با دوستات هم‌زمان گوش بده، لینک بفرست بیان', roomOpen: 'اتاق زندهٔ تو', roomJoinListen: 'ورود و گوش دادن', roomShare: 'اشتراک لینک', roomLeave: 'خروج', roomShareText: 'بیا تو اتاق زندهٔ Grove با هم آهنگ گوش بدیم 🎧', roomLinkCopied: 'لینک اتاق کپی شد', roomCreated: 'اتاق ساخته شد؛ لینکش رو بفرست برای دوستات', roomPresent: 'نفر حاضر', roomMembers: 'اعضا', roomQueue: 'صف آهنگ‌ها', roomQueueEmpty: 'صف خالیه', roomNoSong: 'هنوز آهنگی انتخاب نشده', roomWaitingPick: 'منتظر انتخاب آهنگ…', roomTurnOf: 'نوبت {name} است که آهنگ انتخاب کند', roomNextTurnOf: 'آهنگ بعدی را {name} انتخاب می‌کند', roomPickedBy: 'افزوده‌شده توسط {name}', roomPaused: 'پخش متوقف است', roomPickSong: 'انتخاب آهنگ', roomSearchPick: 'جستجوی آهنگ یا خواننده…', roomPass: 'رد کردن نوبت', roomPicked: 'به صف اضافه شد', roomNoResults: 'آهنگی پیدا نشد', roomModeHost: 'فقط مالک', roomModeDelegate: 'ادمین‌ها', roomModeRotation: 'چرخشی نوبتی', roomDelegateHint: 'از لیست اعضا ادمین انتخاب کن؛ هر ادمین بعد از افزودن آهنگ ۳۰ ثانیه صبر می‌کند و فقط آهنگ خودش را می‌تواند حذف کند', roomMakeDj: 'ادمین کن', roomRemoveAdmin: 'حذف ادمین', roomPickerBadge: 'نوبت اوست', roomUpcomingPickers: 'نوبت‌های بعدی', roomCooldownWait: 'تا {n} ثانیه دیگر می‌توانی آهنگ اضافه کنی', roomKick: 'اخراج', roomHostBadge: 'مالک', roomDjBadge: 'ادمین', roomYou: 'تو', roomPause: 'توقف', roomResume: 'ادامه', roomSkip: 'رد کردن آهنگ', roomLock: 'قفل اتاق', roomUnlock: 'باز کردن قفل', roomClose: 'بستن اتاق', roomGuestCap: 'سقف آهنگ رایگان امروزت تمام شد؛ برای ادامه در کانال عضو شو', roomMemberOnly: 'ساختن اتاق فقط برای عضوهای کاناله', roomClosedMsg: 'این اتاق بسته شده', roomKickedMsg: 'از این اتاق اخراج شدی', roomFullMsg: 'اتاق پره', roomLockedMsg: 'اتاق قفله و عضو جدید نمی‌گیره', roomNotFound: 'اتاق پیدا نشد؛ لینک شاید عوض شده', roomAlreadyQueued: 'این آهنگ الان توی صفه یا در حال پخشه', roomNotYourTurn: 'الان نوبت انتخاب تو نیست', roomQueueFull: 'صف پره', roomRemoveQueue: 'حذف از صف', roomSeekHint: 'نوار را بکش تا جلو یا عقب بروی', roomChat: 'گفتگو', roomChatPh: 'پیام بنویس…', roomChatSend: 'ارسال', roomChatOff: 'گفتگو برای اعضا خاموشه', roomChatOnBtn: 'گفتگو: روشن', roomChatOffBtn: 'گفتگو: خاموش', roomTabPlayer: 'پخش', roomTabQueue: 'صف', roomTabPeople: 'اعضا', roomSettings: 'تنظیمات روم', roomPickMode: 'چه کسی آهنگ انتخاب کند؟', roomChatSetting: 'گفتگوی اعضا', roomChatSettingSub: 'وقتی روشن باشد، صفحهٔ گفتگو برای همهٔ اعضا باز می‌شود', roomChatEmpty: 'هنوز پیامی نیست؛ اولین پیام را بفرست', roomChatEnable: 'روشن کردن گفتگو', roomNextUp: 'آهنگ بعدی', roomNowPlaying: 'در حال پخش', roomReplaceSong: 'تعویض آهنگ', roomReplaceHint: '{name} می‌تواند آهنگ صف‌شده‌اش را عوض کند', roomReplaceMine: 'می‌توانی آهنگت را عوض کنی؛ انتخاب بعدی جای همان آهنگ می‌نشیند', roomDoneTurn: 'تمام شد، نوبت بعدی', roomChatReply: 'پاسخ', roomReplyingTo: 'پاسخ به {name}', roomCancelReply: 'لغو پاسخ', roomReplaced: 'آهنگ عوض شد', roomRequestJoin: 'درخواست ورود', roomRequestSent: 'درخواست ارسال شد', roomRequestHint: 'از این روم اخراج شدی؛ می‌تونی درخواست ورود دوباره بدی', roomRequests: 'درخواست‌های ورود', roomRequestMsg: '{name} درخواست ورود دوباره به روم را دارد', roomAccept: 'قبول', roomReject: 'رد', roomRequestAccepted: 'درخواست قبول شد', roomRequestRejected: 'درخواست رد شد', statsTitle: 'آمار شنیدن من (۷ روز)', statsWeekMinutes: '{n} دقیقه', statsTracks: '{n} پخش', statsTopGenre: 'سبک محبوب', statsTopArtist: 'خوانندهٔ محبوب', statsGuestNote: 'بر اساس تاریخچهٔ همین دستگاه', statsEmpty: 'هنوز آماری نیست؛ چند آهنگ گوش بده', viewArtist: 'مشاهدهٔ خواننده',
       loading: 'در حال بارگذاری...', loadingLyrics: 'در حال بارگذاری متن...', lyricsNotFound: 'متن آهنگ پیدا نشد 🖤', lyricsError: 'خطا در دریافت متن ترانه', lyricsTranslateError: 'خطا در ترجمه متن ترانه', lyricsUnsynced: 'زمان‌بندی دقیق این متن در دسترس نیست؛ متن به‌صورت ثابت نمایش داده می‌شود.',
       optLyricsTranslate: 'ترجمه زیرنویس متن ترانه', lyrSkipLabel: 'ترجمه نکن', lyrTargetLabel: 'ترجمه کن به', lyrLangPickerHint: 'زبان ترجمه را انتخاب کن؛ بعداً با نگه‌داشتن دکمهٔ ترجمه می‌توانی عوضش کنی.',
       langNone: 'هیچکدام (همیشه)', langFa: 'فارسی', langEn: 'انگلیسی', langRu: 'روسی', langAr: 'عربی',
@@ -13355,7 +13512,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       favTitle: 'Favorite Songs', plTitle: 'Playlists', plPlaceholder: 'New playlist name...', plCreate: 'Create',
       queueTitle: 'Current Queue', queueSearchPlaceholder: 'Search in queue...', clearQueue: 'Clear Queue', selectAll: 'Select All', addToQueue: '+ Queue', cancel: 'Cancel', save: 'Save', delete: 'Delete', remove: 'Remove Queue',
       noTrack: 'No track selected', nowPlaying: 'Now Playing', lyrics: 'Lyrics', rhythmGame: 'Rhythm Game', fav: 'Favorite', sendTg: 'Telegram',
-      shareSongTitle: 'Share Track', copyLink: 'Copy Link', linkCopied: 'Link copied', copyLinkErr: 'Could not copy link', forwardTelegram: 'Send to...', shareCaption: 'Listen on Grove Music', homeNewest: 'Newest', homeTrending: 'Trending this week', homeToday: "Today's picks", sharePrivateBlocked: 'This is a private track, so it has no public share link', continueListening: 'Continue listening', clearHistory: 'Clear listening history', historyCleared: 'Listening history cleared', radio: 'Radio', radioStarted: 'Radio on: similar tracks queued', radioEmpty: 'No similar tracks found', sleepTimer: 'Sleep timer', sleepOff: 'Off', sleepEndOfTrack: 'End of this track', sleepSet: 'Sleep timer set', sleepCancelled: 'Sleep timer cancelled', sleepDone: 'Sleep timer: playback stopped', minutesShort: '{n} min', recentSearches: 'Recent searches', clearSearchHistory: 'Clear searches', searchSuggestions: 'Suggestions', playbackSpeed: 'Playback speed', activityTitle: 'My Activity', roomTitle: 'Live Room', roomCreate: 'Create a Live Room', roomCreateSub: 'Listen together in sync — send the link', roomOpen: 'Your Live Room', roomJoinListen: 'Join & listen', roomShare: 'Share link', roomLeave: 'Leave', roomShareText: 'Join my Grove Live Room and lets listen together 🎧', roomLinkCopied: 'Room link copied', roomCreated: 'Room created — send the link to friends', roomPresent: 'here', roomMembers: 'Members', roomQueue: 'Up next', roomQueueEmpty: 'Queue is empty', roomNoSong: 'No song picked yet', roomWaitingPick: 'Waiting for a song pick…', roomTurnOf: '{name} picks the song', roomNextTurnOf: '{name} picks next', roomPickedBy: 'added by {name}', roomPaused: 'Paused', roomPickSong: 'Pick a song', roomSearchPick: 'Search song or artist…', roomPass: 'Pass turn', roomPicked: 'Added to queue', roomNoResults: 'No songs found', roomModeHost: 'Owner only', roomModeDelegate: 'Admins', roomModeRotation: 'Rotation', roomDelegateHint: 'Make members admins; each admin waits 30s after adding a song and can remove only their own songs', roomMakeDj: 'Make admin', roomRemoveAdmin: 'Remove admin', roomPickerBadge: 'Picking', roomUpcomingPickers: 'Up next to pick', roomCooldownWait: 'You can add a song in {n}s', roomKick: 'Kick', roomHostBadge: 'Owner', roomDjBadge: 'Admin', roomYou: 'you', roomPause: 'Pause', roomResume: 'Resume', roomSkip: 'Skip', roomLock: 'Lock room', roomUnlock: 'Unlock', roomClose: 'Close room', roomGuestCap: 'Your free tracks for today are used up — join the channel to keep listening', roomMemberOnly: 'Creating a room is for channel members', roomClosedMsg: 'This room is closed', roomKickedMsg: 'You were removed from this room', roomFullMsg: 'Room is full', roomLockedMsg: 'Room is locked', roomNotFound: 'Room not found — the link may have changed', roomAlreadyQueued: 'That song is already playing or queued', roomNotYourTurn: 'It is not your turn to pick', roomQueueFull: 'Queue is full', roomRemoveQueue: 'Remove from queue', roomSeekHint: 'Drag the bar to seek', roomChat: 'Chat', roomChatPh: 'Write a message…', roomChatSend: 'Send', roomChatOff: 'Chat is off for members', roomChatOnBtn: 'Chat: on', roomChatOffBtn: 'Chat: off', roomTabPlayer: 'Player', roomTabQueue: 'Queue', roomTabPeople: 'People', roomSettings: 'Room settings', roomPickMode: 'Who picks songs?', roomChatSetting: 'Member chat', roomChatSettingSub: 'When on, the chat page opens for every member', roomChatEmpty: 'No messages yet — send the first one', roomChatEnable: 'Turn chat on', roomNextUp: 'Next up', roomNowPlaying: 'Now playing', roomReplaceSong: 'Replace song', roomReplaceHint: '{name} can replace their queued song', roomReplaceMine: 'You can replace your song; the next pick takes its place', roomDoneTurn: 'Done, next turn', roomChatReply: 'Reply', roomReplyingTo: 'Replying to {name}', roomCancelReply: 'Cancel reply', roomReplaced: 'Song replaced', statsTitle: 'My listening (7 days)', statsWeekMinutes: '{n} min', statsTracks: '{n} plays', statsTopGenre: 'Top genre', statsTopArtist: 'Top artist', statsGuestNote: 'Based on this device history', statsEmpty: 'No stats yet; play a few tracks', viewArtist: 'View artist',
+      shareSongTitle: 'Share Track', copyLink: 'Copy Link', linkCopied: 'Link copied', copyLinkErr: 'Could not copy link', forwardTelegram: 'Send to...', shareCaption: 'Listen on Grove Music', homeNewest: 'Newest', homeTrending: 'Trending this week', homeToday: "Today's picks", sharePrivateBlocked: 'This is a private track, so it has no public share link', continueListening: 'Continue listening', clearHistory: 'Clear listening history', historyCleared: 'Listening history cleared', radio: 'Radio', radioStarted: 'Radio on: similar tracks queued', radioEmpty: 'No similar tracks found', sleepTimer: 'Sleep timer', sleepOff: 'Off', sleepEndOfTrack: 'End of this track', sleepSet: 'Sleep timer set', sleepCancelled: 'Sleep timer cancelled', sleepDone: 'Sleep timer: playback stopped', minutesShort: '{n} min', recentSearches: 'Recent searches', clearSearchHistory: 'Clear searches', searchSuggestions: 'Suggestions', playbackSpeed: 'Playback speed', activityTitle: 'My Activity', roomTitle: 'Live Room', roomCreate: 'Create a Live Room', roomCreateSub: 'Listen together in sync — send the link', roomOpen: 'Your Live Room', roomJoinListen: 'Join & listen', roomShare: 'Share link', roomLeave: 'Leave', roomShareText: 'Join my Grove Live Room and lets listen together 🎧', roomLinkCopied: 'Room link copied', roomCreated: 'Room created — send the link to friends', roomPresent: 'here', roomMembers: 'Members', roomQueue: 'Up next', roomQueueEmpty: 'Queue is empty', roomNoSong: 'No song picked yet', roomWaitingPick: 'Waiting for a song pick…', roomTurnOf: '{name} picks the song', roomNextTurnOf: '{name} picks next', roomPickedBy: 'added by {name}', roomPaused: 'Paused', roomPickSong: 'Pick a song', roomSearchPick: 'Search song or artist…', roomPass: 'Pass turn', roomPicked: 'Added to queue', roomNoResults: 'No songs found', roomModeHost: 'Owner only', roomModeDelegate: 'Admins', roomModeRotation: 'Rotation', roomDelegateHint: 'Make members admins; each admin waits 30s after adding a song and can remove only their own songs', roomMakeDj: 'Make admin', roomRemoveAdmin: 'Remove admin', roomPickerBadge: 'Picking', roomUpcomingPickers: 'Up next to pick', roomCooldownWait: 'You can add a song in {n}s', roomKick: 'Kick', roomHostBadge: 'Owner', roomDjBadge: 'Admin', roomYou: 'you', roomPause: 'Pause', roomResume: 'Resume', roomSkip: 'Skip', roomLock: 'Lock room', roomUnlock: 'Unlock', roomClose: 'Close room', roomGuestCap: 'Your free tracks for today are used up — join the channel to keep listening', roomMemberOnly: 'Creating a room is for channel members', roomClosedMsg: 'This room is closed', roomKickedMsg: 'You were removed from this room', roomFullMsg: 'Room is full', roomLockedMsg: 'Room is locked', roomNotFound: 'Room not found — the link may have changed', roomAlreadyQueued: 'That song is already playing or queued', roomNotYourTurn: 'It is not your turn to pick', roomQueueFull: 'Queue is full', roomRemoveQueue: 'Remove from queue', roomSeekHint: 'Drag the bar to seek', roomChat: 'Chat', roomChatPh: 'Write a message…', roomChatSend: 'Send', roomChatOff: 'Chat is off for members', roomChatOnBtn: 'Chat: on', roomChatOffBtn: 'Chat: off', roomTabPlayer: 'Player', roomTabQueue: 'Queue', roomTabPeople: 'People', roomSettings: 'Room settings', roomPickMode: 'Who picks songs?', roomChatSetting: 'Member chat', roomChatSettingSub: 'When on, the chat page opens for every member', roomChatEmpty: 'No messages yet — send the first one', roomChatEnable: 'Turn chat on', roomNextUp: 'Next up', roomNowPlaying: 'Now playing', roomReplaceSong: 'Replace song', roomReplaceHint: '{name} can replace their queued song', roomReplaceMine: 'You can replace your song; the next pick takes its place', roomDoneTurn: 'Done, next turn', roomChatReply: 'Reply', roomReplyingTo: 'Replying to {name}', roomCancelReply: 'Cancel reply', roomReplaced: 'Song replaced', roomRequestJoin: 'Request to join', roomRequestSent: 'Request sent', roomRequestHint: 'You were removed from this room; you can request to rejoin', roomRequests: 'Join requests', roomRequestMsg: '{name} requested to rejoin the room', roomAccept: 'Accept', roomReject: 'Reject', roomRequestAccepted: 'Request accepted', roomRequestRejected: 'Request rejected', statsTitle: 'My listening (7 days)', statsWeekMinutes: '{n} min', statsTracks: '{n} plays', statsTopGenre: 'Top genre', statsTopArtist: 'Top artist', statsGuestNote: 'Based on this device history', statsEmpty: 'No stats yet; play a few tracks', viewArtist: 'View artist',
       loading: 'Loading...', loadingLyrics: 'Loading lyrics...', lyricsNotFound: 'Lyrics not found 🖤', lyricsError: 'Error loading lyrics', lyricsTranslateError: 'Error translating lyrics', lyricsUnsynced: 'Timing data is unavailable for this track; lyrics are shown as plain text.',
       optLyricsTranslate: 'Lyrics Subtitle Translation', lyrSkipLabel: 'Do not translate', lyrTargetLabel: 'Translate to', lyrLangPickerHint: 'Choose the translation language. Later, long-press the translation button to change it.',
       langNone: 'None (Always)', langFa: 'Persian', langEn: 'English', langRu: 'Russian', langAr: 'Arabic',
@@ -28653,7 +28810,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     pollTimer: 0, clockOffset: 0, reactionCursor: 0, unlocked: false,
     loadedQueueId: 0, loadingQueueId: 0, capBlockedQueueId: 0,
     savedPersonal: null, searchTimer: 0, endedSentFor: 0, viewOpen: false,
-    joinPending: null, renderSig: '', scrubbing: false,
+    joinPending: null, requestToken: '', requestPending: false, renderSig: '', scrubbing: false,
     page: 'player', chatSeenId: 0, chatDraft: '', chatJustOpened: false, intentionalPauseUntil: 0, appliedVersion: 0,
     pickQuery: null, pickOffset: 0, pickTotal: 0, pickLoading: false, pickDone: false, pickSeq: 0, pickIds: {},
     fadeTimer: 0, fadeToken: 0, resumeTimer: 0, pendingToggle: null,
@@ -28993,6 +29150,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function openRoomView() {
     var view = roomEl('roomView');
     if (!view) return;
+    // Invite-link launches may still be in Telegram's compact sheet when the
+    // room opens; expand and re-pin to the visual viewport, then again after
+    // Telegram settles the new size.
+    try { if (TG && TG.expand) TG.expand(); } catch (eExp) {}
+    try { if (window.__groveSyncVisualViewport) window.__groveSyncVisualViewport(); } catch (eSync) {}
+    setTimeout(function () { try { if (window.__groveSyncVisualViewport) window.__groveSyncVisualViewport(); } catch (eS2) {} }, 120);
+    setTimeout(function () { try { if (window.__groveSyncVisualViewport) window.__groveSyncVisualViewport(); } catch (eS3) {} }, 450);
     view.classList.add('open');
     view.setAttribute('aria-hidden', 'false');
     roomState.viewOpen = true;
@@ -29410,7 +29574,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }).length;
       pages.push({ id: 'chat', label: t('roomChat'), count: '', badge: unread });
     }
-    pages.push({ id: 'people', label: t('roomTabPeople'), count: room.presentCount ? String(room.presentCount) : '' });
+    pages.push({ id: 'people', label: t('roomTabPeople'), count: room.presentCount ? String(room.presentCount) : '', badge: (room.isHost && room.joinRequests) ? room.joinRequests.length : 0 });
     return pages;
   }
   function renderRoom() {
@@ -29643,6 +29807,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     } else {
       // People + settings
       html += '<div class="room-page">';
+      if (room.isHost && room.joinRequests && room.joinRequests.length) {
+        html += '<div class="room-section-title">' + escapeHtmlLocal(t('roomRequests')) + ' (' + room.joinRequests.length + ')</div>';
+        html += '<div class="room-members">' + room.joinRequests.map(function (r) {
+          return '<div class="room-member"><span class="room-member-dot"></span>' +
+            '<span class="room-member-name">' + escapeHtmlLocal(t('roomRequestMsg', { name: r.name })) + '</span>' +
+            '<button type="button" class="room-member-btn" data-room-request-accept="' + r.key + '">' + escapeHtmlLocal(t('roomAccept')) + '</button>' +
+            '<button type="button" class="room-member-btn danger" data-room-request-reject="' + r.key + '">' + escapeHtmlLocal(t('roomReject')) + '</button></div>';
+        }).join('') + '</div>';
+      }
       html += '<div class="room-section-title">' + escapeHtmlLocal(t('roomMembers')) + ' (' + room.presentCount + ')</div>';
       html += '<div class="room-members">' + room.members.map(function (m) {
         var badges = '';
@@ -29844,6 +30017,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }).catch(function () { showToast(t('accessError'), '⚠️'); });
   }
   function joinRoomByToken(token) {
+    try { if (TG && TG.ready) TG.ready(); if (TG && TG.expand) TG.expand(); } catch (eExp) {}
+    try { if (window.__groveSyncVisualViewport) window.__groveSyncVisualViewport(); } catch (eSync) {}
     if (!hasTelegramIdentity()) {
       showToast(t('openViaBotGuide'), '⚠️');
       openBotForIdentity();
@@ -29851,12 +30026,31 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     roomApi('join', { token: token }).then(function (data) {
       if (!data || !data.ok) {
+        if (data && data.error === 'KICKED' && data.canRequest) {
+          // Kicked: instead of Join, show Request in the same gate.
+          roomState.joinPending = null;
+          roomState.requestToken = token;
+          roomState.requestPending = data.requestStatus === 'pending';
+          var rGate = roomEl('roomJoinGate');
+          var rInfo = roomEl('roomJoinInfo');
+          var rBtn = roomEl('roomJoinBtn');
+          if (rInfo) rInfo.textContent = ((data.room && data.room.name) || t('roomTitle')) + ' · ' + t('roomRequestHint');
+          if (rBtn) {
+            rBtn.textContent = roomState.requestPending ? t('roomRequestSent') : t('roomRequestJoin');
+            rBtn.disabled = roomState.requestPending;
+          }
+          if (rGate) rGate.classList.add('open');
+          return;
+        }
         showToast(roomErrorText(data && data.error), '⚠️');
         return;
       }
+      roomState.requestToken = '';
       roomState.joinPending = data;
       var gate = roomEl('roomJoinGate');
       var info = roomEl('roomJoinInfo');
+      var jBtn = roomEl('roomJoinBtn');
+      if (jBtn) { jBtn.textContent = t('roomJoinListen'); jBtn.disabled = false; }
       if (info) {
         info.textContent = (data.room.name || t('roomTitle')) + ' · ' + data.room.presentCount + ' ' + t('roomPresent') +
           (data.room.current ? ' · 🎵 ' + data.room.current.title + ' — ' + data.room.current.artist : '');
@@ -29996,6 +30190,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (copyLink) copyLink.addEventListener('click', roomCopyLink);
     var joinBtn = roomEl('roomJoinBtn');
     if (joinBtn) joinBtn.addEventListener('click', function () {
+      if (roomState.requestToken) {
+        if (roomState.requestPending) return;
+        joinBtn.disabled = true;
+        roomApi('request_join', { token: roomState.requestToken }).then(function (data) {
+          if (data && data.ok) {
+            roomState.requestPending = true;
+            joinBtn.textContent = t('roomRequestSent');
+            showToast(t('roomRequestSent'), '📩');
+          } else {
+            joinBtn.disabled = false;
+            showToast(roomErrorText(data && data.error), '⚠️');
+          }
+        }).catch(function () { joinBtn.disabled = false; showToast(t('accessError'), '⚠️'); });
+        return;
+      }
       var gate = roomEl('roomJoinGate');
       if (gate) gate.classList.remove('open');
       roomState.unlocked = true;
@@ -30015,6 +30224,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         roomApi('control', { roomId: roomState.joinPending.room.id, act: 'leave' }).catch(function () {});
       }
       roomState.joinPending = null;
+      roomState.requestToken = ''; roomState.requestPending = false;
     });
     var roomViewEl = roomEl('roomView');
     if (roomViewEl) roomViewEl.addEventListener('click', function (e) {
@@ -30046,6 +30256,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (adminBtn) { roomControl('admin', { memberKey: adminBtn.getAttribute('data-room-admin') }); return; }
       var kickBtn = e.target.closest('[data-room-kick]');
       if (kickBtn) { roomControl('kick', { memberKey: kickBtn.getAttribute('data-room-kick') }); return; }
+      var reqAcceptBtn = e.target.closest('[data-room-request-accept]');
+      if (reqAcceptBtn) {
+        roomControl('request_accept', { memberKey: reqAcceptBtn.getAttribute('data-room-request-accept') })
+          .then(function (data) { if (data && data.ok) showToast(t('roomRequestAccepted'), '✅'); });
+        return;
+      }
+      var reqRejectBtn = e.target.closest('[data-room-request-reject]');
+      if (reqRejectBtn) {
+        roomControl('request_reject', { memberKey: reqRejectBtn.getAttribute('data-room-request-reject') })
+          .then(function (data) { if (data && data.ok) showToast(t('roomRequestRejected'), '🚫'); });
+        return;
+      }
       var replaceBtn = e.target.closest('[data-room-replace]');
       if (replaceBtn) {
         var replId = parseInt(replaceBtn.getAttribute('data-room-replace'), 10) || 0;
@@ -30572,7 +30794,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="17.5" cy="17.5" r="3.5"/><path d="M21 12.5V8.5a1.5 1.5 0 0 0-1.5-1.5H16"/></svg>'
     ,'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
     '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 3v18M5 8c4 3 10 3 14 0M5 16c4-3 10-3 14 0"/></svg>'
-  ];
+  , (room.joinRequests || []).map(function (r) { return r.key; }).join(',')];
 
   function renderGuideSlide(idx) {
     var slides = (I18N[currentLang] && Array.isArray(I18N[currentLang].guideSlides))
