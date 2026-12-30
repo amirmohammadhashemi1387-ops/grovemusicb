@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v275"';
+    const shellEtag = '"grove-shell-20261230v276"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11188,7 +11188,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        composer a normal block at the column bottom. The only JS
        keyboard input left is --grove-kb-pad: padding for overlay
        keyboards that do not resize the WebView at all. */
-    .room-view.room-chat-open{position:fixed;top:0;left:0;right:0;bottom:0;width:auto!important;max-width:none!important;height:auto;max-height:none;zoom:1;contain:none;overflow:hidden;padding-top:var(--safe-top);padding-bottom:var(--grove-kb-pad,0px);background:var(--bg,#0e0a18);box-shadow:none;transition:padding-bottom .25s cubic-bezier(.22,1,.36,1)}
+    .room-view.room-chat-open{position:fixed;top:0;left:0;right:0;bottom:0;width:auto!important;max-width:none!important;height:auto;max-height:none;zoom:1;contain:none;overflow:hidden;padding-top:var(--safe-top);padding-bottom:var(--grove-kb-pad,0px);background:var(--bg,#0e0a18);box-shadow:none;transition:none}
     .room-view.room-chat-open .room-header,.room-view.room-chat-open .room-tabs{flex:none}
     .room-view.room-chat-open .room-body{flex:1 1 auto;min-height:0;width:100%;max-width:560px;margin-inline:auto;display:flex;flex-direction:column;padding:0 12px}
     .room-chat-page{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;animation:none;overflow:visible}
@@ -11200,6 +11200,11 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-chat-composer{display:block;position:static;flex:none;width:auto;max-width:none;margin:6px 0 calc(var(--safe-bottom) + 8px);transform:none}
     .room-chat-reply-bar{animation:none}
     .room-chat-input{font-size:16px}
+    /* v276 animation: native-resize keyboards animate inset:0
+       themselves frame-by-frame; any CSS/JS easing on top lags and
+       squashes. Only overlay-fallback pad (no native motion to
+       follow) transitions. */
+    .room-view.room-chat-open.kb-anim{transition:padding-bottom .25s cubic-bezier(.22,1,.36,1)}
     @media (prefers-reduced-motion:reduce){.room-view.room-chat-open{transition:none}.room-chat-msg.msg-enter{animation:none}}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -12499,7 +12504,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v275';
+      var base = '/app/app.js?v=20261230v276';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13864,6 +13869,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // via the CSS padding-bottom transition on the room.
         window.__groveKbGoal = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
         window.__groveKbCur = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
+        if (chatView0) chatView0.classList.toggle('kb-anim', !!kbFallback || (!!window.__groveKbWasFallback && targetKbPad === 0 && prevKbPad > 0));
         window.__groveKbWasFallback = !!kbFallback;
         applyKbFrame(targetKb, targetVvh, targetKbPad);
       } catch (eKb) {}
