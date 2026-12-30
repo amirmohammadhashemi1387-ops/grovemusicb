@@ -2044,6 +2044,20 @@ export function createSearchChoice(deps) {
     } catch (e) { logStage('cover_fetch', coverT0, 'have=0'); return null; }
   }
 
+  // Post-send bookkeeping (file cache / indexing / metadata) must
+  // never make a delivered track look stuck or hold GET ALL's final
+  // message hostage. The work keeps running if it is merely slow;
+  // only the caller's wait is bounded.
+  function settleWithin(promise, ms) {
+    let timer = null;
+    return Promise.race([
+      Promise.resolve(promise).catch(() => null),
+      new Promise(resolve => {
+        timer = setTimeout(() => resolve(null), Math.max(1, ms));
+      })
+    ]).finally(() => { if (timer) clearTimeout(timer); });
+  }
+
   // ---- Download chosen result (exact snapshot only) ------------------------
   // Returns { ok, fileId, messageId, cached, error } — error is an STR
   // key (dl_no_exact / dl_unavailable / dl_no_service / not_configured).
@@ -2106,8 +2120,17 @@ export function createSearchChoice(deps) {
           duration
         }, env);
         logStage('upload', upT0, 'cached=1');
+        // Report delivery before any post-send bookkeeping: GET ALL's
+        // counter must move when the file reaches the chat, not when
+        // indexing/cache writes eventually settle.
+        if (o.onSent) {
+          try { Promise.resolve(o.onSent()).catch(() => {}); } catch (e) {}
+        }
         // Card dedupe write overlapped the audio send above.
-        if (cardPending) { try { await cardPending; } catch (e) {} }
+        if (cardPending) {
+          await settleWithin(cardPending,
+            Number(env && env.GROVE_POST_SEND_WAIT_MS) || 15000);
+        }
         return {
           ok: true, fileId: cachedFileId, cached: true,
           messageId: sent && sent.result ? sent.result.message_id : null
@@ -2321,12 +2344,17 @@ export function createSearchChoice(deps) {
       return fail('dl_no_service');
     }
     logStage('upload', upT0, 'ok=1');
+    if (o.onSent) {
+      try { Promise.resolve(o.onSent()).catch(() => {}); } catch (e) {}
+    }
     const fileId = sent && sent.result && sent.result.audio
       ? sent.result.audio.file_id : null;
     if (fileId) {
       // Cache write, indexing (+ card-button edit) and the card
-      // dedupe write are independent of each other: run together.
-      await Promise.all([
+      // dedupe write are independent of each other: run together,
+      // but bound the wait so slow D1/overflow writes cannot stall
+      // the next GET ALL track after this file already arrived.
+      await settleWithin(Promise.all([
         Promise.all(cacheKeys.map(k => settingSet(env, k,
           JSON.stringify({ file_id: fileId, lyrics: lyricsEmbedded,
             ts: Date.now() })).catch(() => {}))),
@@ -2338,9 +2366,10 @@ export function createSearchChoice(deps) {
         cardPending
           ? Promise.resolve(cardPending).catch(() => {})
           : Promise.resolve()
-      ]);
+      ]), Number(env && env.GROVE_POST_SEND_WAIT_MS) || 15000);
     } else if (cardPending) {
-      try { await cardPending; } catch (e) {}
+      await settleWithin(cardPending,
+        Number(env && env.GROVE_POST_SEND_WAIT_MS) || 15000);
     }
     return {
       ok: true, fileId,
@@ -2847,41 +2876,94 @@ export function createSearchChoice(deps) {
     const progressId = progress && progress.result && progress.result.message_id;
     let ok = 0, failed = 0, failedService = 0;
     // Tracks still download/send strictly one by one in order.
-    // Only the bookkeeping overlaps: indexing a sent track runs
-    // while the next track downloads, and a progress edit runs
-    // while the next track downloads. Both are awaited before the
-    // final message, and progress edits never overlap each other.
+    // Progress is reported for EVERY processed track and, for a
+    // successful send, immediately from downloadOne's onSent hook
+    // before post-send indexing/cache work. (The old every-third
+    // edit left a 5-track run showing 0/5 while files were already
+    // in the chat.) Edits are serialized and coalesced to the
+    // newest count; a failed edit retries once with that newest
+    // count instead of being silently dropped.
     const indexPending = [];
-    let progressPending = null;
+    let reported = 0;
+    let progressQueued = 0;
+    let progressClosed = false;
+    let progressChain = Promise.resolve();
+    const reportProgress = (done) => {
+      if (!progressId || progressClosed) return;
+      const target = Math.min(tracks.length, Math.max(0, done));
+      if (target <= reported || target <= progressQueued) return;
+      progressQueued = target;
+      progressChain = progressChain.then(async () => {
+        if (progressClosed || progressQueued <= reported) return;
+        for (let editAttempt = 0; editAttempt < 2; editAttempt++) {
+          const sending = progressQueued;
+          try {
+            await tgApi('editMessageText', {
+              chat_id: chatId, message_id: progressId,
+              text: L.get_all_progress(sending, tracks.length)
+            }, env);
+            reported = Math.max(reported, sending);
+            return;
+          } catch (e) {
+            if (progressClosed) return;
+            if (editAttempt === 0) {
+              await new Promise(resolve => setTimeout(resolve,
+                Number(env && env.GROVE_PROGRESS_RETRY_MS) || 1000));
+              if (progressClosed || progressQueued <= reported) return;
+            }
+          }
+        }
+        // Let a later track/final message try again rather than
+        // pinning this count as if the edit had landed.
+        progressQueued = reported;
+      }).catch(() => { progressQueued = reported; });
+    };
     for (let i = 0; i < tracks.length; i++) {
       let outcome = { ok: false, error: 'dl_no_service' };
       const track = tracks[i];
       for (let attempt = 0; attempt < 2 && !outcome.ok; attempt++) {
+        const attemptT0 = Date.now();
         try { outcome = await downloadOne(chatId, track, lang, env,
-          { quiet: true, quality, onFileId: (fid) => {
-            if (quality === 'normal') return;
-            indexPending.push(indexSearchSong(env, cq.from.id, track, fid)
-              .catch(() => null));
-          } }); }
+          { quiet: true, quality,
+            onSent: () => reportProgress(i + 1),
+            onFileId: (fid) => {
+              if (quality === 'normal') return;
+              indexPending.push(indexSearchSong(env, cq.from.id, track, fid)
+                .catch(() => null));
+            } }); }
         catch (e) { outcome = { ok: false, error: 'dl_no_service' }; }
         // Only a service failure retries; no-exact is a verdict.
+        // A failure that already burned a long backend race does
+        // not get a second multi-minute attempt inside GET ALL:
+        // count it and move on so the run always completes.
         if (!outcome.ok && outcome.error === 'dl_no_exact') break;
+        if (!outcome.ok && Date.now() - attemptT0 > 75000) break;
       }
       if (outcome.ok) ok++;
       else if (outcome.error === 'dl_no_exact') failed++;
       else failedService++;
-      if (progressId && (i + 1) % 3 === 0 && i + 1 < tracks.length) {
-        if (progressPending) await progressPending;
-        progressPending = tgApi('editMessageText', {
-          chat_id: chatId, message_id: progressId,
-          text: L.get_all_progress(i + 1, tracks.length)
-        }, env).catch(() => {});
-      }
+      reportProgress(i + 1);
     }
-    if (progressPending) await progressPending;
-    await Promise.all(indexPending);
+    // Final completion must not wait forever on a progress edit or
+    // indexing. Bound both waits; if a progress edit is still in
+    // flight after the bound, send completion as a fresh message
+    // so a stale edit cannot overwrite it.
+    let progressSettled = true;
+    let progressTimer = null;
+    await Promise.race([
+      progressChain,
+      new Promise(resolve => {
+        progressTimer = setTimeout(() => {
+          progressSettled = false; resolve();
+        }, Number(env && env.GROVE_PROGRESS_WAIT_MS) || 10000);
+      })
+    ]);
+    if (progressTimer) clearTimeout(progressTimer);
+    progressClosed = true;
+    await settleWithin(Promise.all(indexPending),
+      Number(env && env.GROVE_GET_ALL_INDEX_WAIT_MS) || 15000);
     const doneText = L.get_all_done(ok, failed, failedService);
-    if (progressId) {
+    if (progressId && progressSettled) {
       await tgApi('editMessageText', {
         chat_id: chatId, message_id: progressId, text: doneText
       }, env).catch(async () => {
