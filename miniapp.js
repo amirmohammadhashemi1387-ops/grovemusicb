@@ -12554,7 +12554,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v290';
+      var base = '/app/app.js?v=20261231v291';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13888,10 +13888,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // what made the composer trail/detach. Easing remains only
         // for the no-signal fallback estimate and its close.
         if (kbFallback && !window.__groveKbAnim) window.__groveKbAnim = { start: window.__groveKbFocusAt || nowKbAnim, from: prevKbPad, delay: 40 };
-        if (!window.__groveKbAnim && prevKbPad > 0 && targetKbPad === 0 && (!chatFocused && wasKbFocused || chatFocused && window.__groveKbMeasured && kb === 0)) window.__groveKbAnim = { start: nowKbAnim, from: prevKbPad, delay: 0 };
-        if (!kbFallback && chatFocused) window.__groveKbAnim = null;
+        if (!window.__groveKbAnim && prevKbPad > 0 && (!chatFocused && wasKbFocused || targetKbPad === 0 && chatFocused && window.__groveKbMeasured && kb === 0)) window.__groveKbAnim = { start: nowKbAnim, from: prevKbPad, delay: 0 };
+        // v291: measured signal arriving mid-animation must NOT cancel
+        // the animation (that snapped the composer to full height ahead
+        // of the keyboard). Keep start/duration, only the endpoint
+        // (targetKbPad, already measured) changes.
+        if (!chatFocused && window.__groveKbAnim && targetKbPad > 0) targetKbPad = 0; // closing: ignore late measured inset, ride down to 0
         if (window.__groveKbAnim && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
-          var kbAnimP = (nowKbAnim - window.__groveKbAnim.start - (window.__groveKbAnim.delay || 0)) / 260;
+          var kbAnimP = (nowKbAnim - window.__groveKbAnim.start - (window.__groveKbAnim.delay || 0)) / 250;
           if (kbAnimP < 1) {
             var kbAnimE = 1 - Math.pow(1 - Math.max(0, kbAnimP), 3);
             targetKbPad = window.__groveKbAnim.from + (targetKbPad - window.__groveKbAnim.from) * kbAnimE;
@@ -13980,7 +13984,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   setTimeout(reanchorFixedChrome, 600);
   window.addEventListener('resize', reanchorFixedChrome, { passive: true });
   function groveKbFrameSync(until) { if (window.__groveKbRaf) cancelAnimationFrame(window.__groveKbRaf); var step = function () { syncVisualViewportVars(); if (Date.now() < until) window.__groveKbRaf = requestAnimationFrame(step); }; window.__groveKbRaf = requestAnimationFrame(step); }
-  try { if (navigator.virtualKeyboard && /Android/i.test(navigator.userAgent || '')) { navigator.virtualKeyboard.overlaysContent = true; navigator.virtualKeyboard.addEventListener('geometrychange', function (e) { try { window.__groveVkH = (e.target && e.target.boundingRect && e.target.boundingRect.height) || 0; } catch (eVk) { window.__groveVkH = 0; } syncVisualViewportVars(); }); } } catch (eVkBoot) {}
+  try { if (navigator.virtualKeyboard && /Android/i.test(navigator.userAgent || '')) { /* v291: do NOT set overlaysContent=true -- in Telegram WebView it disables native viewport resize while geometrychange may never fire, detaching the composer. Listener only. */ navigator.virtualKeyboard.addEventListener('geometrychange', function (e) { try { window.__groveVkH = (e.target && e.target.boundingRect && e.target.boundingRect.height) || 0; } catch (eVk) { window.__groveVkH = 0; } syncVisualViewportVars(); }); } } catch (eVkBoot) {}
   document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbFocusAt = Date.now(); window.__groveKbMeasured = false; window.__groveKbAnim = null; syncVisualViewportVars(); groveKbFrameSync(Date.now() + 900); } }, true);
   document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'roomChatInput') { syncVisualViewportVars(); groveKbFrameSync(Date.now() + 700); setTimeout(syncVisualViewportVars, 60); setTimeout(syncVisualViewportVars, 350); setTimeout(function () { syncVisualViewportVars(); try { var cl = document.getElementById('roomChatList'); if (cl && window.__groveKbPinChat !== false) cl.scrollTop = cl.scrollHeight; window.__groveKbPinChat = undefined; } catch (ePin) {} }, 800); } }, true);
   if (window.visualViewport) {
@@ -17186,7 +17190,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var maxIdx = Math.max(0, total - 1);
       // True scrollbar: pointer ratio maps proportionally to the whole list.
       desiredFloatIdx = currentPtrRatio * maxIdx;
-      var alpha = 1 - Math.exp(-28 * dtSec);
+      var alpha = 1 - Math.exp(-55 * dtSec); // v291: list keeps up with finger (28 lagged/partway feel)
       displayFloatIdx += (desiredFloatIdx - displayFloatIdx) * alpha;
       if (Math.abs(desiredFloatIdx - displayFloatIdx) < 0.02 ||
           currentPtrRatio <= 0 || currentPtrRatio >= 1) {
@@ -17197,10 +17201,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           displayFloatIdx = desiredFloatIdx;
         }
       }
-      var vAlpha = 1 - Math.exp(-34 * dtSec);
-      var nextVisual = visualThumbRatio + (currentPtrRatio - visualThumbRatio) * vAlpha;
-      if (Math.abs(currentPtrRatio - nextVisual) < 0.0015) nextVisual = currentPtrRatio;
-      setThumbRatio(nextVisual);
+      // v291: thumb glued to finger exactly like Telegram scrollbar;
+      // smoothing the thumb made it trail and feel stuck partway.
+      setThumbRatio(currentPtrRatio);
       var info = cfg.onScrub(displayFloatIdx, false, total);
       if (info && info.label) syncBubbleToThumb(info.label);
       rafId = requestAnimationFrame(runDragFrame);
@@ -17243,9 +17246,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             if (dragging) { settleRafId = 0; return; }
             var dt = Math.min(0.05, Math.max(0.004, (ts - glideLast) / 1000));
             glideLast = ts;
-            var a = 1 - Math.exp(-24 * dt);
+            var a = 1 - Math.exp(-40 * dt);
             displayFloatIdx += (targetFloat - displayFloatIdx) * a;
-            if (Math.abs(targetFloat - displayFloatIdx) < 0.05 || ts - glideStart > 450) {
+            if (Math.abs(targetFloat - displayFloatIdx) < 0.05 || ts - glideStart > 320) {
               displayFloatIdx = targetFloat;
               setThumbRatio(currentPtrRatio);
               cfg.onScrub(displayFloatIdx, true, total);
@@ -17524,7 +17527,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // window -- a continuous drag to the end never settled, so the list
     // stopped partway. Load at most every 350ms while moving instead;
     // that is slow enough to avoid the sudden-refresh feel of v286.
-    if (moveNow - lastScrubMoveAt < 320 && moveNow - lastScrubJumpAt < 350) return;
+    if (moveNow - lastScrubJumpAt < 180) { /* v291: throttle only; settle-wait stopped continuous drags partway */ if (!scrubJumpTimer) scrubJumpTimer = setTimeout(function(){ scrubJumpTimer=0; scheduleLiveScrubFetch(activeScrubFloatIdx,false); }, 185 - (moveNow - lastScrubJumpAt)); return; }
     var winStart = targetOffset <= 18 ? 0 : Math.max(0, targetOffset - 18);
     var now = performance.now();
     if (state.loading) {
