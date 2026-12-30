@@ -4082,7 +4082,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v209"';
+    const shellEtag = '"grove-shell-20261230v210"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11667,7 +11667,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v209';
+      var base = '/app/app.js?v=20261230v210';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -29032,7 +29032,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         '<div class="room-player-main"><div class="room-cover-wrap cover-glass-stage">' +
         (cover ? '<img class="room-cover-glow" src="' + escapeHtmlLocal(cover) + '" alt="" aria-hidden="true" onerror="this.remove()">' : '') +
         '<div class="room-cover cover-art-view">' + (cover ? '<img src="' + escapeHtmlLocal(cover) + '" alt="" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-size="640" data-cover-id="' + escapeHtmlLocal(current ? String(current.id) : '') + '" data-cover-title="' + escapeHtmlLocal(current ? current.title : '') + '" data-cover-artist="' + escapeHtmlLocal(current ? current.artist : '') + '">' : roomIcon('music')) +
-        '</div></div><div class="room-song-info">
+        '</div></div><div class="room-song-info">' +
         '<div class="room-song-title player-title">' + escapeHtmlLocal(current ? current.title : t('roomNoSong')) + '</div>' +
         '<div class="room-song-artist player-artist">' + escapeHtmlLocal(current ? current.artist : '') + '</div>' +
         (current && current.pickerName ? '<div class="room-queue-picker">' + roomIcon('user') + ' ' + escapeHtmlLocal(t('roomPickedBy', { name: current.pickerName })) + '</div>' : '') +
