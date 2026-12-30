@@ -4353,7 +4353,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v231"';
+    const shellEtag = '"grove-shell-20261230v232"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12204,7 +12204,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v231';
+      var base = '/app/app.js?v=20261230v232';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -30794,15 +30794,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         dx = ev.clientX - startX;
         var dy = ev.clientY - startY;
         if (!horizontal) {
-          if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { tracking = false; reset(); return; }
-          if (Math.abs(dx) < 10) return;
+          if (Math.abs(dy) > 18 && Math.abs(dy) > Math.abs(dx) * 1.35) { tracking = false; reset(); return; }
+          if (Math.abs(dx) < 6) return;
           horizontal = true;
           msgEl.classList.add('swiping');
           try { msgEl.setPointerCapture(e.pointerId); } catch (e2) {}
         }
-        var capped = Math.max(-72, Math.min(72, dx));
+        var capped = Math.max(-48, Math.min(48, dx * 1.25));
         msgEl.style.transform = 'translateX(' + capped + 'px)';
-        if (icon) icon.style.opacity = String(Math.min(1, Math.abs(dx) / 56));
+        if (icon) icon.style.opacity = String(Math.min(1, Math.abs(dx) / 30));
       }
       function reset() {
         msgEl.classList.remove('swiping');
@@ -30813,7 +30813,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       function end(ev) {
         if (ev.pointerId !== e.pointerId) return;
         cleanup();
-        var armed = horizontal && Math.abs(dx) >= 56;
+        var armed = horizontal && Math.abs(dx) >= 30;
         reset();
         if (!armed || !roomState.data || !roomState.data.room) return;
         var rid = Number(msgEl.getAttribute('data-room-msg')) || 0;
