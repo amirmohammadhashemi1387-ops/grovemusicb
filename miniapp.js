@@ -4389,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v241"';
+    const shellEtag = '"grove-shell-20261230v242"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12275,7 +12275,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v241';
+      var base = '/app/app.js?v=20261230v242';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -18969,6 +18969,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   async function playSong(song, opts) {
     if (!song) return;
+    // Selecting a song in the main app is personal playback: leave any
+    // background room session first, otherwise its poll keeps fighting
+    // the audio and main pause/prev/next route back into the room.
+    if (window.__groveRoomActive && !(opts && opts.fromRoom) && typeof roomExitSession === 'function') {
+      roomExitSession(true);
+    }
     if (state.lastPlayedMeta && state.currentSong && !isSameSong(state.currentSong, song)) {
       var elapsedPrev = Math.max(0, Math.round((Date.now() - (state.lastPlayedMeta.startedAt || Date.now())) / 1000));
       if (elapsedPrev > 0 && elapsedPrev < 15 && !state.lastPlayedMeta.completed && !state.lastPlayedMeta.skipSent) {
@@ -19611,10 +19617,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   function togglePlayPause() {
     if (window.__groveRoomActive) {
+      // Main/mini/lyrics controls never open the room. Host controls the
+      // room playback; a member just pauses their local audio.
       if (roomState.data && roomState.data.room.isHost) {
         roomControl(roomState.data.room.playbackState === 'paused' ? 'resume' : 'pause');
-      } else {
-        openRoomView();
+      } else if (!audio.paused) {
+        beginPlaybackIntent(false); audio.pause(); setPlayingVisuals(false);
       }
       return;
     }
@@ -19674,7 +19682,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function playNextSong() {
     if (window.__groveRoomActive) {
       if (roomState.data && roomState.data.room.isHost) roomControl('skip');
-      else openRoomView();
       return;
     }
     if (playbackQueueRules) {
@@ -19742,7 +19749,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function playPrevSong() {
-    if (window.__groveRoomActive) { openRoomView(); return; }
+    if (window.__groveRoomActive) {
+      // No room prev; restart the local track instead of opening the room.
+      if (audio.currentTime > 3) { try { audio.currentTime = 0; } catch (e) {} }
+      return;
+    }
     if (audio.currentTime > 3) {
       var prevRestartIntent = beginPlaybackIntent(true);
       var prevRestartSong = state.currentSong;
