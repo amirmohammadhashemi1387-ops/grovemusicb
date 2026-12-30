@@ -1049,7 +1049,7 @@ async function signMiniAppUid(uid, botToken) {
 async function buildMiniAppUrl(origin, lang, userId, env, songId = null, tab = null, extraParams = null) {
   const safeLang = ['fa', 'en', 'ru', 'ar'].includes(String(lang || '')) ? lang : 'fa';
   const configuredOrigin = env && (env.APP_URL || env.WORKER_URL) ? String(env.APP_URL || env.WORKER_URL).replace(/\/+$/, '') : '';
-  let url = (configuredOrigin || origin) + '/app?v=20261231v299&lang=' + encodeURIComponent(safeLang);
+  let url = (configuredOrigin || origin) + '/app?v=20261231v302&lang=' + encodeURIComponent(safeLang);
   const cleanUid = userId != null ? String(userId).trim() : '';
   if (cleanUid && cleanUid !== 'guest') {
     url += '&uid=' + encodeURIComponent(cleanUid);
@@ -7347,10 +7347,13 @@ export function isLongBotUpdate(update) {
 // moves, and the file is sent when their turn comes.
 export function isDownloadUpdate(update) {
   if (!update) return false;
-  // Chosen inline only prompts for quality now; the quality tap
-  // (sc:q/qa/qz) is the download that queues.
+  // No quality prompt: track/GET ALL/ZIP taps and chosen inline
+  // tracks are downloads immediately. Legacy sc:q/qa/qz buttons
+  // from old messages also queue (and are upgraded to high exact).
+  const cir = update.chosen_inline_result;
+  if (cir && /^t:/.test(String(cir.result_id || ''))) return true;
   const cq = update.callback_query;
-  return !!(cq && /^sc:(q|qa|qz):/.test(String(cq.data || '')));
+  return !!(cq && /^sc:(dl|all|zip|q|qa|qz):/.test(String(cq.data || '')));
 }
 
 export function downloadQueueCapacity(env) {
@@ -7361,7 +7364,7 @@ export function downloadQueueCapacity(env) {
 export function downloadJobWeight(update) {
   const data = String(update && update.callback_query
     && update.callback_query.data || '');
-  return /^sc:(qa|qz):/.test(data) ? 2 : 1;
+  return /^sc:(all|zip|qa|qz):/.test(data) ? 2 : 1;
 }
 
 // Fair order for pending jobs: repeatedly pick the job whose user
@@ -7390,7 +7393,7 @@ async function enqueueLongUpdate(update, origin, env) {
   if (!env || !env.GROVE_JOBS || typeof env.GROVE_JOBS.newUniqueId !== 'function') return false;
   try {
     const cq = update.callback_query;
-    if (cq && /^sc:(q|qa|qz|open):/.test(String(cq.data || ''))) {
+    if (cq && /^sc:(dl|all|zip|q|qa|qz|open):/.test(String(cq.data || ''))) {
       // Stop the button spinner now; the job's own ack later is a
       // harmless duplicate. 'search'/'post' keep their specific
       // alerts inside the job (alarm fires ~immediately).

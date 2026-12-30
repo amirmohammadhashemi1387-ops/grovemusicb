@@ -91,7 +91,7 @@ const STR = {
     zip_failed: '⚠️ ساخت ZIP انجام نشد؛ GET ALL رو امتحان کن.',
     zip_too_large: '⚠️ حجم ZIP از حد تلگرام بیشتر شد؛ GET ALL رو امتحان کن.',
     open_failed: '⚠️ لیست آهنگ‌ها گرفته نشد؛ دوباره امتحان کن.',
-    room_invite_title: '🎧 ورود به روم زنده Grove', room_invite_text: name => '🎧 بیا تو روم زندهٔ Grove با هم آهنگ گوش بدیم' + (name ? '\n🏠 ' + name : ''), room_join_btn: '🎧 ورود به روم', quality_prompt: '🎧 کدوم کیفیت رو می‌خوای؟', quality_high: '🎵 کیفیت بالا', quality_normal: '⚡ عادی (سریع‌تر، ۱۲۸)', downloading_normal: '⚡ در حال دانلود نسخه عادی…',
+    room_invite_title: '🎧 ورود به روم زنده Grove', room_invite_text: name => '🎧 بیا تو روم زندهٔ Grove با هم آهنگ گوش بدیم' + (name ? '\n🏠 ' + name : ''), room_join_btn: '🎧 ورود به روم',
     error: '⚠️ خطا پیش اومد.'
   },
   en: {
@@ -139,7 +139,7 @@ const STR = {
     zip_failed: '⚠️ ZIP failed; try GET ALL.',
     zip_too_large: '⚠️ ZIP is larger than Telegram allows; try GET ALL.',
     open_failed: '⚠️ Could not load the track list; try again.',
-    room_invite_title: '🎧 Join the Grove Live Room', room_invite_text: name => '🎧 Join my Grove Live Room and let’s listen together' + (name ? '\n🏠 ' + name : ''), room_join_btn: '🎧 Join the room', quality_prompt: '🎧 Which quality do you want?', quality_high: '🎵 High quality', quality_normal: '⚡ Normal (faster, 128k)', downloading_normal: '⚡ Downloading normal version…',
+    room_invite_title: '🎧 Join the Grove Live Room', room_invite_text: name => '🎧 Join my Grove Live Room and let’s listen together' + (name ? '\n🏠 ' + name : ''), room_join_btn: '🎧 Join the room',
     error: '⚠️ Something went wrong.'
   },
   ru: {
@@ -187,7 +187,7 @@ const STR = {
     zip_failed: '⚠️ ZIP не удалось; попробуйте GET ALL.',
     zip_too_large: '⚠️ ZIP больше лимита Telegram; попробуйте GET ALL.',
     open_failed: '⚠️ Не удалось загрузить список треков; попробуйте ещё раз.',
-    quality_prompt: '🎧 Какое качество нужно?', quality_high: '🎵 Высокое качество', quality_normal: '⚡ Обычное (быстрее, 128k)', downloading_normal: '⚡ Скачиваю обычную версию…',
+    
     error: '⚠️ Что-то пошло не так.'
   },
   ar: {
@@ -235,7 +235,7 @@ const STR = {
     zip_failed: '⚠️ فشل ZIP؛ جرّب GET ALL.',
     zip_too_large: '⚠️ حجم ZIP أكبر من حد تيليغرام؛ جرّب GET ALL.',
     open_failed: '⚠️ تعذر تحميل قائمة المقاطع؛ حاول مجدداً.',
-    quality_prompt: '🎧 أي جودة تريد؟', quality_high: '🎵 جودة عالية', quality_normal: '⚡ عادية (أسرع، 128k)', downloading_normal: '⚡ جارٍ تنزيل النسخة العادية…',
+    
     error: '⚠️ حدث خطأ.'
   }
 };
@@ -1461,7 +1461,7 @@ export function createSearchChoice(deps) {
     try {
       if (!env || String(env.GROVE_PREFETCH || '1') === '0') return;
       if (!r || !r.result_id || r.downloadable === false) return;
-      const q = quality === 'normal' ? 'normal' : 'high';
+      const q = 'high'; // quality choice removed: always high exact
       const backends = backendConfig(env, 'download').backends
         .filter(b => !(backendDownUntil.get('download|' + b.url)
           > Date.now()))
@@ -1524,9 +1524,6 @@ export function createSearchChoice(deps) {
         .slice(0, topN);
       if (!cands.length) return;
       cands.forEach(({ r }) => prefetchOne(env, r, 'high'));
-      // Top popular also warms normal: the fast choice must not be
-      // the only cold path (v19).
-      if (cands.length) prefetchOne(env, cands[0].r, 'normal');
     } catch (e) { /* warming only */ }
   }
 
@@ -2240,7 +2237,7 @@ export function createSearchChoice(deps) {
     // v6: older caches could serve a remix also_available file (same cover)
     // or a lyric-less file forever; both orphaned. also_available
     // hits must match title/artist/tags/duration/ISRC, not just cover.
-    const quality = o.quality === 'normal' ? 'normal' : 'high';
+    const quality = 'high'; // always high exact; legacy normal upgraded
     const cacheKeys = fileCacheKeys(snapshot, quality);
     const cacheT0 = Date.now();
     const cachedHits = await Promise.all(cacheKeys.map(k =>
@@ -2310,7 +2307,7 @@ export function createSearchChoice(deps) {
     // download succeeds and before the audio upload, so a 409/failure
     // still sends no card and no file, exactly as before.
     const statusP = quiet ? Promise.resolve()
-      : tgApi('sendMessage', { chat_id: chatId, text: quality === 'normal' ? (L.downloading_normal || L.downloading) : L.downloading }, env)
+      : tgApi('sendMessage', { chat_id: chatId, text: L.downloading }, env)
           .catch(() => {});
     const coverP = fetchCover(snapshot.cover_url);
     const prepP = o.prepare
@@ -2320,7 +2317,8 @@ export function createSearchChoice(deps) {
     delete slim.match_reasons; delete slim.popularity; delete slim.score;
     if (Array.isArray(slim.also_available))
       slim.also_available = slim.also_available.slice(0, 5);
-    const payload = { result_id: snapshot.result_id, snapshot: slim, quality };
+    slim.exact_required = true;
+    const payload = { result_id: snapshot.result_id, snapshot: slim, quality, exact_required: true };
     const backendT0 = Date.now();
     // Direct Telegram fetch: backend keeps the verified file and
     // returns a one-time URL; Telegram downloads it itself (<=20MB
@@ -2658,7 +2656,7 @@ export function createSearchChoice(deps) {
       catch (e) { appUrl = ''; }
     }
     if (!appUrl && env && env.APP_URL) {
-      appUrl = String(env.APP_URL).replace(/\/+$/, '') + '/app?v=20261231v299&lang='
+      appUrl = String(env.APP_URL).replace(/\/+$/, '') + '/app?v=20261231v302&lang='
         + encodeURIComponent(lang) + (songId ? '&song=' + songId : '');
     }
     return appUrl;
@@ -2769,7 +2767,7 @@ export function createSearchChoice(deps) {
     let prepared = null;
     let indexPending = null;
     const deferIndex = !!(hookOpts && hookOpts.deferIndex);
-    const skipIndex = !!(hookOpts && hookOpts.quality === 'normal');
+    const skipIndex = false; // high exact downloads are indexed
     const runIndex = async (fileId) => {
       if (skipIndex) return; // 128k file must not enter the library
       const idxT0 = Date.now();
@@ -2927,7 +2925,7 @@ export function createSearchChoice(deps) {
     };
   }
   async function doDownload(cq, resultsId, index, env, origin, opts) {
-    const quality = opts && opts.quality === 'normal' ? 'normal' : 'high';
+    const quality = 'high';
     const loaded = await loadResultsSession(cq, resultsId, env,
       opts && opts.knownLang);
     if (!loaded) return;
@@ -2993,7 +2991,7 @@ export function createSearchChoice(deps) {
     // into a duplicate audio player (Lyc): it is deleted when its
     // chat/message id is available, otherwise edited to a minimal
     // ✅, and left as-is only if both fail.
-    const statusP = editInlineText(label + '\n' + (quality === 'normal' ? (L.downloading_normal || L.downloading) : L.downloading), downloadingKb(loaded.lang));
+    const statusP = editInlineText(label + '\n' + L.downloading, downloadingKb(loaded.lang));
     const hooks = cardHooks(cq.from.id, cq.from.id, snapshot, loaded.lang,
       env, origin, resultsId, undefined, { deferIndex: true, quality });
     let res;
@@ -3234,66 +3232,15 @@ export function createSearchChoice(deps) {
   }
   async function doGetAll(cq, resultsId, env, knownLang, quality) {
     return withDownloadingButton(cq, env, knownLang,
-      () => doGetAllInner(cq, resultsId, env, knownLang, quality));
+      () => doGetAllInner(cq, resultsId, env, knownLang, 'high'));
   }
   async function doZip(cq, resultsId, env, knownLang, quality) {
     return withDownloadingButton(cq, env, knownLang,
-      () => doZipInner(cq, resultsId, env, knownLang, quality));
+      () => doZipInner(cq, resultsId, env, knownLang, 'high'));
   }
 
-  // Quality choice (Lyc, 2026-12-29): tapping a track / GET ALL /
-  // ZIP first asks High (current exact best-audio MP3) or Normal
-  // (same exact recording, ~128k, faster). Asked every time, never
-  // remembered. kind: 'dl' (one track), 'all', 'zip'.
-  function qualityKeyboard(kind, resultsId, index, lang) {
-    const L = str(lang);
-    const cb = q => kind === 'dl'
-      ? 'sc:q:' + q + ':' + resultsId + ':' + index
-      : 'sc:q' + (kind === 'all' ? 'a' : 'z') + ':' + q + ':' + resultsId;
-    return [[
-      btn(L.quality_high, { callback_data: cb('h') }, 'primary'),
-      btn(L.quality_normal, { callback_data: cb('n') }, 'success')
-    ]];
-  }
-  async function askQuality(cq, kind, resultsId, index, env, knownLang) {
-    const loaded = await loadResultsSession(cq, resultsId, env, knownLang);
-    if (!loaded) return;
-    const L = str(loaded.lang);
-    const snap = kind === 'dl' ? (loaded.session.results || [])[index] : null;
-    if (kind === 'dl' && (!snap || !snap.result_id)) {
-      if (cq.inline_message_id) {
-        await tgApi('editMessageText', {
-          inline_message_id: cq.inline_message_id, text: L.expired,
-          reply_markup: { inline_keyboard: [] }
-        }, env).catch(() => {});
-      } else {
-        await tgApi('sendMessage', { chat_id: loaded.chatId, text: L.expired }, env).catch(() => {});
-      }
-      return;
-    }
-    // Speculative normal prefetch (v19): the user is about to pick
-    // a quality; warming the 128k file now hides most of the cold
-    // download behind their tap. Bounded/deduped in prefetchOne;
-    // a high pick simply leaves a harmless warm normal cache.
-    if (snap) prefetchOne(env, snap, 'normal');
-    const label = snap
-      ? '🎵 <b>' + escapeHtml([snap.artist, snap.title].filter(Boolean).join(' - ') || '🎵') + '</b>\n'
-      : '';
-    const kb = { inline_keyboard: qualityKeyboard(kind, resultsId, index, loaded.lang) };
-    if (cq.inline_message_id) {
-      try {
-        await tgApi('editMessageText', {
-          inline_message_id: cq.inline_message_id,
-          text: label + L.quality_prompt, parse_mode: 'HTML', reply_markup: kb
-        }, env);
-        return;
-      } catch (e) { /* fall through to private prompt */ }
-    }
-    await tgApi('sendMessage', {
-      chat_id: cq.from.id, text: label + L.quality_prompt,
-      parse_mode: 'HTML', reply_markup: kb
-    }, env).catch(() => {});
-  }
+  // Quality choice removed (Lyc, 2026-12-31): every download
+  // starts immediately as high-quality exact MP3.
 
   // BACK: return to the 2x2 search menu for the original query.
   async function doBack(cq, resultsId, env, knownLang) {
@@ -4024,10 +3971,8 @@ export function createSearchChoice(deps) {
               .catch(() => null);
           }
         }
-        // Ask quality before any file is sent (Lyc); the prompt
-        // buttons carry the download from here.
-        await askQuality(cq, 'dl', parts[1], Number(parts[2]), env,
-          probedLang);
+        await doDownload(cq, parts[1], Number(parts[2]), env, origin,
+          { knownLang: probedLang, quality: 'high' });
         return;
       }
       if (parts[0] === 'c' && CATALOG[parts[1]] && parts[2]) {
@@ -4182,15 +4127,16 @@ export function createSearchChoice(deps) {
       }
 
       if (action === 'all' || action === 'zip') {
-        const ackP = ack();
-        await askQuality(cq, action, parts[2] || '', 0, env, langP);
+        const ackP = ack('⬇️');
+        if (action === 'all') await doGetAll(cq, parts[2] || '', env, langP, 'high');
+        else await doZip(cq, parts[2] || '', env, langP, 'high');
         await ackP;
         return true;
       }
 
       if (action === 'qa' || action === 'qz') {
         const ackP = ack('⬇️');
-        const quality = parts[2] === 'n' ? 'normal' : 'high';
+        const quality = 'high'; // legacy quality buttons upgraded
         if (action === 'qa') await doGetAll(cq, parts[3] || '', env, langP, quality);
         else await doZip(cq, parts[3] || '', env, langP, quality);
         await ackP;
@@ -4205,8 +4151,9 @@ export function createSearchChoice(deps) {
       }
 
       if (action === 'dl') {
-        const ackP = ack();
-        await askQuality(cq, 'dl', parts[2] || '', Number(parts[3]), env, langP);
+        const ackP = ack('⬇️');
+        await doDownload(cq, parts[2] || '', Number(parts[3]), env, origin,
+          { knownLang: langP, quality: 'high' });
         await ackP;
         return true;
       }
@@ -4214,7 +4161,7 @@ export function createSearchChoice(deps) {
       if (action === 'q') {
         const ackP = ack('⬇️');
         await doDownload(cq, parts[3] || '', Number(parts[4]), env, origin,
-          { knownLang: langP, quality: parts[2] === 'n' ? 'normal' : 'high' });
+          { knownLang: langP, quality: 'high' });
         await ackP;
         return true;
       }
@@ -4237,7 +4184,7 @@ export function createSearchChoice(deps) {
   // Repeat taps of the same action while it runs are acked and
   // ignored (no duplicate file). ctx is accepted for call-site
   // compatibility and deliberately unused for long work.
-  const LONG_ACTIONS = { q: '⬇️', qa: '⬇️', qz: '🗜', open: '', search: null };
+  const LONG_ACTIONS = { dl: '⬇️', all: '⬇️', zip: '🗜', q: '⬇️', qa: '⬇️', qz: '🗜', open: '', search: null };
   async function handleCallback(cq, origin, env, ctx) {
     const action = String((cq && cq.data) || '').split(':')[1];
     if (!(action in LONG_ACTIONS)) return handleCallbackInner(cq, origin, env);

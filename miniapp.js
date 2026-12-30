@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v301"';
+    const shellEtag = '"grove-shell-20261231v302"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -12579,7 +12579,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v301';
+      var base = '/app/app.js?v=20261231v302';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13831,7 +13831,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function kbDiagText() {
     var D = window.__groveKbDiag;
     var head = {
-      app: 'grove-kb-diag v301', at: new Date().toISOString(),
+      app: 'grove-kb-diag v302', at: new Date().toISOString(),
       ua: navigator.userAgent || '',
       platform: (typeof TG !== 'undefined' && TG && TG.platform) || '',
       tgVersion: (typeof TG !== 'undefined' && TG && TG.version) || '',
@@ -14510,7 +14510,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       lyricsFullscreen: 'Fullscreen Lyrics', guideTitle: 'App Guide', guideSkip: 'Skip', guideNext: 'Next', guideDone: 'Got it',
       guideSlides: [
         { title: 'Search five sources', desc: 'Search a song, artist, album or playlist in Persian, Finglish or other languages.', points: ['Spotify, YouTube Music, SoundCloud, Deezer and iTunes', 'The exact selected version is sent; a remix or live cut never replaces the original', 'Open albums, artists and playlists separately, or get all tracks'] },
-        { title: 'High quality or normal-fast', desc: 'Choose before the file is sent; both options are the same song and version.', points: ['High: best available audio as MP3 with cover and tags', 'Normal: a lighter file around 128 kbps for faster delivery', 'Lyrics are embedded only when confidently found'] },
+        { title: 'High-quality exact download', desc: 'Downloads start immediately with the exact displayed song and version.', points: ['Best available audio as MP3 with cover and tags', 'No quality prompt and no substitute version', 'Lyrics are embedded only when confidently found'] },
         { title: 'Recognition & inline search', desc: 'Send audio, a voice note or a video to the bot to identify the song.', points: ['Fast for quicker results; Exact for versions such as slowed or sped-up', 'Search in any chat with @grovemusicbot', 'Use .trk songs, .alb albums, .ply playlists and .art artists'] },
         { title: 'Live Room with friends', desc: 'Create a room, share or copy its link, and listen together in sync.', points: ['Separate Player, Queue, Chat and People pages', 'Chat starts off; the owner or an admin can enable it', 'Scroll the song picker without searching to load more tracks'] },
         { title: 'Player, lyrics & queue', desc: 'The main player has cover art, synced lyrics and full controls.', points: ['Synced lyrics and subtitle translation when lyrics exist', 'Playback queue, play next, radio, sleep timer and speed', 'Downloads queue only when real parallel capacity is full'] },
