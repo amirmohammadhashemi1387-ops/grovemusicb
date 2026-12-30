@@ -4353,7 +4353,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v227"';
+    const shellEtag = '"grove-shell-20261230v228"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12180,7 +12180,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v227';
+      var base = '/app/app.js?v=20261230v228';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -30540,6 +30540,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             roomState.requestPending = true;
             joinBtn.textContent = t('roomRequestSent');
             showToast(t('roomRequestSent'), '📩');
+            // Close the request sheet and go back to the mini-app home.
+            var reqGate = roomEl('roomJoinGate');
+            if (reqGate) reqGate.classList.remove('open');
+            roomState.requestToken = '';
+            roomState.joinPending = null;
+            closeRoomView();
+            try { switchTab('tabLibrary'); } catch (eHome) {}
+            try { window.scrollTo(0, 0); } catch (eScroll) {}
           } else {
             joinBtn.disabled = false;
             showToast(roomErrorText(data && data.error), '⚠️');
