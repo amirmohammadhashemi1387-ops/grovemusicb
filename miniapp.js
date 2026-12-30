@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v263"';
+    const shellEtag = '"grove-shell-20261230v264"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11083,6 +11083,9 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-chat-page{animation:roomChatPageEnter .24s cubic-bezier(.22,1,.36,1) both}
     @keyframes roomChatPageEnter{from{opacity:.35;transform:translate3d(0,6px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
     @media (prefers-reduced-motion:reduce){.room-chat-msg.msg-enter,.room-chat-reply-bar,.room-chat-page{animation:none}.room-chat-msg.swipe-back{transition:none}}
+    /* v264 chat bubbles/composer never squash when keyboard shrinks list. */
+    .room-chat-msg{flex:none}
+    .room-chat-composer{flex:none}
     .lyrics-line-sub.sub-enter{animation:lyricSubReveal .5s cubic-bezier(.22,1,.36,1)}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -12382,7 +12385,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v263';
+      var base = '/app/app.js?v=20261230v264';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13653,11 +13656,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (!chatFocused && vvH) window.__groveStableH = Math.max(tgStable || 0, vvH);
         var baseline = Math.max(window.__groveStableH || 0, tgStable || 0, vvH || 0);
         var kb = baseline && vvH ? Math.max(0, Math.round(baseline - vvH)) : 0;
+        var kbFallback = false;
         if (kb < 24) kb = 0;
         if (chatFocused) {
           if (!window.__groveKbFocusAt) window.__groveKbFocusAt = Date.now();
           if (kb === 0) {
             if (Date.now() - window.__groveKbFocusAt > 350) {
+              kbFallback = true;
               kb = Math.round(Math.max(260, Math.min(380, baseline * 0.40)));
               vvH = Math.max(240, baseline - kb);
             } else if (!window.__groveKbTimer) {
@@ -13695,7 +13700,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             }
           }
         };
-        if (!chatView0 || reduceMotion || !prevVvh || Math.abs(targetVvh - prevVvh) < 24) {
+        if (!chatView0 || reduceMotion || !prevVvh || !kbFallback || Math.abs(targetVvh - prevVvh) < 24) {
           if (window.__groveKbAnim) { cancelAnimationFrame(window.__groveKbAnim); window.__groveKbAnim = 0; }
           window.__groveKbTarget = targetVvh;
           applyKbFrame(targetKb, targetVvh);
@@ -13705,7 +13710,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           var fromKb = prevKb, fromVvh = prevVvh, animStart = 0;
           var stepKb = function (ts) {
             if (!animStart) animStart = ts;
-            var t = Math.min(1, (ts - animStart) / 280);
+            var t = Math.min(1, (ts - animStart) / 220);
             var e = 1 - Math.pow(1 - t, 3);
             applyKbFrame(fromKb + (targetKb - fromKb) * e, fromVvh + (targetVvh - fromVvh) * e);
             if (t < 1 && window.__groveKbTarget === targetVvh) window.__groveKbAnim = requestAnimationFrame(stepKb);
@@ -31339,7 +31344,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           swipeRaf = 0;
           // Rubber-band past the cap so the drag feels elastic, not stuck.
           var raw = pendingDx * 1.7;
-          var capped = Math.sign(raw) * (Math.abs(raw) <= 56 ? Math.abs(raw) : 56 + (Math.abs(raw) - 56) * 0.28);
+          var capped = Math.sign(raw) * (Math.abs(raw) <= 96 ? Math.abs(raw) : 96 + (Math.abs(raw) - 96) * 0.32);
           msgEl.style.transform = 'translate3d(' + capped + 'px,0,0)';
           if (icon) icon.style.opacity = String(Math.min(1, Math.abs(pendingDx) / 8));
         });
