@@ -8076,7 +8076,7 @@ export function buildMiniAppHTML() {
 <html lang="fa" dir="ltr">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Grove Music</title>
   <meta name="theme-color" content="#0e0a18">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -12554,7 +12554,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v292';
+      var base = '/app/app.js?v=20261231v293';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13804,112 +13804,69 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var vkH = window.__groveVkH || 0;
         if (vkH > 24) { kb = Math.max(kb, Math.round(vkH)); window.__groveKbMeasured = true; }
         if (kb > 24 && chatFocused) window.__groveKbMeasured = true;
-        var kbFallback = false;
         if (kb < 24) kb = 0;
-        if (chatFocused) {
-          if (!window.__groveKbFocusAt) window.__groveKbFocusAt = Date.now();
-          if (kb === 0 && window.__groveKbMode !== 'native' && !window.__groveKbMeasured) {
-            // v288: fallback estimate ONLY when no measured signal
-            // arrived within 120ms of focus. Applying the full
-            // estimate at the focus edge made the composer jump up
-            // before the keyboard itself started moving (detached).
-            kbFallback = true;
-            var cachedKb = window.__groveKbH || 0;
-            try { cachedKb = cachedKb || Number(localStorage.getItem('groveKbH')) || 0; } catch (eCk) {}
-            kb = Math.round(cachedKb >= 200 && cachedKb <= 500 ? cachedKb : Math.max(260, Math.min(380, baseline * 0.40)));
-            vvH = Math.max(240, baseline - kb);
-          }
-        } else {
-          window.__groveKbFocusAt = 0;
-          if (window.__groveKbTimer) { clearTimeout(window.__groveKbTimer); window.__groveKbTimer = null; }
-        }
-        // v267 exact inset: the room is 100dvh tall. If the layout
-        // viewport already shrank for the keyboard (innerHeight below
-        // baseline), that shrink IS the keyboard space — padding must
-        // not add it a second time. Only the un-resized remainder
-        // (overlay keyboard, incl. the fallback estimate) needs pad.
-        if (kb > 0 && !kbFallback) { window.__groveKbMode = (baseline - (innerH || baseline)) > 24 ? 'native' : 'overlay'; window.__groveKbH = kb; try { localStorage.setItem('groveKbH', String(kb)); } catch (eSk) {} }
+        var nowKbAnim = Date.now();
         var layoutShrink = baseline ? Math.max(0, baseline - (innerH || baseline)) : 0;
-        var kbPad = Math.max(0, Math.min(kb, kb - layoutShrink));
-        // v275 exact close fix: overlay pad exists ONLY while the chat
-        // input is focused. After blur the keyboard is closing/closed,
-        // so pad is unconditionally 0 — TG.viewportHeight/visualViewport
-        // can stay stale-small long after close, and the old 700ms
-        // closing window let a late resize event re-apply the pad with
-        // no further event to clear it: composer stuck mid-screen with
-        // a huge empty area below and messages never returning to the
-        // bottom. Native inset:0 expansion carries the column down.
-        if (!chatFocused) {
-          // v288: during the first 700ms after blur, follow the
-          // MEASURED shrinking inset frame-by-frame so the composer
-          // rides down attached to the closing keyboard (forcing 0
-          // at blur made it drop ahead of the keyboard). After that
-          // window force 0 so a stale-small viewport signal can
-          // never pin the composer mid-screen (v275).
-          var kbClosing = window.__groveKbBlurAt && Date.now() - window.__groveKbBlurAt < 700 && kb > 0;
-          if (!kbClosing) {
-            kb = 0; kbPad = 0; kbFallback = false;
-            if (baseline) vvH = baseline;
-          }
+        var rootEl = document.documentElement;
+        var prevKbPad = Number(rootEl.style.getPropertyValue('--grove-kb-pad').replace('px','')) || 0;
+        var prevVvh = Number(rootEl.style.getPropertyValue('--grove-vvh').replace('px','')) || 0;
+        if (prevKbPad === 0) { try { var compEl = document.querySelector('.room-chat-composer'); if (compEl) window.__groveSafeBottomPx = Math.max(0, (parseFloat(getComputedStyle(compEl).marginBottom) || 8) - 8); } catch (eSafe) {} }
+        // v293 ROOT FIX (external review agreed): ONE mechanism only.
+        // A single deterministic animation drives the TOTAL keyboard
+        // inset from the focus/blur edge, matching the Android IME
+        // curve. --grove-kb-pad is only the remainder the native
+        // WebView resize has not already provided, recomputed each
+        // frame: pad = total - layoutShrink - safeBottom. Measured
+        // viewport signals NEVER retarget the animation mid-flight
+        // (their late, jumpy arrival is what detached the composer
+        // in v279-v291); they only update the cached height and, once
+        // settled, trigger one short correction if the real height
+        // differs. Composer bottom offset therefore follows exactly
+        // one curve on open and close, attached to the keyboard.
+        var estKb = window.__groveKbH || 0;
+        try { estKb = estKb || Number(localStorage.getItem('groveKbH')) || 0; } catch (eCk) {}
+        if (!(estKb >= 200 && estKb <= 500)) estKb = Math.round(Math.max(260, Math.min(380, (baseline || 700) * 0.40)));
+        if (chatFocused && kb > 24 && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt > 350) {
+          window.__groveKbH = kb; try { localStorage.setItem('groveKbH', String(kb)); } catch (eSk) {}
         }
         var wasKbFocused = !!window.__groveKbWasFocused;
         window.__groveKbWasFocused = chatFocused;
-        // v263 ease keyboard/viewport changes instead of snapping the
-        // whole chat column (fallback overlay inset especially). The
-        // composer stays in normal flow inside the column, so easing
-        // --grove-vvh moves composer+messages together with no ghost.
-        // Retargetable: a new viewport event mid-flight continues from
-        // the current eased value. Small deltas / reduced motion snap.
-        var rootEl = document.documentElement;
-        var prevKb = Number(rootEl.style.getPropertyValue('--grove-kb').replace('px','')) || 0;
-        var prevKbPad = Number(rootEl.style.getPropertyValue('--grove-kb-pad').replace('px','')) || 0;
-        var prevVvh = Number(rootEl.style.getPropertyValue('--grove-vvh').replace('px','')) || 0;
-        var targetKb = kb, targetKbPad = kbPad, targetVvh = vvH ? Math.floor(vvH) : prevVvh;
-        // v280: composer margin already includes safe-bottom+8px, but
-        // with the keyboard up the nav-bar safe area is behind the
-        // keyboard, so that safe part became a visible gap above the
-        // keyboard. Subtract the cached safe-bottom px from the pad so
-        // the composer sits exactly 8px above the keyboard top.
-        if (prevKbPad === 0) { try { var compEl = document.querySelector('.room-chat-composer'); if (compEl) window.__groveSafeBottomPx = Math.max(0, (parseFloat(getComputedStyle(compEl).marginBottom) || 8) - 8); } catch (eSafe) {} }
-        if (targetKbPad > 0) targetKbPad = Math.max(0, targetKbPad - (window.__groveSafeBottomPx || 0));
-        // v285 deterministic pad animation from the focus/blur edge.
-        // One eased value, never retargeted by a CSS transition: open
-        // rides up with the keyboard, close rides down with it, and
-        // the composer has exactly one position per frame (no ghost
-        // duplicate, no overlap trail over the messages). Desired pad
-        // already subtracts native layout shrink, so on native-resize
-        // keyboards pad eases to ~0 while inset:0 carries the column.
-        var nowKbAnim = Date.now();
-        if (!chatFocused && wasKbFocused) window.__groveKbBlurAt = nowKbAnim;
-        // v288: NO guessed easing when a measured viewport signal
-        // exists — the pad is applied synchronously each frame from
-        // visualViewport/TG signals, which already animate with the
-        // real keyboard. Easing toward a moving target (v285) is
-        // what made the composer trail/detach. Easing remains only
-        // for the no-signal fallback estimate and its close.
-        if (kbFallback && !window.__groveKbAnim) window.__groveKbAnim = { start: window.__groveKbFocusAt || nowKbAnim, from: prevKbPad, delay: 40 };
-        if (!window.__groveKbAnim && prevKbPad > 0 && (!chatFocused && wasKbFocused || targetKbPad === 0 && chatFocused && window.__groveKbMeasured && kb === 0)) window.__groveKbAnim = { start: nowKbAnim, from: prevKbPad, delay: 0 };
-        // v291: measured signal arriving mid-animation must NOT cancel
-        // the animation (that snapped the composer to full height ahead
-        // of the keyboard). Keep start/duration, only the endpoint
-        // (targetKbPad, already measured) changes.
-        if (!chatFocused && window.__groveKbAnim && targetKbPad > 0) targetKbPad = 0; // closing: ignore late measured inset, ride down to 0
-        if (window.__groveKbAnim && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
-          var kbAnimP = (nowKbAnim - window.__groveKbAnim.start - (window.__groveKbAnim.delay || 0)) / 250;
-          if (kbAnimP < 1) {
-            var kbAnimE = 1 - Math.pow(1 - Math.max(0, kbAnimP), 3);
-            targetKbPad = window.__groveKbAnim.from + (targetKbPad - window.__groveKbAnim.from) * kbAnimE;
-          } else {
-            window.__groveKbAnim = null;
-          }
-        }
-        // v280: freeze the pad target during the first 350ms of opening.
-        // Measured kb arriving mid-animation retargeted the CSS
-        // transition every frame, so the composer trailed the keyboard
-        // with a long ease-out tail instead of riding attached to it.
-        var chatView0 = document.querySelector('.room-view.room-chat-open.open');
+        if (chatFocused && !window.__groveKbFocusAt) window.__groveKbFocusAt = nowKbAnim;
+        if (!chatFocused) window.__groveKbFocusAt = 0;
+        var curTotal = window.__groveKbTotal || 0;
         var reduceMotion = false;
         try { reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (eRm) {}
+        var startKbAnim = function (to, dur, delay) {
+          if (reduceMotion || Math.abs(to - curTotal) < 2) { window.__groveKbAnim = null; window.__groveKbTotal = to; curTotal = to; return; }
+          window.__groveKbAnim = { start: nowKbAnim, from: curTotal, to: to, dur: dur, delay: delay || 0 };
+        };
+        if (chatFocused && !wasKbFocused) startKbAnim(kb > 24 ? kb : estKb, 280, 30);
+        else if (!chatFocused && wasKbFocused) { window.__groveKbBlurAt = nowKbAnim; startKbAnim(0, 250, 0); }
+        else if (chatFocused && !window.__groveKbAnim && curTotal === 0) startKbAnim(estKb, 280, 30);
+        if (window.__groveKbAnim) {
+          var a = window.__groveKbAnim;
+          var pr = (nowKbAnim - a.start - a.delay) / a.dur;
+          if (pr >= 1) { curTotal = a.to; window.__groveKbAnim = null; }
+          else if (pr <= 0) { curTotal = a.from; }
+          else {
+            // cubic-bezier(.2,0,0,1): Android IME decelerate curve
+            var lo = 0, hi = 1, tt = pr;
+            for (var bi = 0; bi < 12; bi++) { tt = (lo + hi) / 2; var bx = 3 * (1 - tt) * (1 - tt) * tt * 0.2 + tt * tt * tt; if (bx < pr) lo = tt; else hi = tt; }
+            var eased = 3 * (1 - tt) * tt * tt + tt * tt * tt;
+            curTotal = a.from + (a.to - a.from) * eased;
+          }
+          window.__groveKbTotal = curTotal;
+        } else if (chatFocused && kb > 24 && Math.abs(kb - curTotal) > 10 && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt > 400) {
+          startKbAnim(kb, 140, 0);
+          curTotal = window.__groveKbTotal || curTotal;
+        } else if (!chatFocused && curTotal !== 0 && !window.__groveKbAnim) {
+          curTotal = 0; window.__groveKbTotal = 0;
+        }
+        var targetKb = Math.round(curTotal);
+        var targetKbPad = Math.max(0, curTotal - layoutShrink - (window.__groveSafeBottomPx || 0));
+        if (curTotal === 0) targetKbPad = 0;
+        var targetVvh = baseline ? Math.max(240, Math.round(baseline - curTotal)) : prevVvh;
+        var chatView0 = document.querySelector('.room-view.room-chat-open.open');
         var applyKbFrame = function (kbNow, vvhNow, kbPadNow) {
           rootEl.style.setProperty('--grove-kb', kbNow.toFixed(2) + 'px');
           rootEl.style.setProperty('--grove-kb-pad', (kbPadNow || 0).toFixed(2) + 'px');
@@ -13932,18 +13889,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             }
           }
         };
-        // v271: apply inset synchronously, 1:1 with native keyboard
-        // resize. Exponential JS easing (v263-v270) lagged behind the
-        // WebView's own dvh animation, causing squash/overlap/ghosting
-        // on open and close. Only overlay-fallback gets CSS transition.
-        // v275: apply pad synchronously; native-resize keyboards keep
-        // pad at 0 (inset:0 follows them 1:1), overlay pad animates
-        // via the CSS padding-bottom transition on the room.
         window.__groveKbGoal = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
         window.__groveKbCur = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
-        if (chatView0) { chatView0.classList.toggle('kb-anim', !!kbFallback || (!!window.__groveKbWasFallback && targetKbPad === 0 && prevKbPad > 0)); chatView0.classList.toggle('kb-open', targetKbPad > 0); }
-        window.__groveKbWasFallback = !!kbFallback;
+        if (chatView0) { chatView0.classList.remove('kb-anim'); chatView0.classList.toggle('kb-open', targetKbPad > 0); }
         applyKbFrame(targetKb, targetVvh, targetKbPad);
+        if (window.__groveKbAnim && !window.__groveKbAnimRaf) { window.__groveKbAnimRaf = true; requestAnimationFrame(function () { window.__groveKbAnimRaf = false; syncVisualViewportVars(); }); }
       } catch (eKb) {}
       if (window.scrollX) window.scrollTo(0, window.scrollY || 0);
       if (document.documentElement.scrollLeft) document.documentElement.scrollLeft = 0;
@@ -13985,7 +13935,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   window.addEventListener('resize', reanchorFixedChrome, { passive: true });
   function groveKbFrameSync(until) { if (window.__groveKbRaf) cancelAnimationFrame(window.__groveKbRaf); var step = function () { syncVisualViewportVars(); if (Date.now() < until) window.__groveKbRaf = requestAnimationFrame(step); }; window.__groveKbRaf = requestAnimationFrame(step); }
   try { if (navigator.virtualKeyboard && /Android/i.test(navigator.userAgent || '')) { /* v291: do NOT set overlaysContent=true -- in Telegram WebView it disables native viewport resize while geometrychange may never fire, detaching the composer. Listener only. */ navigator.virtualKeyboard.addEventListener('geometrychange', function (e) { try { window.__groveVkH = (e.target && e.target.boundingRect && e.target.boundingRect.height) || 0; } catch (eVk) { window.__groveVkH = 0; } syncVisualViewportVars(); }); } } catch (eVkBoot) {}
-  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbFocusAt = Date.now(); window.__groveKbMeasured = false; window.__groveKbAnim = null; syncVisualViewportVars(); groveKbFrameSync(Date.now() + 900); } }, true);
+  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbFocusAt = Date.now(); window.__groveKbMeasured = false; syncVisualViewportVars(); groveKbFrameSync(Date.now() + 900); } }, true);
   document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'roomChatInput') { syncVisualViewportVars(); groveKbFrameSync(Date.now() + 700); setTimeout(syncVisualViewportVars, 60); setTimeout(syncVisualViewportVars, 350); setTimeout(function () { syncVisualViewportVars(); try { var cl = document.getElementById('roomChatList'); if (cl && window.__groveKbPinChat !== false) cl.scrollTop = cl.scrollHeight; window.__groveKbPinChat = undefined; } catch (ePin) {} }, 800); } }, true);
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', syncVisualViewportVars, { passive: true });
