@@ -1413,7 +1413,7 @@ export function createSearchChoice(deps) {
   // copy with same cover) or a lyric-less file forever. Entries are
   // JSON {file_id, lyrics, ts}; lyric-less entries expire in 30m so a
   // transient lyrics-lookup failure is retried, not locked in.
-  const FILE_CACHE_PREFIX = 'sc_cache_v6_';
+  const FILE_CACHE_PREFIX = 'sc_cache_v7_';
   const FILE_CACHE_NO_LYRICS_TTL_MS = 30 * 60 * 1000;
   function parseFileCache(raw) {
     if (!raw) return null;
@@ -1448,10 +1448,11 @@ export function createSearchChoice(deps) {
     // High keeps the existing v6 keys; normal is a different file
     // (128k) and must never serve/be served as high, or vice versa.
     const suffix = quality === 'normal' ? '_normal' : '';
-    return [FILE_CACHE_PREFIX + hashKey(snap.result_id) + suffix,
+    const coverKey = hashKey(upgradeCoverUrl(snap.cover_url || ''));
+    return [FILE_CACHE_PREFIX + hashKey(snap.result_id) + '_' + coverKey + suffix,
       ...(Array.isArray(snap.also_available)
         ? snap.also_available.filter(c => copyMatchesSnapshot(snap, c))
-          .map(c => FILE_CACHE_PREFIX + hashKey(c.result_id) + suffix) : [])];
+          .map(c => FILE_CACHE_PREFIX + hashKey(c.result_id) + '_' + coverKey + suffix) : [])];
   }
   const prefetchSeen = new Map();
   // Speculative warming for ONE track+quality on the first two
