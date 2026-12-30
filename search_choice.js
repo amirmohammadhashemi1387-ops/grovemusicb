@@ -1499,8 +1499,8 @@ export function createSearchChoice(deps) {
     const rows = [];
     const primary = primaryButton(draftId, isAdmin, kind, lang);
     if (primary) rows.push([primary]);
+    // Recognition is exact-only (Lyc): no Fast download type.
     rows.push([
-      btn(L.search_fast, { callback_data: 'sc:search:' + draftId }, 'success'),
       btn(L.search_exact, { callback_data: 'sc:exact:' + draftId }, 'primary')
     ]);
     if (withMiniApp) {
@@ -1512,7 +1512,7 @@ export function createSearchChoice(deps) {
 
   // ---- Intercept: audio/video -------------------------------------------
   // Admin: post/search choice buttons («این قابلیت فقط برای ادمینه»).
-  // Non-admin member: Fast/Exact choice buttons, no post question
+  // Non-admin member: Exact-only button, no post question
   // («کاربر ها هم میتونن با فرستادن ویدیو یا موسیقی اون رو دریافت
   // کنن، فقط ازشون سوال نمیشه» — سوال پست پرسیده نمی‌شه).
   // Non-member: force-join.
@@ -1638,7 +1638,7 @@ export function createSearchChoice(deps) {
         status: 'pending'
       };
       await settingSet(env, 'sc_draft_' + draftId, JSON.stringify(draft));
-      // Non-admin also chooses Fast / Exact (no post question).
+      // Non-admin gets Exact only (no post question, no Fast).
       await tgApi('sendMessage', {
         chat_id: m.chat.id,
         text: kind === 'video' ? str(draft.lang).got_video : str(draft.lang).got_audio,
@@ -1710,14 +1710,15 @@ export function createSearchChoice(deps) {
       parse_mode: 'HTML',
       // No dead retry buttons when the draft expired / was claimed.
       reply_markup: resetOk ? { inline_keyboard: [[
-        btn(L.search_fast, { callback_data: 'sc:search:' + draftId }, 'success'),
         btn(L.search_exact, { callback_data: 'sc:exact:' + draftId }, 'primary')
       ]] } : undefined
     }, env);
   }
 
   async function doSearch(draft, draftId, origin, env, knownLang, mode) {
-    mode = (mode === 'exact' || mode === 'both') ? mode : 'fast';
+    // Exact-only recognition/download: legacy Fast/Both callbacks
+    // are treated as Exact, never as a fast download.
+    mode = 'exact';
     const chatId = draft.chatId;
     const lang = await langOf(chatId, env, draft.lang, knownLang);
     const L = str(lang);
@@ -3838,7 +3839,7 @@ export function createSearchChoice(deps) {
           if (sendForceJoin) await sendForceJoin((cq.message && cq.message.chat && cq.message.chat.id) || cq.from.id, env);
           return true;
         }
-        const thisMode = action === 'exact' ? 'exact' : 'fast';
+        const thisMode = 'exact'; // legacy sc:search = exact-only
         const otherModeStarted = loaded && Array.isArray(loaded.draft.modes_started)
           && loaded.draft.modes_started.length && !loaded.draft.modes_started.includes(thisMode);
         if ((action === 'search' || action === 'exact') && !isAdminUser(cq.from.id) && !otherModeStarted) {
@@ -3867,7 +3868,7 @@ export function createSearchChoice(deps) {
         if (action === 'mini') {
           await doPost(Object.assign({}, claimed, { isAdmin: false }), origin, env);
         } else if (action === 'post') await doPost(claimed, origin, env);
-        else await doSearch(claimed, draftId, origin, env, probedLang, action === 'exact' ? 'exact' : 'fast');
+        else await doSearch(claimed, draftId, origin, env, probedLang, 'exact');
         return true;
       }
 
