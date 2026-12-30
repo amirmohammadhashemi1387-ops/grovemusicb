@@ -4082,7 +4082,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v214"';
+    const shellEtag = '"grove-shell-20261230v215"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11715,7 +11715,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v214';
+      var base = '/app/app.js?v=20261230v215';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -17592,11 +17592,22 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   var isUserSeeking = false;
   var userSeekTargetPercent = 0;
+  var pendingMainSeek = null; // {percent,time,until,songId}
 
   function syncTimeLabels() {
     if (isUserSeeking) return;
     var cur = audio.currentTime || 0;
     var dur = audioDurationReadyForSong && Number.isFinite(audio.duration) ? audio.duration : 0;
+    // After commit, Android may report the old currentTime until seeked.
+    // Paint the fractional target meanwhile; never snap back to pre-seek.
+    if (pendingMainSeek) {
+      var sameSong = state.currentSong && String(state.currentSong.id) === pendingMainSeek.songId;
+      if (!sameSong || Date.now() > pendingMainSeek.until || Math.abs(cur - pendingMainSeek.time) <= 0.75) {
+        pendingMainSeek = null;
+      } else if (dur > 0) {
+        cur = pendingMainSeek.time;
+      }
+    }
     var percent = dur > 0 ? (cur / dur) * 100 : 0;
     currentProgressPercent = percent;
     var seekEl = document.getElementById('seekSlider');
@@ -19338,6 +19349,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     playbackEndEvidence.resetAt = 0;
   });
   audio.addEventListener('seeked', function () {
+    if (pendingMainSeek && Math.abs((Number(audio.currentTime)||0) - pendingMainSeek.time) <= 1.25) pendingMainSeek = null;
+    syncTimeLabels();
     if (!state.currentSong) return;
     playbackEndEvidence.key = getPlaybackSongKey(state.currentSong);
     playbackEndEvidence.currentTime = Number(audio.currentTime) || 0;
@@ -19455,7 +19468,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
     } else {
       var targetTime = Math.max(0, Math.min(dur - 0.2, (percent / 100) * dur));
-      audio.currentTime = targetTime;
+      pendingMainSeek = { percent: percent, time: targetTime, until: Date.now() + 4000,
+        songId: state.currentSong ? String(state.currentSong.id) : '' };
+      currentProgressPercent = percent;
+      try { audio.currentTime = targetTime; } catch (eSeek) { pendingMainSeek = null; }
       syncLyricsTime(targetTime);
     }
     syncTimeLabels();
@@ -19465,34 +19481,43 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var sl = document.getElementById(id);
     if (!sl) return;
     var pointerSeeking = false;
+    var activePointerId = null;
+    var lastSeekPercent = null;
     var suppressChangeUntil = 0;
-    sl.addEventListener('pointerdown', function () {
+    sl.addEventListener('pointerdown', function (e) {
+      if (pointerSeeking) return;
       pointerSeeking = true;
+      activePointerId = e.pointerId;
+      lastSeekPercent = Number(sl.value) || 0;
       isUserSeeking = true;
       document.body.classList.add('seeking');
+      try { sl.setPointerCapture(e.pointerId); } catch (eCap) {}
       renderPlayerWave(currentProgressPercent, wavePhase, 0);
       renderLyricsWave(currentProgressPercent, wavePhase, 0);
     });
     sl.addEventListener('input', function (e) {
-      handleSeekInput(Number(e.target.value) || 0);
+      lastSeekPercent = Number(e.target.value) || 0;
+      handleSeekInput(lastSeekPercent);
     });
     sl.addEventListener('change', function (e) {
-      if (Date.now() < suppressChangeUntil) return;
-      pointerSeeking = false;
+      if (Date.now() < suppressChangeUntil || pointerSeeking) return;
       commitSeek(Number(e.target.value) || 0);
     });
     sl.addEventListener('pointerup', function (e) {
-      if (!pointerSeeking) return;
+      if (!pointerSeeking || (activePointerId != null && e.pointerId !== activePointerId)) return;
       pointerSeeking = false;
-      suppressChangeUntil = Date.now() + 350;
-      commitSeek(Number(e.target.value) || 0);
+      activePointerId = null;
+      suppressChangeUntil = Date.now() + 600;
+      // Commit last input value, not pointerup value (stale/0 in some WebViews).
+      commitSeek(lastSeekPercent != null ? lastSeekPercent : (Number(sl.value) || 0));
     });
     sl.addEventListener('pointercancel', function (e) {
-      if (!pointerSeeking) return;
+      if (!pointerSeeking || (activePointerId != null && e.pointerId !== activePointerId)) return;
       pointerSeeking = false;
+      activePointerId = null;
       isUserSeeking = false;
       document.body.classList.remove('seeking');
-      suppressChangeUntil = Date.now() + 350;
+      suppressChangeUntil = Date.now() + 600;
       syncTimeLabels();
     });
   });
