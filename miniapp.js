@@ -4389,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v242"';
+    const shellEtag = '"grove-shell-20261230v243"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -9583,7 +9583,7 @@ button:active{transition-duration:.08s}
 .search-box{margin-bottom:12px}
 .search-input{height:48px;padding-inline:44px;border-radius:17px}
 .search-icon{inset-inline-start:15px;color:var(--text-muted)}
-.search-clear{width:36px;height:36px;inset-inline-end:6px;border-radius:12px;background:rgba(255,255,255,.07);color:var(--text-dim)}
+.search-clear{width:36px;height:36px;right:6px;left:auto;top:50%;transform:translateY(-50%);z-index:2;border-radius:12px;background:rgba(255,255,255,.07);color:var(--text-dim)}[dir="rtl"] .search-clear{right:auto;left:6px}
 .library-controls-sticky{background:color-mix(in srgb,var(--header-bg) 90%,transparent);box-shadow:0 12px 26px rgba(0,0,0,.16)}
 .chips-row{gap:8px;padding:12px 14px 8px;scroll-padding-inline:14px}
 .chip{min-height:40px;padding:8px 15px;background:var(--ui-surface);color:var(--text-dim);font-size:12.5px;font-weight:720;box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
@@ -9661,7 +9661,7 @@ body.pl-select-mode .pl-grid-card .pl-card-more-btn,body.pl-select-mode .pl-grid
 .pl-disc-sort-btn{height:36px;padding-inline:13px}
 .pl-disc-search-input{height:46px;padding-inline:42px}
 .pl-disc-search-wrap{width:100%;box-sizing:border-box}.pl-disc-search-icon{left:16px;right:auto;top:50%;transform:translateY(-50%);width:18px;height:18px;align-items:center;justify-content:center;z-index:1}[dir="rtl"] .pl-disc-search-icon{left:auto;right:16px}.pl-disc-search-icon svg{width:18px;height:18px;flex:0 0 18px;display:block}.pl-disc-search-input{box-sizing:border-box;padding-left:44px;padding-right:44px}
-.pl-disc-search-clear{width:36px;height:36px;inset-inline-end:5px;left:auto;right:auto}
+.pl-disc-search-clear{width:36px;height:36px;right:5px;left:auto;top:50%;transform:translateY(-50%);z-index:2}[dir="rtl"] .pl-disc-search-clear{right:auto;left:5px}
 .pl-disc-tabs,.pl-disc-genre-row{gap:8px;padding-bottom:12px}
 .pl-disc-tab{min-height:40px;height:auto;padding:8px 14px;background:var(--ui-surface)}
 .pl-disc-genre-chip{min-height:36px;height:auto;padding:7px 12px}
@@ -12275,7 +12275,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v242';
+      var base = '/app/app.js?v=20261230v243';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -26336,6 +26336,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       state.discoverSearch = '';
       if (plDiscSearchInputEl) plDiscSearchInputEl.value = '';
       plDiscSearchClearEl.style.display = 'none';
+      if (plDiscSearchInputEl) plDiscSearchInputEl.blur();
       fetchDiscoverPlaylists();
     });
   }
@@ -28795,11 +28796,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     clearTimeout(searchTimeout);
     searchTimeout = setTimeout(function () { applyGlobalSearchUpdate(val); }, 280);
   });
-  searchClear.addEventListener('click', function () {
+  searchInput.addEventListener('focus', function () { searchClear.style.display = 'flex'; });
+  searchInput.addEventListener('blur', function () {
+    setTimeout(function () { if (!searchInput.value) searchClear.style.display = 'none'; }, 150);
+  });
+  searchClear.addEventListener('click', function (e) {
+    e.preventDefault(); e.stopPropagation();
     searchInput.value = '';
     searchClear.style.display = 'none';
     clearTimeout(searchTimeout);
+    var panel = document.getElementById('searchPanel');
+    if (panel) panel.classList.remove('open');
     applyGlobalSearchUpdate('');
+    searchInput.blur();
   });
 
   document.querySelectorAll('.chip').forEach(function (ch) {
