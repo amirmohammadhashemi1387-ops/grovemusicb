@@ -4389,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v244"';
+    const shellEtag = '"grove-shell-20261230v245"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -10303,7 +10303,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .search-panel-clear{background:none;border:0;color:var(--accent);font-size:12px;font-weight:700;cursor:pointer;min-height:32px}
     .search-suggest-item{display:flex;width:100%;align-items:center;gap:10px;padding:11px 8px;border-radius:12px;background:none;border:0;color:var(--text);font-size:14px;text-align:start;cursor:pointer;min-height:44px}
     .search-suggest-item:active{background:var(--surface-2)}
-    .artist-view{position:fixed;inset:0;z-index:190;background:var(--bg);display:none;flex-direction:column}
+    .artist-view{position:fixed;inset:0;z-index:320;background:var(--bg);display:none;flex-direction:column}
     .artist-view.open{display:flex}
     .artist-view-head{padding:calc(var(--safe-top) + 14px) 16px 12px;border-bottom:1px solid var(--border);background:var(--header-bg)}
     .artist-back-btn{min-height:40px;padding:8px 14px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border);color:var(--text);font-weight:700;cursor:pointer}
@@ -12275,7 +12275,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v244';
+      var base = '/app/app.js?v=20261230v245';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -27238,6 +27238,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!artist) return;
     var view = document.getElementById('artistView');
     if (!view) return;
+    // Open immediately in front: the full player (z205) used to cover
+    // the artist view (z190), so it only appeared after closing player.
+    if (state.playerOpen && typeof closeFullPlayer === 'function') closeFullPlayer();
     artistReturnScrollY = Math.max(0, window.scrollY || window.pageYOffset || 0);
     document.getElementById('artistName').textContent = artist;
     document.getElementById('artistMeta').textContent = t('loading');
@@ -27293,7 +27296,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     playSong(shuffled[0], { queueList: shuffled, sectionSource: 'artist', clearPriorityQueue: true });
   });
   var playerArtistEl = document.getElementById('playerArtist');
-  if (playerArtistEl) playerArtistEl.addEventListener('click', function () {
+  if (playerArtistEl) playerArtistEl.addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (state.currentSong && state.currentSong.artist) openArtistView(state.currentSong.artist);
+  });
+  var playerTitleEl = document.getElementById('playerTitle');
+  if (playerTitleEl) playerTitleEl.addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (state.currentSong && state.currentSong.artist) openArtistView(state.currentSong.artist);
+  });
+  var miniArtistEl = document.getElementById('miniArtist');
+  if (miniArtistEl) miniArtistEl.addEventListener('click', function (e) {
+    e.stopPropagation();
     if (state.currentSong && state.currentSong.artist) openArtistView(state.currentSong.artist);
   });
 
