@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v311"';
+    const shellEtag = '"grove-shell-20261231v312"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -12605,7 +12605,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v311';
+      var base = '/app/app.js?v=20261231v312';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -14007,8 +14007,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // back gesture, blur otherwise) and falls 200ms (unsync IME
         // duration); with the frozen room the native expand no
         // longer snaps it (see expand guard above).
-        var kbOpenDelay = 40;
-        var kbOpenDur = 260;
+        var kbOpenDelay = 65;
+        var kbOpenDur = 250;
         var kbStableShrunk = !!(tgStable > 300 && baseline - tgStable > 100);
         var kbEasedNow = function (a) {
           var pr2 = (nowKbAnim - a.start - a.delay) / a.dur;
@@ -14018,12 +14018,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           for (var bi2 = 0; bi2 < 12; bi2++) { tt2 = (lo2 + hi2) / 2; var bx2 = 3 * (1 - tt2) * (1 - tt2) * tt2 * 0.2 + tt2 * tt2 * tt2; if (bx2 < pr2) lo2 = tt2; else hi2 = tt2; }
           return a.from + (a.to - a.from) * (3 * (1 - tt2) * tt2 * tt2 + tt2 * tt2 * tt2);
         };
-        if (window.__groveKbExpandFall) { window.__groveKbExpandFall = false; if (!(window.__groveKbAnim && window.__groveKbAnim.to === 0)) startKbAnim(0, 130, 0); }
+        if (window.__groveKbExpandFall) { window.__groveKbExpandFall = false; if (!(window.__groveKbAnim && window.__groveKbAnim.to === 0)) startKbAnim(0, 200, 0); }
         if (curTotal > 24 && tgStable >= baseline - 2 && layoutShrink > 24 && !(window.__groveKbAnim && window.__groveKbAnim.to === 0) && (chatFocused || wasKbFocused) && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 500)) {
           if (window.__groveKbAnim) { curTotal = kbEasedNow(window.__groveKbAnim); window.__groveKbTotal = curTotal; }
           window.__groveKbClosedAt = nowKbAnim;
           window.__groveKbBlurAt = nowKbAnim;
-          startKbAnim(0, 170, 60);
+          startKbAnim(0, 240, 0);
         }
         if (chatFocused && !wasKbFocused && !kbJustClosed && !window.__groveKbAnim) startKbAnim(kb > 24 ? kb : estKb, kbOpenDur, kbOpenDelay);
         else if (!chatFocused && wasKbFocused && !(window.__groveKbAnim && window.__groveKbAnim.to === 0)) {
@@ -14034,8 +14034,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           // hang-then-fall after expand. Hold tot until the native
           // expand snaps it to 0 above. Overlay keyboards (no shrink)
           // keep the visible 250ms fall.
-          if (layoutShrink > 24) { window.__groveKbAnim = null; window.__groveKbHold = true; cancelKbWaapi(Math.max(0, kbPadRaw(curTotal))); }
-          else startKbAnim(0, 200, 0);
+          // v312 (video frames): holding on blur left the composer
+          // suspended until the late native expand, then it snapped
+          // down after the keyboard was already gone. With the frozen
+          // room the fall is visible, so start it on blur itself and
+          // ride the IME down; the later expand must not restart it.
+          window.__groveKbHold = false;
+          startKbAnim(0, 240, 0);
         }
         else if (chatFocused && !window.__groveKbAnim && curTotal === 0 && !kbJustClosed) startKbAnim(estKb, kbOpenDur, kbOpenDelay);
         if (window.__groveKbAnim) {
