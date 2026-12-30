@@ -4078,7 +4078,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v205"';
+    const shellEtag = '"grove-shell-20261230v206"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11624,7 +11624,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v205';
+      var base = '/app/app.js?v=20261230v206';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13053,9 +13053,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       addTracks: 'افزودن آهنگ', addByFile: 'افزودن با فایل', postToChannel: 'پست در کانال', plAddSelected: 'افزودن انتخاب‌شده‌ها', plTracksAdded: '{n} آهنگ اضافه شد', byCreator: 'از {name}', updatedPrefix: 'بروزرسانی: {date}', notFoundPl: 'پلی‌لیست پیدا نشد یا خصوصی است', plOrderSaved: 'ترتیب ذخیره شد',
       lyricsFullscreen: 'تمام‌صفحه متن آهنگ', guideTitle: 'راهنمای برنامه', guideSkip: 'رد کردن', guideNext: 'بعدی', guideDone: 'فهمیدم',
       guideSlides: [
-        { title: 'هر روز ۱۰ آهنگ کامل، رایگان', desc: 'بدون عضویت هم می‌توانی همین حالا گوش بدهی؛ روزی ۱۰ آهنگ کامل در حالت مهمان.', points: ['تازه‌ترین‌ها، ترند هفته و پیشنهاد امروز بالای کتابخانه', 'روی هر آهنگ بزن تا همان لحظه پخش شود', 'عضویت در کانال یعنی پخش نامحدود'] },
-        { title: 'پلی‌لیست و علاقه‌مندی', desc: 'آهنگ‌های محبوبت را مرتب کن و با یک لینک برای دوستانت بفرست.', points: ['پلی‌لیست خصوصی یا عمومی بساز', 'لینک هر آهنگ مستقیم همان آهنگ را باز می‌کند', 'میکس روزانه بر اساس سلیقه‌ات تازه می‌شود'] },
-        { title: 'آفلاین و متن همگام', desc: 'آهنگ‌ها خودکار ذخیره می‌شوند تا بدون اینترنت هم گوش بدهی.', points: ['کش آفلاین هوشمند، بدون مصرف دوباره اینترنت', 'متن همگام با ترجمه زیرنویس', 'رادیو، تایمر خواب و سرعت پخش در پلیر'] }
+        { title: 'جستجو در پنج منبع', desc: 'نام آهنگ، خواننده، آلبوم یا پلی‌لیست را به فارسی، فینگلیش یا زبان‌های دیگر جستجو کن.', points: ['Spotify، YouTube Music، SoundCloud، Deezer و iTunes', 'نتیجه دقیق همان نسخه انتخاب‌شده است؛ ریمیکس یا لایو جای نسخه اصلی نمی‌آید', 'آلبوم، خواننده و پلی‌لیست را جدا باز کن و همه آهنگ‌ها را بگیر'] },
+        { title: 'کیفیت بالا یا عادی سریع', desc: 'قبل از ارسال فایل، خودت انتخاب می‌کنی؛ هر دو حالت همان آهنگ و همان نسخه‌اند.', points: ['کیفیت بالا: بهترین صدای موجود، MP3 با کاور و مشخصات', 'عادی: فایل سبک‌تر حدود ۱۲۸ کیلوبیت برای ارسال سریع‌تر', 'متن آهنگ فقط وقتی با اطمینان پیدا شود داخل فایل قرار می‌گیرد'] },
+        { title: 'شناسایی و جستجوی inline', desc: 'فایل، ویس یا ویدیو را برای ربات بفرست تا آهنگ را پیدا کند.', points: ['Fast برای پیدا کردن سریع‌تر؛ Exact برای نسخه دقیق مثل slowed یا sped-up', 'در هر چتی با @grovemusicbot جستجو کن', 'پسوندهای .trk آهنگ، .alb آلبوم، .ply پلی‌لیست و .art خواننده'] },
+        { title: 'روم زنده با دوستان', desc: 'روم بساز، لینک یا دکمه کپی را بفرست و همه همزمان گوش بدهید.', points: ['صفحه‌های Player، Queue، Chat و People جدا هستند', 'چت اول خاموش است؛ مالک یا ادمین آن را روشن می‌کند', 'بدون جستجو در انتخاب آهنگ اسکرول کن تا آهنگ‌های بیشتری بیاید'] },
+        { title: 'پلیر، متن و صف', desc: 'پلیر اصلی کاور، متن همگام و کنترل‌های کامل دارد.', points: ['متن همگام و ترجمه زیرنویس، وقتی متن موجود باشد', 'صف پخش، پخش بعدی، رادیو، تایمر خواب و سرعت پخش', 'دانلودها فقط وقتی صف می‌شوند که ظرفیت همزمان واقعاً پر باشد'] },
+        { title: 'کتابخانه و آفلاین', desc: 'آهنگ‌های دانلودشده در مینی‌اپ می‌مانند و دوباره قابل پخش‌اند.', points: ['پلی‌لیست خصوصی یا عمومی و علاقه‌مندی‌ها', 'کش آفلاین هوشمند برای گوش دادن بدون مصرف دوباره اینترنت', 'مهمان روزی ۱۰ آهنگ کامل؛ عضو کانال پخش نامحدود'] }
       ]
     },
     en: {
@@ -13125,9 +13128,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       addTracks: 'Add Tracks', addByFile: 'Add by File', postToChannel: 'Post to Channel', plAddSelected: 'Add Selected', plTracksAdded: 'Added {n} track(s)', byCreator: 'by {name}', updatedPrefix: 'Updated {date}', notFoundPl: 'Playlist not found or private', plOrderSaved: 'Order saved',
       lyricsFullscreen: 'Fullscreen Lyrics', guideTitle: 'App Guide', guideSkip: 'Skip', guideNext: 'Next', guideDone: 'Got it',
       guideSlides: [
-        { title: '10 full songs free, every day', desc: 'Start listening right away, no membership needed: 10 full tracks a day as a guest.', points: ['Newest, trending and today picks at the top of the library', 'Tap any track to play it instantly', 'Join the channel for unlimited listening'] },
-        { title: 'Playlists & favorites', desc: 'Organize what you love and send any track with one link.', points: ['Private or public playlists', 'A song link opens that exact song, ready to play', 'A daily mix refreshed around your taste'] },
-        { title: 'Offline & synced lyrics', desc: 'Tracks cache automatically so playback works without data.', points: ['Smart offline cache', 'Time-synced lyrics with subtitle translation', 'Radio, sleep timer and playback speed in the player'] }
+        { title: 'Search five sources', desc: 'Search a song, artist, album or playlist in Persian, Finglish or other languages.', points: ['Spotify, YouTube Music, SoundCloud, Deezer and iTunes', 'The exact selected version is sent; a remix or live cut never replaces the original', 'Open albums, artists and playlists separately, or get all tracks'] },
+        { title: 'High quality or normal-fast', desc: 'Choose before the file is sent; both options are the same song and version.', points: ['High: best available audio as MP3 with cover and tags', 'Normal: a lighter file around 128 kbps for faster delivery', 'Lyrics are embedded only when confidently found'] },
+        { title: 'Recognition & inline search', desc: 'Send audio, a voice note or a video to the bot to identify the song.', points: ['Fast for quicker results; Exact for versions such as slowed or sped-up', 'Search in any chat with @grovemusicbot', 'Use .trk songs, .alb albums, .ply playlists and .art artists'] },
+        { title: 'Live Room with friends', desc: 'Create a room, share or copy its link, and listen together in sync.', points: ['Separate Player, Queue, Chat and People pages', 'Chat starts off; the owner or an admin can enable it', 'Scroll the song picker without searching to load more tracks'] },
+        { title: 'Player, lyrics & queue', desc: 'The main player has cover art, synced lyrics and full controls.', points: ['Synced lyrics and subtitle translation when lyrics exist', 'Playback queue, play next, radio, sleep timer and speed', 'Downloads queue only when real parallel capacity is full'] },
+        { title: 'Library & offline', desc: 'Downloaded tracks stay in the mini-app and can be replayed.', points: ['Private or public playlists and favorites', 'Smart offline cache without using data again', 'Guests get 10 full tracks daily; channel members listen without that limit'] }
       ]
     },
     ru: {
@@ -29866,6 +29872,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8 8 0 0 1-8 8H5.5L2.5 22v-9.5a8 8 0 0 1 8-8h2.5a8 8 0 0 1 8 7z"/><path d="M8.5 10.5h7M8.5 14.2h4.5"/></svg>',
     '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h10M3 18h7"/><path d="M16 18V9l5-1v8"/><circle cx="14.5" cy="18" r="1.5"/></svg>',
     '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="17.5" cy="17.5" r="3.5"/><path d="M21 12.5V8.5a1.5 1.5 0 0 0-1.5-1.5H16"/></svg>'
+    ,'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+    '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 3v18M5 8c4 3 10 3 14 0M5 16c4-3 10-3 14 0"/></svg>'
   ];
 
   function renderGuideSlide(idx) {
