@@ -3966,7 +3966,7 @@ async function handleRoomApi(req, env, url, action) {
         ? Math.max(0, clientPos) : serverPos;
       room.playback_state = 'paused'; room.started_at = 0;
     } else if (act === 'resume' && room.playback_state === 'paused') {
-      room.playback_state = 'playing'; room.started_at = now + 600;
+      room.playback_state = 'playing'; room.started_at = now + 300;
     } else if (act === 'skip' && room.current_queue_id) {
       await roomFinishCurrent(env, room, now, 'skipped');
       room = await roomLoad(env, room.id);
@@ -4082,7 +4082,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v212"';
+    const shellEtag = '"grove-shell-20261230v213"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11684,7 +11684,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v212';
+      var base = '/app/app.js?v=20261230v213';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -28427,26 +28427,24 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }, 16);
   }
   function roomFadeOutPause() {
+    // Pause immediately on tap: the old 180ms fade-out kept the song audible
+    // after pressing pause, which felt like input delay. Restore volume to 1
+    // while paused so resume starts at full volume with no ramp.
     roomState.intentionalPauseUntil = Date.now() + 2500;
-    if (audio.paused) { cancelRoomFade(); try { audio.volume = 0; } catch (e) {} setPlayingVisuals(false); return; }
-    roomFadeTo(0, 180, function () {
-      var room = roomState.data && roomState.data.room;
-      if (!roomState.active || !room || room.playbackState === 'playing') return;
-      roomState.intentionalPauseUntil = Date.now() + 2500;
-      try { audio.pause(); } catch (e2) {}
-      setPlayingVisuals(false);
-    });
+    cancelRoomFade();
+    if (roomState.resumeTimer) { clearTimeout(roomState.resumeTimer); roomState.resumeTimer = 0; }
+    try { audio.pause(); } catch (e) {}
+    try { audio.volume = 1; } catch (e2) {}
     setPlayingVisuals(false);
   }
   function roomFadeInPlay() {
     if (!roomState.active || !roomState.data || roomState.data.room.playbackState !== 'playing') return;
     beginPlaybackIntent(true);
-    var background = document.hidden || document.visibilityState === 'hidden';
     if (audio.paused) {
       cancelRoomFade();
-      // Background WebViews throttle timers: a fade interval may never run,
-      // leaving the next track playing silently at volume 0.
-      try { audio.volume = background ? 1 : 0; } catch (e) {}
+      // Start at full volume immediately: the old 240ms fade-in from 0 made
+      // resume feel delayed even after playback had technically started.
+      try { audio.volume = 1; } catch (e) {}
       var p = audio.play();
       if (p && p.catch) p.catch(function () {
         roomState.needsResume = true;
@@ -28455,8 +28453,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }, { once: true });
       }); else roomState.needsResume = false;
     }
-    if (background) { cancelRoomFade(); try { audio.volume = 1; } catch (e2) {} }
-    else roomFadeTo(1, 240);
+    cancelRoomFade(); try { audio.volume = 1; } catch (e2) {}
     setPlayingVisuals(true);
   }
   function updateRoomMediaSession(room) {
@@ -28519,8 +28516,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function scheduleRoomResume(startedAt) {
     if (roomState.resumeTimer) clearTimeout(roomState.resumeTimer);
     var delay = Math.max(0, (Number(startedAt) || 0) - roomServerNow());
-    if (!audio.paused) { roomFadeTo(1, 180); setPlayingVisuals(true); return; }
-    try { audio.volume = document.hidden ? 1 : 0; } catch (e) {}
+    // Owner already started locally (optimistic resume): never re-pause or
+    // ramp it when the server's shared start time arrives.
+    if (!audio.paused) { cancelRoomFade(); try { audio.volume = 1; } catch (e0) {} setPlayingVisuals(true); return; }
+    try { audio.volume = 1; } catch (e) {}
     roomState.resumeTimer = setTimeout(function () {
       roomState.resumeTimer = 0;
       roomFadeInPlay();
@@ -28702,7 +28701,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         roomState.clockOffset = (Number(data.serverNow) || Date.now()) - ((t0 + Date.now()) / 2);
         applyRoomData(data);
         var playing = data.room && data.room.playbackState === 'playing';
-        scheduleRoomPoll(playing ? 3000 : 4000);
+        scheduleRoomPoll(playing ? 2500 : 2000);
       })
       .catch(function () { if (roomState.active) scheduleRoomPoll(5000); });
   }
@@ -28779,9 +28778,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (room.playbackState === 'playing') {
       var startsIn = (Number(room.startedAt) || 0) - roomServerNow();
       if (startsIn > 40) {
-        // Shared future start: owner and members wait paused at their exact
-        // position, then fade in together. If this client somehow kept
-        // playing through a missed pause, do not stop/seek it now.
+        // Shared future start: members wait paused at their exact position,
+        // then start together. The owner may already be playing from its
+        // optimistic resume; never stop/seek it now.
         scheduleRoomResume(room.startedAt);
         return;
       }
@@ -28905,20 +28904,23 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var room = roomState.data.room;
     extra = extra || {};
     if (act === 'pause' && room.playbackState === 'playing') {
-      // Position at the end of the 180ms fade; sent to the server so every
-      // client resumes from the owner's exact audible stopping point.
-      room.basePosition = Math.max(0, (Number(audio.currentTime) || roomExpectedPosition(room)) + 0.18);
+      // Exact audible stopping point (pause is immediate now); sent to the
+      // server so every client resumes from the same position.
+      room.basePosition = Math.max(0, Number(audio.currentTime) || roomExpectedPosition(room));
       room.playbackState = 'paused'; room.startedAt = 0;
       roomState.pendingToggle = { state: 'paused', until: Date.now() + 5000 };
       if (roomState.resumeTimer) { clearTimeout(roomState.resumeTimer); roomState.resumeTimer = 0; }
       roomFadeOutPause();
       extra.position = room.basePosition;
     } else if (act === 'resume' && room.playbackState === 'paused') {
-      // Match the server's shared start (now+600ms). Do not start locally
-      // first: the old flow played, then the response paused+seeked it.
-      room.playbackState = 'playing'; room.startedAt = roomServerNow() + 600;
+      // Start locally at once so the tap feels instant. The server keeps a
+      // short shared-start buffer (+300ms) for members; the pendingToggle /
+      // version guards stop the control response or a stale poll from
+      // pausing or seeking this client back, and rate drift correction
+      // absorbs the owner's small head start inaudibly.
+      room.playbackState = 'playing'; room.startedAt = roomServerNow() + 300;
       roomState.pendingToggle = { state: 'playing', until: Date.now() + 5000 };
-      scheduleRoomResume(room.startedAt);
+      roomFadeInPlay();
     } else if (act === 'skip') {
       if (room.queue.length) {
         room.current = room.queue.shift();
