@@ -4353,7 +4353,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v225"';
+    const shellEtag = '"grove-shell-20261230v226"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -10915,6 +10915,12 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-view.room-narrow .room-now{padding-inline:10px}
     .room-view.room-narrow .room-tabs{width:calc(100% - 16px)}
 
+    /* v226 dock spacing: pause/next row and picks-next pill were touching.
+       Give the control row breathing room and a clear gap before the pill. */
+    .room-player-dock{grid-template-rows:22px 42px auto;row-gap:10px;padding:6px 12px 12px}
+    .room-player-dock .room-play-controls{padding:2px 0}
+    .room-player-dock .room-status{margin-top:2px;padding:7px 16px;line-height:1.45}
+
   </style>
 </head>
 <body>
@@ -12170,7 +12176,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v225';
+      var base = '/app/app.js?v=20261230v226';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -29779,9 +29785,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     } else if (room.playbackState === 'paused') {
       statusLine = t('roomPaused');
     } else if (room.mode === 'rotation' && room.pickerName) {
-      statusLine = room.pickQueueId
-        ? t('roomReplaceHint', { name: room.pickerName })
-        : t('roomNextTurnOf', { name: room.pickerName });
+      statusLine = t('roomNextTurnOf', { name: room.pickerName });
     }
     var turnLeft = room.pickDeadline ? Math.max(0, Math.ceil((room.pickDeadline - roomServerNow()) / 1000)) : 0;
     var renderSig = [page, room.name, room.mode, room.locked, room.playbackState, room.isHost, room.isAdmin, room.canPick,
@@ -29886,7 +29890,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       html += '<button type="button" class="room-pick-cta' + (room.canPick ? '' : ' ghost') + '" data-room-page="queue">' +
         '<span class="room-pick-cta-icon" aria-hidden="true">' + roomIcon('music') + '</span>' +
         '<span class="room-pick-cta-meta"><span class="room-pick-cta-title">' +
-        escapeHtmlLocal(room.canPick ? (room.pickQueueId ? t('roomReplaceSong') : t('roomPickSong')) : t('roomQueue')) + '</span>' +
+        escapeHtmlLocal(room.canPick ? t('roomPickSong') : t('roomQueue')) + '</span>' +
         '<span class="room-pick-cta-sub">' + escapeHtmlLocal(room.queue.length
           ? t('roomQueue') + ' (' + room.queue.length + '/' + (room.queueMax || 30) + ')'
           : t('roomQueueEmpty')) + '</span></span>' +
@@ -29952,13 +29956,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           return '<div class="room-queue-item">' +
             (qc ? '<img src="' + escapeHtmlLocal(qc) + '" alt="" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-id="' + escapeHtmlLocal(String(q.id)) + '" data-cover-title="' + escapeHtmlLocal(q.title) + '" data-cover-artist="' + escapeHtmlLocal(q.artist) + '">' : '<span class="room-queue-cover">' + roomIcon('music') + '</span>') +
             '<div class="room-queue-meta"><div class="room-queue-title">' + (i + 1) + '. ' + escapeHtmlLocal(q.title) +
-            (q.canReplace ? ' <span class="room-replace-badge">' + escapeHtmlLocal(t('roomReplaceSong')) + '</span>' : '') + '</div>' +
+            '</div>' +
             '<div class="room-queue-artist">' + escapeHtmlLocal(q.artist) + '</div>' +
             (q.pickerName ? '<div class="room-queue-picker">' + roomIcon('user') + ' ' + escapeHtmlLocal(t('roomPickedBy', { name: q.pickerName })) + '</div>' : '') +
             '</div>' +
-            ((q.queueId > 0 && q.canReplace)
-              ? '<button type="button" class="room-queue-replace" data-room-replace="' + q.queueId + '">' + escapeHtmlLocal(t('roomReplaceSong')) + '</button>'
-              : '') +
+
             ((q.queueId > 0 && (room.isHost || q.pickerIsMine))
               ? '<button type="button" class="room-queue-remove" data-room-remove="' + q.queueId + '" aria-label="' + escapeHtmlLocal(t('roomRemoveQueue')) + '">✕</button>'
               : '') +
@@ -30085,9 +30087,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       pickBox.insertBefore(pickNotice, pickBox.children[1] || null);
     }
     var pickTitleEl = roomEl('roomPickTitle');
-    if (pickTitleEl) pickTitleEl.textContent = (replacingOwn || (room.canPick && room.pickQueueId)) ? t('roomReplaceSong') : t('roomPickSong');
+    if (pickTitleEl) pickTitleEl.textContent = t('roomPickSong');
     if (pickNotice) {
-      var showReplaceHint = Boolean((replacingOwn || (room.canPick && room.pickQueueId)) && cooldownLeft <= 0);
+      var showReplaceHint = false;
       pickNotice.style.display = (cooldownLeft > 0 || showReplaceHint) ? '' : 'none';
       if (cooldownLeft > 0) pickNotice.textContent = t('roomCooldownWait', { n: cooldownLeft });
       else if (showReplaceHint) pickNotice.textContent = t('roomReplaceMine');
