@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v271"';
+    const shellEtag = '"grove-shell-20261230v272"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11140,6 +11140,21 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        event (1:1 with the keyboard). Only the overlay fallback inset
        (no native resize to follow) animates, via CSS transition. */
     .room-view.room-chat-open.kb-anim{transition:padding-bottom .28s cubic-bezier(.22,1,.36,1)}
+    /* v272 chat bubbles must not collapse into a narrow right-hand
+       column while the keyboard resizes the list. The blanket
+       .room-view *{min-width:0} (v225) plus overflow-wrap:anywhere let
+       some WebViews shrink a flex-column bubble to its min-content
+       (longest word) during that relayout, and align-self sizing kept
+       it there. Pin an explicit fit-content width with a sane floor,
+       position own/other bubbles with auto margins instead of
+       align-self cross-axis sizing, and keep transform reserved for
+       the swipe gesture (inline style) only. Keyboard inset logic
+       (v267/v271) is untouched. */
+    .room-chat{align-items:stretch}
+    .room-chat-msg{width:fit-content;min-width:min(132px,82%);max-width:min(82%,calc(100% - 52px));flex:0 0 auto;align-self:auto;margin-inline-end:auto;transform:none}
+    .room-chat-msg.me{align-self:auto;margin-inline-start:auto;margin-inline-end:0}
+    .room-chat-name{white-space:nowrap}
+    .room-chat-quote{width:auto;min-width:100%}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
        no nested backdrop-filters on buttons/top bar/active line, lighter
@@ -12438,7 +12453,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v271';
+      var base = '/app/app.js?v=20261230v272';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
