@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v267"';
+    const shellEtag = '"grove-shell-20261230v268"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12397,7 +12397,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v267';
+      var base = '/app/app.js?v=20261230v268';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13707,9 +13707,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var reduceMotion = false;
         try { reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (eRm) {}
         var applyKbFrame = function (kbNow, vvhNow, kbPadNow) {
-          rootEl.style.setProperty('--grove-kb', Math.round(kbNow) + 'px');
-          rootEl.style.setProperty('--grove-kb-pad', Math.round(kbPadNow || 0) + 'px');
-          if (vvhNow) rootEl.style.setProperty('--grove-vvh', Math.round(vvhNow) + 'px');
+          rootEl.style.setProperty('--grove-kb', kbNow.toFixed(2) + 'px');
+          rootEl.style.setProperty('--grove-kb-pad', (kbPadNow || 0).toFixed(2) + 'px');
+          if (vvhNow) rootEl.style.setProperty('--grove-vvh', vvhNow.toFixed(2) + 'px');
           if (chatView0) {
             var cl0 = document.getElementById('roomChatList');
             var inp0 = document.getElementById('roomChatInput');
@@ -13721,10 +13721,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             }
           }
         };
-        // v265 clean keyboard motion: exponential smoothing (tau 55ms)
-        // toward the latest target, retargeted continuously by native
-        // resize events. No restart-per-event lag, no snap, no squash;
-        // room background is full-height opaque so nothing shows below.
+        // v268 softer keyboard motion only (layout/inset unchanged):
+        // exponential smoothing with a gentler time constant, retargeted
+        // continuously by native resize events. Sub-pixel values avoid
+        // 1px stepping; capped dt avoids a jump after a dropped frame.
         window.__groveKbGoal = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
         if (!chatView0 || reduceMotion || !prevVvh || (Math.abs(targetVvh - prevVvh) < 4 && Math.abs(targetKbPad - prevKbPad) < 4)) {
           if (window.__groveKbAnim) { cancelAnimationFrame(window.__groveKbAnim); window.__groveKbAnim = 0; }
@@ -13737,9 +13737,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           var stepKb = function (ts) {
             var goal = window.__groveKbGoal, cur = window.__groveKbCur;
             if (!goal || !cur) { window.__groveKbAnim = 0; return; }
-            var dt = lastTs ? Math.min(50, ts - lastTs) : 16;
+            var dt = lastTs ? Math.min(34, ts - lastTs) : 16;
             lastTs = ts;
-            var f = 1 - Math.exp(-dt / 55);
+            var f = 1 - Math.exp(-dt / 95);
             cur.kb += (goal.kb - cur.kb) * f;
             cur.vvh += (goal.vvh - cur.vvh) * f;
             cur.kbPad += ((goal.kbPad || 0) - cur.kbPad) * f;
