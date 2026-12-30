@@ -3646,7 +3646,7 @@ async function roomStatePayload(env, room, viewerId, reactionCursor) {
       channel_msg_id: q.channel_msg_id || 0, duration: Number(q.duration_sec) || 0,
       pickerName, pickerIsHost,
       pickerIsMine: String(q.picker_id || '') === String(viewerId),
-      canReplace: room.mode === 'rotation' && q.status === 'queued' && Number(room.pick_queue_id) === Number(q.id),
+      canReplace: !room.closed && q.status === 'queued' && String(q.picker_id || '') === String(viewerId),
     };
   };
   const reactions = [];
@@ -3846,7 +3846,8 @@ async function handleRoomApi(req, env, url, action) {
     if (room.closed) return json({ ok: false, error: 'ROOM_CLOSED' }, 410);
     if (!roomRateOk('pick:' + userId, 30, 60 * 1000)) return json({ ok: false, error: 'RATE_LIMIT' }, 429);
     const pickerIsAdmin = roomIsAdminMember(room, memberRow);
-    if (room.mode === 'delegate' && !isHost && pickerIsAdmin) {
+    const explicitReplaceId = parseInt(String(body.replaceQueueId || '0'), 10) || 0;
+    if (room.mode === 'delegate' && !isHost && pickerIsAdmin && !explicitReplaceId) {
       const cooldownUntil = (Number(memberRow.last_pick_at) || 0) + ROOM_ADMIN_COOLDOWN_MS;
       if (memberRow.last_pick_at && now < cooldownUntil) {
         return json({ ok: false, error: 'PICK_COOLDOWN', retryAfterSec: Math.ceil((cooldownUntil - now) / 1000) }, 429);
@@ -3855,7 +3856,7 @@ async function handleRoomApi(req, env, url, action) {
     const canPick = room.mode === 'rotation'
       ? String(room.pick_user_id) === userId
       : (isHost || (room.mode === 'delegate' && pickerIsAdmin));
-    if (!canPick) return json({ ok: false, error: 'NOT_YOUR_TURN' }, 403);
+    if (!canPick && !explicitReplaceId) return json({ ok: false, error: 'NOT_YOUR_TURN' }, 403);
     const songId = parseInt(String(body.songId || '0'), 10) || 0;
     const song = await env.MY_DB.prepare(
       'SELECT rowid AS id FROM songs WHERE rowid=? AND file_id IS NOT NULL AND channel_msg_id > 0'
@@ -3873,9 +3874,14 @@ async function handleRoomApi(req, env, url, action) {
     // queued this turn for another one, in the same queue slot/position, as
     // long as it has not started playing. Picking again never adds a second
     // song and never extends the deadline.
-    const replaceRow = room.mode === 'rotation' && Number(room.pick_queue_id)
-      ? queueRows.find((q) => Number(q.id) === Number(room.pick_queue_id) && q.status === 'queued' && String(q.picker_id) === userId)
-      : null;
+    // Anyone may replace their OWN queued song before it starts playing,
+    // in any mode, without being owner/admin or the current picker.
+    const replaceRow = explicitReplaceId
+      ? queueRows.find((q) => Number(q.id) === explicitReplaceId && q.status === 'queued' && String(q.picker_id) === userId)
+      : (room.mode === 'rotation' && Number(room.pick_queue_id)
+        ? queueRows.find((q) => Number(q.id) === Number(room.pick_queue_id) && q.status === 'queued' && String(q.picker_id) === userId)
+        : null);
+    if (explicitReplaceId && !replaceRow) return json({ ok: false, error: 'NOT_YOUR_SONG' }, 403);
     let replaced = false;
     if (replaceRow) {
       await env.MY_DB.prepare('UPDATE room_queue SET song_id=?, picker_name=?, idem_key=? WHERE id=? AND room_id=? AND status=\'queued\'')
@@ -3893,7 +3899,7 @@ async function handleRoomApi(req, env, url, action) {
       ).bind(room.id, songId, userId, pickerName, (Number(posRow && posRow.p) || 0) + 1, now, idem).run();
       if (room.mode === 'rotation') room.pick_queue_id = Number(ins && ins.meta && ins.meta.last_row_id) || 0;
     }
-    if (room.mode === 'delegate' && !isHost) {
+    if (room.mode === 'delegate' && !isHost && !replaced) {
       await env.MY_DB.prepare('UPDATE room_members SET last_pick_at=? WHERE room_id=? AND user_id=?')
         .bind(now, room.id, userId).run();
     }
@@ -3959,7 +3965,7 @@ async function handleRoomApi(req, env, url, action) {
         "SELECT * FROM room_queue WHERE id=? AND room_id=? AND status='queued'"
       ).bind(qid, room.id).first() : null;
       if (!row) return json({ ok: false, error: 'QUEUE_ITEM_NOT_FOUND' }, 404);
-      if (!isHost && !(roomIsAdminMember(room, memberRow) && String(row.picker_id) === userId)) {
+      if (!isHost && String(row.picker_id) !== userId) {
         return json({ ok: false, error: 'HOST_ONLY' }, 403);
       }
       await env.MY_DB.prepare("UPDATE room_queue SET status='removed', ended_at=? WHERE id=?")
@@ -4145,7 +4151,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v219"';
+    const shellEtag = '"grove-shell-20261230v220"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -9015,7 +9021,7 @@ export function buildMiniAppHTML() {
     .room-turn-chip .room-turn-num{opacity:.75;font-size:11px}
     .room-turn-arrow{align-self:center;color:var(--text-muted);flex:none}
     .room-pick-notice{font-size:13px;font-weight:700;color:#fbbf24;text-align:center;padding:8px 4px}
-    .room-queue-remove{margin-inline-start:auto;flex:none;width:32px;height:32px;border-radius:50%;background:rgba(251,113,133,.14);border:1px solid rgba(251,113,133,.4);color:#fb7185;font-weight:800;cursor:pointer}
+    .room-queue-replace{margin-inline-start:auto;flex:none;height:32px;padding:0 12px;border-radius:999px;background:rgba(125,211,252,.14);border:1px solid rgba(125,211,252,.45);color:#7dd3fc;font-weight:700;cursor:pointer}.room-queue-remove{margin-inline-start:8px;flex:none;width:32px;height:32px;border-radius:50%;background:rgba(251,113,133,.14);border:1px solid rgba(251,113,133,.4);color:#fb7185;font-weight:800;cursor:pointer}
     .room-pick-item.room-pick-added{opacity:.45}
     .room-empty{color:var(--text-muted);font-size:13.5px;text-align:center;padding:22px 10px;line-height:1.7}
     .room-pick-box{padding:2px 14px 4px;max-width:560px;width:100%;margin:0 auto;box-sizing:border-box}
@@ -11889,7 +11895,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v219';
+      var base = '/app/app.js?v=20261230v220';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -28654,7 +28660,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     progressRaf: 0, progressPos: null, progressQueueId: 0, progressLastFrame: 0, scrubRatio: null, scrubFrame: 0,
     scrubPointerId: null, scrubRect: null, scrubOffset: 0, scrubQueueId: 0, pendingSeek: null, deferredRoomData: null, scrubReturn: false,
     preloadQueueId: 0, preloadUrl: '', preloadAudio: null, needsResume: false,
-    chatReply: null, appliedStateAt: 0, pollInFlight: false, clockRtt: 0,
+    chatReply: null, replaceQueueId: 0, appliedStateAt: 0, pollInFlight: false, clockRtt: 0,
     listenCountedQueueId: 0, tabsSig: '', tintKey: '', tintCols: null, loadedSongId: 0
   };
   window.__groveRoomActive = false;
@@ -29457,9 +29463,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     var turnLeft = room.pickDeadline ? Math.max(0, Math.ceil((room.pickDeadline - roomServerNow()) / 1000)) : 0;
     var renderSig = [page, room.name, room.mode, room.locked, room.playbackState, room.isHost, room.isAdmin, room.canPick,
-      room.presentCount, room.pickerName, room.pickQueueId || 0, roomState.chatReply ? roomState.chatReply.id : 0,
+      room.presentCount, room.pickerName, room.pickQueueId || 0, roomState.replaceQueueId || 0, roomState.chatReply ? roomState.chatReply.id : 0,
       current ? current.queueId + ':' + current.id + ':' + current.pickerName + ':' + current.duration : '',
-      room.queue.map(function (q) { return q.queueId + ':' + q.id + ':' + (q.pickerIsMine ? 1 : 0) + ':' + q.pickerName; }).join(','),
+      room.queue.map(function (q) { return q.queueId + ':' + q.id + ':' + (q.pickerIsMine ? 1 : 0) + (q.canReplace ? 'r' : '') + ':' + q.pickerName; }).join(','),
       room.members.map(function (mm) { return mm.key + ':' + mm.name + (mm.present ? 1 : 0) + (mm.isHost ? 'h' : '') + (mm.isAdmin ? 'a' : '') + (mm.isPicker ? 'p' : ''); }).join(','),
       (room.upcomingPickers || []).map(function (u) { return u.name + (u.current ? '*' : ''); }).join(','),
       room.chatEnabled ? 'chat1' : 'chat0',
@@ -29596,7 +29602,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             '<div class="room-queue-artist">' + escapeHtmlLocal(q.artist) + '</div>' +
             (q.pickerName ? '<div class="room-queue-picker">' + roomIcon('user') + ' ' + escapeHtmlLocal(t('roomPickedBy', { name: q.pickerName })) + '</div>' : '') +
             '</div>' +
-            ((q.queueId > 0 && (room.isHost || (room.isAdmin && q.pickerIsMine)))
+            ((q.queueId > 0 && q.canReplace)
+              ? '<button type="button" class="room-queue-replace" data-room-replace="' + q.queueId + '">' + escapeHtmlLocal(t('roomReplaceSong')) + '</button>'
+              : '') +
+            ((q.queueId > 0 && (room.isHost || q.pickerIsMine))
               ? '<button type="button" class="room-queue-remove" data-room-remove="' + q.queueId + '" aria-label="' + escapeHtmlLocal(t('roomRemoveQueue')) + '">✕</button>'
               : '') +
             '</div>';
@@ -29702,7 +29711,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // Pick area lives on the Queue page only.
     var pickBox = roomEl('roomPickBox');
     var cooldownLeft = room.pickCooldownUntil ? Math.max(0, Math.ceil((room.pickCooldownUntil - roomServerNow()) / 1000)) : 0;
-    if (pickBox) pickBox.style.display = (page === 'queue' && (room.canPick || cooldownLeft > 0)) ? '' : 'none';
+    if (roomState.replaceQueueId && !(room.queue || []).some(function (q) { return q.queueId === roomState.replaceQueueId && q.canReplace; })) roomState.replaceQueueId = 0;
+    var replacingOwn = Boolean(roomState.replaceQueueId);
+    if (pickBox) pickBox.style.display = (page === 'queue' && (room.canPick || replacingOwn || cooldownLeft > 0)) ? '' : 'none';
     var pickNotice = roomEl('roomPickNotice');
     if (!pickNotice && pickBox) {
       pickNotice = document.createElement('div');
@@ -29711,18 +29722,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       pickBox.insertBefore(pickNotice, pickBox.children[1] || null);
     }
     var pickTitleEl = roomEl('roomPickTitle');
-    if (pickTitleEl) pickTitleEl.textContent = room.canPick && room.pickQueueId ? t('roomReplaceSong') : t('roomPickSong');
+    if (pickTitleEl) pickTitleEl.textContent = (replacingOwn || (room.canPick && room.pickQueueId)) ? t('roomReplaceSong') : t('roomPickSong');
     if (pickNotice) {
-      var showReplaceHint = Boolean(room.canPick && room.pickQueueId && cooldownLeft <= 0);
+      var showReplaceHint = Boolean((replacingOwn || (room.canPick && room.pickQueueId)) && cooldownLeft <= 0);
       pickNotice.style.display = (cooldownLeft > 0 || showReplaceHint) ? '' : 'none';
       if (cooldownLeft > 0) pickNotice.textContent = t('roomCooldownWait', { n: cooldownLeft });
       else if (showReplaceHint) pickNotice.textContent = t('roomReplaceMine');
     }
     var pickSearchEl = roomEl('roomPickSearch');
     var pickResultsEl = roomEl('roomPickResults');
-    if (pickSearchEl) pickSearchEl.style.display = cooldownLeft > 0 ? 'none' : '';
-    if (pickResultsEl) pickResultsEl.style.display = cooldownLeft > 0 ? 'none' : '';
-    if (room.canPick && page === 'queue') {
+    if (pickSearchEl) pickSearchEl.style.display = (cooldownLeft > 0 && !replacingOwn) ? 'none' : '';
+    if (pickResultsEl) pickResultsEl.style.display = (cooldownLeft > 0 && !replacingOwn) ? 'none' : '';
+    if ((room.canPick || replacingOwn) && page === 'queue') {
       var pickResults = roomEl('roomPickResults');
       var pickSearch = roomEl('roomPickSearch');
       if (pickResults && roomState.pickQuery !== String(pickSearch ? pickSearch.value : '').trim()) roomSearchPick(pickSearch ? pickSearch.value : '');
@@ -30035,6 +30046,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (adminBtn) { roomControl('admin', { memberKey: adminBtn.getAttribute('data-room-admin') }); return; }
       var kickBtn = e.target.closest('[data-room-kick]');
       if (kickBtn) { roomControl('kick', { memberKey: kickBtn.getAttribute('data-room-kick') }); return; }
+      var replaceBtn = e.target.closest('[data-room-replace]');
+      if (replaceBtn) {
+        var replId = parseInt(replaceBtn.getAttribute('data-room-replace'), 10) || 0;
+        roomState.replaceQueueId = roomState.replaceQueueId === replId ? 0 : replId;
+        roomState.renderSig = '';
+        renderRoom();
+        var replBox = roomEl('roomPickBox');
+        if (replBox && roomState.replaceQueueId) replBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        return;
+      }
       var removeBtn = e.target.closest('[data-room-remove]');
       if (removeBtn) {
         var itemEl = removeBtn.closest('.room-queue-item');
@@ -30212,7 +30233,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       setTimeout(function () { item.classList.remove('room-pick-added'); }, 600);
       // Optimistic: show it in the queue instantly (duplicates allowed);
       // the server response (or an error + resync) replaces this placeholder.
-      if (roomState.data && roomState.data.room) {
+      var replaceQueueId = roomState.replaceQueueId || 0;
+      if (roomState.data && roomState.data.room && replaceQueueId) {
+        var replItem = roomState.data.room.queue.find(function (q) { return q.queueId === replaceQueueId; });
+        if (replItem) { replItem.id = songId; replItem.title = item.getAttribute('data-title') || replItem.title; replItem.artist = item.getAttribute('data-artist') || replItem.artist; replItem.artwork_url = ''; }
+        roomState.renderSig = '';
+        renderRoom();
+      } else if (roomState.data && roomState.data.room) {
         roomState.data.room.queue.push({
           queueId: -(Date.now() % 100000000) - Math.floor(Math.random() * 1000), id: songId,
           title: item.getAttribute('data-title') || '',
@@ -30222,7 +30249,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         renderRoom();
       }
       roomApi('pick', {
-        roomId: roomState.roomId, songId: songId,
+        roomId: roomState.roomId, songId: songId, replaceQueueId: replaceQueueId,
         idem: roomState.roomId + ':' + songId + ':' + Date.now() + ':' + Math.floor(Math.random() * 1e9),
         reactionCursor: roomState.reactionCursor
       }).then(function (data) {
@@ -30232,8 +30259,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           pollRoom();
           return;
         }
+        if (replaceQueueId) roomState.replaceQueueId = 0;
         applyRoomData(data);
-        showToast(t('roomPicked'), '🎵');
+        showToast(t(replaceQueueId ? 'roomReplaced' : 'roomPicked'), '🎵');
       }).catch(function () {
         item.classList.remove('room-pick-added');
         showToast(t('accessError'), '⚠️');
