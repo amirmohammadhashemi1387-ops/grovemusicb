@@ -10783,12 +10783,12 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
 
     /* v140 easier scrollbar: wider touch target at the edge, bigger thumb,
        track stays visually at the right edge */
-    .fast-scrubber,.fast-scrubber.contained{width:36px;justify-content:flex-end;padding-right:6px;box-sizing:border-box}
+    .fast-scrubber,.fast-scrubber.contained{width:36px;justify-content:flex-end;padding-right:12px;box-sizing:border-box} /* v292: scrollbar slightly left */
     .fast-scrubber-track{width:6px;background:rgba(255,255,255,.16)}
     .fast-scrubber.active .fast-scrubber-track{width:6px;background:rgba(255,255,255,.34)}
     .fast-scrubber-thumb{width:17px;height:54px}
     .fast-scrubber.active .fast-scrubber-thumb{width:17px;transform:translate3d(-50%,-50%,0) scaleX(1.28) scaleY(1.08)}
-    .fast-scrub-bubble{right:48px;font-size:15px;padding:9px 18px}
+    .fast-scrub-bubble{right:54px;font-size:15px;padding:9px 18px}
 
     /* v141 compact lower bottom nav; tidy selection bar right above it */
     .bottom-nav{bottom:calc(var(--safe-bottom) + 4px);height:58px;width:min(356px,calc(100vw - 24px));padding:4px;border-radius:22px}
@@ -12554,7 +12554,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v291';
+      var base = '/app/app.js?v=20261231v292';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
