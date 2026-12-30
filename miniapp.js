@@ -4353,7 +4353,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v237"';
+    const shellEtag = '"grove-shell-20261230v238"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -10961,6 +10961,28 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .lyrics-view.lyrics-style-classic button.lyrics-line.active{transform:translateY(0) scale(1.008)}
     .lyrics-line-sub.sub-enter{animation:lyricSubReveal .5s cubic-bezier(.22,1,.36,1)}
 
+    /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
+       no nested backdrop-filters on buttons/top bar/active line, lighter
+       cover blur, compositor-only line transitions (no shadow/background
+       repaint per line), paint containment on lines. */
+    .lyrics-backdrop-img{filter:blur(24px) saturate(135%) brightness(.52)}
+    .lyrics-bottom-bar,.lyrics-view.lyrics-style-classic .lyrics-bottom-bar{
+      -webkit-backdrop-filter:blur(12px) saturate(140%);backdrop-filter:blur(12px) saturate(140%);
+      box-shadow:0 14px 32px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.28);
+      contain:layout paint}
+    .lyrics-top-bar,.lyrics-round-btn,.lyrics-fullscreen-btn,.lyrics-ctrl-btn,.lyrics-ctrl-play{
+      -webkit-backdrop-filter:none;backdrop-filter:none}
+    .lyrics-top-bar{background:linear-gradient(135deg,rgba(28,28,40,.92),color-mix(in srgb,var(--fp-c1,#7c6cff) 18%,rgba(14,14,22,.94)))}
+    .lyrics-round-btn,.lyrics-fullscreen-btn,.lyrics-ctrl-btn{background:rgba(255,255,255,.10)}
+    button.lyrics-line{contain:layout paint;transition:opacity .38s ease,transform .38s cubic-bezier(.22,1,.36,1)}
+    .lyrics-line-main,.lyrics-line-sub{transition:color .38s ease,opacity .38s ease}
+    button.lyrics-line.active{
+      -webkit-backdrop-filter:none;backdrop-filter:none;
+      box-shadow:inset 0 1px 0 rgba(255,255,255,.18);will-change:transform}
+    button.lyrics-line.active .lyrics-line-main{text-shadow:none}
+    .lyrics-ctrl-play .lyr-ring-prog{filter:none}
+    .lyrics-bottom-bar .wavy-thumb{box-shadow:0 2px 8px rgba(0,0,0,.4)}
+
   </style>
 </head>
 <body>
@@ -12217,7 +12239,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v237';
+      var base = '/app/app.js?v=20261230v238';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -29808,13 +29830,40 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   function roomScrollChatToNewest(list, smooth) {
     if (!list) return;
+    // The room view itself is the scroller (overflow-y:auto); the chat
+    // list usually grows to full content height, so scrolling only the
+    // list was a no-op and chat opened mid-history. Force every
+    // scrollable ancestor (and the list) to the bottom, repeatedly,
+    // until layout, fonts and the fixed composer height have settled.
+    var token = (roomState.chatScrollToken = (roomState.chatScrollToken || 0) + 1);
     var go = function () {
-      try { list.scrollTo({ top: list.scrollHeight, behavior: smooth ? 'smooth' : 'auto' }); }
-      catch (e) { list.scrollTop = list.scrollHeight; }
+      if (token !== roomState.chatScrollToken || !list.isConnected || roomState.page !== 'chat') return;
+      var composer = document.querySelector('.room-chat-composer');
+      if (composer) {
+        var need = composer.offsetHeight + 24;
+        if (parseFloat(list.style.paddingBottom || '0') < need) list.style.paddingBottom = need + 'px';
+      }
+      var last = list.lastElementChild;
+      var node = list;
+      while (node && node !== document.body) {
+        if (node.scrollHeight > node.clientHeight + 1) {
+          node.scrollTop = node.scrollHeight;
+        }
+        node = node.parentElement;
+      }
+      list.scrollTop = list.scrollHeight;
+      if (last && last.scrollIntoView) {
+        try { last.scrollIntoView({ block: 'end', behavior: smooth ? 'smooth' : 'auto' }); } catch (e) {}
+      }
+      // scrollIntoView may leave the room scroller short of the fixed
+      // composer; pin it to the absolute bottom again.
+      var view = document.querySelector('.room-view');
+      if (view) view.scrollTop = view.scrollHeight;
     };
     go();
-    requestAnimationFrame(go);
-    setTimeout(go, 60);
+    requestAnimationFrame(function () { go(); requestAnimationFrame(go); });
+    [60, 180, 400, 800].forEach(function (ms) { setTimeout(go, ms); });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(go).catch(function () {});
   }
   function roomChatMsgSig(c) {
     return [c.id, c.isMe ? 1 : 0, c.isAdmin ? 1 : 0, c.name || '', c.text || '', c.replyToId || 0, c.replyName || '', c.replyText || ''].join('\u0001');
