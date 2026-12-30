@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v272"';
+    const shellEtag = '"grove-shell-20261230v273"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11155,6 +11155,14 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-chat-msg.me{align-self:auto;margin-inline-start:auto;margin-inline-end:0}
     .room-chat-name{white-space:nowrap}
     .room-chat-quote{width:auto;min-width:100%}
+    /* v273 remaining keyboard-close lag: stale Telegram viewport
+       signals kept kb-pad applied after blur, so the composer hung at
+       keyboard height and then jumped to the bottom. JS now clears the
+       pad on blur; bubbles also keep a stable text measure (no
+       anywhere-wrapping / quote min-width forcing relayout width). */
+    .room-chat-msg{box-sizing:border-box;word-break:normal;overflow-wrap:break-word;contain:layout style}
+    .room-chat-quote{width:100%;min-width:0;box-sizing:border-box}
+    .room-chat-name{max-width:100%;overflow:hidden;text-overflow:ellipsis}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
        no nested backdrop-filters on buttons/top bar/active line, lighter
@@ -12453,7 +12461,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v272';
+      var base = '/app/app.js?v=20261230v273';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13669,6 +13677,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       } catch (eScreen) {}
       candidates = candidates.filter(function (x) { return x && x > 0; });
       var w = candidates.length ? Math.min.apply(null, candidates) : 0;
+      // v273: keyboard open/close must never change room width. Some
+      // WebViews transiently report a narrower body/visual width during
+      // that resize, which re-pinned the room and squeezed chat bubbles
+      // into a narrow column. Freeze the settled width while chat is
+      // open (orientation-sized changes still pass through).
+      try {
+        var rvFreeze = document.getElementById('roomView');
+        var prevPinW = rvFreeze ? parseFloat(rvFreeze.style.width) : 0;
+        if (rvFreeze && rvFreeze.classList.contains('open') && rvFreeze.classList.contains('room-chat-open') &&
+            prevPinW >= 280 && w > 0 && Math.abs(w - prevPinW) < 90) {
+          w = prevPinW;
+          rvFreeze.style.zoom = '';
+        }
+      } catch (eFreeze) {}
       if (w > 0) {
         var px = Math.floor(w) + 'px';
         document.documentElement.style.setProperty('--grove-vvw', px);
@@ -13748,6 +13770,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // (overlay keyboard, incl. the fallback estimate) needs pad.
         var layoutShrink = baseline ? Math.max(0, baseline - (innerH || baseline)) : 0;
         var kbPad = Math.max(0, Math.min(kb, kb - layoutShrink));
+        // v273: once the chat input loses focus the keyboard is closing.
+        // TG.viewportHeight/visualViewport can stay stale-small for a few
+        // hundred ms after blur; trusting them kept kb-pad applied, so
+        // the composer hung mid-screen then jumped. Clear pad at once
+        // and let native 100dvh expansion carry the column down 1:1.
+        if (!chatFocused && window.__groveKbWasFocused) {
+          window.__groveKbClosingUntil = Date.now() + 700;
+        }
+        if (!chatFocused && Date.now() < (window.__groveKbClosingUntil || 0)) {
+          kb = 0; kbPad = 0; kbFallback = false;
+          if (baseline) vvH = baseline;
+        }
+        window.__groveKbWasFocused = chatFocused;
         // v263 ease keyboard/viewport changes instead of snapping the
         // whole chat column (fallback overlay inset especially). The
         // composer stays in normal flow inside the column, so easing
@@ -29492,7 +29527,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     scrubPointerId: null, scrubRect: null, scrubOffset: 0, scrubQueueId: 0, pendingSeek: null, deferredRoomData: null, scrubReturn: false,
     preloadQueueId: 0, preloadUrl: '', preloadAudio: null, needsResume: false,
     chatReply: null, chatReplyRenderedSig: '', replaceQueueId: 0, appliedStateAt: 0, pollInFlight: false, clockRtt: 0, chatBaseSig: '', chatKeyboardOpen: false, chatFocusIntentUntil: 0,
-    listenCountedQueueId: 0, tabsSig: '', tintKey: '', tintCols: null, loadedSongId: 0, sessionSeq: 0
+    listenCountedQueueId: 0, tabsSig: '', tintKey: '', tintCols: null, loadedSongId: 0, sessionSeq: 0,
+    optimistic: false, enterSeq: 0, myRoomsCache: null, myRoomMeta: {}
   };
   window.__groveRoomActive = false;
   window.__roomCoverFallback = function (img) {
@@ -29859,6 +29895,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     roomState.sessionSeq = (roomState.sessionSeq || 0) + 1;
     roomState.active = true;
+    roomState.optimistic = false;
     window.__groveRoomActive = true;
     roomState.roomId = data.room.id;
     if (token) {
@@ -29887,6 +29924,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // control) so a late response can never resurrect room audio or fight
     // personal playback after leaving.
     roomState.sessionSeq = (roomState.sessionSeq || 0) + 1;
+    roomState.enterSeq = (roomState.enterSeq || 0) + 1;
+    roomState.optimistic = false;
     if (notifyServer && roomState.roomId) {
       roomApi('control', { roomId: roomState.roomId, act: 'leave' }).catch(function () {});
     }
@@ -30011,6 +30050,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (pendingSeek && (incomingVersion > (roomState.appliedVersion || 0) || Date.now() >= pendingSeek.until)) roomState.pendingSeek = null;
     if (incomingVersion) roomState.appliedVersion = Math.max(roomState.appliedVersion || 0, incomingVersion);
     roomState.data = data;
+    if (!roomState.optimistic && data.room && data.room.id) {
+      // Cache last confirmed payload so re-entering this room paints
+      // instantly while the join request validates in the background.
+      try {
+        var cacheCopy = JSON.parse(JSON.stringify(data));
+        delete cacheCopy.token; delete cacheCopy.shareUrl;
+        safeStore.set('gm_room_cache_' + data.room.id, JSON.stringify(cacheCopy));
+      } catch (eCache) {}
+    }
     if (data.token) {
       roomState.token = data.token;
       roomState.shareUrl = data.shareUrl ? roomTmeLink(data.shareUrl, roomState.token) : roomState.shareUrl;
@@ -30247,6 +30295,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     renderRoom();
   }
   function roomControl(act, extra) {
+    if (roomState.optimistic) return Promise.resolve(null);
     extra = extra || {};
     roomOptimistic(act, extra);
     var payload = Object.assign({ roomId: roomState.roomId, act: act, reactionCursor: roomState.reactionCursor }, extra);
@@ -30483,7 +30532,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var modeLabel = room.mode === 'delegate' ? t('roomModeDelegate')
         : room.mode === 'rotation' ? t('roomModeRotation') : t('roomModeHost');
       var isPlaying = Boolean(current) && room.playbackState !== 'paused';
-      var heroState = !current ? t('roomWaitingPick')
+      var heroState = roomState.optimistic ? t('loading')
+        : !current ? t('roomWaitingPick')
         : room.playbackState === 'paused' ? t('roomPaused') : t('roomNowPlaying');
       var metaChips = '';
       if (current && current.album) metaChips += '<span class="room-chip">' + roomIcon('disc') + ' ' + escapeHtmlLocal(current.album) + '</span>';
@@ -30504,7 +30554,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         (cover ? '<img class="room-cover-glow" src="' + escapeHtmlLocal(cover) + '" alt="" aria-hidden="true" onerror="this.remove()">' : '') +
         '<div class="room-cover cover-art-view">' + (cover ? '<img src="' + escapeHtmlLocal(cover) + '" alt="" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-size="640" data-cover-id="' + escapeHtmlLocal(current ? String(current.id) : '') + '" data-cover-title="' + escapeHtmlLocal(current ? current.title : '') + '" data-cover-artist="' + escapeHtmlLocal(current ? current.artist : '') + '">' : roomIcon('music')) +
         '</div></div><div class="room-song-info">' +
-        '<div class="room-song-title player-title">' + escapeHtmlLocal(current ? current.title : t('roomNoSong')) + '</div>' +
+        '<div class="room-song-title player-title">' + escapeHtmlLocal(current ? current.title : (roomState.optimistic ? t('loading') : t('roomNoSong'))) + '</div>' +
         '<div class="room-song-artist player-artist">' + escapeHtmlLocal(current ? current.artist : '') + '</div>' +
         (current && current.pickerName ? '<div class="room-queue-picker">' + roomIcon('user') + ' ' + escapeHtmlLocal(t('roomPickedBy', { name: current.pickerName })) + '</div>' : '') +
         (metaChips ? '<div class="room-meta-chips">' + metaChips + '</div>' : '') +
@@ -30903,11 +30953,24 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       return;
     }
     if (!hasTelegramIdentity()) { openBotForIdentity(); return; }
+    // v273 instant create: cached capacity decides immediately; the
+    // server still enforces the limit on submit if cache was stale.
+    var cachedRooms = roomState.myRoomsCache;
+    if (cachedRooms && cachedRooms.limit != null && (cachedRooms.ownedOpen || 0) >= cachedRooms.limit) {
+      openMyRooms(false, t('roomLimitMsg'));
+      return;
+    }
+    if (cachedRooms) {
+      openRoomNameGate('create', null);
+      refreshMyRoomsCache();
+      return;
+    }
     if (roomCreateChecking) return;
     roomCreateChecking = true;
     // Capacity first: if the owned-rooms limit is already full, say so
     // right here on the create tap — never after choosing a name.
     roomApi('my_rooms', {}).then(function (data) {
+      if (data && data.ok) cacheMyRooms(data);
       roomCreateChecking = false;
       if (data && data.ok && data.limit != null && (data.ownedOpen || 0) >= data.limit) {
         openMyRooms(false, t('roomLimitMsg'));
@@ -30944,6 +31007,36 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         : '') +
     '</div>';
   }
+  function cacheMyRooms(data) {
+    roomState.myRoomsCache = data;
+    roomState.myRoomMeta = {};
+    (data.owned || []).concat(data.joined || []).forEach(function (r) {
+      roomState.myRoomMeta[String(r.id)] = r;
+    });
+  }
+  function refreshMyRoomsCache() {
+    return roomApi('my_rooms', {}).then(function (data) {
+      if (data && data.ok) cacheMyRooms(data);
+      return data;
+    }).catch(function () { return null; });
+  }
+  function renderMyRoomsData(data) {
+    var list = roomEl('roomMyList');
+    var limitEl = roomEl('roomMyLimit');
+    if (limitEl) {
+      limitEl.textContent = data.limit == null ? '' : t('roomLimitLine', { n: data.ownedOpen || 0, limit: data.limit });
+    }
+    var html = '';
+    if ((data.owned || []).length) {
+      html += '<div class="room-my-section">' + escapeHtmlLocal(t('roomMyOwned')) + '</div>' +
+        data.owned.map(myRoomItemHtml).join('');
+    }
+    if ((data.joined || []).length) {
+      html += '<div class="room-my-section">' + escapeHtmlLocal(t('roomMyJoined')) + '</div>' +
+        data.joined.map(myRoomItemHtml).join('');
+    }
+    if (list) list.innerHTML = html || '<div class="room-my-empty">' + escapeHtmlLocal(t('roomMyEmpty')) + '</div>';
+  }
   function openMyRooms(keepOpen, noticeText) {
     if (!hasTelegramIdentity()) { openBotForIdentity(); return; }
     var gate = roomEl('roomMyGate');
@@ -30955,38 +31048,113 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       notice.classList.toggle('show', !!noticeText);
     }
     if (gate) gate.classList.add('open');
-    if (list && !keepOpen) list.innerHTML = '<div class="room-my-empty">' + escapeHtmlLocal(t('loading')) + '</div>';
+    // v273: cached list paints instantly; fresh data replaces it.
+    if (roomState.myRoomsCache) renderMyRoomsData(roomState.myRoomsCache);
+    else if (list && !keepOpen) list.innerHTML = '<div class="room-my-empty">' + escapeHtmlLocal(t('loading')) + '</div>';
     roomApi('my_rooms', {}).then(function (data) {
-      if (!data || !data.ok) { showToast(roomErrorText(data && data.error), '⚠️'); return; }
-      if (limitEl) {
-        limitEl.textContent = data.limit == null ? '' : t('roomLimitLine', { n: data.ownedOpen || 0, limit: data.limit });
+      if (!data || !data.ok) {
+        if (!roomState.myRoomsCache) showToast(roomErrorText(data && data.error), '⚠️');
+        return;
       }
-      var html = '';
-      if ((data.owned || []).length) {
-        html += '<div class="room-my-section">' + escapeHtmlLocal(t('roomMyOwned')) + '</div>' +
-          data.owned.map(myRoomItemHtml).join('');
+      cacheMyRooms(data);
+      if (gate && gate.classList.contains('open')) renderMyRoomsData(data);
+    }).catch(function () { if (!roomState.myRoomsCache) showToast(t('accessError'), '⚠️'); });
+  }
+  function optimisticRoomData(roomId) {
+    // Last confirmed payload for this room, else a minimal shell from
+    // My Rooms metadata. Painted instantly; join validates behind it.
+    try {
+      var raw = safeStore.get('gm_room_cache_' + roomId, '');
+      if (raw) {
+        var cached = JSON.parse(raw);
+        if (cached && cached.room && String(cached.room.id) === String(roomId)) return cached;
       }
-      if ((data.joined || []).length) {
-        html += '<div class="room-my-section">' + escapeHtmlLocal(t('roomMyJoined')) + '</div>' +
-          data.joined.map(myRoomItemHtml).join('');
-      }
-      if (list) list.innerHTML = html || '<div class="room-my-empty">' + escapeHtmlLocal(t('roomMyEmpty')) + '</div>';
-    }).catch(function () { showToast(t('accessError'), '⚠️'); });
+    } catch (eCached) {}
+    var meta = roomState.myRoomMeta[String(roomId)] || {};
+    var myName = roomDisplayName() || t('roomYou');
+    return { ok: true, room: {
+      id: roomId, name: meta.name || t('roomTitle'),
+      presentCount: meta.presentCount || 1, locked: false, closed: false,
+      chatEnabled: false, chat: [], mode: 'host', playbackState: 'waiting',
+      current: null, queue: [], queueMax: 30,
+      isHost: !!meta.isOwner, isOwner: !!meta.isOwner, isAdmin: !!meta.isOwner,
+      canPick: false, pickerName: '', upcomingPickers: [], joinRequests: [],
+      members: [{ key: 'me', name: myName, present: true, isMe: true,
+        isHost: !!meta.isOwner, isAdmin: !!meta.isOwner, isPicker: false }]
+    } };
   }
   function enterMyRoom(roomId) {
-    roomState.unlocked = true;
     initAudioContext(true);
+    if (roomState.active && !roomState.optimistic && String(roomState.roomId) === String(roomId)) {
+      closeMyRooms();
+      openRoomView();
+      pollRoom();
+      return;
+    }
+    var prevSession = roomState.active ? {
+      roomId: roomState.roomId, data: roomState.data, token: roomState.token,
+      shareUrl: roomState.shareUrl, unlocked: roomState.unlocked
+    } : null;
+    var failEntry = function () {
+      if (prevSession) {
+        roomState.optimistic = false;
+        roomState.active = true;
+        roomState.roomId = prevSession.roomId;
+        roomState.data = prevSession.data;
+        roomState.token = prevSession.token;
+        roomState.shareUrl = prevSession.shareUrl;
+        roomState.unlocked = prevSession.unlocked;
+        roomState.renderSig = ''; roomState.tabsSig = '';
+        closeRoomView();
+        updateRoomHomeCard();
+        scheduleRoomPoll(400);
+      } else {
+        roomExitSession(false);
+      }
+    };
+    // v273 optimistic entry: room opens on the tap, not after the join
+    // round-trip. Audio stays locked until the server confirms, so a
+    // stale cached room can never start playing before validation.
+    var enterSeq = (roomState.enterSeq = (roomState.enterSeq || 0) + 1);
+    if (!roomState.active) {
+      roomState.savedPersonal = {
+        song: state.currentSong || null,
+        pos: audio ? (Number(audio.currentTime) || 0) : 0
+      };
+      try { beginPlaybackIntent(false); audio.pause(); } catch (ePause) {}
+      setPlayingVisuals(false);
+    }
+    roomState.sessionSeq = (roomState.sessionSeq || 0) + 1;
+    roomState.active = true;
+    roomState.optimistic = true;
+    roomState.unlocked = false;
+    window.__groveRoomActive = true;
+    roomState.roomId = roomId;
+    roomState.page = 'player';
+    roomState.renderSig = ''; roomState.tabsSig = '';
+    roomState.data = optimisticRoomData(roomId);
+    closeMyRooms();
+    openRoomView();
+    updateRoomHomeCard();
     roomApi('join', { roomId: roomId }).then(function (data) {
+      if (enterSeq !== roomState.enterSeq) return;
       if (!data || !data.ok) {
+        failEntry();
         if (data && data.error === 'ROOM_LIMIT') { openMyRooms(true, t('roomLimitMsg')); return; }
         showToast(roomErrorText(data && data.error), '⚠️');
         openMyRooms(true);
+        refreshMyRoomsCache();
         return;
       }
-      closeMyRooms();
+      roomState.unlocked = true;
       roomEnterSession(data, '', '');
       pollRoom();
-    }).catch(function () { showToast(t('accessError'), '⚠️'); });
+    }).catch(function () {
+      if (enterSeq !== roomState.enterSeq) return;
+      failEntry();
+      showToast(t('accessError'), '⚠️');
+      openMyRooms(true);
+    });
   }
   function joinRoomByToken(token) {
     try { if (TG && TG.ready) TG.ready(); if (TG && TG.expand) TG.expand(); } catch (eExp) {}
@@ -30996,6 +31164,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       openBotForIdentity();
       return;
     }
+    // Instant gate: show the join sheet immediately, fill it when the
+    // join round-trip returns instead of leaving a blank delay.
+    var gate0 = roomEl('roomJoinGate');
+    var info0 = roomEl('roomJoinInfo');
+    var btn0 = roomEl('roomJoinBtn');
+    roomState.joinPending = null;
+    roomState.requestToken = '';
+    if (info0) info0.textContent = t('roomTitle') + ' · ' + t('loading');
+    if (btn0) { btn0.textContent = t('roomJoinListen'); btn0.disabled = true; }
+    if (gate0) gate0.classList.add('open');
     roomApi('join', { token: token }).then(function (data) {
       if (!data || !data.ok) {
         if (data && data.error === 'KICKED' && data.canRequest) {
@@ -31014,6 +31192,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           if (rGate) rGate.classList.add('open');
           return;
         }
+        if (gate0) gate0.classList.remove('open');
         showToast(roomErrorText(data && data.error), '⚠️');
         return;
       }
@@ -31028,7 +31207,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           (data.room.current ? ' · 🎵 ' + data.room.current.title + ' — ' + data.room.current.artist : '');
       }
       if (gate) gate.classList.add('open');
-    }).catch(function () { showToast(t('accessError'), '⚠️'); });
+    }).catch(function () {
+      if (gate0) gate0.classList.remove('open');
+      showToast(t('accessError'), '⚠️');
+    });
   }
   function roomPickItemHtml(song) {
     var c = resolveSongCoverSrc(song);
@@ -31671,6 +31853,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
     }, 1000);
     updateRoomHomeCard();
+    // Prefetch My Rooms so the first tap paints from cache instantly.
+    setTimeout(function () {
+      try { if (hasTelegramIdentity()) refreshMyRoomsCache(); } catch (ePre) {}
+    }, 900);
   }
   initRoomUi();
 
