@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v314"';
+    const shellEtag = '"grove-shell-20261231v315"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -11230,7 +11230,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-chat{flex:1 1 auto;min-height:0;display:block;overflow-y:auto;overflow-x:hidden;padding:6px 2px 10px;contain:none;scroll-behavior:auto}
     .room-chat-msg{display:block;width:max-content;max-width:82%;min-width:0;margin:0 auto 3px 0;flex:none;transform:none;contain:none;animation:none}
     .room-chat-msg.me{margin:0 0 3px auto}
-    .room-chat-msg.msg-enter{animation:roomMsgEnter275 .2s ease both}
+    .room-chat-msg.msg-enter{animation:none}
     @keyframes roomMsgEnter275{from{opacity:0}to{opacity:1}}
     .room-chat-composer{display:block;position:static;flex:none;width:auto;max-width:none;margin:6px 0 calc(var(--safe-bottom) + 8px);transform:none}
     .room-chat-reply-bar{animation:none}
@@ -12611,7 +12611,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v314';
+      var base = '/app/app.js?v=20261231v315';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -30761,9 +30761,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       list.scrollTop = list.scrollHeight;
     };
     go();
-    requestAnimationFrame(function () { go(); requestAnimationFrame(go); });
-    [60, 180, 400].forEach(function (ms) { setTimeout(go, ms); });
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(go).catch(function () {});
   }
   function roomChatMsgSig(c) {
     return [c.id, c.isMe ? 1 : 0, c.isAdmin ? 1 : 0, c.name || '', c.text || '', c.replyToId || 0, c.replyName || '', c.replyText || ''].join('\u0001');
@@ -31737,7 +31734,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var tempId = -Date.now();
     if (roomState.data && roomState.data.room) {
       var tempMsg = {
-        id: tempId, name: roomDisplayName() || t('roomYou'), text: text, isMe: true, isAdmin: !!(roomState.data.room.isHost || roomState.data.room.isOwner || roomState.data.room.isAdmin),
+        id: tempId, name: ((roomState.data.room.chat||[]).filter(function(c){return c.isMe}).slice(-1)[0]||{}).name || roomDisplayName() || t('roomYou'), text: text, isMe: true, isAdmin: !!(roomState.data.room.isHost || roomState.data.room.isOwner || roomState.data.room.isAdmin),
         replyToId: reply ? reply.id : 0, replyName: reply ? reply.name : '', replyText: reply ? reply.text : ''
       };
       roomState.pendingChat = (roomState.pendingChat || []).concat([{ msg: tempMsg, at: Date.now() }]);
