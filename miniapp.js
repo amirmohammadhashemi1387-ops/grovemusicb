@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v280"';
+    const shellEtag = '"grove-shell-20261230v281"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -8058,7 +8058,12 @@ export function buildMiniAppHTML() {
       var __tgEarly = window.Telegram && window.Telegram.WebApp;
       if (__tgEarly) {
         if (__tgEarly.ready) __tgEarly.ready();
-        if (__tgEarly.isFullscreen && __tgEarly.exitFullscreen) __tgEarly.exitFullscreen();
+        // v281: never fullscreen on phone. Exit immediately if launched
+        // fullscreen and whenever Telegram reports entering it; expand
+        // (normal tall sheet) is the only allowed large mode.
+        var __groveExitFs = function () { try { if (__tgEarly.isFullscreen && __tgEarly.exitFullscreen) __tgEarly.exitFullscreen(); } catch (eFs) {} };
+        __groveExitFs();
+        try { if (__tgEarly.onEvent) __tgEarly.onEvent('fullscreenChanged', __groveExitFs); } catch (eFs2) {}
         if (__tgEarly.expand) __tgEarly.expand();
         if (__tgEarly.disableVerticalSwipes) __tgEarly.disableVerticalSwipes();
       }
@@ -12508,7 +12513,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v280';
+      var base = '/app/app.js?v=20261230v281';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13590,6 +13595,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (!TG && window.Telegram && window.Telegram.WebApp) {
         TG = window.Telegram.WebApp;
         try { if (typeof TG.ready === 'function') TG.ready(); } catch (e) {}
+        try { if (TG.isFullscreen && typeof TG.exitFullscreen === 'function') TG.exitFullscreen(); } catch (e) {}
         try { if (typeof TG.expand === 'function') TG.expand(); } catch (e) {}
         try { if (typeof ensureSwipeLock === 'function') ensureSwipeLock(true); } catch (e) {}
         try { if (typeof reanchorFixedChrome === 'function') reanchorFixedChrome(); } catch (e) {}
@@ -13616,9 +13622,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function ensureExitFullscreen() {
+    // v281: mini app must never stay fullscreen on phone. Exit Telegram
+    // fullscreen and any DOM fullscreen, then expand to the normal tall
+    // sheet. Called on boot, fullscreenChanged, viewportChanged,
+    // activation/visibility return, and a 1s guard below.
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen();
+    } catch (eDoc) {}
     try {
       if (TG && TG.isFullscreen && typeof TG.exitFullscreen === 'function') {
         TG.exitFullscreen();
+        if (TG.expand) setTimeout(function () { try { TG.expand(); } catch (eEx) {} }, 60);
       }
     } catch (e) {}
   }
@@ -13886,8 +13900,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       TG.onEvent('contentSafeAreaChanged', syncTgSafeAreas);
       TG.onEvent('fullscreenChanged', handleTgViewportOrFullscreen);
       TG.onEvent('viewportChanged', handleTgViewportOrFullscreen);
+      TG.onEvent('activated', ensureExitFullscreen);
     } catch (e) {}
   }
+  document.addEventListener('fullscreenchange', ensureExitFullscreen);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) ensureExitFullscreen(); });
+  window.addEventListener('pageshow', ensureExitFullscreen);
+  window.addEventListener('focus', ensureExitFullscreen);
+  setInterval(ensureExitFullscreen, 1000);
 
   var THEME_PALETTES = {
     violet: {
