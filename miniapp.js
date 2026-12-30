@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v287"';
+    const shellEtag = '"grove-shell-20261231v288"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -8076,7 +8076,7 @@ export function buildMiniAppHTML() {
 <html lang="fa" dir="ltr">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
   <title>Grove Music</title>
   <meta name="theme-color" content="#0e0a18">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -12554,7 +12554,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v287';
+      var base = '/app/app.js?v=20261231v288';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13790,14 +13790,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (!chatFocused && vvH) window.__groveStableH = Math.max(tgStable || 0, vvH);
         var baseline = Math.max(window.__groveStableH || 0, tgStable || 0, vvH || 0);
         var kb = baseline && vvH ? Math.max(0, Math.round(baseline - vvH)) : 0;
+        // v288 best practice (visualViewport keyboard tracking): the
+        // keyboard inset is layout height minus the visual viewport's
+        // BOTTOM edge (height + offsetTop), sampled every frame with
+        // no guessed easing, so the composer is glued to the real
+        // keyboard edge exactly like Telegram's own chat.
+        if (baseline && vvRaw && vv && vv.scale <= 1.01) kb = Math.max(kb, Math.round(baseline - vvRaw - (vv.offsetTop || 0)));
         var kbFallback = false;
         if (kb < 24) kb = 0;
         if (chatFocused) {
           if (!window.__groveKbFocusAt) window.__groveKbFocusAt = Date.now();
-          if (kb === 0 && window.__groveKbMode !== 'native') {
-            // v279: apply overlay inset IMMEDIATELY on focus (cached
-            // height from last open) so composer rides with keyboard
-            // from frame one; waiting 350ms made it lag then jump.
+          if (kb === 0 && window.__groveKbMode !== 'native' && Date.now() - window.__groveKbFocusAt > 120) {
+            // v288: fallback estimate ONLY when no measured signal
+            // arrived within 120ms of focus. Applying the full
+            // estimate at the focus edge made the composer jump up
+            // before the keyboard itself started moving (detached).
             kbFallback = true;
             var cachedKb = window.__groveKbH || 0;
             try { cachedKb = cachedKb || Number(localStorage.getItem('groveKbH')) || 0; } catch (eCk) {}
@@ -13825,8 +13832,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // a huge empty area below and messages never returning to the
         // bottom. Native inset:0 expansion carries the column down.
         if (!chatFocused) {
-          kb = 0; kbPad = 0; kbFallback = false;
-          if (baseline) vvH = baseline;
+          // v288: during the first 700ms after blur, follow the
+          // MEASURED shrinking inset frame-by-frame so the composer
+          // rides down attached to the closing keyboard (forcing 0
+          // at blur made it drop ahead of the keyboard). After that
+          // window force 0 so a stale-small viewport signal can
+          // never pin the composer mid-screen (v275).
+          var kbClosing = window.__groveKbBlurAt && Date.now() - window.__groveKbBlurAt < 700 && kb > 0;
+          if (!kbClosing) {
+            kb = 0; kbPad = 0; kbFallback = false;
+            if (baseline) vvH = baseline;
+          }
         }
         var wasKbFocused = !!window.__groveKbWasFocused;
         window.__groveKbWasFocused = chatFocused;
@@ -13856,8 +13872,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // already subtracts native layout shrink, so on native-resize
         // keyboards pad eases to ~0 while inset:0 carries the column.
         var nowKbAnim = Date.now();
-        if (chatFocused && !wasKbFocused) window.__groveKbAnim = { start: nowKbAnim, from: prevKbPad };
-        if (!chatFocused && wasKbFocused) window.__groveKbAnim = { start: nowKbAnim, from: prevKbPad };
+        if (!chatFocused && wasKbFocused) window.__groveKbBlurAt = nowKbAnim;
+        // v288: NO guessed easing when a measured viewport signal
+        // exists — the pad is applied synchronously each frame from
+        // visualViewport/TG signals, which already animate with the
+        // real keyboard. Easing toward a moving target (v285) is
+        // what made the composer trail/detach. Easing remains only
+        // for the no-signal fallback estimate and its close.
+        if (kbFallback && !window.__groveKbAnim) window.__groveKbAnim = { start: nowKbAnim, from: prevKbPad };
+        if (!chatFocused && wasKbFocused && prevKbPad > 0 && targetKbPad === 0) window.__groveKbAnim = { start: nowKbAnim, from: prevKbPad };
+        if (!kbFallback && chatFocused) window.__groveKbAnim = null;
         if (window.__groveKbAnim && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
           var kbAnimP = (nowKbAnim - window.__groveKbAnim.start) / 250;
           if (kbAnimP < 1) {
