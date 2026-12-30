@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v266"';
+    const shellEtag = '"grove-shell-20261230v267"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11090,8 +11090,14 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     body.room-lyrics-open .lyrics-view{z-index:700}
     /* v265 opaque full-height room: chat column shrinks above keyboard
        via bottom padding, but room background always covers full screen
-       so home never shows underneath during keyboard move. */
-    .room-view.room-chat-open{height:100dvh;max-height:100dvh;bottom:0;padding-bottom:var(--grove-kb,0px);background:var(--bg,#0e0a18);box-shadow:0 40dvh 0 40dvh var(--bg,#0e0a18)}
+       so home never shows underneath during keyboard move.
+       v267: padding is --grove-kb-pad, NOT the full keyboard height.
+       When the WebView itself resizes for the keyboard, 100dvh is
+       already the visible height above it, so adding the full kb again
+       double-counted the inset and left a keyboard-sized gap above the
+       keyboard. kb-pad is only the part of the keyboard the layout
+       viewport did not already shrink by (overlay keyboards). */
+    .room-view.room-chat-open{height:100dvh;max-height:100dvh;bottom:0;padding-bottom:var(--grove-kb-pad,0px);background:var(--bg,#0e0a18);box-shadow:0 40dvh 0 40dvh var(--bg,#0e0a18)}
     .lyrics-line-sub.sub-enter{animation:lyricSubReveal .5s cubic-bezier(.22,1,.36,1)}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -12391,7 +12397,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v266';
+      var base = '/app/app.js?v=20261230v267';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13679,6 +13685,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           window.__groveKbFocusAt = 0;
           if (window.__groveKbTimer) { clearTimeout(window.__groveKbTimer); window.__groveKbTimer = null; }
         }
+        // v267 exact inset: the room is 100dvh tall. If the layout
+        // viewport already shrank for the keyboard (innerHeight below
+        // baseline), that shrink IS the keyboard space — padding must
+        // not add it a second time. Only the un-resized remainder
+        // (overlay keyboard, incl. the fallback estimate) needs pad.
+        var layoutShrink = baseline ? Math.max(0, baseline - (innerH || baseline)) : 0;
+        var kbPad = Math.max(0, Math.min(kb, kb - layoutShrink));
         // v263 ease keyboard/viewport changes instead of snapping the
         // whole chat column (fallback overlay inset especially). The
         // composer stays in normal flow inside the column, so easing
@@ -13687,13 +13700,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // the current eased value. Small deltas / reduced motion snap.
         var rootEl = document.documentElement;
         var prevKb = Number(rootEl.style.getPropertyValue('--grove-kb').replace('px','')) || 0;
+        var prevKbPad = Number(rootEl.style.getPropertyValue('--grove-kb-pad').replace('px','')) || 0;
         var prevVvh = Number(rootEl.style.getPropertyValue('--grove-vvh').replace('px','')) || 0;
-        var targetKb = kb, targetVvh = vvH ? Math.floor(vvH) : prevVvh;
+        var targetKb = kb, targetKbPad = kbPad, targetVvh = vvH ? Math.floor(vvH) : prevVvh;
         var chatView0 = document.querySelector('.room-view.room-chat-open.open');
         var reduceMotion = false;
         try { reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (eRm) {}
-        var applyKbFrame = function (kbNow, vvhNow) {
+        var applyKbFrame = function (kbNow, vvhNow, kbPadNow) {
           rootEl.style.setProperty('--grove-kb', Math.round(kbNow) + 'px');
+          rootEl.style.setProperty('--grove-kb-pad', Math.round(kbPadNow || 0) + 'px');
           if (vvhNow) rootEl.style.setProperty('--grove-vvh', Math.round(vvhNow) + 'px');
           if (chatView0) {
             var cl0 = document.getElementById('roomChatList');
@@ -13710,13 +13725,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // toward the latest target, retargeted continuously by native
         // resize events. No restart-per-event lag, no snap, no squash;
         // room background is full-height opaque so nothing shows below.
-        window.__groveKbGoal = { kb: targetKb, vvh: targetVvh };
-        if (!chatView0 || reduceMotion || !prevVvh || Math.abs(targetVvh - prevVvh) < 4) {
+        window.__groveKbGoal = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
+        if (!chatView0 || reduceMotion || !prevVvh || (Math.abs(targetVvh - prevVvh) < 4 && Math.abs(targetKbPad - prevKbPad) < 4)) {
           if (window.__groveKbAnim) { cancelAnimationFrame(window.__groveKbAnim); window.__groveKbAnim = 0; }
-          window.__groveKbCur = { kb: targetKb, vvh: targetVvh };
-          applyKbFrame(targetKb, targetVvh);
+          window.__groveKbCur = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
+          applyKbFrame(targetKb, targetVvh, targetKbPad);
         } else if (!window.__groveKbAnim) {
-          if (!window.__groveKbCur) window.__groveKbCur = { kb: prevKb, vvh: prevVvh };
+          if (!window.__groveKbCur) window.__groveKbCur = { kb: prevKb, vvh: prevVvh, kbPad: prevKbPad };
+          if (typeof window.__groveKbCur.kbPad !== 'number') window.__groveKbCur.kbPad = prevKbPad;
           var lastTs = 0;
           var stepKb = function (ts) {
             var goal = window.__groveKbGoal, cur = window.__groveKbCur;
@@ -13726,13 +13742,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             var f = 1 - Math.exp(-dt / 55);
             cur.kb += (goal.kb - cur.kb) * f;
             cur.vvh += (goal.vvh - cur.vvh) * f;
-            if (Math.abs(goal.vvh - cur.vvh) < 0.6 && Math.abs(goal.kb - cur.kb) < 0.6) {
-              cur.kb = goal.kb; cur.vvh = goal.vvh;
+            cur.kbPad += ((goal.kbPad || 0) - cur.kbPad) * f;
+            if (Math.abs(goal.vvh - cur.vvh) < 0.6 && Math.abs(goal.kb - cur.kb) < 0.6 && Math.abs((goal.kbPad || 0) - cur.kbPad) < 0.6) {
+              cur.kb = goal.kb; cur.vvh = goal.vvh; cur.kbPad = goal.kbPad || 0;
               window.__groveKbAnim = 0;
-              applyKbFrame(cur.kb, cur.vvh);
+              applyKbFrame(cur.kb, cur.vvh, cur.kbPad);
               return;
             }
-            applyKbFrame(cur.kb, cur.vvh);
+            applyKbFrame(cur.kb, cur.vvh, cur.kbPad);
             window.__groveKbAnim = requestAnimationFrame(stepKb);
           };
           window.__groveKbAnim = requestAnimationFrame(stepKb);
