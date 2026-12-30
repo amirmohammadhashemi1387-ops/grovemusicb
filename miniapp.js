@@ -4389,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v247"';
+    const shellEtag = '"grove-shell-20261230v248"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -8050,6 +8050,18 @@ export function buildMiniAppHTML() {
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Grove Music</title>
   <meta name="theme-color" content="#0e0a18">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script>
+    try {
+      var __tgEarly = window.Telegram && window.Telegram.WebApp;
+      if (__tgEarly) {
+        if (__tgEarly.ready) __tgEarly.ready();
+        if (__tgEarly.isFullscreen && __tgEarly.exitFullscreen) __tgEarly.exitFullscreen();
+        if (__tgEarly.expand) __tgEarly.expand();
+        if (__tgEarly.disableVerticalSwipes) __tgEarly.disableVerticalSwipes();
+      }
+    } catch (e) {}
+  </script>
   <script>
   (function () {
     // Apply the user's last verified theme before first paint. The Telegram
@@ -10951,7 +10963,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-view *, .room-join-gate *{min-width:0}
     .room-view.room-narrow .room-header{gap:5px;padding-inline:8px}
     .room-view.room-narrow .room-header-btn{padding-inline:7px;max-width:30vw}
-    .room-view.room-narrow .room-share-btn{max-width:86px;white-space:normal;line-height:1.15}
+    .room-view.room-narrow .room-share-btn{max-width:78px;white-space:normal;line-height:1.15}.room-view.room-narrow .room-copy-btn span{display:none}.room-view.room-narrow .room-copy-btn{flex:0 0 34px;justify-content:center;padding-inline:0}
     .room-view.room-narrow .room-player-main{grid-template-columns:minmax(0,104px) minmax(0,1fr);gap:10px}
     .room-view.room-narrow .room-cover-wrap.cover-glass-stage{width:100%;height:auto;aspect-ratio:1}
     .room-view.room-narrow .room-song-title.player-title{font-size:17px}
@@ -10983,7 +10995,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     /* v230 chat composer pinned to the bottom of the screen (it used to
        float above the bottom when the chat had few messages), and reply
        is a swipe gesture on the message instead of a button. */
-    .room-chat-page{padding-bottom:calc(var(--safe-bottom) + 96px)}
+    .room-chat-page{padding-bottom:0}.room-view.room-chat-open{padding-bottom:0}.room-chat{padding-bottom:calc(var(--room-composer-h,60px) + var(--safe-bottom) + 16px)}
     .room-chat-composer{position:fixed;left:14px;right:14px;bottom:calc(var(--safe-bottom) + 8px);z-index:20;max-width:532px;margin:0 auto}
     .room-chat-composer .room-chat-row{position:static}
     .room-chat-msg{touch-action:pan-y;user-select:none;-webkit-user-select:none;will-change:transform}
@@ -12283,7 +12295,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v247';
+      var base = '/app/app.js?v=20261230v248';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13487,6 +13499,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       // or zoomed (official Telegram startapp launches).
       var candidates = [layoutW, visualW];
       try {
+        var vvScale = vv && Number(vv.scale);
+        if (vvScale && vvScale > 1.01 && layoutW) candidates.push(layoutW / vvScale);
+        var bodyW = document.body && document.body.getBoundingClientRect ? document.body.getBoundingClientRect().width : 0;
+        if (bodyW >= 280 && bodyW <= 900) candidates.push(bodyW);
+      } catch (eScale) {}
+      try {
         var sw = window.screen && window.screen.width;
         if (sw && sw >= 280 && sw <= 600) candidates.push(sw);
       } catch (eScreen) {}
@@ -13505,7 +13523,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           el.style.setProperty('right', 'auto', 'important');
           el.style.setProperty('width', px, 'important');
           el.style.setProperty('max-width', px, 'important');
-          if (id === 'roomView') el.classList.toggle('room-narrow', w < 400);
+          if (id === 'roomView') el.classList.toggle('room-narrow', w < 440);
         });
       }
       // Measured auto-fit: if room content is still wider than the
@@ -29950,8 +29968,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (token !== roomState.chatScrollToken || !list.isConnected || roomState.page !== 'chat') return;
       var composer = document.querySelector('.room-chat-composer');
       if (composer) {
-        var need = composer.offsetHeight + 24;
-        if (parseFloat(list.style.paddingBottom || '0') < need) list.style.paddingBottom = need + 'px';
+        var composerH = Math.ceil(composer.getBoundingClientRect().height || composer.offsetHeight || 60);
+        document.documentElement.style.setProperty('--room-composer-h', composerH + 'px');
+        // Composer sits safe-bottom+8 above the screen edge; leave only
+        // an 8px visual gap between the newest message and composer.
+        list.style.paddingBottom = 'calc(' + composerH + 'px + var(--safe-bottom) + 16px)';
       }
       var last = list.lastElementChild;
       var node = list;
@@ -30005,6 +30026,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!room.chatEnabled && roomState.page === 'chat') roomState.page = 'player';
     if (['player', 'queue', 'chat', 'people'].indexOf(roomState.page) < 0) roomState.page = 'player';
     var page = roomState.page;
+    var roomViewEl = roomEl('roomView');
+    if (roomViewEl) roomViewEl.classList.toggle('room-chat-open', page === 'chat');
     var pages = roomPageList(room);
     var tabsEl = roomEl('roomTabs');
     var tabsSig = pages.map(function (pg) { return pg.id + ':' + (pg.badge || 0) + ':' + pg.count; }).join(',') + '|' + page;
