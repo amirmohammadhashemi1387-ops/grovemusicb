@@ -895,6 +895,44 @@ export function createSearchChoice(deps) {
     throw lastErr || new Error('no backend configured');
   }
 
+  async function backendPostHedged(env, path, payload, timeoutMs, hedgeMs) {
+    const { backends } = backendConfig(env, 'other');
+    const list = backends;
+    if (list.length < 2) return backendPost(env, path, payload, timeoutMs);
+    return await new Promise((resolve, reject) => {
+      let done=false, launched=0, settled=0, lastErr=null, lastResp=null;
+      const controllers=list.map(()=>new AbortController());
+      const finish=(fn,val,winner)=>{ if(done)return; done=true;
+        controllers.forEach((c,i)=>{ if(i!==winner){try{c.abort()}catch(e){}} });
+        fn(val); };
+      const launch=i=>{
+        if(done||i>=list.length||i<launched)return; launched=i+1;
+        if(i===0 && list.length>1) setTimeout(()=>launch(1), hedgeMs||700);
+        (async()=>{
+          const b=list[i]; wakePing(b);
+          const timer=setTimeout(()=>{try{controllers[i].abort()}catch(e){}}, timeoutMs||20000);
+          try{
+            const resp=await fetchFn(b.url+path,{method:'POST',
+              headers:{'Content-Type':'application/json','X-Api-Key':b.key},
+              body:JSON.stringify(payload),signal:controllers[i].signal});
+            clearTimeout(timer);
+            try{resp._backendUrl=b.url}catch(e){}
+            if(resp.ok){ noteBackendResult(b.url,true,'other'); return finish(resolve,resp,i); }
+            if(resp.status>=500) noteBackendResult(b.url,false,'other');
+            lastResp=resp;
+          }catch(e){ clearTimeout(timer); lastErr=e; }
+          settled++;
+          if(!done && launched<list.length) launch(launched);
+          else if(!done && settled>=launched){
+            if(lastResp) finish(resolve,lastResp,-1);
+            else finish(reject,lastErr||new Error('no backend'),-1);
+          }
+        })();
+      };
+      launch(0);
+    });
+  }
+
   // Hedged race for /download-result: primary starts immediately,
   // each next backend (2nd, 3rd, 4th) only if no success after
   // another 1.5s (a fast failure launches the next at once). First
@@ -3264,7 +3302,7 @@ export function createSearchChoice(deps) {
       }
       logStage('info_cache', hitT0, 'hit=0 path=' + path);
     }
-    let r = await backendPost(env, path, payload, timeoutMs || 60000);
+    let r = bopts.hedge ? await backendPostHedged(env, path, payload, timeoutMs || 20000, bopts.hedgeMs) : await backendPost(env, path, payload, timeoutMs || 60000);
     if (path === '/search' && r.ok && !bopts.noPrefetch) warmBackends(env);
     if (bopts.onStatus) { try { bopts.onStatus(r.status); } catch (e) {} }
     let data = await r.json().catch(() => null);
@@ -3533,7 +3571,7 @@ export function createSearchChoice(deps) {
     }
     const { type, query } = parseInlineQuery(iq.query);
     const answer = (results, extra) => tgApi('answerInlineQuery', Object.assign({
-      inline_query_id: iq.id, results, cache_time: 300, is_personal: true
+      inline_query_id: iq.id, results, cache_time: 3600, is_personal: true
     }, extra || {}), env).catch(e => {
       console.error('search_choice inline answer error:',
         e && e.message ? e.message : e);
@@ -3592,11 +3630,11 @@ export function createSearchChoice(deps) {
         const backendT0 = Date.now();
         if (type === 'track') {
           data = await backendJson(env, '/search', {
-            query, sources: ['spotify','ytmusic','soundcloud','deezer','itunes'], limit: 20, fast: true
-          });
+            query, sources: ['spotify','ytmusic','soundcloud','deezer','itunes'], limit: 12, fast: true
+          }, 20000, { hedge: true, hedgeMs: 700 });
         } else {
           data = await backendJson(env, CATALOG[type].search,
-            { query, limit: SEARCH_LIMIT });
+            { query, limit: 12 }, 20000, { hedge: true, hedgeMs: 700 });
         }
         logStage('inline_backend', backendT0, 'ok=' + (data ? 1 : 0));
         if (data) {
