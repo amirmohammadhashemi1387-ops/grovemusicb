@@ -4353,7 +4353,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v236"';
+    const shellEtag = '"grove-shell-20261230v237"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -9624,7 +9624,7 @@ body.pl-select-mode .pl-grid-card .pl-card-more-btn,body.pl-select-mode .pl-grid
 .pl-disc-sort-row{padding:4px;background:var(--ui-surface)}
 .pl-disc-sort-btn{height:36px;padding-inline:13px}
 .pl-disc-search-input{height:46px;padding-inline:42px}
-.pl-disc-search-icon{inset-inline-start:14px;left:auto;right:auto}
+.pl-disc-search-wrap{width:100%;box-sizing:border-box}.pl-disc-search-icon{left:16px;right:auto;top:50%;transform:translateY(-50%);width:18px;height:18px;align-items:center;justify-content:center;z-index:1}[dir="rtl"] .pl-disc-search-icon{left:auto;right:16px}.pl-disc-search-icon svg{width:18px;height:18px;flex:0 0 18px;display:block}.pl-disc-search-input{box-sizing:border-box;padding-left:44px;padding-right:44px}
 .pl-disc-search-clear{width:36px;height:36px;inset-inline-end:5px;left:auto;right:auto}
 .pl-disc-tabs,.pl-disc-genre-row{gap:8px;padding-bottom:12px}
 .pl-disc-tab{min-height:40px;height:auto;padding:8px 14px;background:var(--ui-surface)}
@@ -12217,7 +12217,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v236';
+      var base = '/app/app.js?v=20261230v237';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
