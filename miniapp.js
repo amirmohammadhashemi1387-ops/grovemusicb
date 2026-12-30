@@ -4078,7 +4078,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v204"';
+    const shellEtag = '"grove-shell-20261230v205"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11624,7 +11624,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v204';
+      var base = '/app/app.js?v=20261230v205';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -28232,7 +28232,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     page: 'player', chatSeenId: 0, chatDraft: '', chatJustOpened: false, intentionalPauseUntil: 0, appliedVersion: 0,
     pickQuery: null, pickOffset: 0, pickTotal: 0, pickLoading: false, pickDone: false, pickSeq: 0, pickIds: {},
     fadeTimer: 0, fadeToken: 0, resumeTimer: 0, pendingToggle: null,
-    progressRaf: 0, progressPos: null, progressQueueId: 0, progressLastFrame: 0, scrubRatio: null, scrubFrame: 0
+    progressRaf: 0, progressPos: null, progressQueueId: 0, progressLastFrame: 0, scrubRatio: null, scrubFrame: 0,
+    preloadQueueId: 0, preloadUrl: '', preloadAudio: null, needsResume: false
   };
   window.__groveRoomActive = false;
   window.__roomCoverFallback = function (img) {
@@ -28353,19 +28354,88 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function roomFadeInPlay() {
     if (!roomState.active || !roomState.data || roomState.data.room.playbackState !== 'playing') return;
     beginPlaybackIntent(true);
+    var background = document.hidden || document.visibilityState === 'hidden';
     if (audio.paused) {
       cancelRoomFade();
-      try { audio.volume = 0; } catch (e) {}
-      var p = audio.play(); if (p && p.catch) p.catch(function () {});
+      // Background WebViews throttle timers: a fade interval may never run,
+      // leaving the next track playing silently at volume 0.
+      try { audio.volume = background ? 1 : 0; } catch (e) {}
+      var p = audio.play();
+      if (p && p.catch) p.catch(function () {
+        roomState.needsResume = true;
+        audio.addEventListener('canplay', function () {
+          if (roomState.active && roomState.data && roomState.data.room.playbackState === 'playing') roomFadeInPlay();
+        }, { once: true });
+      }); else roomState.needsResume = false;
     }
-    roomFadeTo(1, 240);
+    if (background) { cancelRoomFade(); try { audio.volume = 1; } catch (e2) {} }
+    else roomFadeTo(1, 240);
     setPlayingVisuals(true);
+  }
+  function updateRoomMediaSession(room) {
+    try {
+      if (!('mediaSession' in navigator) || !room || !room.current) return;
+      var c = room.current;
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: c.title || 'Grove Room', artist: c.artist || '', album: c.album || 'Grove Live Room',
+        artwork: c.artwork_url ? [{ src: c.artwork_url, sizes: '512x512', type: 'image/jpeg' }] : []
+      });
+      navigator.mediaSession.playbackState = room.playbackState === 'playing' ? 'playing' : 'paused';
+      navigator.mediaSession.setActionHandler('play', function () {
+        if (roomState.data && roomState.data.room.isHost && roomState.data.room.playbackState === 'paused') roomControl('resume');
+        else roomForceResume('mediasession');
+      });
+      navigator.mediaSession.setActionHandler('pause', function () {
+        if (roomState.data && roomState.data.room.isHost) roomControl('pause');
+      });
+      navigator.mediaSession.setActionHandler('nexttrack', function () {
+        if (roomState.data && roomState.data.room.isHost) roomControl('skip');
+      });
+    } catch (e) {}
+  }
+  function fetchRoomStream(songId) {
+    return fetch('/api/app/stream-token', {
+      method: 'POST', cache: 'no-store',
+      headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ songId: songId })
+    }).then(function (res) { return res.json().catch(function () { return null; }); });
+  }
+  function preloadRoomNext(room) {
+    var next = room && room.queue && room.queue[0];
+    if (!next || !next.queueId || roomState.preloadQueueId === next.queueId) return;
+    roomState.preloadQueueId = next.queueId; roomState.preloadUrl = '';
+    fetchRoomStream(next.id).then(function (data) {
+      if (!roomState.active || roomState.preloadQueueId !== next.queueId || !data || !data.ok || !data.streamUrl) return;
+      if (data.guestToken) saveGuestToken(data.guestToken);
+      roomState.preloadUrl = data.streamUrl;
+      try {
+        if (!roomState.preloadAudio) roomState.preloadAudio = new Audio();
+        roomState.preloadAudio.preload = 'auto';
+        roomState.preloadAudio.muted = true;
+        roomState.preloadAudio.src = data.streamUrl;
+        roomState.preloadAudio.load();
+      } catch (e) {}
+    }).catch(function () { if (roomState.preloadQueueId === next.queueId) roomState.preloadQueueId = 0; });
+  }
+  function roomForceResume() {
+    if (!roomState.active || !roomState.data) return;
+    var room = roomState.data.room;
+    if (!room.current || room.playbackState !== 'playing') { pollRoom(); return; }
+    if (roomState.loadedQueueId !== room.current.queueId) { pollRoom(); return; }
+    var expected = roomExpectedPosition(room);
+    if (Math.abs((Number(audio.currentTime) || 0) - expected) > 1.2 && audio.readyState >= 1 && !audio.seeking) {
+      try { audio.currentTime = expected; } catch (e) {}
+    }
+    cancelRoomFade(); try { audio.volume = 1; audio.playbackRate = 1; } catch (e2) {}
+    roomState.needsResume = false;
+    roomFadeInPlay();
+    pollRoom();
   }
   function scheduleRoomResume(startedAt) {
     if (roomState.resumeTimer) clearTimeout(roomState.resumeTimer);
     var delay = Math.max(0, (Number(startedAt) || 0) - roomServerNow());
     if (!audio.paused) { roomFadeTo(1, 180); setPlayingVisuals(true); return; }
-    try { audio.volume = 0; } catch (e) {}
+    try { audio.volume = document.hidden ? 1 : 0; } catch (e) {}
     roomState.resumeTimer = setTimeout(function () {
       roomState.resumeTimer = 0;
       roomFadeInPlay();
@@ -28490,6 +28560,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     roomState.data = null; roomState.roomId = ''; roomState.token = ''; roomState.shareUrl = '';
     roomState.renderSig = ''; roomState.page = 'player'; roomState.chatSeenId = 0; roomState.chatDraft = '';
     roomState.loadedQueueId = 0; roomState.loadingQueueId = 0; roomState.capBlockedQueueId = 0;
+    roomState.preloadQueueId = 0; roomState.preloadUrl = ''; roomState.needsResume = false;
+    try { if (roomState.preloadAudio) { roomState.preloadAudio.pause(); roomState.preloadAudio.removeAttribute('src'); roomState.preloadAudio.load(); } } catch (ePre) {}
+    try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'none'; } catch (eMs) {}
     roomState.unlocked = false; roomState.joinPending = null;
     closeRoomView();
     try {
@@ -28517,7 +28590,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function pollRoom() {
     if (!roomState.active || !roomState.roomId) return;
     var t0 = Date.now();
-    roomApi('state', { roomId: roomState.roomId, reactionCursor: roomState.reactionCursor })
+    return roomApi('state', { roomId: roomState.roomId, reactionCursor: roomState.reactionCursor })
       .then(function (data) {
         if (!roomState.active) return;
         if (!data || !data.ok) {
@@ -28532,7 +28605,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         roomState.clockOffset = (Number(data.serverNow) || Date.now()) - ((t0 + Date.now()) / 2);
         applyRoomData(data);
         var playing = data.room && data.room.playbackState === 'playing';
-        scheduleRoomPoll(document.hidden ? 8000 : (playing ? 3000 : 4000));
+        scheduleRoomPoll(playing ? 3000 : 4000);
       })
       .catch(function () { if (roomState.active) scheduleRoomPoll(5000); });
   }
@@ -28564,6 +28637,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       return;
     }
     syncRoomAudio(data.room);
+    preloadRoomNext(data.room);
+    updateRoomMediaSession(data.room);
     renderRoom();
     ensureRoomProgressLoop();
   }
@@ -28619,11 +28694,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function loadRoomTrack(room, current) {
     roomState.loadingQueueId = current.queueId;
     var queueId = current.queueId;
-    fetch('/api/app/stream-token', {
-      method: 'POST', cache: 'no-store',
-      headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ songId: current.id })
-    }).then(function (res) { return res.json().catch(function () { return null; }); })
+    (roomState.preloadQueueId === queueId && roomState.preloadUrl
+      ? Promise.resolve({ ok: true, streamUrl: roomState.preloadUrl })
+      : fetchRoomStream(current.id))
       .then(function (data) {
         if (!roomState.active) return;
         roomState.loadingQueueId = 0;
@@ -28654,7 +28727,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         cancelRoomFade();
         if (roomState.resumeTimer) { clearTimeout(roomState.resumeTimer); roomState.resumeTimer = 0; }
         try { audio.volume = 1; } catch (eVol) {}
+        audio.preload = 'auto';
         audio.src = data.streamUrl;
+        if (roomState.preloadQueueId === queueId) { roomState.preloadQueueId = 0; roomState.preloadUrl = ''; }
         audio.playbackRate = 1;
         var onMeta = function () {
           audio.removeEventListener('loadedmetadata', onMeta);
@@ -29498,8 +29573,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       });
     });
     document.addEventListener('visibilitychange', function () {
-      if (!document.hidden && roomState.active) pollRoom();
+      if (!document.hidden && roomState.active) roomForceResume('visibility');
     });
+    window.addEventListener('pageshow', function () { if (roomState.active) roomForceResume('pageshow'); });
+    window.addEventListener('focus', function () { if (roomState.active && roomState.needsResume) roomForceResume('focus'); });
+    window.addEventListener('online', function () { if (roomState.active) roomForceResume('online'); });
+    if (TG && typeof TG.onEvent === 'function') {
+      try { TG.onEvent('activated', function () { if (roomState.active) roomForceResume('telegram'); }); } catch (eTg) {}
+    }
     // Progress bar + countdown tick without re-rendering the whole room.
     setInterval(function () {
       if (!roomState.active || !roomState.viewOpen || !roomState.data) return;
