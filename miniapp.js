@@ -4082,7 +4082,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v213"';
+    const shellEtag = '"grove-shell-20261230v214"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -10471,6 +10471,37 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
       box-shadow:0 0 0 2px color-mix(in srgb,var(--primary) 55%,transparent),
         0 8px 22px color-mix(in srgb,var(--primary) 38%,transparent)}
 
+    /* v214 room dock: same glass/cover palette as the upper player card,
+       inset as its own panel; progress track/thumb fully inside. */
+    .room-player-dock{width:100%;max-width:none;margin:10px 0 0;padding:8px 14px 10px;border-radius:24px;overflow:visible;
+      background:radial-gradient(90% 120% at 8% 0%,color-mix(in srgb,var(--fp-c1) 30%,transparent),transparent 58%),
+        radial-gradient(80% 120% at 100% 18%,color-mix(in srgb,var(--fp-c2) 24%,transparent),transparent 60%),
+        radial-gradient(85% 130% at 50% 115%,color-mix(in srgb,var(--fp-c3) 20%,transparent),transparent 62%),
+        linear-gradient(180deg,color-mix(in srgb,var(--fp-c1) 18%,rgba(10,12,18,.72)),rgba(5,6,10,.88) 78%);
+      border:1px solid rgba(255,255,255,.17);
+      box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 0 -12px 24px rgba(0,0,0,.22),0 14px 30px rgba(0,0,0,.34);
+      backdrop-filter:blur(14px) saturate(1.35);-webkit-backdrop-filter:blur(14px) saturate(1.35)}
+    .room-player-dock .room-progress{justify-self:stretch;width:100%;height:26px;margin:0;overflow:visible}
+    .room-player-dock .room-progress::before{left:12px;right:12px;height:7px;border-radius:999px;background:rgba(255,255,255,.16);box-shadow:inset 0 1px 3px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.05)}
+    .room-player-dock .room-progress-fill{left:12px;width:calc(100% - 24px);height:7px;border-radius:999px;
+      background:linear-gradient(90deg,var(--fp-c2),var(--fp-c1),var(--fp-c3));
+      box-shadow:0 0 10px color-mix(in srgb,var(--fp-c1) 48%,transparent)}
+    .room-player-dock .room-progress-thumb{left:calc(12px + var(--room-pct) * (100% - 24px));width:18px;height:18px;border:3px solid color-mix(in srgb,var(--fp-c1) 78%,#fff);
+      box-shadow:0 0 0 3px color-mix(in srgb,var(--fp-c1) 18%,transparent),0 0 14px color-mix(in srgb,var(--fp-c1) 58%,transparent),0 3px 10px rgba(0,0,0,.5)}
+    .room-player-dock .room-seek-bubble{left:clamp(38px,calc(12px + var(--room-pct) * (100% - 24px)),calc(100% - 38px));bottom:29px}
+    .room-player-dock .room-play-controls{gap:10px}
+    .room-player-dock .room-play-btn{width:40px;height:40px;max-width:40px;border-radius:50%;
+      background:radial-gradient(circle at 32% 28%,color-mix(in srgb,var(--fp-c2) 48%,rgba(255,255,255,.30)),color-mix(in srgb,var(--fp-c1) 72%,#141722));
+      border:1px solid rgba(255,255,255,.26);
+      box-shadow:inset 0 1px 0 rgba(255,255,255,.32),0 8px 20px rgba(0,0,0,.38),0 0 18px color-mix(in srgb,var(--fp-c1) 34%,transparent)}
+    .room-player-dock .room-skip-btn{width:34px;height:34px;max-width:34px;border-radius:50%;
+      background:linear-gradient(145deg,rgba(255,255,255,.16),rgba(255,255,255,.06));
+      border:1px solid rgba(255,255,255,.24);
+      box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 6px 16px rgba(0,0,0,.30)}
+    .room-player-dock .room-play-btn .room-icon{width:17px;height:17px}
+    .room-player-dock .room-skip-btn .room-icon{width:15px;height:15px}
+    @media (max-width:380px){.room-player-dock{width:100%;margin:9px 0 0;padding:7px 11px 9px;border-radius:21px}}
+
   </style>
 </head>
 <body>
@@ -11684,7 +11715,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v213';
+      var base = '/app/app.js?v=20261230v214';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -29606,7 +29637,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     function roomSeekRatio(clientX) {
       var rect = roomState.scrubRect;
       if (!rect) return 0;
-      return Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width) + (roomState.scrubOffset || 0)));
+      return Math.max(0, Math.min(1, (clientX - rect.left - 12) / Math.max(1, rect.width - 24) + (roomState.scrubOffset || 0)));
     }
     function roomSeekPreview(progress, ratio) {
       var room = roomState.data && roomState.data.room;
@@ -29634,7 +29665,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       roomState.pendingSeek = null;
       // Grabbing the thumb itself must not jump: keep the finger-to-thumb
       // offset. Tapping elsewhere on the track previews that point.
-      var pointerRatio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+      var pointerRatio = Math.max(0, Math.min(1, (e.clientX - rect.left - 12) / Math.max(1, rect.width - 24)));
       var currentRatio = Math.max(0, Math.min(1, ((roomState.progressPos != null ? roomState.progressPos : roomExpectedPosition(room)) / dur)));
       roomState.scrubOffset = Math.abs(pointerRatio - currentRatio) <= Math.max(0.035, 30 / Math.max(1, rect.width))
         ? currentRatio - pointerRatio : 0;
