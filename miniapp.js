@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v289"';
+    const shellEtag = '"grove-shell-20261231v295"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12554,7 +12554,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v294';
+      var base = '/app/app.js?v=20261231v295';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13801,7 +13801,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function kbDiagText() {
     var D = window.__groveKbDiag;
     var head = {
-      app: 'grove-kb-diag v294', at: new Date().toISOString(),
+      app: 'grove-kb-diag v295', at: new Date().toISOString(),
       ua: navigator.userAgent || '',
       platform: (typeof TG !== 'undefined' && TG && TG.platform) || '',
       tgVersion: (typeof TG !== 'undefined' && TG && TG.version) || '',
@@ -13936,29 +13936,71 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (chatFocused && !window.__groveKbFocusAt) window.__groveKbFocusAt = nowKbAnim;
         if (!chatFocused) window.__groveKbFocusAt = 0;
         var curTotal = window.__groveKbTotal || 0;
+        // v295 (from the v294 diag log on Lyc's phone, Telegram Android
+        // 13.1.1): NO frame-by-frame keyboard signal exists. Open:
+        // focus t+0, first rAF frame t+140, TG stable shrink t+386,
+        // native WebView resize (735->480, one step) t+475. Close via
+        // back gesture: TG stable full-height t+962, native expand
+        // t+1076, focusout t+1079 -- i.e. focusout arrives AFTER the
+        // keyboard is already gone. The old code then compensated the
+        // expand with pad=255 and animated down for 236ms, which is
+        // exactly the composer hanging mid-screen then falling.
+        // Fix: when the native viewport expands back (shrink -> 0)
+        // while tot>0, snap tot=0 in the SAME frame so the composer
+        // rides the viewport bottom instantly; suppress the focused
+        // restart for 700ms because focusout lags the expand by ~3ms
+        // and the input still looks focused in the resize frame.
+        var prevShrink = window.__groveKbPrevShrink || 0;
+        window.__groveKbPrevShrink = layoutShrink;
+        if (prevShrink > 24 && layoutShrink < 24 && curTotal > 0) {
+          window.__groveKbAnim = null;
+          window.__groveKbTotal = 0;
+          curTotal = 0;
+          window.__groveKbClosedAt = nowKbAnim;
+          window.__groveKbBlurAt = nowKbAnim;
+        }
+        var kbJustClosed = !!(window.__groveKbClosedAt && nowKbAnim - window.__groveKbClosedAt < 700);
         var reduceMotion = false;
         try { reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (eRm) {}
         var startKbAnim = function (to, dur, delay) {
           if (reduceMotion || Math.abs(to - curTotal) < 2) { window.__groveKbAnim = null; window.__groveKbTotal = to; curTotal = to; return; }
           window.__groveKbAnim = { start: nowKbAnim, from: curTotal, to: to, dur: dur, delay: delay || 0 };
         };
-        if (chatFocused && !wasKbFocused) startKbAnim(kb > 24 ? kb : estKb, 280, 30);
-        else if (!chatFocused && wasKbFocused) { window.__groveKbBlurAt = nowKbAnim; startKbAnim(0, 250, 0); }
-        else if (chatFocused && !window.__groveKbAnim && curTotal === 0) startKbAnim(estKb, 280, 30);
+        // v295 open timing from the log: the IME itself starts moving
+        // ~80ms after focus and TG reports stable at +386ms, so rise
+        // 80ms delay + 320ms with fast-out-slow-in. The old 30+280
+        // emphasized-decelerate had already moved 132px (52%) by the
+        // first rendered frame at +140ms and 80% by +172ms, far ahead
+        // of the keyboard -- the visible detachment/ghost.
+        if (chatFocused && !wasKbFocused && !kbJustClosed) startKbAnim(kb > 24 ? kb : estKb, 320, 80);
+        else if (!chatFocused && wasKbFocused) {
+          window.__groveKbBlurAt = nowKbAnim;
+          // Blur while the WebView is still natively shrunk: a pad
+          // fall animation is invisible (pad is already 0, composer
+          // sits at the shrunken room bottom) and only causes the
+          // hang-then-fall after expand. Hold tot until the native
+          // expand snaps it to 0 above. Overlay keyboards (no shrink)
+          // keep the visible 250ms fall.
+          if (layoutShrink > 24) { window.__groveKbAnim = null; }
+          else startKbAnim(0, 250, 0);
+        }
+        else if (chatFocused && !window.__groveKbAnim && curTotal === 0 && !kbJustClosed) startKbAnim(estKb, 320, 80);
         if (window.__groveKbAnim) {
           var a = window.__groveKbAnim;
           var pr = (nowKbAnim - a.start - a.delay) / a.dur;
           if (pr >= 1) { curTotal = a.to; window.__groveKbAnim = null; }
           else if (pr <= 0) { curTotal = a.from; }
           else {
-            // cubic-bezier(.2,0,0,1): Android IME decelerate curve
+            // cubic-bezier(.4,0,.2,1): fast-out-slow-in, matching the
+            // measured IME travel (see v295 timing note above) instead
+            // of the front-loaded emphasized decelerate.
             var lo = 0, hi = 1, tt = pr;
-            for (var bi = 0; bi < 12; bi++) { tt = (lo + hi) / 2; var bx = 3 * (1 - tt) * (1 - tt) * tt * 0.2 + tt * tt * tt; if (bx < pr) lo = tt; else hi = tt; }
+            for (var bi = 0; bi < 12; bi++) { tt = (lo + hi) / 2; var bx = 3 * (1 - tt) * (1 - tt) * tt * 0.4 + 3 * (1 - tt) * tt * tt * 0.2 + tt * tt * tt; if (bx < pr) lo = tt; else hi = tt; }
             var eased = 3 * (1 - tt) * tt * tt + tt * tt * tt;
             curTotal = a.from + (a.to - a.from) * eased;
           }
           window.__groveKbTotal = curTotal;
-        } else if (chatFocused && kb > 24 && Math.abs(kb - curTotal) > 10 && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt > 400) {
+        } else if (chatFocused && !kbJustClosed && kb > 24 && Math.abs(kb - curTotal) > 10 && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt > 400) {
           startKbAnim(kb, 140, 0);
           curTotal = window.__groveKbTotal || curTotal;
         } else if (!chatFocused && curTotal !== 0 && !window.__groveKbAnim) {
@@ -13986,7 +14028,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
               if (window.__groveKbPinChat === undefined) {
                 window.__groveKbPinChat = cl0.scrollHeight - cl0.scrollTop - cl0.clientHeight < 140;
               }
-              if (window.__groveKbPinChat) cl0.scrollTop = cl0.scrollHeight;
+              if (window.__groveKbPinChat && (kbNow === 0 || !window.__groveKbPinAt || Date.now() - window.__groveKbPinAt > 120)) { window.__groveKbPinAt = Date.now(); cl0.scrollTop = cl0.scrollHeight; }
               if (kbNow === 0 && !(inp0 && document.activeElement === inp0)) window.__groveKbPinChat = undefined;
             }
           }
@@ -14038,7 +14080,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   window.addEventListener('resize', function () { window.__groveKbDiagEv = 'win-resize'; reanchorFixedChrome(); }, { passive: true });
   function groveKbFrameSync(until) { if (window.__groveKbRaf) cancelAnimationFrame(window.__groveKbRaf); var step = function () { syncVisualViewportVars(); if (Date.now() < until) window.__groveKbRaf = requestAnimationFrame(step); }; window.__groveKbRaf = requestAnimationFrame(step); }
   try { if (navigator.virtualKeyboard && /Android/i.test(navigator.userAgent || '')) { /* v291: do NOT set overlaysContent=true -- in Telegram WebView it disables native viewport resize while geometrychange may never fire, detaching the composer. Listener only. */ navigator.virtualKeyboard.addEventListener('geometrychange', function (e) { try { window.__groveVkH = (e.target && e.target.boundingRect && e.target.boundingRect.height) || 0; } catch (eVk) { window.__groveVkH = 0; } window.__groveKbDiagEv = 'vk-geometry'; syncVisualViewportVars(); }); } } catch (eVkBoot) {}
-  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbDiagEv = 'focusin'; window.__groveKbDiag.armedUntil = Date.now() + 4000; window.__groveKbFocusAt = Date.now(); window.__groveKbMeasured = false; syncVisualViewportVars(); groveKbFrameSync(Date.now() + 900); } }, true);
+  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbDiagEv = 'focusin'; window.__groveKbDiag.armedUntil = Date.now() + 4000; window.__groveKbFocusAt = Date.now(); window.__groveKbMeasured = false; window.__groveKbClosedAt = 0; syncVisualViewportVars(); groveKbFrameSync(Date.now() + 900); } }, true);
   document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbDiagEv = 'focusout'; window.__groveKbDiag.armedUntil = Date.now() + 4000; syncVisualViewportVars(); groveKbFrameSync(Date.now() + 700); setTimeout(syncVisualViewportVars, 60); setTimeout(syncVisualViewportVars, 350); setTimeout(function () { syncVisualViewportVars(); try { var cl = document.getElementById('roomChatList'); if (cl && window.__groveKbPinChat !== false) cl.scrollTop = cl.scrollHeight; window.__groveKbPinChat = undefined; } catch (ePin) {} }, 800); } }, true);
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', function () { window.__groveKbDiagEv = 'vv-resize'; syncVisualViewportVars(); }, { passive: true });
