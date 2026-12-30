@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v265"';
+    const shellEtag = '"grove-shell-20261230v266"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11086,6 +11086,8 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     /* v264 chat bubbles/composer never squash when keyboard shrinks list. */
     .room-chat-msg{flex:none}
     .room-chat-composer{flex:none}
+    /* v266 lyrics opened from room sits above room; closing returns to room. */
+    body.room-lyrics-open .lyrics-view{z-index:700}
     /* v265 opaque full-height room: chat column shrinks above keyboard
        via bottom padding, but room background always covers full screen
        so home never shows underneath during keyboard move. */
@@ -12389,7 +12391,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v265';
+      var base = '/app/app.js?v=20261230v266';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -20363,6 +20365,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function commitSeek(percent) {
+    if (window.__groveRoomActive && window.__groveRoomSeek) { isUserSeeking = false; document.body.classList.remove('seeking'); var rd = Number.isFinite(audio.duration) ? audio.duration : 0; if (rd) window.__groveRoomSeek(Math.max(0, Math.min(rd - 0.2, (percent / 100) * rd))); syncTimeLabels(); return; }
     isUserSeeking = false;
     document.body.classList.remove('seeking');
     var dur = Number.isFinite(audio.duration) ? audio.duration : 0;
@@ -22418,8 +22421,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         state.lyricsUserScrollUntil = 0;
         state.lyricsActiveIndex = index;
         updateLyricsLineHighlight(index);
-        audio.currentTime = Math.max(0, item.time + 0.04);
-        if (audio.paused) audio.play().catch(function () {});
+        if (window.__groveRoomActive && window.__groveRoomSeek) { window.__groveRoomSeek(Math.max(0, item.time + 0.04)); }
+        else { audio.currentTime = Math.max(0, item.time + 0.04); if (audio.paused) audio.play().catch(function () {}); }
         scrollLyricToCenter(btn);
       });
       lyricsContentEl.appendChild(btn);
@@ -22494,14 +22497,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
   }
 
-  function openLyricsView() {
+  function openLyricsView(fromRoom) {
     if (typeof ensureLyricsForCurrentSong === 'function') ensureLyricsForCurrentSong();
     if (!state.isMember && !state.isAdmin) {
       openContextualGate('memberGateReason', function () {
-        openLyricsView();
+        openLyricsView(fromRoom === true);
       });
       return;
     }
+    if (fromRoom === true) document.body.classList.add('room-lyrics-open');
     cancelLyricScrollAnim();
     clearManualLyricsScrolling();
     state.lyricsUserScrollUntil = 0;
@@ -22561,6 +22565,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var inlineLangBtn = document.getElementById('lyricsTranslateToggleBtn');
     if (inlineLangBtn) inlineLangBtn.setAttribute('aria-expanded', 'false');
     document.body.classList.remove('lyrics-open');
+    document.body.classList.remove('room-lyrics-open');
     popOverlay('lyricsView');
   }
   document.getElementById('openLyricsBtn').addEventListener('click', openLyricsView);
@@ -29454,6 +29459,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       chat: '<path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
       lock: '<rect x="5" y="10" width="14" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/>',
       unlock: '<rect x="5" y="10" width="14" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10V7a4 4 0 0 1 7.8-1.3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+      lyrics: '<path d="M4 6h16M4 12h10M4 18h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
       star: '<path d="M12 3l2.7 5.6 6.1.8-4.4 4.3 1 6.1L12 16.9 6.6 19.8l1-6.1L3.2 9.4l6.1-.8z" fill="currentColor"/>'
     };
     return '<span class="room-icon" aria-hidden="true"><svg viewBox="0 0 24 24">' + (paths[name] || paths.music) + '</svg></span>';
@@ -30493,6 +30499,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       // Settings shortcuts (same role gates as the People page).
       html += '<div class="room-shortcuts">' +
+        (current ? '<button type="button" class="room-shortcut" data-room-lyrics="1">' + roomIcon('lyrics') + ' ' + escapeHtmlLocal(t('lyrics')) + '</button>' : '') +
         '<button type="button" class="room-shortcut" data-room-page="people">' + roomIcon('settings') + ' ' +
         escapeHtmlLocal(t('roomSettings')) + '</button>' +
         (room.chatEnabled
@@ -31254,7 +31261,22 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         e.preventDefault(); roomSendChat();
       }
     });
+    window.__groveRoomSeek = function (position) {
+      if (!roomState.active || !roomState.data || !roomState.data.room.current) return;
+      if (roomState.data.room.isHost) roomControl('seek', { position: position });
+      else { try { audio.currentTime = roomExpectedPosition(roomState.data.room); } catch (eRs) {} }
+    };
     if (body) body.addEventListener('click', function (e) {
+      var lyrBtn = e.target.closest('[data-room-lyrics]');
+      if (lyrBtn) {
+        var cur = roomState.data && roomState.data.room.current;
+        if (cur && (!state.currentSong || String(state.currentSong.id) !== String(cur.id))) {
+          state.currentSong = { id: cur.id, title: cur.title, artist: cur.artist, album: cur.album, genre: cur.genre, artwork_url: cur.artwork_url, channel_msg_id: cur.channel_msg_id, duration: cur.duration || 0 };
+          try { updatePlayerUI(state.currentSong); } catch (eLyr) {}
+        }
+        if (typeof openLyricsView === 'function') openLyricsView(true);
+        return;
+      }
       var modeBtn = e.target.closest('[data-room-mode]');
       if (modeBtn) { roomControl('mode', { mode: modeBtn.getAttribute('data-room-mode') }); return; }
       var adminBtn = e.target.closest('[data-room-admin]');
