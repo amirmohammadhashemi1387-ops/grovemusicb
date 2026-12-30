@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v270"';
+    const shellEtag = '"grove-shell-20261230v271"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11133,6 +11133,13 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     @keyframes roomChatPageEnter270{from{opacity:.4}to{opacity:1}}
     @media (prefers-reduced-motion:reduce){.room-chat-msg.msg-enter,.room-chat-reply-bar,.room-chat-page{animation:none}}
     .lyrics-line-sub.sub-enter{animation:lyricSubReveal .5s cubic-bezier(.22,1,.36,1)}
+    /* v271 keyboard animation root fix: native-resize keyboards drive
+       100dvh frame-by-frame themselves; JS-easing kb-pad lagged behind
+       that native motion, so composer/messages squashed/overlapped then
+       caught up. Now kb-pad applies synchronously with each resize
+       event (1:1 with the keyboard). Only the overlay fallback inset
+       (no native resize to follow) animates, via CSS transition. */
+    .room-view.room-chat-open.kb-anim{transition:padding-bottom .28s cubic-bezier(.22,1,.36,1)}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
        no nested backdrop-filters on buttons/top bar/active line, lighter
@@ -12431,7 +12438,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v270';
+      var base = '/app/app.js?v=20261230v271';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13762,39 +13769,23 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             }
           }
         };
-        // v268 softer keyboard motion only (layout/inset unchanged):
-        // exponential smoothing with a gentler time constant, retargeted
-        // continuously by native resize events. Sub-pixel values avoid
-        // 1px stepping; capped dt avoids a jump after a dropped frame.
+        // v271: apply inset synchronously, 1:1 with native keyboard
+        // resize. Exponential JS easing (v263-v270) lagged behind the
+        // WebView's own dvh animation, causing squash/overlap/ghosting
+        // on open and close. Only overlay-fallback gets CSS transition.
         window.__groveKbGoal = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
-        if (!chatView0 || reduceMotion || !prevVvh || (Math.abs(targetVvh - prevVvh) < 4 && Math.abs(targetKbPad - prevKbPad) < 4)) {
-          if (window.__groveKbAnim) { cancelAnimationFrame(window.__groveKbAnim); window.__groveKbAnim = 0; }
-          window.__groveKbCur = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
-          applyKbFrame(targetKb, targetVvh, targetKbPad);
-        } else if (!window.__groveKbAnim) {
-          if (!window.__groveKbCur) window.__groveKbCur = { kb: prevKb, vvh: prevVvh, kbPad: prevKbPad };
-          if (typeof window.__groveKbCur.kbPad !== 'number') window.__groveKbCur.kbPad = prevKbPad;
-          var lastTs = 0;
-          var stepKb = function (ts) {
-            var goal = window.__groveKbGoal, cur = window.__groveKbCur;
-            if (!goal || !cur) { window.__groveKbAnim = 0; return; }
-            var dt = lastTs ? Math.min(34, ts - lastTs) : 16;
-            lastTs = ts;
-            var f = 1 - Math.exp(-dt / 95);
-            cur.kb += (goal.kb - cur.kb) * f;
-            cur.vvh += (goal.vvh - cur.vvh) * f;
-            cur.kbPad += ((goal.kbPad || 0) - cur.kbPad) * f;
-            if (Math.abs(goal.vvh - cur.vvh) < 0.6 && Math.abs(goal.kb - cur.kb) < 0.6 && Math.abs((goal.kbPad || 0) - cur.kbPad) < 0.6) {
-              cur.kb = goal.kb; cur.vvh = goal.vvh; cur.kbPad = goal.kbPad || 0;
-              window.__groveKbAnim = 0;
-              applyKbFrame(cur.kb, cur.vvh, cur.kbPad);
-              return;
-            }
-            applyKbFrame(cur.kb, cur.vvh, cur.kbPad);
-            window.__groveKbAnim = requestAnimationFrame(stepKb);
-          };
-          window.__groveKbAnim = requestAnimationFrame(stepKb);
+        if (window.__groveKbAnim) { cancelAnimationFrame(window.__groveKbAnim); window.__groveKbAnim = 0; }
+        window.__groveKbCur = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
+        if (chatView0) {
+          var animatePad = !reduceMotion && (kbFallback || (window.__groveKbWasFallback && targetKbPad === 0 && prevKbPad > 0));
+          chatView0.classList.toggle('kb-anim', !!animatePad);
+          if (window.__groveKbAnimOff) { clearTimeout(window.__groveKbAnimOff); window.__groveKbAnimOff = null; }
+          if (animatePad && targetKbPad === 0) {
+            window.__groveKbAnimOff = setTimeout(function () { var rv2 = document.getElementById('roomView'); if (rv2) rv2.classList.remove('kb-anim'); }, 320);
+          }
         }
+        window.__groveKbWasFallback = !!kbFallback;
+        applyKbFrame(targetKb, targetVvh, targetKbPad);
       } catch (eKb) {}
       if (window.scrollX) window.scrollTo(0, window.scrollY || 0);
       if (document.documentElement.scrollLeft) document.documentElement.scrollLeft = 0;
@@ -13834,10 +13825,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   setTimeout(handleTgViewportOrFullscreen, 220);
   setTimeout(reanchorFixedChrome, 600);
   window.addEventListener('resize', reanchorFixedChrome, { passive: true });
-  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbFocusAt = Date.now(); reanchorFixedChrome(); setTimeout(reanchorFixedChrome, 450); } }, true);
-  document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'roomChatInput') setTimeout(reanchorFixedChrome, 60); }, true);
+  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbFocusAt = Date.now(); syncVisualViewportVars(); setTimeout(syncVisualViewportVars, 450); } }, true);
+  document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'roomChatInput') { syncVisualViewportVars(); setTimeout(syncVisualViewportVars, 60); } }, true);
   if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', reanchorFixedChrome, { passive: true });
+    window.visualViewport.addEventListener('resize', syncVisualViewportVars, { passive: true });
     window.visualViewport.addEventListener('scroll', reanchorFixedChrome, { passive: true });
   }
   if (TG && TG.onEvent) {
