@@ -4353,7 +4353,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v230"';
+    const shellEtag = '"grove-shell-20261230v231"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -9261,6 +9261,8 @@ export function buildMiniAppHTML() {
     .room-my-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
     .room-my-title{flex:1;font-weight:900;font-size:18px;color:var(--text)}
     .room-my-limit{color:var(--text-muted);font-size:12.5px;margin-bottom:8px}
+    .room-my-notice{display:none;margin:8px 0 10px;padding:11px 13px;border-radius:16px;background:rgba(251,191,36,.14);border:1px solid rgba(251,191,36,.45);color:var(--text);font-size:13.5px;font-weight:700;line-height:1.7}
+    .room-my-notice.show{display:block}
     .room-my-section{font-weight:800;font-size:13px;color:var(--text-muted);margin:14px 2px 8px}
     .room-my-item{display:flex;align-items:center;gap:8px;width:100%;padding:12px;border-radius:16px;background:rgba(255,255,255,.05);border:1px solid var(--border-light);margin-bottom:8px;box-sizing:border-box}
     .room-my-main{flex:1;min-width:0;text-align:start;background:none;border:0;color:var(--text);cursor:pointer;padding:0}
@@ -12106,6 +12108,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
         <div class="room-my-title" data-i18n="roomMyRooms">My Rooms</div>
         <button id="roomMyCloseBtn" class="room-my-act" type="button" data-i18n="cancel">Cancel</button>
       </div>
+      <div id="roomMyNotice" class="room-my-notice" role="status" aria-live="polite"></div>
       <div id="roomMyLimit" class="room-my-limit"></div>
       <div id="roomMyList"></div>
     </div>
@@ -12201,7 +12204,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v230';
+      var base = '/app/app.js?v=20261230v231';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -30290,8 +30293,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       done();
       if (!data || !data.ok) {
         if (data && data.error === 'MEMBER_ONLY') openContextualGate('featureGateReason', null);
+        if (data && data.error === 'ROOM_LIMIT') { closeRoomNameGate(); openMyRooms(false, t('roomLimitMsg')); return; }
         showToast(roomErrorText(data && data.error), '⚠️');
-        if (data && data.error === 'ROOM_LIMIT') { closeRoomNameGate(); openMyRooms(); }
         return;
       }
       closeRoomNameGate();
@@ -30311,8 +30314,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     roomApi('my_rooms', {}).then(function (data) {
       roomCreateChecking = false;
       if (data && data.ok && data.limit != null && (data.ownedOpen || 0) >= data.limit) {
-        showToast(t('roomLimitMsg'), '⚠️');
-        openMyRooms();
+        openMyRooms(false, t('roomLimitMsg'));
         return;
       }
       // Choose the name first; the room is created only after that.
@@ -30324,7 +30326,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   function closeMyRooms() {
     var gate = roomEl('roomMyGate');
+    var notice = roomEl('roomMyNotice');
     if (gate) gate.classList.remove('open');
+    if (notice) { notice.textContent = ''; notice.classList.remove('show'); }
   }
   function myRoomItemHtml(room) {
     var meta = [];
@@ -30344,11 +30348,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         : '') +
     '</div>';
   }
-  function openMyRooms(keepOpen) {
+  function openMyRooms(keepOpen, noticeText) {
     if (!hasTelegramIdentity()) { openBotForIdentity(); return; }
     var gate = roomEl('roomMyGate');
     var list = roomEl('roomMyList');
     var limitEl = roomEl('roomMyLimit');
+    var notice = roomEl('roomMyNotice');
+    if (notice) {
+      notice.textContent = noticeText || '';
+      notice.classList.toggle('show', !!noticeText);
+    }
     if (gate) gate.classList.add('open');
     if (list && !keepOpen) list.innerHTML = '<div class="room-my-empty">' + escapeHtmlLocal(t('loading')) + '</div>';
     roomApi('my_rooms', {}).then(function (data) {
@@ -30373,6 +30382,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     initAudioContext(true);
     roomApi('join', { roomId: roomId }).then(function (data) {
       if (!data || !data.ok) {
+        if (data && data.error === 'ROOM_LIMIT') { openMyRooms(true, t('roomLimitMsg')); return; }
         showToast(roomErrorText(data && data.error), '⚠️');
         openMyRooms(true);
         return;
