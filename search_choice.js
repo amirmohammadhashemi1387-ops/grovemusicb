@@ -299,6 +299,120 @@ export function createSearchChoice(deps) {
   // covers other isolates/requests.
   const inFlight = new Map();
 
+  // ---- Inline speed: short-lived isolate caches -------------------
+  // Inline queries arrive per keystroke, so the three gate reads
+  // (flag / language / membership) and the last search responses
+  // are cached in-isolate for seconds/minutes. Membership is
+  // cached POSITIVE only (a non-member is always re-checked, so
+  // joining takes effect immediately); flag/language delays are
+  // bounded to seconds. Keyed by D1 binding identity so separate
+  // databases/tests never share entries.
+  const isolateStates = new WeakMap();
+  function isolateState(env) {
+    const key = (env && env.MY_DB) || env || {};
+    let st = isolateStates.get(key);
+    if (!st) {
+      st = { flag: null, lang: new Map(), member: new Map(),
+        inline: new Map(), sessions: new Map(), refresh: new Map() };
+      isolateStates.set(key, st);
+    }
+    return st;
+  }
+  function trimMap(map, cap) {
+    while (map.size > cap) map.delete(map.keys().next().value);
+  }
+  async function flagEnabledCached(env) {
+    const st = isolateState(env);
+    if (st.flag && st.flag.exp > now()) return st.flag.v;
+    const v = await flagEnabled(env);
+    st.flag = { v, exp: now() + 10000 };
+    return v;
+  }
+  async function langProbeCached(chatId, env) {
+    const st = isolateState(env);
+    const hit = st.lang.get(String(chatId));
+    if (hit && hit.exp > now()) return hit.v;
+    const v = await langProbe(chatId, env);
+    if (v) {
+      st.lang.set(String(chatId), { v, exp: now() + 60000 });
+      trimMap(st.lang, 500);
+    }
+    return v;
+  }
+  async function membershipOkCached(userId, env) {
+    if (isAdminUser(userId)) return true;
+    const st = isolateState(env);
+    const hit = st.member.get(String(userId));
+    if (hit && hit.exp > now()) return true;
+    const ok = await membershipOk(userId, env);
+    if (ok) {
+      st.member.set(String(userId), { exp: now() + 60000 });
+      trimMap(st.member, 1000);
+    }
+    return ok;
+  }
+  // Run work off the answer path. With a Worker ctx it is kept
+  // alive via waitUntil; the returned promise lets callers without
+  // a ctx (tests) still settle it after answering.
+  function background(ctx, promise) {
+    const p = Promise.resolve(promise).catch(() => {});
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      try { ctx.waitUntil(p); } catch (e) { /* already running */ }
+    }
+    return p;
+  }
+  const normInlineQuery = q => String(q || '').trim().toLowerCase()
+    .replace(/\s+/g, ' ');
+  function cloneJson(v) {
+    try { return JSON.parse(JSON.stringify(v)); } catch (e) { return v; }
+  }
+  function rememberInlineData(env, type, query, data) {
+    if (!data || !Array.isArray(data.results) || !data.results.length) return;
+    const st = isolateState(env);
+    st.inline.set(type + '|' + normInlineQuery(query),
+      { data: cloneJson(data), at: now() });
+    trimMap(st.inline, 200);
+  }
+  // Exact isolate hit, or a prefix hit: while typing, the previous
+  // shorter query's results filtered by the extra typed tokens are
+  // answered immediately and the exact query refreshes in the
+  // background for the next keystroke. A prefix answer is only
+  // used when enough filtered results remain, so relevance is not
+  // traded for speed.
+  function inlineDataFromIsolate(env, type, query) {
+    const st = isolateState(env);
+    const q = normInlineQuery(query);
+    const exact = st.inline.get(type + '|' + q);
+    if (exact && now() - exact.at < 30 * 60 * 1000) {
+      return { data: cloneJson(exact.data), exact: true,
+        stale: now() - exact.at > 5 * 60 * 1000 };
+    }
+    let best = null;
+    for (const [key, entry] of st.inline) {
+      const sep = key.indexOf('|');
+      if (key.slice(0, sep) !== type) continue;
+      const cachedQ = key.slice(sep + 1);
+      if (cachedQ.length < 3 || cachedQ.length >= q.length) continue;
+      if (!q.startsWith(cachedQ)) continue;
+      if (now() - entry.at > 30 * 60 * 1000) continue;
+      if (!best || cachedQ.length > best.cachedQ.length) {
+        best = { cachedQ, entry };
+      }
+    }
+    if (!best) return null;
+    const extra = q.slice(best.cachedQ.length).trim().split(/\s+/)
+      .filter(Boolean);
+    if (!extra.length) return null;
+    const results = (best.entry.data.results || []).filter(item => {
+      const text = [item.title, item.name, item.artist, item.owner,
+        item.album].filter(Boolean).join(' ').toLowerCase();
+      return extra.every(tok => text.includes(tok));
+    });
+    if (results.length < 3) return null;
+    return { data: { ok: true, results: cloneJson(results) },
+      exact: false, stale: true };
+  }
+
   // Valid user language only, or null. Lets callers fetch the language
   // in parallel with a session/draft read and still apply that
   // record's stored-language fallback afterwards, and lets a language
@@ -1116,11 +1230,11 @@ export function createSearchChoice(deps) {
   // (no download, no server load beyond a disk lookup); first hit
   // wins. All-miss costs one parallel round trip, then the normal
   // hedged race runs unchanged. GROVE_CACHE_PROBE=0 disables.
-  // Two-stage probe (v19): stage 1 waits ~120ms for an instant
-  // disk-cache hit; stage 2 keeps waiting up to ~1s for a backend
-  // transcoding warm-high -> normal (~0.5s) WHILE the race already
-  // runs, so a cold download is never delayed by a sleeping
-  // backend and a warm transcode still beats a cold race.
+  // Two-stage probe: stage 1 waits ~120ms for an instant
+  // disk-cache hit (high quality too; a sleeping backend must not
+  // delay a cold race by 350ms); stage 2 keeps waiting up to ~1s
+  // for a warm backend WHILE the race already runs, so a cold
+  // download is never delayed and a warm hit still beats it.
   function backendCacheProbe(env, payload) {
     const none = { first: Promise.resolve(null),
                    full: Promise.resolve(null) };
@@ -1172,8 +1286,8 @@ export function createSearchChoice(deps) {
       waiters.push(v => { clearTimeout(timer); resolve(v); });
     });
     return {
-      first: waitStage(isNormal ? 120 : 350),
-      full: waitStage(isNormal ? 1000 : 350),
+      first: waitStage(120),
+      full: waitStage(1000),
     };
   }
 
@@ -2286,9 +2400,6 @@ export function createSearchChoice(deps) {
       ogg:'audio/ogg', opus:'audio/ogg', webm:'audio/webm', wav:'audio/wav' }[ext];
     const filename = ([snapshot.artist, snapshot.title].filter(Boolean).join(' - ')
       || 'song').replace(/[\\/:*?"<>|]/g, '').slice(0, 80) + '.' + ext;
-    const coverWaitT0 = Date.now();
-    const cover = await coverP;
-    logStage('cover_wait', coverWaitT0, 'have=' + (cover ? 1 : 0));
     await prepP;
     await statusP;
     const fields = {
@@ -2297,11 +2408,24 @@ export function createSearchChoice(deps) {
       performer: snapshot.artist || ''
     };
     if (duration) fields.duration = duration;
+    // The cover blob is only needed for a multipart fallback upload.
+    // Telegram fetching the verified file by URL must not wait for a
+    // slow cover CDN: the exact MP3 already carries its embedded
+    // cover, and Bot API thumbnails are multipart-only. Resolve the
+    // already-running cover fetch lazily inside uploadStream().
     let extraFiles;
-    if (cover) {
-      fields.thumbnail = 'attach://thumbnail';
-      extraFiles = { thumbnail: cover };
-    }
+    let coverResolved = false;
+    const ensureCover = async () => {
+      if (coverResolved) return;
+      coverResolved = true;
+      const coverWaitT0 = Date.now();
+      const cover = await coverP;
+      logStage('cover_wait', coverWaitT0, 'have=' + (cover ? 1 : 0));
+      if (cover) {
+        fields.thumbnail = 'attach://thumbnail';
+        extraFiles = { thumbnail: cover };
+      }
+    };
     // Cover info card first, then the audio (Lyc: «اول کاور بیاد بعد آهنگ»).
     let cardPending = null;
     if (o.beforeSend) {
@@ -2312,6 +2436,7 @@ export function createSearchChoice(deps) {
     // Streaming upload of a verified response body (fallback path,
     // also used for >20MB files Telegram will not fetch by URL).
     const uploadStream = async (streamResp, knownSize) => {
+      await ensureCover();
       const size = Number(knownSize)
         || Number(streamResp.headers && streamResp.headers.get
           && streamResp.headers.get('content-length'));
@@ -2335,23 +2460,19 @@ export function createSearchChoice(deps) {
           ? String(urlInfo._backendUrl).replace(/\/+$/, '') + urlInfo.file_path : '');
       if (fileUrl && Number(urlInfo.size) <= 20 * 1024 * 1024) {
         try {
+          // No thumbnail parameter here: Bot API thumbnails only
+          // apply to multipart uploads, so a hi-res cover URL could
+          // only slow/reject this direct fetch and force a retry.
+          // The embedded APIC cover in the exact MP3 is unchanged.
           sent = await tgApi('sendAudio', {
             chat_id: chatId,
             audio: fileUrl,
             title: snapshot.title || undefined,
             performer: snapshot.artist || undefined,
-            duration,
-            thumbnail: String(snapshot.cover_url || '').startsWith('https://')
-              ? upgradeCoverUrl(snapshot.cover_url) : undefined
+            duration
           }, env);
           logStage('upload', upT0, 'via=url');
-        } catch (e) {
-          // Hi-res thumbnail often exceeds Telegram's 200KB limit:
-          // retry same URL without thumbnail before consuming fallback.
-          try { sent = await tgApi('sendAudio', { chat_id: chatId, audio: fileUrl,
-            title: snapshot.title || undefined, performer: snapshot.artist || undefined, duration }, env); }
-          catch (e2) { sent = null; }
-        }
+        } catch (e) { sent = null; }
       }
       if (!sent) {
         // Fallback: stream the same temp file through the Worker.
@@ -2428,6 +2549,18 @@ export function createSearchChoice(deps) {
     ]);
     let session = null;
     try { session = raw ? JSON.parse(raw) : null; } catch (e) { session = null; }
+    if (!session) {
+      // Inline session writes overlap the answer; if this tap beat
+      // the D1 write (same isolate), rebuild from the descriptor
+      // kept at answer time and heal the stored copy.
+      const desc = isolateState(env).sessions.get(String(resultsId));
+      if (desc && desc.kind === 'track'
+          && now() - Number(desc.createdAt || 0) <= RESULTS_TTL_MS) {
+        session = cloneJson(desc.session);
+        await settingSet(env, 'sc_results_' + resultsId,
+          JSON.stringify(session)).catch(() => {});
+      }
+    }
     const lang = resolveLang(probedLang, session && session.lang);
     const notify = async (text) => {
       if (inlineId) {
@@ -3275,6 +3408,7 @@ export function createSearchChoice(deps) {
     const cacheable = path === '/search' || path.endsWith('-tracks')
       || path.startsWith('/search-');
     let infoKey = null;
+    const requestedLimit = Number(payload.limit || 0);
     if (cacheable) {
       const normPayload = { ...payload };
       for (const f of ['query', 'title', 'artist']) {
@@ -3286,12 +3420,24 @@ export function createSearchChoice(deps) {
       if (Array.isArray(normPayload.sources)) {
         normPayload.sources = [...normPayload.sources].sort();
       }
+      // One cache entry per search regardless of the caller's
+      // limit/fast flag: hourly ingestion (limit 20) and bot search
+      // then serve inline (limit 8) and vice versa. The stored
+      // _grove_limit records how many results were requested; a
+      // truncated entry only serves requests it can fully cover.
+      delete normPayload.limit;
+      delete normPayload.fast;
       infoKey = infoCacheKey('search', { path, payload: normPayload });
       const hitT0 = Date.now();
       const cached = bopts.force ? null : await infoCacheGet(env, infoKey,
         path.endsWith('-tracks') ? INFO_CATALOG_TTL_MS
           : INFO_SEARCH_TTL_MS);
-      if (cached && cached.ok === true
+      const cachedLimit = cached
+        ? Number(cached._grove_limit || (cached.results || []).length) : 0;
+      const cachedCovers = cached && Array.isArray(cached.results)
+        && (cachedLimit >= requestedLimit
+          || cached.results.length < cachedLimit);
+      if (cached && cached.ok === true && cachedCovers
           && Array.isArray(cached.results) && cached.results.length) {
         logStage('info_cache', hitT0, 'hit=1 path=' + path);
         if (path === '/search' && !bopts.noPrefetch) warmBackends(env);
@@ -3324,16 +3470,24 @@ export function createSearchChoice(deps) {
     if (infoKey && Array.isArray(data.results) && data.results.length
         && !(data.source_errors
           && Object.keys(data.source_errors).length)) {
-      // Store information only (response + per-track snapshots);
-      // awaited D1 writes are milliseconds next to the seconds a
-      // fresh five-source gather costs, and guarantee the cache is
-      // actually persisted before this isolate can be recycled.
-      await Promise.all([
-        infoCachePut(env, infoKey, data),
+      // Store information only (response + per-track snapshots).
+      // Inline passes deferCacheWrite: the write overlaps the
+      // answer (kept alive by ctx.waitUntil) instead of delaying
+      // it; other callers keep the awaited guarantee.
+      const stored = { ...data, _grove_limit: requestedLimit
+        || data.results.length };
+      const writeP = Promise.all([
+        infoCachePut(env, infoKey, stored),
         (path === '/search' || path.endsWith('-tracks'))
           ? rememberTrackInfo(env, data.results)
           : Promise.resolve()
       ]);
+      if (bopts.deferCacheWrite) {
+        if (bopts.background) bopts.background(writeP);
+        else writeP.catch(() => {});
+      } else {
+        await writeP;
+      }
     }
     return data;
   }
@@ -3534,7 +3688,7 @@ export function createSearchChoice(deps) {
     return article;
   }
 
-  async function handleInlineQuery(iq, origin, env) {
+  async function handleInlineQuery(iq, origin, env, ctx) {
     const inlineT0 = Date.now();
     const userId = Number(iq.from && iq.from.id);
     // Clean room invite share (.room <token>): the posted message carries
@@ -3554,7 +3708,7 @@ export function createSearchChoice(deps) {
           'SELECT name, closed, deleted FROM rooms WHERE token_hash=?'
         ).bind(tokenHash).first();
         if (!room || room.closed || room.deleted) return answerRoom([]);
-        const lang = resolveLang(await langProbe(userId, env), null);
+        const lang = resolveLang(await langProbeCached(userId, env), null);
         const L = str(lang);
         const inviteText = (L.room_invite_text || STR.en.room_invite_text)(escapeHtml(String(room.name || '').slice(0, 80)));
         return answerRoom([inlineArticle(
@@ -3577,100 +3731,124 @@ export function createSearchChoice(deps) {
       console.error('search_choice inline answer error:',
         e && e.message ? e.message : e);
     });
+    // Fetch exact results (D1 info cache inside backendJson first,
+    // hedged backend second backend after 250ms) and remember them
+    // in-isolate for the next keystroke. Cache writes are deferred
+    // off the answer path via ctx.waitUntil.
+    const pendingBackground = [];
+    const fetchInlineData = async () => {
+      const backendT0 = Date.now();
+      const data = type === 'track'
+        ? await backendJson(env, '/search', {
+            query, sources: ['spotify','ytmusic','soundcloud','deezer','itunes'],
+            limit: 8, fast: true
+          }, 20000, { hedge: true, hedgeMs: 250,
+            deferCacheWrite: true,
+            background: p => { pendingBackground.push(background(ctx, p)); } })
+        : await backendJson(env, CATALOG[type].search,
+            { query, limit: 8 }, 20000,
+            { hedge: true, hedgeMs: 250,
+              deferCacheWrite: true,
+              background: p => { pendingBackground.push(background(ctx, p)); } });
+      logStage('inline_backend', backendT0, 'ok=' + (data ? 1 : 0));
+      if (data) rememberInlineData(env, type, query, data);
+      return data;
+    };
+    const refreshInlineInBackground = () => {
+      const st = isolateState(env);
+      const key = type + '|' + normInlineQuery(query);
+      if (st.refresh.has(key)) return;
+      const p = fetchInlineData().catch(() => null)
+        .finally(() => st.refresh.delete(key));
+      st.refresh.set(key, p);
+      background(ctx, p);
+    };
     try {
       // Deterministic session id per user+type+query within a
-      // 5-minute bucket (the inline cache window): a repeated
-      // identical inline query reuses the stored session instead of
-      // writing a duplicate one, while a later search gets a fresh
-      // session (and a fresh cover card) as before.
+      // 5-minute bucket: a repeated identical inline query reuses
+      // the same session instead of writing a duplicate one.
       const bucket = Math.floor(now() / (5 * 60 * 1000));
       const sessionId = query
         ? 'i' + hashKey(userId + '|' + type + '|' + query.toLowerCase()
             + '|' + bucket)
         : null;
-      const cacheKey = 'sc_inline_' + hashKey(type + '|' + query.toLowerCase());
       const sessionKey = sessionId
         ? (type === 'track' ? 'sc_results_' : 'sc_cat_') + sessionId : null;
-      // Flag, language, membership, search cache and the existing
-      // session are all independent reads: fetch them together.
-      // Outcomes are still decided in the original order
-      // (flag -> membership -> empty query -> results), and the
-      // backend is never called for a non-member or with flag off.
-      const [flagOn, probedLang, member, cachedRaw, existingRaw] =
-        await Promise.all([
-          flagEnabled(env),
-          langProbe(userId, env),
-          membershipOk(userId, env),
-          query ? settingGet(env, cacheKey).catch(() => null)
-            : Promise.resolve(null),
-          sessionKey ? settingGet(env, sessionKey).catch(() => null)
-            : Promise.resolve(null)
-        ]);
+      // Gates in parallel, isolate-cached (membership positive
+      // only). Outcomes decided in the original order
+      // (flag -> membership -> empty query -> results); the
+      // backend is never called for a non-member or flag off, and
+      // gate/empty answers are never Telegram-cached.
+      const [flagOn, probedLang, member] = await Promise.all([
+        flagEnabledCached(env),
+        langProbeCached(userId, env),
+        membershipOkCached(userId, env)
+      ]);
       const lang = resolveLang(probedLang, null);
       const L = str(lang);
-      if (!flagOn) return answer([]);
+      if (!flagOn) return answer([], { cache_time: 0 });
       if (!member) {
-        return answer([], { switch_pm_text: L.join_pm, switch_pm_parameter: 'join' });
+        return answer([], { cache_time: 0,
+          switch_pm_text: L.join_pm, switch_pm_parameter: 'join' });
       }
       if (!query) {
-        return answer([], { switch_pm_text: L.type_to_search, switch_pm_parameter: 'search' });
+        return answer([], { cache_time: 0,
+          switch_pm_text: L.type_to_search, switch_pm_parameter: 'search' });
       }
+      // Cache-first: exact isolate hit, else filtered prefix hit
+      // while typing (exact query refreshes in background), else
+      // D1 info cache / hedged backend via fetchInlineData.
       let data = null;
       let cacheHit = false;
-      try {
-        if (cachedRaw) {
-          const parsed = JSON.parse(cachedRaw);
-          if (now() - Number(parsed.at || 0) < 30 * 60 * 1000) {
-            data = parsed.data;
-            cacheHit = !!data;
-          }
-        }
-      } catch (e) { data = null; }
-      let cacheWriteP = Promise.resolve();
-      if (!data) {
-        const backendT0 = Date.now();
-        if (type === 'track') {
-          data = await backendJson(env, '/search', {
-            query, sources: ['spotify','ytmusic','soundcloud','deezer','itunes'], limit: 12, fast: true
-          }, 20000, { hedge: true, hedgeMs: 700 });
-        } else {
-          data = await backendJson(env, CATALOG[type].search,
-            { query, limit: 12 }, 20000, { hedge: true, hedgeMs: 700 });
-        }
-        logStage('inline_backend', backendT0, 'ok=' + (data ? 1 : 0));
-        if (data) {
-          // Optional cache write stays off the answer path; only
-          // the session write below is awaited, so a tap/chosen
-          // result can never race a missing session.
-          cacheWriteP = settingSet(env, cacheKey,
-            JSON.stringify({ at: now(), data })).catch(() => {});
-          cacheWriteP.catch(() => {});
-        }
+      let prefixHit = false;
+      const isolateHit = inlineDataFromIsolate(env, type, query);
+      if (isolateHit) {
+        data = isolateHit.data;
+        cacheHit = true;
+        prefixHit = !isolateHit.exact;
+        if (isolateHit.stale) refreshInlineInBackground();
+      } else {
+        data = await fetchInlineData();
       }
-      const items = data && Array.isArray(data.results) ? data.results.slice(0, 20) : [];
+      const items = data && Array.isArray(data.results)
+        ? data.results.slice(0, 8) : [];
       if (!items.length) {
         logStage('inline_search', inlineT0, 'cache=' + (cacheHit ? 1 : 0));
-        return answer([]);
+        return answer([], { cache_time: 60 });
       }
-      let existing = null;
-      try { existing = existingRaw ? JSON.parse(existingRaw) : null; }
-      catch (e) { existing = null; }
-      const existingFresh = existing
-        && Number(existing.userId) === userId
-        && existing.lang === lang
-        && now() - Number(existing.createdAt || 0) < 5 * 60 * 1000;
+      const answerExtra = prefixHit ? { cache_time: 0 } : undefined;
+      // Session descriptor kept in-isolate before answering: the
+      // D1 session write overlaps the answer below, and a tap that
+      // beats it rebuilds from this descriptor (loadResultsSession
+      // / chosen), so removing the await cannot lose the session.
+      const desc = isolateState(env).sessions.get(String(sessionId));
+      const descFresh = desc && desc.userId === userId
+        && desc.lang === lang
+        && now() - Number(desc.createdAt || 0) < 5 * 60 * 1000;
 
       if (type === 'track') {
         const header = L.tracks_header(escapeHtml(query));
-        const reuse = existingFresh && existing.header === header
-          && JSON.stringify(existing.results) === JSON.stringify(items);
+        const reuse = descFresh && desc.kind === 'track'
+          && desc.session.header === header
+          && JSON.stringify(desc.session.results) === JSON.stringify(items);
+        let sessionWriteP = Promise.resolve();
         if (!reuse) {
-          await storeResultsSession(env, userId, userId, items, header, lang,
-            null, sessionId);
+          const session = {
+            userId, adminId: userId, isAdmin: isAdminUser(userId),
+            chatId: userId, draftId: null, kind: 'text', header,
+            results: items, lang, collection: null, createdAt: now()
+          };
+          const st = isolateState(env);
+          st.sessions.set(String(sessionId),
+            { kind: 'track', userId, lang, createdAt: now(), session });
+          trimMap(st.sessions, 200);
+          sessionWriteP = background(ctx,
+            settingSet(env, sessionKey, JSON.stringify(session)));
         }
         logStage('inline_search', inlineT0,
-          'cache=' + (cacheHit ? 1 : 0) + ' session_reuse=' + (reuse ? 1 : 0));
-        return answer(items.map((res, i) => inlineArticle(
+          'cache=' + (cacheHit ? 1 : 0) + ' prefix=' + (prefixHit ? 1 : 0)
+          + ' session_reuse=' + (reuse ? 1 : 0));
+        const answerP = answer(items.map((res, i) => inlineArticle(
           't:' + sessionId + ':' + i, res.title || '🎵',
           'Artist: ' + (res.artist || '-')
             + (fmtDuration(res.duration_ms)
@@ -3679,7 +3857,12 @@ export function createSearchChoice(deps) {
           '🎵 <b>' + escapeHtml([res.artist, res.title].filter(Boolean).join(' - ')) + '</b>'
             + (res.album ? '\n💿 ' + escapeHtml(res.album) : ''),
           [[btn(L.download_btn, { callback_data: 'sc:dl:' + sessionId + ':' + i }, 'success')]]
-        )));
+        )), answerExtra);
+        // Answer already sent; settling the parallel session write
+        // here only bounds webhook lifetime, not user latency.
+        await Promise.all([answerP, sessionWriteP,
+          ...(ctx ? [] : pendingBackground)]);
+        return;
       }
 
       const slimItems = items.map(it => ({
@@ -3689,17 +3872,25 @@ export function createSearchChoice(deps) {
         year: it.year, release_date: it.release_date,
         track_count: it.track_count, cover_url: it.cover_url
       }));
-      const reuse = existingFresh && existing.type === type
-        && existing.query === query
-        && JSON.stringify(existing.items) === JSON.stringify(slimItems);
+      const reuse = descFresh && desc.kind === 'catalog'
+        && desc.session.type === type
+        && desc.session.query === query
+        && JSON.stringify(desc.session.items) === JSON.stringify(slimItems);
+      let sessionWriteP = Promise.resolve();
       if (!reuse) {
-        await settingSet(env, sessionKey, JSON.stringify({
-          userId, type, query, items: slimItems, lang, createdAt: now()
-        }));
+        const session = { userId, type, query, items: slimItems, lang,
+          createdAt: now() };
+        const st = isolateState(env);
+        st.sessions.set(String(sessionId),
+          { kind: 'catalog', userId, lang, createdAt: now(), session });
+        trimMap(st.sessions, 200);
+        sessionWriteP = background(ctx,
+          settingSet(env, sessionKey, JSON.stringify(session)));
       }
       logStage('inline_search', inlineT0,
-        'cache=' + (cacheHit ? 1 : 0) + ' session_reuse=' + (reuse ? 1 : 0));
-      return answer(items.map((item, i) => {
+        'cache=' + (cacheHit ? 1 : 0) + ' prefix=' + (prefixHit ? 1 : 0)
+        + ' session_reuse=' + (reuse ? 1 : 0));
+      const answerP = answer(items.map((item, i) => {
         let title, desc, msg;
         if (type === 'album') {
           title = item.title || '💿';
@@ -3728,7 +3919,10 @@ export function createSearchChoice(deps) {
           [[btn(L.open_tracks, {
             callback_data: openCb
           }, 'success')]]);
-      }));
+      }), answerExtra);
+      await Promise.all([answerP, sessionWriteP,
+          ...(ctx ? [] : pendingBackground)]);
+      return;
     } catch (e) {
       console.error('search_choice inline error:', e && e.message ? e.message : e);
       return answer([]);
@@ -3742,6 +3936,52 @@ export function createSearchChoice(deps) {
   // cover card + audio delivered once to the private chat; the top
   // inline track message is removed / marked ✅, never turned into
   // a duplicate audio. Album/playlist/artist -> photo collection card.
+  // Lazy session rebuild for chosen results: session writes now
+  // overlap the inline answer, so if a chosen update lands in a
+  // fresh isolate before the write, rebuild the exact session from
+  // the chosen query (D1 info cache first) instead of expiring.
+  async function rebuildInlineSession(cir, sessionId, userId, lang, env, ctx) {
+    const { type, query } = parseInlineQuery(cir && cir.query);
+    if (!query) return null;
+    const data = type === 'track'
+      ? await backendJson(env, '/search', {
+          query, sources: ['spotify','ytmusic','soundcloud','deezer','itunes'],
+          limit: 8, fast: true
+        }, 20000, { hedge: true, hedgeMs: 250, noPrefetch: true,
+          deferCacheWrite: true, background: p => background(ctx, p) })
+      : await backendJson(env, CATALOG[type].search, { query, limit: 8 },
+          20000, { hedge: true, hedgeMs: 250, noPrefetch: true,
+            deferCacheWrite: true, background: p => background(ctx, p) });
+    const items = data && Array.isArray(data.results)
+      ? data.results.slice(0, 8) : [];
+    if (!items.length) return null;
+    rememberInlineData(env, type, query, data);
+    const L = str(lang);
+    let session, kind, key;
+    if (type === 'track') {
+      kind = 'track'; key = 'sc_results_' + sessionId;
+      session = { userId, adminId: userId, isAdmin: isAdminUser(userId),
+        chatId: userId, draftId: null, kind: 'text',
+        header: L.tracks_header(escapeHtml(query)), results: items,
+        lang, collection: null, createdAt: now() };
+    } else {
+      kind = 'catalog'; key = 'sc_cat_' + sessionId;
+      session = { userId, type, query, lang, createdAt: now(),
+        items: items.map(it => ({
+          type: it.type, album_id: it.album_id, artist_id: it.artist_id,
+          playlist_id: it.playlist_id, title: it.title, name: it.name,
+          artist: it.artist, owner: it.owner, genre: it.genre,
+          year: it.year, release_date: it.release_date,
+          track_count: it.track_count, cover_url: it.cover_url })) };
+    }
+    const st = isolateState(env);
+    st.sessions.set(String(sessionId),
+      { kind, userId, lang, createdAt: now(), session });
+    trimMap(st.sessions, 200);
+    await settingSet(env, key, JSON.stringify(session)).catch(() => {});
+    return session;
+  }
+
   async function handleChosenInlineResult(cir, origin, env, ctx) {
     const userId = Number(cir && cir.from && cir.from.id);
     if (!userId) return;
@@ -3775,6 +4015,15 @@ export function createSearchChoice(deps) {
         // chat/message id is available.
         message: cir.message || null };
       if (parts[0] === 't' && parts[1]) {
+        const desc = isolateState(env).sessions.get(String(parts[1]));
+        if (!desc || desc.kind !== 'track') {
+          const raw = await settingGet(env, 'sc_results_' + parts[1])
+            .catch(() => null);
+          if (!raw) {
+            await rebuildInlineSession(cir, parts[1], userId, lang, env, ctx)
+              .catch(() => null);
+          }
+        }
         // Ask quality before any file is sent (Lyc); the prompt
         // buttons carry the download from here.
         await askQuality(cq, 'dl', parts[1], Number(parts[2]), env,
@@ -3786,6 +4035,16 @@ export function createSearchChoice(deps) {
         const raw = await settingGet(env, 'sc_cat_' + catId).catch(() => null);
         let session = null;
         try { session = raw ? JSON.parse(raw) : null; } catch (e) { session = null; }
+        if (!session) {
+          const desc = isolateState(env).sessions.get(String(catId));
+          if (desc && desc.kind === 'catalog'
+              && now() - Number(desc.createdAt || 0) <= RESULTS_TTL_MS) {
+            session = cloneJson(desc.session);
+          } else {
+            session = await rebuildInlineSession(cir, catId, userId, lang,
+              env, ctx).catch(() => null);
+          }
+        }
         const item = session && (session.items || [])[index];
         const itemId = item && item[CATALOG[type].idKey];
         if (!itemId) { await fail(L.expired); return; }
