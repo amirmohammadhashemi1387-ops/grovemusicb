@@ -4389,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v255"';
+    const shellEtag = '"grove-shell-20261230v256"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11017,6 +11017,19 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     button.lyrics-line.active{transform:translateY(0) scale(1.008);background:linear-gradient(135deg,rgba(255,255,255,.11),color-mix(in srgb,var(--fp-c1,#7c6cff) 10%,rgba(255,255,255,.03)));border-color:rgba(255,255,255,.17);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 8px 22px rgba(0,0,0,.16)}
     button.lyrics-line.active .lyrics-line-main{font-weight:720;text-shadow:0 0 10px color-mix(in srgb,var(--lyr-active,var(--fp-c2,var(--accent))) 34%,transparent)}
     .lyrics-view.lyrics-style-classic button.lyrics-line.active{transform:translateY(0) scale(1.008)}
+    /* v256 active lyric keeps its distinct cover colour, only brighter
+       and bolder than the rest (never the same white as other lines). */
+    button.lyrics-line.active .lyrics-line-main,
+    .lyrics-view.lyrics-style-classic button.lyrics-line.active .lyrics-line-main,
+    .lyrics-content.is-manual-scrolling button.lyrics-line.active .lyrics-line-main{color:color-mix(in srgb,var(--lyr-active,var(--fp-c2,var(--accent))) 68%,#ffffff);font-weight:850;text-shadow:0 0 16px color-mix(in srgb,var(--lyr-active,var(--fp-c2,var(--accent))) 60%,transparent)}
+    button.lyrics-line.active .lyrics-line-sub{color:color-mix(in srgb,var(--lyr-active,var(--fp-c2,var(--accent))) 52%,rgba(255,255,255,.94));font-weight:650}
+    /* v256 chat never stretches/clips horizontally; last message clears
+       composer + keyboard. */
+    .room-chat-page,.room-chat{width:100%;max-width:100%;box-sizing:border-box;overflow-x:hidden}
+    .room-chat-msg{max-width:min(85%,calc(100% - 4px));box-sizing:border-box}
+    .room-chat-swipe-icon{inset-inline-start:4px}
+    .room-chat-msg.me .room-chat-swipe-icon{inset-inline-end:4px}
+    .room-chat-composer{box-sizing:border-box;max-width:min(532px,calc(100% - 28px))}
     .lyrics-line-sub.sub-enter{animation:lyricSubReveal .5s cubic-bezier(.22,1,.36,1)}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -12314,7 +12327,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v255';
+      var base = '/app/app.js?v=20261230v256';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13551,7 +13564,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       try {
         var rv = document.getElementById('roomView');
         var kbNow = Math.max(0, Math.round((window.innerHeight || 0) - ((vv && vv.height) || window.innerHeight || 0) - ((vv && vv.offsetTop) || 0))); if (kbNow < 80) kbNow = 0;
-        if (rv && w > 0 && rv.classList.contains('open') && kbNow === 0 && !(document.activeElement && document.activeElement.id === 'roomChatInput')) {
+        if (rv && w > 0 && rv.classList.contains('open') && !rv.classList.contains('room-chat-open') && kbNow === 0 && !(document.activeElement && document.activeElement.id === 'roomChatInput')) {
           rv.style.zoom = '';
           var need = 0;
           rv.querySelectorAll('.room-header,.room-tabs,.room-body,.room-pick-box').forEach(function (n) {
@@ -30032,7 +30045,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         document.documentElement.style.setProperty('--room-composer-h', composerH + 'px');
         // Composer sits safe-bottom+8 above the screen edge; leave only
         // an 8px visual gap between the newest message and composer.
-        list.style.paddingBottom = 'calc(' + composerH + 'px + var(--safe-bottom) + 16px)';
+        list.style.paddingBottom = 'calc(' + composerH + 'px + var(--safe-bottom) + var(--grove-kb,0px) + 16px)';
       }
       var last = list.lastElementChild;
       var node = list;
