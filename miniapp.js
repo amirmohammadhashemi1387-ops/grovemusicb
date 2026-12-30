@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v299"';
+    const shellEtag = '"grove-shell-20261231v300"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -12567,7 +12567,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v299';
+      var base = '/app/app.js?v=20261231v300';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13819,7 +13819,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function kbDiagText() {
     var D = window.__groveKbDiag;
     var head = {
-      app: 'grove-kb-diag v299', at: new Date().toISOString(),
+      app: 'grove-kb-diag v300', at: new Date().toISOString(),
       ua: navigator.userAgent || '',
       platform: (typeof TG !== 'undefined' && TG && TG.platform) || '',
       tgVersion: (typeof TG !== 'undefined' && TG && TG.version) || '',
@@ -13991,7 +13991,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             anim = page.animate([
               { transform: kbTransformFor(fromPad) || 'translate3d(0,0,0)' },
               { transform: kbTransformFor(toPad) || 'translate3d(0,0,0)' }
-            ], { duration: dur, delay: delay || 0, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'both' });
+            ], { duration: dur, delay: delay || 0, easing: 'cubic-bezier(.2,0,0,1)', fill: 'both' });
           } catch (eWa) { cancelKbWaapi(null); return false; }
           // Phase-preserved retarget (native resize mid-flight):
           // same curve, same clock, keyframes recomputed against
@@ -14042,13 +14042,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           window.__groveKbAnim = { start: nowKbAnim, from: curTotal, to: to, dur: dur, delay: delay || 0 };
           startKbWaapi(curTotal, to, dur, delay || 0, 0);
         };
-        // v295 open timing from the log: the IME itself starts moving
-        // ~80ms after focus and TG reports stable at +386ms, so rise
-        // 80ms delay + 320ms with fast-out-slow-in. The old 30+280
-        // emphasized-decelerate had already moved 132px (52%) by the
-        // first rendered frame at +140ms and 80% by +172ms, far ahead
-        // of the keyboard -- the visible detachment/ghost.
-        if (chatFocused && !wasKbFocused && !kbJustClosed) startKbAnim(kb > 24 ? kb : estKb, 240, 20);
+        // v300 timing refinement: Lyc reported v299 was closer.
+        // Android's synced IME animation is 285ms with
+        // PathInterpolator(.2,0,0,1); v299 used 20+240ms with
+        // (.4,0,.2,1), reaching the top a little before the IME and
+        // with a faster mid-flight. Use a 30ms focus-to-IME offset
+        // plus the platform 285ms curve. Overlay-keyboard hide uses
+        // Android's 200ms unsynced IME duration; native-resize hide
+        // still snaps with the viewport above.
+        if (chatFocused && !wasKbFocused && !kbJustClosed) startKbAnim(kb > 24 ? kb : estKb, 285, 30);
         else if (!chatFocused && wasKbFocused) {
           window.__groveKbBlurAt = nowKbAnim;
           // Blur while the WebView is still natively shrunk: a pad
@@ -14058,20 +14060,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           // expand snaps it to 0 above. Overlay keyboards (no shrink)
           // keep the visible 250ms fall.
           if (layoutShrink > 24) { window.__groveKbAnim = null; cancelKbWaapi(Math.max(0, kbPadRaw(curTotal))); }
-          else startKbAnim(0, 250, 0);
+          else startKbAnim(0, 200, 0);
         }
-        else if (chatFocused && !window.__groveKbAnim && curTotal === 0 && !kbJustClosed) startKbAnim(estKb, 240, 20);
+        else if (chatFocused && !window.__groveKbAnim && curTotal === 0 && !kbJustClosed) startKbAnim(estKb, 285, 30);
         if (window.__groveKbAnim) {
           var a = window.__groveKbAnim;
           var pr = (nowKbAnim - a.start - a.delay) / a.dur;
           if (pr >= 1) { curTotal = a.to; window.__groveKbAnim = null; }
           else if (pr <= 0) { curTotal = a.from; }
           else {
-            // cubic-bezier(.4,0,.2,1): fast-out-slow-in, matching the
+            // cubic-bezier(.2,0,0,1): Android synced-IME interpolator, matching the
             // measured IME travel (see v295 timing note above) instead
             // of the front-loaded emphasized decelerate.
             var lo = 0, hi = 1, tt = pr;
-            for (var bi = 0; bi < 12; bi++) { tt = (lo + hi) / 2; var bx = 3 * (1 - tt) * (1 - tt) * tt * 0.4 + 3 * (1 - tt) * tt * tt * 0.2 + tt * tt * tt; if (bx < pr) lo = tt; else hi = tt; }
+            for (var bi = 0; bi < 12; bi++) { tt = (lo + hi) / 2; var bx = 3 * (1 - tt) * (1 - tt) * tt * 0.2 + tt * tt * tt; if (bx < pr) lo = tt; else hi = tt; }
             var eased = 3 * (1 - tt) * tt * tt + tt * tt * tt;
             curTotal = a.from + (a.to - a.from) * eased;
           }
