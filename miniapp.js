@@ -4389,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v248"';
+    const shellEtag = '"grove-shell-20261230v249"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -8493,9 +8493,9 @@ export function buildMiniAppHTML() {
     .mini-orb { --fp-c1: var(--primary); --fp-c2: var(--accent); --fp-c3: var(--accent-cyan); width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, var(--fp-c2, var(--accent)), var(--fp-c1, var(--primary)) 58%, var(--fp-c3, var(--accent-cyan)) 100%); box-shadow: 0 0 14px color-mix(in srgb, var(--fp-c1, var(--primary)) 65%, transparent); will-change: transform; }
     .mini-vinyl { width: 38px; height: 38px; border-radius: 50%; background: repeating-radial-gradient(circle, #0d0d11 0 2px, #25252d 2px 3px); border: 1.5px solid rgba(255, 255, 255, 0.22); display: flex; align-items: center; justify-content: center; transform: rotate(0deg); will-change: transform; }
     .mini-vinyl img { width: 16px; height: 16px; border-radius: 50%; object-fit: cover; border: 1px solid #000; -webkit-user-drag: none; user-select: none; }
-    .mini-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .mini-info { flex: 1; min-width: 0; display: flex; flex-direction: column; pointer-events: none; }
     .mini-title { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .mini-artist { font-size: 11px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mini-artist { font-size: 11px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: auto; width: fit-content; max-width: 100%; }
     .mini-controls { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
     .mini-btn { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer; border-radius: var(--radius-full); touch-action: manipulation; transition: transform 0.12s, background 0.15s; }
     .mini-btn:active { transform: scale(0.9); background: rgba(255, 255, 255, 0.1); }
@@ -12295,7 +12295,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v248';
+      var base = '/app/app.js?v=20261230v249';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
