@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v309"';
+    const shellEtag = '"grove-shell-20261231v310"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -11296,6 +11296,11 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-view.room-chat-open .room-chat-msg.me{align-self:flex-end}
     .room-view.room-chat-open .room-chat-msg:first-child{margin-top:auto}
     .room-view.room-chat-open .room-tabs{background:var(--bg,#0e0a18);box-shadow:none}
+    /* v310 (Lycoris): scroll anchoring off, bubbles never clip right,
+       clean fade under tabs, few messages bottom-anchored. */
+    .room-view.room-chat-open .room-chat{overflow-anchor:none;padding-inline:12px;-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 18px);mask-image:linear-gradient(to bottom,transparent 0,#000 18px)}
+    .room-view.room-chat-open .room-chat-msg{min-width:0;max-width:min(78%,calc(100% - 24px));padding-inline:14px}
+    .room-view.room-chat-open .room-chat-name,.room-view.room-chat-open .room-chat-quote,.room-view.room-chat-open .room-chat-quote-name{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     @media (prefers-reduced-motion:reduce){.room-view.room-chat-open{transition:none}.room-chat-msg.msg-enter{animation:none}}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -12600,7 +12605,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v309';
+      var base = '/app/app.js?v=20261231v310';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13862,7 +13867,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // keyboard already open falls back to the old pad remainder.
         var chatViewEarly = document.querySelector('.room-view.room-chat-open.open');
         var frozenH = window.__groveStableH || 0;
-        var kbFrozen = !!(chatViewEarly && frozenH > 300 && frozenH >= vvH - 2);
+        var kbFrozen = !!(chatViewEarly && frozenH > 300 && frozenH >= vvH - 2 && (chatFocused || (window.__groveKbTotal||0)>0 || window.__groveKbAnim || window.__groveKbHold));
         if (chatViewEarly) {
           chatViewEarly.classList.toggle('kb-frozen', kbFrozen);
           var wantH = kbFrozen ? Math.round(frozenH) + 'px' : '';
@@ -13968,13 +13973,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var prevShrink = window.__groveKbPrevShrink || 0;
         window.__groveKbPrevShrink = layoutShrink;
         if (prevShrink > 24 && layoutShrink < 24 && curTotal > 0 && !(window.__groveKbAnim && window.__groveKbAnim.to === 0)) {
-          window.__groveKbAnim = null;
-          cancelKbWaapi(0);
-          window.__groveKbTotal = 0;
-          curTotal = 0;
+          // v310 state machine: fall starts only on real viewport
+          // expand (keyboard actually leaving), never on tgStable/blur.
+          window.__groveKbExpandFall = true;
           window.__groveKbClosedAt = nowKbAnim;
           window.__groveKbBlurAt = nowKbAnim;
           window.__groveKbHold = false;
+          window.__groveKbState = 'closing';
         }
         var kbJustClosed = !!(window.__groveKbClosedAt && nowKbAnim - window.__groveKbClosedAt < 700);
         var reduceMotion = false;
@@ -13986,7 +13991,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           // clock at sync time left the composer behind the IME for
           // that whole lag. WAAPI gets the elapsed offset instead.
           var origin = (to > 24 && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt < 200) ? window.__groveKbFocusAt : nowKbAnim;
-          window.__groveKbAnim = { start: origin, from: curTotal, to: to, dur: dur, delay: delay || 0 };
+          window.__groveKbAnim = { start: origin, from: curTotal, to: to, dur: dur, delay: delay || 0 }; window.__groveKbState = to > 24 ? 'opening' : 'closing';
           startKbWaapi(curTotal, to, dur, delay || 0, nowKbAnim - origin);
         };
         // v306 ROOT FIX: v304 treated TG viewportStable as "IME
@@ -14013,6 +14018,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           for (var bi2 = 0; bi2 < 12; bi2++) { tt2 = (lo2 + hi2) / 2; var bx2 = 3 * (1 - tt2) * (1 - tt2) * tt2 * 0.2 + tt2 * tt2 * tt2; if (bx2 < pr2) lo2 = tt2; else hi2 = tt2; }
           return a.from + (a.to - a.from) * (3 * (1 - tt2) * tt2 * tt2 + tt2 * tt2 * tt2);
         };
+        if (window.__groveKbExpandFall) { window.__groveKbExpandFall = false; startKbAnim(0, 200, 0); }
         if (false && curTotal > 24 && tgStable >= baseline - 2 && layoutShrink > 24 && !(window.__groveKbAnim && window.__groveKbAnim.to === 0) && (chatFocused || wasKbFocused) && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 500)) {
           if (window.__groveKbAnim) { curTotal = kbEasedNow(window.__groveKbAnim); window.__groveKbTotal = curTotal; }
           window.__groveKbClosedAt = nowKbAnim;
@@ -14149,7 +14155,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   window.addEventListener('resize', function () { reanchorFixedChrome(); }, { passive: true });
   function groveKbFrameSync(until) { if (window.__groveKbRaf) cancelAnimationFrame(window.__groveKbRaf); var step = function () { syncVisualViewportVars(); if (Date.now() < until) window.__groveKbRaf = requestAnimationFrame(step); }; window.__groveKbRaf = requestAnimationFrame(step); }
   try { if (navigator.virtualKeyboard && /Android/i.test(navigator.userAgent || '')) { /* v291: do NOT set overlaysContent=true -- in Telegram WebView it disables native viewport resize while geometrychange may never fire, detaching the composer. Listener only. */ navigator.virtualKeyboard.addEventListener('geometrychange', function (e) { try { window.__groveVkH = (e.target && e.target.boundingRect && e.target.boundingRect.height) || 0; } catch (eVk) { window.__groveVkH = 0; } syncVisualViewportVars(); }); } } catch (eVkBoot) {}
-  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbFocusAt = Date.now(); window.__groveKbMeasured = false; window.__groveKbClosedAt = 0; syncVisualViewportVars(); setTimeout(syncVisualViewportVars, 420); setTimeout(syncVisualViewportVars, 700); } }, true);
+  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { try { var clF=document.getElementById('roomChatList'); if(clF) window.__groveKbPinChat = clF.scrollHeight-clF.scrollTop-clF.clientHeight < 140; } catch(eF){} window.__groveKbFocusAt = Date.now(); window.__groveKbMeasured = false; window.__groveKbClosedAt = 0; syncVisualViewportVars(); setTimeout(syncVisualViewportVars, 420); setTimeout(syncVisualViewportVars, 700); } }, true);
   document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'roomChatInput') { syncVisualViewportVars(); setTimeout(syncVisualViewportVars, 60); setTimeout(syncVisualViewportVars, 220); setTimeout(syncVisualViewportVars, 350); setTimeout(function () { syncVisualViewportVars(); try { var cl = document.getElementById('roomChatList'); if (cl && window.__groveKbPinChat === true) cl.scrollTop = cl.scrollHeight; window.__groveKbPinChat = undefined; } catch (ePin) {} }, 800); } }, true);
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', function () { syncVisualViewportVars(); }, { passive: true });
