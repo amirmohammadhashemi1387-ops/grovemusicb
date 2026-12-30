@@ -4046,7 +4046,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v200"';
+    const shellEtag = '"grove-shell-20261230v201"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -8646,7 +8646,7 @@ export function buildMiniAppHTML() {
     .room-now.playing .room-eq i:nth-child(3){animation-delay:.5s}
     @keyframes roomEq{from{height:4px}to{height:12px}}
     .room-hero-chips{display:inline-flex;gap:6px;min-width:0}
-    .room-chip{display:inline-flex;align-items:center;gap:4px;max-width:38vw;padding:6px 11px;border-radius:999px;background:rgba(8,6,20,.5);border:1px solid rgba(255,255,255,.18);color:rgba(255,255,255,.92);font-size:11.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+    .room-chip{display:inline-flex;align-items:center;justify-content:center;gap:5px;max-width:100%;padding:6px 11px;border-radius:14px;background:rgba(8,6,20,.5);border:1px solid rgba(255,255,255,.18);color:rgba(255,255,255,.92);font-size:11.5px;font-weight:700;line-height:1.45;text-align:center;white-space:normal;overflow:visible;overflow-wrap:anywhere;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)} .room-icon{width:18px;height:18px;flex:none;display:inline-flex} .room-icon svg{width:100%;height:100%} .room-play-btn,.room-skip-btn,.room-shortcut{display:inline-flex;align-items:center;justify-content:center;gap:8px} .room-pick-loading,.room-pick-end{padding:14px;text-align:center;color:var(--text-muted);font-size:12.5px;font-weight:700} .room-pick-retry{margin:4px auto;padding:10px 16px;border-radius:999px;border:1px solid var(--border-light);background:var(--surface,#1b1630);color:var(--text);font-weight:800;cursor:pointer}
     .room-cover-wrap{position:relative;margin-top:8px;width:min(54vw,214px);aspect-ratio:1;flex:none}
     .room-cover-glow{position:absolute;inset:6% -4% -8%;width:108%;height:102%;object-fit:cover;border-radius:32px;filter:blur(34px) saturate(1.6);opacity:.75;pointer-events:none}
     .room-cover{position:relative;width:100%;height:100%;aspect-ratio:1;border-radius:26px;overflow:hidden;background:linear-gradient(140deg,rgba(56,189,248,.35),rgba(168,85,247,.35));border:1px solid rgba(255,255,255,.22);display:flex;align-items:center;justify-content:center;font-size:60px;box-shadow:0 22px 48px rgba(0,0,0,.5)}
@@ -8654,8 +8654,8 @@ export function buildMiniAppHTML() {
     .room-reaction-layer{position:absolute;inset:0;pointer-events:none;overflow:hidden}
     .room-reaction-float{position:absolute;bottom:8px;font-size:30px;animation:roomFloat 2.6s ease-out forwards}
     @keyframes roomFloat{0%{transform:translateY(0) scale(.7);opacity:0}15%{opacity:1}100%{transform:translateY(-190px) scale(1.25);opacity:0}}
-    .room-song-title{font-weight:900;font-size:19px;line-height:1.35;color:#fff;text-align:center;margin-top:10px;max-width:100%;overflow-wrap:anywhere;text-shadow:0 2px 14px rgba(0,0,0,.45)}
-    .room-song-artist{font-size:14px;color:rgba(255,255,255,.78);text-align:center;max-width:100%;overflow-wrap:anywhere}
+    .room-song-title{font-weight:900;font-size:19px;line-height:1.4;color:#fff;text-align:center;margin-top:10px;max-width:100%;white-space:normal;overflow:visible;overflow-wrap:anywhere;word-break:break-word;text-shadow:0 2px 14px rgba(0,0,0,.45)}
+    .room-song-artist{font-size:14px;line-height:1.55;color:rgba(255,255,255,.78);text-align:center;max-width:100%;white-space:normal;overflow:visible;overflow-wrap:anywhere;word-break:break-word}
     .room-meta-chips{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;max-width:100%;margin-top:4px}
     .room-now .room-queue-picker{padding:4px 11px;border-radius:999px;background:rgba(8,6,20,.45);border:1px solid rgba(255,255,255,.16);color:rgba(255,255,255,.85);font-size:11.5px;max-width:100%;box-sizing:border-box}
     .room-progress{position:relative;width:calc(100% - 22px);height:34px;margin-top:8px;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent}
@@ -11457,7 +11457,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
   </div>
   <div id="roomJoinGate" class="room-join-gate" aria-hidden="true">
     <div class="room-join-card">
-      <div class="room-join-emoji">🎧</div>
+      <div class="room-join-emoji" aria-hidden="true"><svg width="52" height="52" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0 1 16 0v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><rect x="3" y="13" width="4" height="7" rx="2" fill="currentColor"/><rect x="17" y="13" width="4" height="7" rx="2" fill="currentColor"/></svg></div>
       <div class="room-join-title" data-i18n="roomTitle">Live Room</div>
       <div id="roomJoinInfo" class="room-join-info"></div>
       <button id="roomJoinBtn" class="room-join-btn" type="button" data-i18n="roomJoinListen">Join &amp; listen</button>
@@ -11547,7 +11547,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v200';
+      var base = '/app/app.js?v=20261230v201';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -19027,7 +19027,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function advancePlaybackAfterEnd() {
-    if (window.__groveRoomActive) { roomOnTrackEnded(); return; }
+    if (window.__groveRoomActive) {
+      var roomNow = (typeof roomState !== 'undefined' && roomState.data) ? roomState.data.room : null;
+      var roomDur = roomNow && roomNow.current ? Number(roomNow.current.duration) || Number(audio.duration) || 0 : 0;
+      var roomPos = roomNow ? roomExpectedPosition(roomNow) : 0;
+      // Stream stalls / metadata resets are not track end.
+      if (roomDur > 5 && roomPos < roomDur - 2.5 && Number(audio.currentTime || 0) < roomDur - 2.5) return;
+      roomOnTrackEnded(); return;
+    }
     if (!playbackWanted || isMediaSourceTransitioning || audio.error) return;
     if (Date.now() < suppressEndDetectionUntil) return;
     if (!hasActiveAudioMediaSource()) return;
@@ -19159,6 +19166,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   audio.addEventListener('pause', function () {
     setPlayingVisuals(false);
+    if (window.__groveRoomActive && typeof roomState !== 'undefined' && roomState.active &&
+        roomState.data && roomState.data.room && roomState.data.room.current &&
+        roomState.data.room.playbackState === 'playing' &&
+        Date.now() > (roomState.intentionalPauseUntil || 0) && !audio.ended) {
+      setTimeout(function () {
+        if (roomState.active && roomState.data && roomState.data.room.playbackState === 'playing' && audio.paused && !audio.ended) {
+          beginPlaybackIntent(true);
+          var rp = audio.play(); if (rp && rp.catch) rp.catch(function () {});
+        }
+      }, 280);
+    }
     rememberEndProgress();
     // Wait a beat so a normal user pause can settle before checking the end.
     setTimeout(maybeAdvanceAfterTerminalPause, 160);
@@ -28134,7 +28152,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     loadedQueueId: 0, loadingQueueId: 0, capBlockedQueueId: 0,
     savedPersonal: null, searchTimer: 0, endedSentFor: 0, viewOpen: false,
     joinPending: null, renderSig: '', scrubbing: false,
-    page: 'player', chatSeenId: 0, chatDraft: '', chatJustOpened: false
+    page: 'player', chatSeenId: 0, chatDraft: '', chatJustOpened: false, intentionalPauseUntil: 0, appliedVersion: 0,
+    pickQuery: null, pickOffset: 0, pickTotal: 0, pickLoading: false, pickDone: false, pickSeq: 0, pickIds: {}
   };
   window.__groveRoomActive = false;
   window.__roomCoverFallback = function (img) {
@@ -28151,6 +28170,24 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     img.src = DEFAULT_COVER;
   };
   function roomEl(id) { return document.getElementById(id); }
+  function roomIcon(name) {
+    var paths = {
+      play: '<path d="M8 5v14l11-7z" fill="currentColor"/>',
+      pause: '<rect x="6" y="5" width="4" height="14" rx="1.4" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1.4" fill="currentColor"/>',
+      skip: '<path d="M6 6l8 6-8 6z" fill="currentColor"/><rect x="16" y="6" width="2.6" height="12" rx="1.2" fill="currentColor"/>',
+      music: '<path d="M9 18V6l10-2v11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.5" fill="currentColor"/><circle cx="16.5" cy="15" r="2.5" fill="currentColor"/>',
+      disc: '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/>',
+      clock: '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+      user: '<circle cx="12" cy="8" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 20c1.4-3.4 4-5 7-5s5.6 1.6 7 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+      headphones: '<path d="M4 14v-2a8 8 0 0 1 16 0v2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="3" y="13" width="4" height="7" rx="2" fill="currentColor"/><rect x="17" y="13" width="4" height="7" rx="2" fill="currentColor"/>',
+      settings: '<circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+      chat: '<path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+      lock: '<rect x="5" y="10" width="14" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/>',
+      unlock: '<rect x="5" y="10" width="14" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10V7a4 4 0 0 1 7.8-1.3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+      star: '<path d="M12 3l2.7 5.6 6.1.8-4.4 4.3 1 6.1L12 16.9 6.6 19.8l1-6.1L3.2 9.4l6.1-.8z" fill="currentColor"/>'
+    };
+    return '<span class="room-icon" aria-hidden="true"><svg viewBox="0 0 24 24">' + (paths[name] || paths.music) + '</svg></span>';
+  }
   function roomDisplayName() {
     try {
       var u = TG && TG.initDataUnsafe && TG.initDataUnsafe.user;
@@ -28235,7 +28272,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       } catch (e3) {}
     }
     roomState.reactionCursor = Number(data.reactionCursor) || 0;
-    roomState.page = 'player';
+    roomState.page = 'player'; roomState.appliedVersion = 0; roomState.pickQuery = null;
     roomState.chatDraft = '';
     roomState.chatSeenId = ((data.room && data.room.chat) || []).reduce(function (m, c) {
       return Math.max(m, Number(c.id) || 0);
@@ -28303,6 +28340,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   function applyRoomData(data) {
     if (!data || !data.room) return;
+    var incomingVersion = Number(data.room.version) || 0;
+    // A slow poll started before pause/resume must not overwrite newer state
+    // and pause audio again. Equal versions still carry members/chat updates.
+    if (incomingVersion && roomState.appliedVersion && incomingVersion < roomState.appliedVersion) return;
+    if (incomingVersion) roomState.appliedVersion = Math.max(roomState.appliedVersion || 0, incomingVersion);
     roomState.data = data;
     if (data.token) {
       roomState.token = data.token;
@@ -28321,7 +28363,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!roomState.unlocked) return;
     var current = room.current;
     if (!current || room.playbackState === 'waiting' || room.playbackState === 'idle') {
-      if (!audio.paused) { try { audio.pause(); } catch (e) {} }
+      if (!audio.paused) { roomState.intentionalPauseUntil = Date.now() + 1200; try { audio.pause(); } catch (e) {} }
       setPlayingVisuals(false);
       return;
     }
@@ -28333,7 +28375,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     var expected = roomExpectedPosition(room);
     if (room.playbackState === 'paused') {
-      if (!audio.paused) { try { audio.pause(); } catch (e2) {} }
+      if (!audio.paused) { roomState.intentionalPauseUntil = Date.now() + 1200; try { audio.pause(); } catch (e2) {} }
       if (Math.abs((Number(audio.currentTime) || 0) - expected) > 1.2) {
         try { audio.currentTime = expected; } catch (e3) {}
       }
@@ -28343,23 +28385,27 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (room.playbackState === 'playing') {
       var startsIn = (Number(room.startedAt) || 0) - roomServerNow();
       if (startsIn > 350) {
-        if (!audio.paused) { try { audio.pause(); } catch (e4) {} }
+        if (!audio.paused) { roomState.intentionalPauseUntil = Date.now() + 1200; try { audio.pause(); } catch (e4) {} }
         try { audio.currentTime = expected; } catch (e5) {}
         setTimeout(function () { if (roomState.active && roomState.data) syncRoomAudio(roomState.data.room); }, startsIn);
         return;
       }
       var drift = (Number(audio.currentTime) || 0) - expected;
-      if (Math.abs(drift) > 1.6 && audio.readyState >= 2) {
+      if (Math.abs(drift) > 2.5 && audio.readyState >= 2 && !audio.seeking) {
         try { audio.currentTime = expected; } catch (e6) {}
         drift = 0;
       }
       try {
         audio.playbackRate = Math.abs(drift) < 0.12 ? 1 : Math.max(0.97, Math.min(1.03, 1 - drift * 0.02));
       } catch (e7) {}
-      if (audio.paused) {
+      if (audio.paused || audio.seeking) {
         beginPlaybackIntent(true);
-        var p = audio.play();
-        if (p && p.catch) p.catch(function () {});
+        var playRoom = function () {
+          if (!roomState.active || !roomState.data || roomState.data.room.playbackState !== 'playing') return;
+          var p = audio.play(); if (p && p.catch) p.catch(function () {});
+        };
+        if (audio.seeking) audio.addEventListener('seeked', playRoom, { once: true });
+        else playRoom();
       }
       setPlayingVisuals(true);
     }
@@ -28448,7 +28494,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     extra = extra || {};
     if (act === 'pause' && room.playbackState === 'playing') {
       room.basePosition = roomExpectedPosition(room);
-      room.playbackState = 'paused'; room.startedAt = 0;
+      room.playbackState = 'paused'; room.startedAt = 0; roomState.intentionalPauseUntil = Date.now() + 1500;
       try { audio.pause(); } catch (e) {}
       setPlayingVisuals(false);
     } else if (act === 'resume' && room.playbackState === 'paused') {
@@ -28592,9 +28638,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var heroState = !current ? t('roomWaitingPick')
         : room.playbackState === 'paused' ? t('roomPaused') : t('roomNowPlaying');
       var metaChips = '';
-      if (current && current.album) metaChips += '<span class="room-chip">💿 ' + escapeHtmlLocal(current.album) + '</span>';
+      if (current && current.album) metaChips += '<span class="room-chip">' + roomIcon('disc') + ' ' + escapeHtmlLocal(current.album) + '</span>';
       if (current && current.genre) metaChips += '<span class="room-chip">' + escapeHtmlLocal(current.genre) + '</span>';
-      if (current && dur) metaChips += '<span class="room-chip">⏱ ' + roomFmtTime(dur) + '</span>';
+      if (current && dur) metaChips += '<span class="room-chip">' + roomIcon('clock') + ' ' + roomFmtTime(dur) + '</span>';
       var unreadChat = room.chatEnabled ? (room.chat || []).filter(function (c) {
         return !c.isMe && Number(c.id) > (Number(roomState.chatSeenId) || 0);
       }).length : 0;
@@ -28604,15 +28650,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         escapeHtmlLocal(heroState) +
         (current ? '<span class="room-eq" aria-hidden="true"><i></i><i></i><i></i></span>' : '') + '</span>' +
         '<span class="room-hero-chips"><span class="room-chip">' + escapeHtmlLocal(modeLabel) + '</span>' +
-        (room.locked ? '<span class="room-chip" aria-label="' + escapeHtmlLocal(t('roomLock')) + '">🔒</span>' : '') +
+        (room.locked ? '<span class="room-chip" aria-label="' + escapeHtmlLocal(t('roomLock')) + '">' + roomIcon('lock') + '</span>' : '') +
         '</span></div>' +
         '<div class="room-cover-wrap">' +
         (cover ? '<img class="room-cover-glow" src="' + escapeHtmlLocal(cover) + '" alt="" aria-hidden="true" onerror="this.remove()">' : '') +
-        '<div class="room-cover">' + (cover ? '<img src="' + escapeHtmlLocal(cover) + '" alt="" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-size="640" data-cover-id="' + escapeHtmlLocal(current ? String(current.id) : '') + '" data-cover-title="' + escapeHtmlLocal(current ? current.title : '') + '" data-cover-artist="' + escapeHtmlLocal(current ? current.artist : '') + '">' : '<span>🎵</span>') +
+        '<div class="room-cover">' + (cover ? '<img src="' + escapeHtmlLocal(cover) + '" alt="" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-size="640" data-cover-id="' + escapeHtmlLocal(current ? String(current.id) : '') + '" data-cover-title="' + escapeHtmlLocal(current ? current.title : '') + '" data-cover-artist="' + escapeHtmlLocal(current ? current.artist : '') + '">' : roomIcon('music')) +
         '</div></div>' +
         '<div class="room-song-title">' + escapeHtmlLocal(current ? current.title : t('roomNoSong')) + '</div>' +
         '<div class="room-song-artist">' + escapeHtmlLocal(current ? current.artist : '') + '</div>' +
-        (current && current.pickerName ? '<div class="room-queue-picker">👤 ' + escapeHtmlLocal(t('roomPickedBy', { name: current.pickerName })) + '</div>' : '') +
+        (current && current.pickerName ? '<div class="room-queue-picker">' + roomIcon('user') + ' ' + escapeHtmlLocal(t('roomPickedBy', { name: current.pickerName })) + '</div>' : '') +
         (metaChips ? '<div class="room-meta-chips">' + metaChips + '</div>' : '') +
         '<div class="room-progress' + (room.isHost && current ? '' : ' locked') + '" id="roomProgress" role="slider" aria-label="' + escapeHtmlLocal(t('roomSeekHint')) + '"><div class="room-progress-fill" style="width:' + pct + '%"><span class="room-progress-thumb"></span><span class="room-seek-bubble" id="roomSeekBubble"></span></div></div>' +
         '<div class="room-times"><span>' + roomFmtTime(expected) + '</span><span>' + (dur ? roomFmtTime(dur) : '--:--') + '</span></div>' +
@@ -28636,14 +28682,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (room.isHost) {
         html += '<div class="room-play-controls">' +
           '<button type="button" class="room-play-btn" data-room-act="' + (room.playbackState === 'paused' ? 'resume' : 'pause') + '">' +
-          (room.playbackState === 'paused' ? '▶ ' : '⏸ ') +
+          roomIcon(room.playbackState === 'paused' ? 'play' : 'pause') +
           escapeHtmlLocal(room.playbackState === 'paused' ? t('roomResume') : t('roomPause')) + '</button>' +
-          '<button type="button" class="room-skip-btn" data-room-act="skip">⏭ ' + escapeHtmlLocal(t('roomSkip')) + '</button>' +
+          '<button type="button" class="room-skip-btn" data-room-act="skip">' + roomIcon('skip') + ' ' + escapeHtmlLocal(t('roomSkip')) + '</button>' +
           '</div>';
       }
       // Pick-song CTA: the pick search itself lives on the Queue page.
       html += '<button type="button" class="room-pick-cta' + (room.canPick ? '' : ' ghost') + '" data-room-page="queue">' +
-        '<span class="room-pick-cta-icon" aria-hidden="true">🎵</span>' +
+        '<span class="room-pick-cta-icon" aria-hidden="true">' + roomIcon('music') + '</span>' +
         '<span class="room-pick-cta-meta"><span class="room-pick-cta-title">' +
         escapeHtmlLocal(room.canPick ? t('roomPickSong') : t('roomQueue')) + '</span>' +
         '<span class="room-pick-cta-sub">' + escapeHtmlLocal(room.queue.length
@@ -28660,7 +28706,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           room.queue.slice(0, 2).map(function (q, i) {
             var qc = resolveSongCoverSrc(q);
             return '<span class="room-preview-row' + (i ? ' second' : '') + '">' +
-              (qc ? '<img src="' + escapeHtmlLocal(qc) + '" alt="" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-id="' + escapeHtmlLocal(String(q.id)) + '" data-cover-title="' + escapeHtmlLocal(q.title) + '" data-cover-artist="' + escapeHtmlLocal(q.artist) + '">' : '<span class="room-queue-cover">🎵</span>') +
+              (qc ? '<img src="' + escapeHtmlLocal(qc) + '" alt="" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-id="' + escapeHtmlLocal(String(q.id)) + '" data-cover-title="' + escapeHtmlLocal(q.title) + '" data-cover-artist="' + escapeHtmlLocal(q.artist) + '">' : '<span class="room-queue-cover">' + roomIcon('music') + '</span>') +
               '<span class="room-queue-meta">' +
               (i === 0 ? '<span class="room-next-label">' + escapeHtmlLocal(t('roomNextUp')) + '</span>' : '') +
               '<span class="room-queue-title">' + escapeHtmlLocal(q.title) + '</span>' +
@@ -28674,19 +28720,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       // Settings shortcuts (same role gates as the People page).
       html += '<div class="room-shortcuts">' +
-        '<button type="button" class="room-shortcut" data-room-page="people">⚙️ ' +
+        '<button type="button" class="room-shortcut" data-room-page="people">' + roomIcon('settings') + ' ' +
         escapeHtmlLocal(t('roomSettings')) + '</button>' +
         (room.chatEnabled
-          ? '<button type="button" class="room-shortcut" data-room-page="chat">💬 ' +
+          ? '<button type="button" class="room-shortcut" data-room-page="chat">' + roomIcon('chat') + ' ' +
             escapeHtmlLocal(t('roomChat')) +
             (unreadChat ? '<span class="room-tab-badge">' + (unreadChat > 99 ? '99+' : unreadChat) + '</span>' : '') +
             '</button>'
           : ((room.isHost || room.isAdmin)
-            ? '<button type="button" class="room-shortcut" data-room-chat-toggle="1">💬 ' +
+            ? '<button type="button" class="room-shortcut" data-room-chat-toggle="1">' + roomIcon('chat') + ' ' +
               escapeHtmlLocal(t('roomChatEnable')) + '</button>' : '')) +
         (room.isHost
           ? '<button type="button" class="room-shortcut" data-room-act="lock" data-locked="' +
-            (room.locked ? '0' : '1') + '">' + (room.locked ? '🔓 ' : '🔒 ') +
+            (room.locked ? '0' : '1') + '">' + roomIcon(room.locked ? 'unlock' : 'lock') +
             escapeHtmlLocal(room.locked ? t('roomUnlock') : t('roomLock')) + '</button>' : '') +
         '</div>';
       html += '</div>';
@@ -28709,10 +28755,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         html += '<div class="room-queue">' + room.queue.map(function (q, i) {
           var qc = resolveSongCoverSrc(q);
           return '<div class="room-queue-item">' +
-            (qc ? '<img src="' + escapeHtmlLocal(qc) + '" alt="" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-id="' + escapeHtmlLocal(String(q.id)) + '" data-cover-title="' + escapeHtmlLocal(q.title) + '" data-cover-artist="' + escapeHtmlLocal(q.artist) + '">' : '<span class="room-queue-cover">🎵</span>') +
+            (qc ? '<img src="' + escapeHtmlLocal(qc) + '" alt="" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-id="' + escapeHtmlLocal(String(q.id)) + '" data-cover-title="' + escapeHtmlLocal(q.title) + '" data-cover-artist="' + escapeHtmlLocal(q.artist) + '">' : '<span class="room-queue-cover">' + roomIcon('music') + '</span>') +
             '<div class="room-queue-meta"><div class="room-queue-title">' + (i + 1) + '. ' + escapeHtmlLocal(q.title) + '</div>' +
             '<div class="room-queue-artist">' + escapeHtmlLocal(q.artist) + '</div>' +
-            (q.pickerName ? '<div class="room-queue-picker">👤 ' + escapeHtmlLocal(t('roomPickedBy', { name: q.pickerName })) + '</div>' : '') +
+            (q.pickerName ? '<div class="room-queue-picker">' + roomIcon('user') + ' ' + escapeHtmlLocal(t('roomPickedBy', { name: q.pickerName })) + '</div>' : '') +
             '</div>' +
             ((q.queueId > 0 && (room.isHost || (room.isAdmin && q.pickerIsMine)))
               ? '<button type="button" class="room-queue-remove" data-room-remove="' + q.queueId + '" aria-label="' + escapeHtmlLocal(t('roomRemoveQueue')) + '">✕</button>'
@@ -28728,7 +28774,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       html += '<div class="room-chat" id="roomChatList">' +
         ((room.chat || []).length ? (room.chat || []).map(function (c) {
           return '<div class="room-chat-msg' + (c.isMe ? ' me' : '') + '">' +
-            '<div class="room-chat-name">' + escapeHtmlLocal(c.name) + (c.isAdmin ? ' ⭐' : '') + '</div>' +
+            '<div class="room-chat-name">' + escapeHtmlLocal(c.name) + (c.isAdmin ? ' ' + roomIcon('star') : '') + '</div>' +
             escapeHtmlLocal(c.text) + '</div>';
         }).join('') : '<div class="room-empty">' + escapeHtmlLocal(t('roomChatEmpty')) + '</div>') +
         '</div>';
@@ -28816,7 +28862,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     if (pickNotice) {
       pickNotice.style.display = cooldownLeft > 0 ? '' : 'none';
-      if (cooldownLeft > 0) pickNotice.textContent = '⏳ ' + t('roomCooldownWait', { n: cooldownLeft });
+      if (cooldownLeft > 0) pickNotice.textContent = t('roomCooldownWait', { n: cooldownLeft }); //  t('roomCooldownWait', { n: cooldownLeft });
     }
     var pickSearchEl = roomEl('roomPickSearch');
     var pickResultsEl = roomEl('roomPickResults');
@@ -28825,7 +28871,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (room.canPick && page === 'queue') {
       var pickResults = roomEl('roomPickResults');
       var pickSearch = roomEl('roomPickSearch');
-      if (pickResults && !pickResults.innerHTML) roomSearchPick(pickSearch ? pickSearch.value : '');
+      if (pickResults && roomState.pickQuery !== String(pickSearch ? pickSearch.value : '').trim()) roomSearchPick(pickSearch ? pickSearch.value : '');
     }
     var passBtn = roomEl('roomPassBtn');
     if (passBtn) {
@@ -28900,24 +28946,82 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (gate) gate.classList.add('open');
     }).catch(function () { showToast(t('accessError'), '⚠️'); });
   }
-  function roomSearchPick(query) {
+  function roomPickItemHtml(song) {
+    var c = resolveSongCoverSrc(song);
+    return '<button type="button" class="room-pick-item" data-room-pick="' + song.id + '" data-title="' + escapeHtmlLocal(song.title || '') + '" data-artist="' + escapeHtmlLocal(song.artist || '') + '">' +
+      (c ? '<img loading="lazy" src="' + escapeHtmlLocal(c) + '" alt="" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-id="' + escapeHtmlLocal(String(song.id)) + '" data-cover-title="' + escapeHtmlLocal(song.title || '') + '" data-cover-artist="' + escapeHtmlLocal(song.artist || '') + '">' : '<span class="room-queue-cover">' + roomIcon('music') + '</span>') +
+      '<span class="room-queue-meta"><span class="room-queue-title">' + escapeHtmlLocal(song.title || '') + '</span>' +
+      '<span class="room-queue-artist">' + escapeHtmlLocal(song.artist || '') + '</span></span></button>';
+  }
+  function roomSearchPick(query, append) {
     var resultsEl = roomEl('roomPickResults');
     if (!resultsEl) return;
     var q = String(query || '').trim();
-    var url = '/api/app/songs?limit=20&sort=newest&genre=all' + (q ? '&q=' + encodeURIComponent(q) : '');
+    if (!append || roomState.pickQuery !== q) {
+      roomState.pickQuery = q; roomState.pickOffset = 0; roomState.pickTotal = 0;
+      roomState.pickDone = false; roomState.pickIds = {}; roomState.pickSeq++;
+      resultsEl.innerHTML = '<div class="room-pick-loading">' + escapeHtmlLocal(t('loading')) + '</div>';
+      resultsEl.scrollTop = 0;
+    }
+    if (roomState.pickLoading || roomState.pickDone) return;
+    roomState.pickLoading = true;
+    var seq = roomState.pickSeq;
+    var offset = roomState.pickOffset;
+    var url = '/api/app/songs?limit=30&offset=' + offset + '&sort=newest&genre=all' + (q ? '&q=' + encodeURIComponent(q) : '');
     fetch(url, { cache: 'no-store', headers: buildAuthHeaders() })
       .then(function (res) { return res.json().catch(function () { return null; }); })
       .then(function (data) {
-        if (!data || !Array.isArray(data.songs)) return;
-        var songs = data.songs.filter(function (s) { return Number(s.channel_msg_id) > 0; });
-        resultsEl.innerHTML = songs.map(function (s) {
-          var c = resolveSongCoverSrc(s);
-          return '<button type="button" class="room-pick-item" data-room-pick="' + s.id + '" data-title="' + escapeHtmlLocal(s.title || '') + '" data-artist="' + escapeHtmlLocal(s.artist || '') + '">' +
-            (c ? '<img src="' + escapeHtmlLocal(c) + '" alt="" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-id="' + escapeHtmlLocal(String(s.id)) + '" data-cover-title="' + escapeHtmlLocal(s.title || '') + '" data-cover-artist="' + escapeHtmlLocal(s.artist || '') + '">' : '<span class="room-queue-cover">🎵</span>') +
-            '<span class="room-queue-meta"><span class="room-queue-title">' + escapeHtmlLocal(s.title || '') + '</span>' +
-            '<span class="room-queue-artist">' + escapeHtmlLocal(s.artist || '') + '</span></span></button>';
-        }).join('') || '<div class="room-empty">' + escapeHtmlLocal(t('roomNoResults')) + '</div>';
-      }).catch(function () {});
+        if (seq !== roomState.pickSeq) return;
+        roomState.pickLoading = false;
+        var oldFoot = resultsEl.querySelector('.room-pick-foot');
+        if (oldFoot) oldFoot.remove();
+        if (!data || !Array.isArray(data.songs)) {
+          resultsEl.insertAdjacentHTML('beforeend', '<div class="room-pick-foot"><button type="button" class="room-pick-retry" data-room-pick-retry="1">' + escapeHtmlLocal(t('retry')) + '</button></div>');
+          return;
+        }
+        var total = Number(data.total) || 0;
+        roomState.pickTotal = total;
+        roomState.pickOffset = offset + data.songs.length;
+        var songs = data.songs.filter(function (song) {
+          if (!(Number(song.channel_msg_id) > 0) || roomState.pickIds[song.id]) return false;
+          roomState.pickIds[song.id] = 1; return true;
+        });
+        if (offset === 0 && !songs.length) {
+          resultsEl.innerHTML = '<div class="room-empty">' + escapeHtmlLocal(t('roomNoResults')) + '</div>';
+        } else {
+          if (offset === 0) resultsEl.innerHTML = '';
+          resultsEl.insertAdjacentHTML('beforeend', songs.map(roomPickItemHtml).join(''));
+        }
+        roomState.pickDone = !data.songs.length || roomState.pickOffset >= total;
+        resultsEl.insertAdjacentHTML('beforeend',
+          '<div class="room-pick-foot">' + (roomState.pickDone
+            ? '<div class="room-pick-end">' + Object.keys(roomState.pickIds).length + (total ? ' / ' + total : '') + '</div>'
+            : '<div class="room-pick-loading" data-room-pick-sentinel="1">' + escapeHtmlLocal(t('loading')) + '</div>') + '</div>');
+        roomObservePickSentinel();
+        // Short pages / filtered rows: keep filling until the box can scroll.
+        if (!roomState.pickDone && resultsEl.scrollHeight <= resultsEl.clientHeight + 80) {
+          setTimeout(function () { roomSearchPick(q, true); }, 30);
+        }
+      }).catch(function () {
+        if (seq !== roomState.pickSeq) return;
+        roomState.pickLoading = false;
+        var oldFoot = resultsEl.querySelector('.room-pick-foot');
+        if (oldFoot) oldFoot.remove();
+        resultsEl.insertAdjacentHTML('beforeend', '<div class="room-pick-foot"><button type="button" class="room-pick-retry" data-room-pick-retry="1">' + escapeHtmlLocal(t('retry')) + '</button></div>');
+      });
+  }
+  var roomPickObserver = null;
+  function roomObservePickSentinel() {
+    var resultsEl = roomEl('roomPickResults');
+    var sentinel = resultsEl && resultsEl.querySelector('[data-room-pick-sentinel]');
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+    if (roomPickObserver) roomPickObserver.disconnect();
+    roomPickObserver = new IntersectionObserver(function (entries) {
+      if (entries.some(function (e) { return e.isIntersecting; })) {
+        roomSearchPick(roomState.pickQuery || '', true);
+      }
+    }, { root: resultsEl, rootMargin: '320px 0px' });
+    roomPickObserver.observe(sentinel);
   }
   function roomSendChat() {
     var input = roomEl('roomChatInput');
@@ -29075,7 +29179,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       roomState.searchTimer = setTimeout(function () { roomSearchPick(search.value); }, 180);
     });
     var results = roomEl('roomPickResults');
+    if (results) results.addEventListener('scroll', function () {
+      if (results.scrollTop + results.clientHeight >= results.scrollHeight - 360) {
+        roomSearchPick(roomState.pickQuery || '', true);
+      }
+    }, { passive: true });
     if (results) results.addEventListener('click', function (e) {
+      if (e.target.closest('[data-room-pick-retry]')) { roomSearchPick(roomState.pickQuery || '', true); return; }
       var item = e.target.closest('[data-room-pick]');
       if (!item) return;
       var songId = parseInt(item.getAttribute('data-room-pick'), 10) || 0;
