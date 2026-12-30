@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v304"';
+    const shellEtag = '"grove-shell-20261231v305"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -12590,7 +12590,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v304';
+      var base = '/app/app.js?v=20261231v305';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13792,112 +13792,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   // from 100%/100vw then overflow both sides. Also clear any horizontal
   // scroll offset left over from that launch.
 
-  // v294 DIAGNOSTIC (no guessing): always-on ring buffer of real
-  // viewport/keyboard signals around chat focus/blur. Triple-tap the
-  // chat messages area to open the panel, Copy log, paste to Lucy.
-  // Captures which signals actually move, when, and by how much on
-  // the real device, plus composer/room rects each frame.
-  window.__groveKbDiag = window.__groveKbDiag || { buf: [], t0: Date.now(), armedUntil: 0, lastSig: '' };
-  function kbDiagLog(ev, extra) {
-    try {
-      var D = window.__groveKbDiag;
-      var now = Date.now();
-      var foc = !!(document.activeElement && document.activeElement.id === 'roomChatInput');
-      var recent = foc || (window.__groveKbBlurAt && now - window.__groveKbBlurAt < 1600) || now < D.armedUntil;
-      if (!recent && ev === 'sync') return;
-      if (ev === 'sync' && D.lastSync && now - D.lastSync < 90) return; if (ev === 'sync') D.lastSync = now;
-      var vv = window.visualViewport;
-      // v298: rect reads after a transform write force a style/layout
-      // flush; during the animation skip them (tot/pad still logged)
-      // so diagnostics never jank the motion they measure.
-      var skipRect = ev === 'sync' && !!(window.__groveKbAnim || window.__groveKbWaapi);
-      var comp = skipRect ? null : document.querySelector('.room-chat-composer');
-      var room = skipRect ? null : document.querySelector('.room-view.room-chat-open.open');
-      var cr = comp ? comp.getBoundingClientRect() : null;
-      var rr = room ? room.getBoundingClientRect() : null;
-      var r1 = function (x) { return Math.round((Number(x) || 0) * 10) / 10; };
-      var e = {
-        t: now - D.t0, ev: ev, foc: foc ? 1 : 0,
-        ih: window.innerHeight || 0, iw: window.innerWidth || 0,
-        vvh: vv ? r1(vv.height) : 0, vvw: vv ? r1(vv.width) : 0,
-        vvot: vv ? r1(vv.offsetTop) : 0, vvol: vv ? r1(vv.offsetLeft) : 0,
-        scale: vv ? r1(vv.scale) : 0,
-        tgH: (typeof TG !== 'undefined' && TG && TG.viewportHeight) || 0,
-        tgS: (typeof TG !== 'undefined' && TG && TG.viewportStableHeight) || 0,
-        exp: (typeof TG !== 'undefined' && TG && TG.isExpanded) ? 1 : 0,
-        fs: (typeof TG !== 'undefined' && TG && TG.isFullscreen) ? 1 : 0,
-        vk: r1(window.__groveVkH || 0),
-        compT: cr ? r1(cr.top) : -1, compB: cr ? r1(cr.bottom) : -1,
-        roomT: rr ? r1(rr.top) : -1, roomB: rr ? r1(rr.bottom) : -1,
-        roomH: rr ? r1(rr.height) : -1
-      };
-      if (extra) for (var k in extra) e[k] = r1(extra[k]);
-      var sig = JSON.stringify(e).replace(/"t":\d+,/, '').replace(/"ev":"[^"]+",/, '');
-      if (ev === 'sync' && sig === D.lastSig) return;
-      D.lastSig = sig;
-      D.buf.push(e);
-      if (D.buf.length > 800) D.buf.splice(0, D.buf.length - 800);
-    } catch (eD) {}
-  }
-  function kbDiagText() {
-    var D = window.__groveKbDiag;
-    var head = {
-      app: 'grove-kb-diag v304', at: new Date().toISOString(),
-      ua: navigator.userAgent || '',
-      platform: (typeof TG !== 'undefined' && TG && TG.platform) || '',
-      tgVersion: (typeof TG !== 'undefined' && TG && TG.version) || '',
-      screen: (window.screen ? window.screen.width + 'x' + window.screen.height : ''),
-      dpr: window.devicePixelRatio || 0,
-      vkApi: !!navigator.virtualKeyboard,
-      cachedKbH: window.__groveKbH || 0
-    };
-    return JSON.stringify(head) + '\n' + D.buf.map(function (e) { return JSON.stringify(e); }).join('\n');
-  }
-  function kbDiagPanel() {
-    try {
-      window.__groveKbDiag.armedUntil = Date.now() + 60000;
-      var old = document.getElementById('groveKbDiagPanel');
-      if (old) old.remove();
-      var panel = document.createElement('div');
-      panel.id = 'groveKbDiagPanel';
-      panel.setAttribute('dir', 'ltr');
-      panel.style.cssText = 'position:fixed;z-index:999999;left:10px;right:10px;top:10px;padding:12px;border-radius:14px;background:#111827;color:#fff;font:600 12px/1.5 system-ui;box-shadow:0 8px 32px rgba(0,0,0,.5)';
-      panel.innerHTML = '<div style="margin-bottom:8px">Keyboard diagnostic — open &amp; close the keyboard once, then Copy log and paste it to Lucy.</div>' +
-        '<textarea id="groveKbDiagText" readonly style="width:100%;height:110px;box-sizing:border-box;border-radius:8px;border:0;padding:8px;font:11px monospace"></textarea>' +
-        '<div style="display:flex;gap:8px;margin-top:8px">' +
-        '<button id="groveKbDiagCopy" type="button" style="flex:1;padding:10px;border:0;border-radius:10px;background:#7c3aed;color:#fff;font-weight:700">Copy log</button>' +
-        '<button id="groveKbDiagRefresh" type="button" style="flex:1;padding:10px;border:0;border-radius:10px;background:#374151;color:#fff;font-weight:700">Refresh</button>' +
-        '<button id="groveKbDiagClear" type="button" style="flex:1;padding:10px;border:0;border-radius:10px;background:#374151;color:#fff;font-weight:700">Clear</button>' +
-        '<button id="groveKbDiagClose" type="button" style="flex:1;padding:10px;border:0;border-radius:10px;background:#991b1b;color:#fff;font-weight:700">Close</button></div>';
-      document.body.appendChild(panel);
-      var ta = document.getElementById('groveKbDiagText');
-      var fill = function () { ta.value = kbDiagText(); };
-      fill();
-      document.getElementById('groveKbDiagRefresh').onclick = fill;
-      document.getElementById('groveKbDiagClear').onclick = function () { window.__groveKbDiag.buf = []; window.__groveKbDiag.t0 = Date.now(); window.__groveKbDiag.armedUntil = Date.now() + 60000; fill(); };
-      document.getElementById('groveKbDiagClose').onclick = function () { panel.remove(); };
-      document.getElementById('groveKbDiagCopy').onclick = function () {
-        fill();
-        var done = function () { document.getElementById('groveKbDiagCopy').textContent = 'Copied ✓'; };
-        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value).then(done, function () { ta.focus(); ta.select(); try { document.execCommand('copy'); } catch (eC) {} done(); });
-        else { ta.focus(); ta.select(); try { document.execCommand('copy'); } catch (eC2) {} done(); }
-      };
-    } catch (eP) {}
-  }
-  window.__groveKbDiagPanel = kbDiagPanel;
-  (function () {
-    var taps = [];
-    document.addEventListener('click', function (e) {
-      try {
-        if (!e.target || !e.target.closest || !e.target.closest('#roomChatList')) return;
-        var now = Date.now();
-        taps = taps.filter(function (x) { return now - x < 700; });
-        taps.push(now);
-        if (taps.length >= 3) { taps = []; kbDiagPanel(); }
-      } catch (eT) {}
-    }, true);
-    try { if (/[?&]kbdiag=1/.test(location.search || '')) setTimeout(kbDiagPanel, 800); } catch (eQ) {}
-  })();
   function syncVisualViewportVars() {
     try {
       var vv = window.visualViewport;
@@ -14219,7 +14113,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         window.__groveKbCur = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
         if (chatView0) { chatView0.classList.remove('kb-anim'); chatView0.classList.toggle('kb-open', targetKbPad > 0); }
         applyKbFrame(targetKb, targetVvh, targetKbPad);
-        kbDiagLog(window.__groveKbDiagEv || 'sync', { base: baseline, kb: kb, tot: curTotal, pad: targetKbPad, shrink: layoutShrink, est: estKb, safeB: window.__groveSafeBottomPx || 0, wa: window.__groveKbWaapi ? 1 : 0, frz: kbFrozen ? 1 : 0 }); window.__groveKbDiagEv = '';
         if (window.__groveKbAnim && !window.__groveKbAnimRaf) { window.__groveKbAnimRaf = true; requestAnimationFrame(function () { window.__groveKbAnimRaf = false; syncVisualViewportVars(); }); }
       } catch (eKb) {}
       if (window.scrollX) window.scrollTo(0, window.scrollY || 0);
@@ -14259,21 +14152,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   setTimeout(handleTgViewportOrFullscreen, 60);
   setTimeout(handleTgViewportOrFullscreen, 220);
   setTimeout(reanchorFixedChrome, 600);
-  window.addEventListener('resize', function () { window.__groveKbDiagEv = 'win-resize'; reanchorFixedChrome(); }, { passive: true });
+  window.addEventListener('resize', function () { reanchorFixedChrome(); }, { passive: true });
   function groveKbFrameSync(until) { if (window.__groveKbRaf) cancelAnimationFrame(window.__groveKbRaf); var step = function () { syncVisualViewportVars(); if (Date.now() < until) window.__groveKbRaf = requestAnimationFrame(step); }; window.__groveKbRaf = requestAnimationFrame(step); }
-  try { if (navigator.virtualKeyboard && /Android/i.test(navigator.userAgent || '')) { /* v291: do NOT set overlaysContent=true -- in Telegram WebView it disables native viewport resize while geometrychange may never fire, detaching the composer. Listener only. */ navigator.virtualKeyboard.addEventListener('geometrychange', function (e) { try { window.__groveVkH = (e.target && e.target.boundingRect && e.target.boundingRect.height) || 0; } catch (eVk) { window.__groveVkH = 0; } window.__groveKbDiagEv = 'vk-geometry'; syncVisualViewportVars(); }); } } catch (eVkBoot) {}
-  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbDiagEv = 'focusin'; window.__groveKbDiag.armedUntil = Date.now() + 4000; window.__groveKbFocusAt = Date.now(); window.__groveKbMeasured = false; window.__groveKbClosedAt = 0; syncVisualViewportVars(); groveKbFrameSync(Date.now() + 900); } }, true);
-  document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbDiagEv = 'focusout'; window.__groveKbDiag.armedUntil = Date.now() + 4000; syncVisualViewportVars(); groveKbFrameSync(Date.now() + 700); setTimeout(syncVisualViewportVars, 60); setTimeout(syncVisualViewportVars, 350); setTimeout(function () { syncVisualViewportVars(); try { var cl = document.getElementById('roomChatList'); if (cl && window.__groveKbPinChat !== false) cl.scrollTop = cl.scrollHeight; window.__groveKbPinChat = undefined; } catch (ePin) {} }, 800); } }, true);
+  try { if (navigator.virtualKeyboard && /Android/i.test(navigator.userAgent || '')) { /* v291: do NOT set overlaysContent=true -- in Telegram WebView it disables native viewport resize while geometrychange may never fire, detaching the composer. Listener only. */ navigator.virtualKeyboard.addEventListener('geometrychange', function (e) { try { window.__groveVkH = (e.target && e.target.boundingRect && e.target.boundingRect.height) || 0; } catch (eVk) { window.__groveVkH = 0; } syncVisualViewportVars(); }); } } catch (eVkBoot) {}
+  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbFocusAt = Date.now(); window.__groveKbMeasured = false; window.__groveKbClosedAt = 0; syncVisualViewportVars(); groveKbFrameSync(Date.now() + 900); } }, true);
+  document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'roomChatInput') { syncVisualViewportVars(); groveKbFrameSync(Date.now() + 700); setTimeout(syncVisualViewportVars, 60); setTimeout(syncVisualViewportVars, 350); setTimeout(function () { syncVisualViewportVars(); try { var cl = document.getElementById('roomChatList'); if (cl && window.__groveKbPinChat !== false) cl.scrollTop = cl.scrollHeight; window.__groveKbPinChat = undefined; } catch (ePin) {} }, 800); } }, true);
   if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', function () { window.__groveKbDiagEv = 'vv-resize'; syncVisualViewportVars(); }, { passive: true });
-    window.visualViewport.addEventListener('scroll', function () { window.__groveKbDiagEv = 'vv-scroll'; reanchorFixedChrome(); }, { passive: true });
+    window.visualViewport.addEventListener('resize', function () { syncVisualViewportVars(); }, { passive: true });
+    window.visualViewport.addEventListener('scroll', function () { reanchorFixedChrome(); }, { passive: true });
   }
   if (TG && TG.onEvent) {
     try {
       TG.onEvent('safeAreaChanged', syncTgSafeAreas);
       TG.onEvent('contentSafeAreaChanged', syncTgSafeAreas);
       TG.onEvent('fullscreenChanged', handleTgViewportOrFullscreen);
-      TG.onEvent('viewportChanged', function (ev) { window.__groveKbDiagEv = 'tg-viewport' + (ev && ev.isStateStable ? '-stable' : ''); handleTgViewportOrFullscreen(ev); });
+      TG.onEvent('viewportChanged', function (ev) { handleTgViewportOrFullscreen(ev); });
       TG.onEvent('activated', ensureExitFullscreen);
     } catch (e) {}
   }
