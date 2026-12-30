@@ -3568,7 +3568,7 @@ async function roomStatePayload(env, room, viewerId, reactionCursor) {
   const queued = queueRows.filter((q) => q.status === 'queued');
   const memberViews = await Promise.all(members.map(async (m) => ({
       key: await roomMemberKey(env, room.id, m.user_id),
-      name: (String(m.display_name || '').trim() && m.display_name !== 'Guest') ? m.display_name : (String(m.user_id) === String(room.host_id) ? 'Host' : 'Guest'),
+      name: (String(m.display_name || '').trim() && m.display_name !== 'Guest' && m.display_name !== 'Host') ? m.display_name : (String(m.user_id) === String(room.host_id) ? 'Host' : 'Guest'),
       present: !m.left && (now - (Number(m.last_seen) || 0)) <= ROOM_PRESENT_MS,
       isHost: String(m.user_id) === String(room.host_id),
       isAdmin: String(m.user_id) === String(room.host_id) || roomIsAdminMember(room, m),
@@ -3598,7 +3598,7 @@ async function roomStatePayload(env, room, viewerId, reactionCursor) {
       for (let i = 0; i < count; i++) {
         const mm = order[(start + i) % order.length];
         upcomingPickers.push({
-          name: (String(mm.display_name || '').trim() && mm.display_name !== 'Guest') ? mm.display_name : (String(mm.user_id) === String(room.host_id) ? 'Host' : 'Guest'),
+          name: (String(mm.display_name || '').trim() && mm.display_name !== 'Guest' && mm.display_name !== 'Host') ? mm.display_name : (String(mm.user_id) === String(room.host_id) ? 'Host' : 'Guest'),
           isMe: String(mm.user_id) === String(viewerId),
           isHost: String(mm.user_id) === String(room.host_id),
           current: i === 0 && String(mm.user_id) === String(room.pick_user_id || ''),
@@ -3608,7 +3608,7 @@ async function roomStatePayload(env, room, viewerId, reactionCursor) {
   }
   const meaningfulName = (name) => {
     const clean = String(name || '').trim();
-    return clean && clean !== 'Guest' ? clean : '';
+    return clean && clean !== 'Guest' && clean !== 'Host' ? clean : '';
   };
   const songView = (q) => {
     if (!q) return null;
@@ -3783,6 +3783,10 @@ async function handleRoomApi(req, env, url, action) {
   }
   room = await roomTick(env, room, now);
   const isHost = String(room.host_id) === userId;
+  if (isHost && displayName && /^Host\s*·\s*Grove Room$/.test(String(room.name || ''))) {
+    room.name = (displayName + ' · Grove Room').slice(0, 60);
+    await env.MY_DB.prepare('UPDATE rooms SET name=? WHERE id=?').bind(room.name, room.id).run().catch(() => {});
+  }
 
   if (action === 'state') {
     // Presence piggybacks on polling; write at most every 20s per member.
@@ -4078,7 +4082,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v207"';
+    const shellEtag = '"grove-shell-20261230v209"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -4267,6 +4271,10 @@ export async function handleMiniApp(req, env, ctx) {
       outHeaders.set('Access-Control-Allow-Origin', '*');
       outHeaders.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges, ETag');
       outHeaders.set('Cache-Control', 'public, max-age=604800, s-maxage=604800, stale-while-revalidate=86400, immutable');
+      if (!outHeaders.get('etag')) {
+        let eh = 5381; for (let i = 0; i < fileId.length; i++) eh = (((eh << 5) + eh) ^ fileId.charCodeAt(i)) >>> 0;
+        outHeaders.set('ETag', '"grove-' + eh.toString(36) + '"');
+      }
       outHeaders.set('X-Content-Type-Options', 'nosniff');
       return new Response(upstream.body, { status: upstream.status, headers: outHeaders });
     } catch (e) {
@@ -4669,7 +4677,11 @@ export async function handleMiniApp(req, env, ctx) {
       }
     }
 
-    const expSec = Math.floor(Date.now() / 1000) + 1800;
+    // Bucket expiry to a fixed 6h grid (valid 6-12h) so the same track gets
+    // the SAME stream URL across plays. A fresh exp/sig per play made every
+    // URL unique, so the browser HTTP cache could never hit and the song
+    // appeared to re-download every time despite immutable headers.
+    const expSec = Math.floor(Date.now() / 1000 / 21600) * 21600 + 43200;
     const sig = await signAudioStreamToken(song.file_id, access.sessionKey, expSec, env && env.BOT_TOKEN);
     if (!sig) return json({ ok: false, error: 'STREAM_UNAVAILABLE' }, 503);
     const streamUrl = '/audio/' + encodeURIComponent(song.file_id) +
@@ -8729,6 +8741,31 @@ export function buildMiniAppHTML() {
     .room-player-dock .room-times{display:flex;justify-content:space-between}
     .room-player-dock .room-seek-hint{align-self:center;text-align:center}
     @media (max-width:380px){.room-player-dock{width:calc(100% + 24px);margin:12px -12px -12px;padding:12px 14px 14px}}
+    .room-view{padding-bottom:calc(var(--safe-bottom) + 28px)}
+    .room-body{padding-bottom:calc(var(--safe-bottom) + 18px)}
+    .room-header{gap:6px;padding:8px 10px 6px}
+    .room-header-title{font-size:14.5px;line-height:1.25;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+    .room-header-btn{padding:6px 9px;font-size:12px}
+    .room-copy-btn span{display:none}
+    .room-copy-btn{width:34px;height:34px;padding:0;display:inline-flex;align-items:center;justify-content:center}
+    .room-copy-btn svg{width:16px;height:16px}
+    .room-now{transition:--fp-c1 .45s ease,--fp-c2 .45s ease,--fp-c3 .45s ease}
+    .room-player-dock{margin-top:8px;padding:7px 14px 9px;border-radius:22px 22px 0 0;background:linear-gradient(180deg,color-mix(in srgb,var(--fp-c1) 42%,rgba(10,12,16,.88)),color-mix(in srgb,var(--fp-c2) 30%,rgba(8,9,13,.96)) 62%,color-mix(in srgb,var(--fp-c3) 18%,rgba(6,7,10,.99)));border-top-color:color-mix(in srgb,var(--fp-c1) 45%,rgba(255,255,255,.22))}
+    .room-player-dock .room-progress{height:26px}
+    .room-player-dock .room-times{margin-top:-3px;font-size:11px;line-height:1.2;color:rgba(255,255,255,.88)}
+    .room-player-dock .room-seek-hint{display:none}
+    .room-player-dock .room-play-controls{gap:12px;padding-top:3px}
+    .room-player-dock .room-play-btn{width:52px;height:52px;max-width:52px;box-shadow:0 0 24px color-mix(in srgb,var(--fp-c1) 42%,transparent),0 8px 20px rgba(0,0,0,.45)}
+    .room-player-dock .room-play-btn .room-icon{width:23px;height:23px}
+    .room-player-dock .room-skip-btn{width:42px;height:42px;max-width:42px}
+    .room-player-dock .room-skip-btn .room-icon{width:19px;height:19px}
+    .room-progress-fill{background:linear-gradient(90deg,var(--fp-c2),var(--fp-c1),var(--fp-c3));box-shadow:0 0 12px color-mix(in srgb,var(--fp-c1) 55%,transparent)}
+    .room-progress-thumb{border-color:var(--fp-c1);box-shadow:0 0 0 4px color-mix(in srgb,var(--fp-c1) 20%,transparent),0 0 16px color-mix(in srgb,var(--fp-c1) 70%,transparent),0 3px 12px rgba(0,0,0,.55)}
+    .room-player-dock{overflow:visible}
+    .room-player-dock .room-progress{overflow:visible;z-index:20}
+    .room-seek-bubble{bottom:30px;z-index:30;left:clamp(34px,calc(var(--room-pct) * 100%),calc(100% - 34px))}
+    .room-pick-cta{margin-bottom:calc(var(--safe-bottom) + 10px)}
+    @media (max-width:380px){.room-player-dock{margin-top:7px;padding:6px 12px 8px}.room-header-btn{padding:6px 8px}.room-share-btn{max-width:92px;white-space:normal;line-height:1.15}}
     .room-hero-chips{display:inline-flex;gap:6px;min-width:0}
     .room-chip{display:inline-flex;align-items:center;justify-content:center;gap:5px;max-width:100%;padding:6px 11px;border-radius:14px;background:rgba(8,6,20,.5);border:1px solid rgba(255,255,255,.18);color:rgba(255,255,255,.92);font-size:11.5px;font-weight:700;line-height:1.45;text-align:center;white-space:normal;overflow:visible;overflow-wrap:anywhere;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)} .room-icon{width:18px;height:18px;flex:none;display:inline-flex} .room-icon svg{width:100%;height:100%} .room-play-btn,.room-skip-btn,.room-shortcut{display:inline-flex;align-items:center;justify-content:center;gap:8px} .room-pick-loading,.room-pick-end{padding:14px;text-align:center;color:var(--text-muted);font-size:12.5px;font-weight:700} .room-pick-retry{margin:4px auto;padding:10px 16px;border-radius:999px;border:1px solid var(--border-light);background:var(--surface,#1b1630);color:var(--text);font-weight:800;cursor:pointer}
     .room-cover-wrap{position:relative;margin-top:8px;width:min(54vw,214px);aspect-ratio:1;flex:none}
@@ -11524,7 +11561,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
         <div id="roomTitle" class="room-header-title">Live Room</div>
         <div id="roomSubtitle" class="room-header-sub"></div>
       </div>
-      <button id="roomShareBtn" class="room-header-btn" type="button" data-i18n="roomShare">Share</button>
+      <button id="roomShareBtn" class="room-header-btn room-share-btn" type="button" data-i18n="roomShare">Share</button>
       <button id="roomCopyLinkBtn" class="room-header-btn room-copy-btn" type="button" aria-live="polite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span data-i18n="copyLink">Copy link</span></button>
       <button id="roomLeaveBtn" class="room-header-btn danger" type="button" data-i18n="roomLeave">Leave</button>
     </div>
@@ -11630,7 +11667,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v207';
+      var base = '/app/app.js?v=20261230v209';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -18130,76 +18167,61 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return s + sep + encodeURIComponent(key) + '=' + encodeURIComponent(String(val));
   }
 
+  // Persistent-cache downloads run in a small queue and are NOT aborted
+  // when the user changes track or leaves the room: aborting on every
+  // switch meant a song was almost never actually saved, so it streamed
+  // from the network again on every play.
+  var bgCacheQueue = [];
+  var bgCacheRunning = false;
   function scheduleBackgroundAudioCache(song, cacheKey, streamUrl, reqSeq) {
-    clearTimeout(activeCacheDelayTimer);
-    if (activeCacheAbortCtrl) {
-      try { activeCacheAbortCtrl.abort(); } catch (e) {}
-      activeCacheAbortCtrl = null;
-    }
     if (!state.offlineCache || !audioCacheRules || !cacheKey || !streamUrl) return;
     if (cachedAudioKeys.has(cacheKey) || inFlightCacheKeys.has(cacheKey)) return;
-
-    // Partition background download URL from <audio> Range URL so Chromium never stalls on a shared HTTP cache lock,
-    // and wait until initial audio buffering succeeds before claiming background bandwidth.
-    var bgUrl = appendStreamUrlParam(streamUrl, 'bg', '1');
-    var startDownload = async function () {
-      if (reqSeq !== playRequestSeq || !state.offlineCache) return;
-      if (!state.currentSong || audioCacheRules.getAudioCacheKey(state.currentSong) !== cacheKey) return;
-      if (cachedAudioKeys.has(cacheKey) || inFlightCacheKeys.has(cacheKey)) return;
-      if (audio.readyState < 2) {
-        activeCacheDelayTimer = setTimeout(startDownload, 1600);
-        return;
-      }
-
-      inFlightCacheKeys.add(cacheKey);
-      var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      activeCacheAbortCtrl = ctrl;
-      try {
-        var res = await fetch(bgUrl, ctrl ? { signal: ctrl.signal } : undefined);
-        // A 206 body is only a range, not the complete track; never badge it as offline.
-        if (!res.ok || res.status === 206 || res.type === 'opaque') return;
-        var ct = res.headers.get('content-type') || 'audio/mpeg';
-        if (!audioCacheRules.isCacheableContentType(ct)) return;
-        var advertisedLength = parseInt(res.headers.get('content-length') || '0', 10) || 0;
-        if (advertisedLength > audioCacheRules.MAX_SINGLE_TRACK_BYTES) {
-          if (ctrl) { try { ctrl.abort(); } catch (eAbort) {} }
-          return;
+    if (bgCacheQueue.some(function (j) { return j.cacheKey === cacheKey; })) return;
+    bgCacheQueue.push({ song: song, cacheKey: cacheKey, streamUrl: streamUrl });
+    if (bgCacheQueue.length > 3) bgCacheQueue.splice(0, bgCacheQueue.length - 3);
+    runBgCacheQueue();
+  }
+  async function runBgCacheQueue() {
+    if (bgCacheRunning) return;
+    bgCacheRunning = true;
+    try {
+      while (bgCacheQueue.length) {
+        var job = bgCacheQueue.shift();
+        if (!state.offlineCache || cachedAudioKeys.has(job.cacheKey) || inFlightCacheKeys.has(job.cacheKey)) continue;
+        // Wait until the playing element has buffered a good chunk so the
+        // cache fetch can be served largely from the HTTP cache (same stable
+        // URL, no bg partition) instead of downloading the file twice.
+        for (var waitTry = 0; waitTry < 40; waitTry++) {
+          var dur = Number(audio.duration) || 0;
+          var bufferedEnd = 0;
+          try { if (audio.buffered && audio.buffered.length) bufferedEnd = audio.buffered.end(audio.buffered.length - 1); } catch (eBuf) {}
+          var isCurrent = state.currentSong && audioCacheRules.getAudioCacheKey(state.currentSong) === job.cacheKey;
+          if (!isCurrent || (dur > 0 && bufferedEnd >= dur * 0.6) || audio.ended) break;
+          await new Promise(function (r) { setTimeout(r, 1500); });
         }
-        var buf = null;
-        if (res.body && typeof res.body.getReader === 'function') {
-          var reader = res.body.getReader();
-          var chunks = [];
-          var totalRead = 0;
-          for (;;) {
-            var part = await reader.read();
-            if (part.done) break;
-            totalRead += part.value ? part.value.byteLength : 0;
-            if (totalRead > audioCacheRules.MAX_SINGLE_TRACK_BYTES) {
-              try { await reader.cancel(); } catch (eCancel) {}
-              return;
-            }
-            if (part.value) chunks.push(part.value);
-          }
-          var joined = new Uint8Array(totalRead);
-          var writeAt = 0;
-          for (var ci = 0; ci < chunks.length; ci++) { joined.set(chunks[ci], writeAt); writeAt += chunks[ci].byteLength; }
-          buf = joined.buffer;
-        } else {
-          buf = await res.arrayBuffer();
+        inFlightCacheKeys.add(job.cacheKey);
+        try {
+          var res = await fetch(job.streamUrl, { cache: 'force-cache', priority: 'low' });
+          if (!res.ok || res.status === 206 || res.type === 'opaque') continue;
+          var ct = res.headers.get('content-type') || 'audio/mpeg';
+          if (!audioCacheRules.isCacheableContentType(ct)) continue;
+          var advertisedLength = parseInt(res.headers.get('content-length') || '0', 10) || 0;
+          if (advertisedLength > audioCacheRules.MAX_SINGLE_TRACK_BYTES) continue;
+          var buf = await res.arrayBuffer();
+          var receivedLength = buf && buf.byteLength ? buf.byteLength : 0;
+          if (receivedLength < audioCacheRules.MIN_VALID_BYTES || receivedLength > audioCacheRules.MAX_SINGLE_TRACK_BYTES) continue;
+          // No advertised==received check: transparent decompression can
+          // legitimately change the byte count and used to discard saves.
+          var normCt = (ct && ct.toLowerCase().indexOf('audio/') === 0) ? ct : 'audio/mpeg';
+          await writeAudioToCache(job.song, job.cacheKey, buf, normCt);
+        } catch (e) {
+        } finally {
+          inFlightCacheKeys.delete(job.cacheKey);
         }
-        var receivedLength = buf && buf.byteLength ? buf.byteLength : 0;
-        if (reqSeq !== playRequestSeq) return;
-        if (receivedLength < audioCacheRules.MIN_VALID_BYTES || receivedLength > audioCacheRules.MAX_SINGLE_TRACK_BYTES) return;
-        if (advertisedLength > 0 && advertisedLength !== receivedLength) return;
-        var normCt = (ct && ct.toLowerCase().indexOf('audio/') === 0) ? ct : 'audio/mpeg';
-        await writeAudioToCache(song, cacheKey, buf, normCt);
-      } catch (e) {
-      } finally {
-        inFlightCacheKeys.delete(cacheKey);
-        if (activeCacheAbortCtrl === ctrl) activeCacheAbortCtrl = null;
       }
-    };
-    activeCacheDelayTimer = setTimeout(startDownload, 2400);
+    } finally {
+      bgCacheRunning = false;
+    }
   }
 
   function revokeActiveBlobUrl(urlToRevoke) {
@@ -18542,11 +18564,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // Prefer a complete Smart Cache copy when it is already available. The
     // bounded lookup keeps a slow IndexedDB transaction from blocking streaming.
     var cachedRecordForPlayback = null;
-    if (state.offlineCache && cacheKey && cachedAudioKeys.has(cacheKey)) {
+    if (state.offlineCache && cacheKey) {
       try {
         var cacheReadOutcome = await Promise.race([
           readCachedAudioRecord(cacheKey).then(function (record) { return { completed: true, record: record }; }),
-          new Promise(function (resolve) { setTimeout(function () { resolve({ completed: false, record: null }); }, 110); })
+          new Promise(function (resolve) { setTimeout(function () { resolve({ completed: false, record: null }); }, 300); })
         ]);
         if (cacheReadOutcome && cacheReadOutcome.completed && cacheReadOutcome.record && cacheReadOutcome.record.blob) {
           cachedRecordForPlayback = cacheReadOutcome.record;
@@ -18659,11 +18681,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var attemptBlobStreamRecovery = async function (savedTime) {
       if (blobRecoveryStarted || reqSeq !== playRequestSeq || !isCurrentPlaybackIntent(activeStreamPlaybackToken, song)) return false;
       blobRecoveryStarted = true;
-      clearTimeout(activeCacheDelayTimer);
-      if (activeCacheAbortCtrl) {
-        try { activeCacheAbortCtrl.abort(); } catch (e) {}
-        activeCacheAbortCtrl = null;
-      }
       var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       var fetchTimer = ctrl ? setTimeout(function () {
         try { ctrl.abort(); } catch (e) {}
@@ -18786,11 +18803,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         return;
       }
       streamRetryCount += 1;
-      clearTimeout(activeCacheDelayTimer);
-      if (activeCacheAbortCtrl) {
-        try { activeCacheAbortCtrl.abort(); } catch (e) {}
-        activeCacheAbortCtrl = null;
-      }
       clearTimeout(streamRetryTimer);
       var delayMs = isMediaError ? ([350, 1000][streamRetryCount - 1] || 1000) : ([900, 1800][streamRetryCount - 1] || 1800);
       streamRetryTimer = setTimeout(function () {
@@ -28282,7 +28294,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   function roomDisplayName() {
     try {
+      if (!TG && window.Telegram && window.Telegram.WebApp) TG = window.Telegram.WebApp;
       var u = TG && TG.initDataUnsafe && TG.initDataUnsafe.user;
+      if (!u && typeof launchInitData !== 'undefined' && launchInitData) {
+        var raw = new URLSearchParams(launchInitData).get('user');
+        if (raw) u = JSON.parse(raw);
+      }
       if (u) {
         var n = [u.first_name || '', u.last_name || ''].join(' ').trim();
         if (n) return n;
@@ -28290,6 +28307,46 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
     } catch (e) {}
     return '';
+  }
+  var roomTintSeq = 0;
+  function roomApplyCoverTint(current, cover) {
+    var nowEl = document.querySelector('.room-now');
+    if (!nowEl || !current || !cover) return;
+    var seq = ++roomTintSeq;
+    function apply(cols) {
+      if (!cols || seq !== roomTintSeq) return;
+      var el = document.querySelector('.room-now');
+      if (!el) return;
+      el.style.setProperty('--fp-c1', clampPaletteColor(cols[0]));
+      el.style.setProperty('--fp-c2', clampPaletteColor(cols[1]));
+      el.style.setProperty('--fp-c3', clampPaletteColor(cols[2]));
+    }
+    try {
+      var cached = getCachedCoverPalette(current, cover, cover);
+      if (cached) { apply(cached); return; }
+    } catch (e) {}
+    var imgEl = nowEl.querySelector('.room-cover img');
+    function sample(el) {
+      try {
+        var cols = sampleImagePalette(el);
+        if (cols) { cacheCoverPalette(current, cover, cover, cols); apply(cols); return true; }
+      } catch (e) {}
+      return false;
+    }
+    if (imgEl && imgEl.complete && imgEl.naturalWidth > 0 && sample(imgEl)) return;
+    if (imgEl) imgEl.addEventListener('load', function () { sample(imgEl); }, { once: true });
+    var probe = new Image();
+    if (cover.indexOf('blob:') !== 0 && cover.indexOf('/') !== 0) probe.crossOrigin = 'anonymous';
+    var proxied = false;
+    function loadProxy() {
+      if (proxied) return; proxied = true;
+      var p = new Image();
+      p.onload = function () { sample(p); };
+      p.src = '/api/app/art?url=' + encodeURIComponent(cover);
+    }
+    probe.onload = function () { if (!sample(probe) && /^https?:\/\//i.test(cover)) loadProxy(); };
+    probe.onerror = function () { if (/^https?:\/\//i.test(cover)) loadProxy(); };
+    probe.src = cover;
   }
   function roomApi(action, payload) {
     var body = Object.assign({ displayName: roomDisplayName() }, payload || {});
@@ -28415,18 +28472,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function preloadRoomNext(room) {
     var next = room && room.queue && room.queue[0];
     if (!next || !next.queueId || roomState.preloadQueueId === next.queueId) return;
+    var nextKey = audioCacheRules ? audioCacheRules.getAudioCacheKey(next) : '';
+    if (nextKey && cachedAudioKeys.has(nextKey)) { roomState.preloadQueueId = next.queueId; roomState.preloadUrl = ''; return; }
     roomState.preloadQueueId = next.queueId; roomState.preloadUrl = '';
     fetchRoomStream(next.id).then(function (data) {
       if (!roomState.active || roomState.preloadQueueId !== next.queueId || !data || !data.ok || !data.streamUrl) return;
       if (data.guestToken) saveGuestToken(data.guestToken);
       roomState.preloadUrl = data.streamUrl;
-      try {
-        if (!roomState.preloadAudio) roomState.preloadAudio = new Audio();
-        roomState.preloadAudio.preload = 'auto';
-        roomState.preloadAudio.muted = true;
-        roomState.preloadAudio.src = data.streamUrl;
-        roomState.preloadAudio.load();
-      } catch (e) {}
+      // Download once into the persistent cache instead of a muted throwaway
+      // Audio element whose bytes were discarded and fetched again at play.
+      scheduleBackgroundAudioCache(next, nextKey, data.streamUrl, 0);
     }).catch(function () { if (roomState.preloadQueueId === next.queueId) roomState.preloadQueueId = 0; });
   }
   function roomForceResume() {
@@ -28706,9 +28761,22 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function loadRoomTrack(room, current) {
     roomState.loadingQueueId = current.queueId;
     var queueId = current.queueId;
-    (roomState.preloadQueueId === queueId && roomState.preloadUrl
-      ? Promise.resolve({ ok: true, streamUrl: roomState.preloadUrl })
-      : fetchRoomStream(current.id))
+    (async function () {
+      var roomKey = audioCacheRules ? audioCacheRules.getAudioCacheKey(current) : '';
+      if (state.offlineCache && roomKey) {
+        try {
+          var rec = await Promise.race([
+            readCachedAudioRecord(roomKey),
+            new Promise(function (r) { setTimeout(function () { r(null); }, 300); })
+          ]);
+          if (rec && rec.blob) return { ok: true, streamUrl: URL.createObjectURL(rec.blob), fromCache: true };
+        } catch (eRec) {}
+      }
+      if (roomState.preloadQueueId === queueId && roomState.preloadUrl) {
+        return { ok: true, streamUrl: roomState.preloadUrl };
+      }
+      return fetchRoomStream(current.id);
+    })()
       .then(function (data) {
         if (!roomState.active) return;
         roomState.loadingQueueId = 0;
@@ -28741,6 +28809,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         try { audio.volume = 1; } catch (eVol) {}
         audio.preload = 'auto';
         audio.src = data.streamUrl;
+        if (!data.fromCache) {
+          scheduleBackgroundAudioCache(song, audioCacheRules ? audioCacheRules.getAudioCacheKey(song) : '', data.streamUrl, 0);
+        }
         if (roomState.preloadQueueId === queueId) { roomState.preloadQueueId = 0; roomState.preloadUrl = ''; }
         audio.playbackRate = 1;
         var onMeta = function () {
@@ -28961,7 +29032,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         '<div class="room-player-main"><div class="room-cover-wrap cover-glass-stage">' +
         (cover ? '<img class="room-cover-glow" src="' + escapeHtmlLocal(cover) + '" alt="" aria-hidden="true" onerror="this.remove()">' : '') +
         '<div class="room-cover cover-art-view">' + (cover ? '<img src="' + escapeHtmlLocal(cover) + '" alt="" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-size="640" data-cover-id="' + escapeHtmlLocal(current ? String(current.id) : '') + '" data-cover-title="' + escapeHtmlLocal(current ? current.title : '') + '" data-cover-artist="' + escapeHtmlLocal(current ? current.artist : '') + '">' : roomIcon('music')) +
-        '</div></div><div class="room-song-info"><div class="room-song-kicker">' + escapeHtmlLocal(heroState) + '</div>' +
+        '</div></div><div class="room-song-info">
         '<div class="room-song-title player-title">' + escapeHtmlLocal(current ? current.title : t('roomNoSong')) + '</div>' +
         '<div class="room-song-artist player-artist">' + escapeHtmlLocal(current ? current.artist : '') + '</div>' +
         (current && current.pickerName ? '<div class="room-queue-picker">' + roomIcon('user') + ' ' + escapeHtmlLocal(t('roomPickedBy', { name: current.pickerName })) + '</div>' : '') +
@@ -29149,6 +29220,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (ci) { ci.focus(); ci.setSelectionRange(ci.value.length, ci.value.length); }
       }
     }
+    if (page === 'player') roomApplyCoverTint(current, cover);
     // Pick area lives on the Queue page only.
     var pickBox = roomEl('roomPickBox');
     var cooldownLeft = room.pickCooldownUntil ? Math.max(0, Math.ceil((room.pickCooldownUntil - roomServerNow()) / 1000)) : 0;
