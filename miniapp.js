@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v268"';
+    const shellEtag = '"grove-shell-20261230v269"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11098,6 +11098,25 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        keyboard. kb-pad is only the part of the keyboard the layout
        viewport did not already shrink by (overlay keyboards). */
     .room-view.room-chat-open{height:100dvh;max-height:100dvh;bottom:0;padding-bottom:var(--grove-kb-pad,0px);background:var(--bg,#0e0a18);box-shadow:0 40dvh 0 40dvh var(--bg,#0e0a18)}
+    /* v269 Telegram-like chat skin only: layout/keyboard untouched. */
+    .room-chat{gap:3px;padding-inline:6px}
+    .room-chat-msg{max-width:min(82%,calc(100% - 52px));padding:6px 10px 7px;border:0;border-radius:14px;border-end-start-radius:5px;background:var(--surface,#1e1a30);box-shadow:0 1px 2px rgba(0,0,0,.28);font-size:14.5px;line-height:1.42}
+    .room-chat-msg.me{border-end-start-radius:14px;border-end-end-radius:5px;background:color-mix(in srgb,var(--primary) 72%,#123);color:#fff}
+    .room-chat-name{font-size:12px;font-weight:700;color:var(--primary);margin-bottom:1px}
+    .room-chat-msg.me .room-chat-name{color:rgba(255,255,255,.82)}
+    .room-chat-quote{margin:3px 0 5px;padding:4px 8px;border-radius:7px;border-inline-start:3px solid var(--primary);background:rgba(0,0,0,.18);font-size:12.5px}
+    .room-chat-msg.me .room-chat-quote{border-inline-start-color:rgba(255,255,255,.85)}
+    .room-chat-quote-name{color:var(--primary);font-size:12px}
+    .room-chat-msg.me .room-chat-quote-name{color:#fff}
+    .room-chat-quote-text{opacity:.78}
+    .room-chat-reply-bar{margin:0 4px;padding:7px 8px 7px 12px;border:0;border-radius:14px 14px 0 0;background:var(--surface,#1e1a30);box-shadow:inset 3px 0 0 var(--primary)}
+    [dir="rtl"] .room-chat-reply-bar{padding:7px 12px 7px 8px;box-shadow:inset -3px 0 0 var(--primary)}
+    .room-chat-reply-cancel{min-width:32px;min-height:32px;padding:0;border-radius:50%;background:transparent;font-size:18px;line-height:1;opacity:.75}
+    .room-chat-row{gap:8px;padding:5px;border:0;border-radius:24px;background:var(--surface,#1e1a30);box-shadow:0 2px 10px rgba(0,0,0,.30)}
+    .room-chat-input{padding:9px 12px;border:0;border-radius:19px;background:transparent;font-size:15px}
+    .room-chat-input::placeholder{opacity:.55}
+    .room-chat-send{width:42px;height:42px;padding:0;border-radius:50%;display:grid;place-items:center;background:var(--primary);box-shadow:0 2px 8px rgba(0,0,0,.30)}
+    .room-chat-send svg{width:20px;height:20px;display:block}
     .lyrics-line-sub.sub-enter{animation:lyricSubReveal .5s cubic-bezier(.22,1,.36,1)}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -12397,7 +12416,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v268';
+      var base = '/app/app.js?v=20261230v269';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -30412,8 +30431,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
               '<div class="room-chat-reply-bar"><span class="grow">↩ ' +
               escapeHtmlLocal(t('roomReplyingTo', { name: roomState.chatReply.name })) + ': ' +
               escapeHtmlLocal(roomState.chatReply.text) + '</span>' +
-              '<button type="button" class="room-chat-reply-cancel" id="roomChatReplyCancel">' +
-              escapeHtmlLocal(t('roomCancelReply')) + '</button></div>');
+              '<button type="button" class="room-chat-reply-cancel" id="roomChatReplyCancel" aria-label="' + escapeHtmlLocal(t('roomCancelReply')) + '">\u00d7</button></div>');
           }
         }
         if (roomState.chatJustOpened || hasNewMessage) {
@@ -30579,12 +30597,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         html += '<div class="room-chat-reply-bar"><span class="grow">↩ ' +
           escapeHtmlLocal(t('roomReplyingTo', { name: roomState.chatReply.name })) + ': ' +
           escapeHtmlLocal(roomState.chatReply.text) + '</span>' +
-          '<button type="button" class="room-chat-reply-cancel" id="roomChatReplyCancel">' +
-          escapeHtmlLocal(t('roomCancelReply')) + '</button></div>';
+          '<button type="button" class="room-chat-reply-cancel" id="roomChatReplyCancel" aria-label="' + escapeHtmlLocal(t('roomCancelReply')) + '">\u00d7</button></div>';
       }
       html += '<div class="room-chat-row"><input class="room-chat-input" id="roomChatInput" maxlength="500" placeholder="' +
         escapeHtmlLocal(t('roomChatPh')) + '" value="' + escapeHtmlLocal(roomState.chatDraft || '') + '">' +
-        '<button type="button" class="room-chat-send" id="roomChatSend">' + escapeHtmlLocal(t('roomChatSend')) + '</button></div>';
+        '<button type="button" class="room-chat-send" id="roomChatSend" aria-label="' + escapeHtmlLocal(t('roomChatSend')) + '"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3.4 20.4 21.8 12 3.4 3.6l-.01 6.53L14 12 3.39 13.87z"/></svg></button></div>';
       html += '</div></div>';
     } else {
       // People + settings
