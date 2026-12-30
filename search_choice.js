@@ -91,7 +91,7 @@ const STR = {
     zip_failed: '⚠️ ساخت ZIP انجام نشد؛ GET ALL رو امتحان کن.',
     zip_too_large: '⚠️ حجم ZIP از حد تلگرام بیشتر شد؛ GET ALL رو امتحان کن.',
     open_failed: '⚠️ لیست آهنگ‌ها گرفته نشد؛ دوباره امتحان کن.',
-    quality_prompt: '🎧 کدوم کیفیت رو می‌خوای؟', quality_high: '🎵 کیفیت بالا', quality_normal: '⚡ عادی (سریع‌تر، ۱۲۸)', downloading_normal: '⚡ در حال دانلود نسخه عادی…',
+    room_invite_title: '🎧 ورود به روم زنده Grove', room_invite_text: name => '🎧 بیا تو روم زندهٔ Grove با هم آهنگ گوش بدیم' + (name ? '\n🏠 ' + name : ''), room_join_btn: '🎧 ورود به روم', quality_prompt: '🎧 کدوم کیفیت رو می‌خوای؟', quality_high: '🎵 کیفیت بالا', quality_normal: '⚡ عادی (سریع‌تر، ۱۲۸)', downloading_normal: '⚡ در حال دانلود نسخه عادی…',
     error: '⚠️ خطا پیش اومد.'
   },
   en: {
@@ -139,7 +139,7 @@ const STR = {
     zip_failed: '⚠️ ZIP failed; try GET ALL.',
     zip_too_large: '⚠️ ZIP is larger than Telegram allows; try GET ALL.',
     open_failed: '⚠️ Could not load the track list; try again.',
-    quality_prompt: '🎧 Which quality do you want?', quality_high: '🎵 High quality', quality_normal: '⚡ Normal (faster, 128k)', downloading_normal: '⚡ Downloading normal version…',
+    room_invite_title: '🎧 Join the Grove Live Room', room_invite_text: name => '🎧 Join my Grove Live Room and let’s listen together' + (name ? '\n🏠 ' + name : ''), room_join_btn: '🎧 Join the room', quality_prompt: '🎧 Which quality do you want?', quality_high: '🎵 High quality', quality_normal: '⚡ Normal (faster, 128k)', downloading_normal: '⚡ Downloading normal version…',
     error: '⚠️ Something went wrong.'
   },
   ru: {
@@ -3036,6 +3036,39 @@ export function createSearchChoice(deps) {
   async function handleInlineQuery(iq, origin, env) {
     const inlineT0 = Date.now();
     const userId = Number(iq.from && iq.from.id);
+    // Clean room invite share (.room <token>): the posted message carries
+    // only invite text + a Join button; no raw https:// address is shown.
+    // Validated against the hashed room token in D1, before the search
+    // flag/membership gates (sharing an invite is not a search).
+    const roomShareMatch = String(iq.query || '').trim().match(/^\.room\s+([a-zA-Z0-9_-]{8,64})$/);
+    if (roomShareMatch) {
+      const answerRoom = results => tgApi('answerInlineQuery', {
+        inline_query_id: iq.id, results, cache_time: 0, is_personal: true
+      }, env).catch(() => {});
+      try {
+        const token = roomShareMatch[1];
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+        const tokenHash = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+        const room = await env.MY_DB.prepare(
+          'SELECT name, closed, deleted FROM rooms WHERE token_hash=?'
+        ).bind(tokenHash).first();
+        if (!room || room.closed || room.deleted) return answerRoom([]);
+        const lang = resolveLang(await langProbe(userId, env), null);
+        const L = str(lang);
+        const inviteText = (L.room_invite_text || STR.en.room_invite_text)(escapeHtml(String(room.name || '').slice(0, 80)));
+        return answerRoom([inlineArticle(
+          'room:' + hashKey(token),
+          L.room_invite_title || STR.en.room_invite_title,
+          String(room.name || '').slice(0, 120),
+          null,
+          inviteText,
+          [[{ text: L.room_join_btn || STR.en.room_join_btn, url: 'https://t.me/grovemusicbot?startapp=room_' + token }]]
+        )]);
+      } catch (e) {
+        console.error('search_choice room inline error:', e && e.message ? e.message : e);
+        return answerRoom([]);
+      }
+    }
     const { type, query } = parseInlineQuery(iq.query);
     const answer = (results, extra) => tgApi('answerInlineQuery', Object.assign({
       inline_query_id: iq.id, results, cache_time: 300, is_personal: true

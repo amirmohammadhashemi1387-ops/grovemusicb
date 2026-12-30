@@ -4353,7 +4353,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v224"';
+    const shellEtag = '"grove-shell-20261230v225"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -10896,6 +10896,25 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-header,.room-tabs,.room-body,.room-pick-box{max-width:100%}
     .room-body,.room-pick-box{width:min(100%,560px)}
 
+    /* v225 official Telegram invite containment: do not trust a stale
+       layout viewport or visualViewport.offsetLeft (that shifted the fixed
+       room sideways in the official client). JS pins the exact visible
+       width inline; these rules make every room surface shrink inside it
+       and force the compact layout from the measured width, not from a
+       possibly wider layout-viewport media query. */
+    .room-view,.room-join-gate{left:0!important;right:auto!important;width:min(100dvw,var(--grove-vvw,100dvw))!important;max-width:100dvw!important;min-width:0!important;overflow-x:clip!important}
+    .room-view *, .room-join-gate *{min-width:0}
+    .room-view.room-narrow .room-header{gap:5px;padding-inline:8px}
+    .room-view.room-narrow .room-header-btn{padding-inline:7px;max-width:30vw}
+    .room-view.room-narrow .room-share-btn{max-width:86px;white-space:normal;line-height:1.15}
+    .room-view.room-narrow .room-player-main{grid-template-columns:minmax(0,104px) minmax(0,1fr);gap:10px}
+    .room-view.room-narrow .room-cover-wrap.cover-glass-stage{width:100%;height:auto;aspect-ratio:1}
+    .room-view.room-narrow .room-song-title.player-title{font-size:17px}
+    .room-view.room-narrow .room-hero-chips{display:none}
+    .room-view.room-narrow .room-body,.room-view.room-narrow .room-pick-box{padding-inline:10px}
+    .room-view.room-narrow .room-now{padding-inline:10px}
+    .room-view.room-narrow .room-tabs{width:calc(100% - 16px)}
+
   </style>
 </head>
 <body>
@@ -12151,7 +12170,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v224';
+      var base = '/app/app.js?v=20261230v225';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13345,11 +13364,27 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function syncVisualViewportVars() {
     try {
       var vv = window.visualViewport;
-      var w = vv && vv.width ? vv.width : (document.documentElement.clientWidth || window.innerWidth || 0);
-      var left = vv && vv.offsetLeft ? vv.offsetLeft : 0;
+      var layoutW = document.documentElement.clientWidth || window.innerWidth || 0;
+      var visualW = vv && vv.width ? vv.width : layoutW;
+      // The visible width can never exceed the layout width. In the
+      // official client an invite launch may report a wider layout
+      // viewport than what is actually on screen; pin to the smaller.
+      var w = Math.min(layoutW || visualW, visualW || layoutW);
       if (w > 0) {
-        document.documentElement.style.setProperty('--grove-vvw', Math.floor(w) + 'px');
-        document.documentElement.style.setProperty('--grove-vv-left', Math.round(left) + 'px');
+        var px = Math.floor(w) + 'px';
+        document.documentElement.style.setProperty('--grove-vvw', px);
+        document.documentElement.style.setProperty('--grove-vv-left', '0px');
+        // Inline pinning beats any stale stylesheet/var state and is
+        // refreshed on every viewport event + room open retries.
+        ['roomView', 'roomJoinGate', 'roomMyGate', 'roomNameGate'].forEach(function (id) {
+          var el = document.getElementById(id);
+          if (!el) return;
+          el.style.left = '0px';
+          el.style.right = 'auto';
+          el.style.width = px;
+          el.style.maxWidth = px;
+          if (id === 'roomView') el.classList.toggle('room-narrow', w < 400);
+        });
       }
       if (window.scrollX) window.scrollTo(0, window.scrollY || 0);
       if (document.documentElement.scrollLeft) document.documentElement.scrollLeft = 0;
@@ -28938,7 +28973,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     progressRaf: 0, progressPos: null, progressQueueId: 0, progressLastFrame: 0, scrubRatio: null, scrubFrame: 0,
     scrubPointerId: null, scrubRect: null, scrubOffset: 0, scrubQueueId: 0, pendingSeek: null, deferredRoomData: null, scrubReturn: false,
     preloadQueueId: 0, preloadUrl: '', preloadAudio: null, needsResume: false,
-    chatReply: null, replaceQueueId: 0, appliedStateAt: 0, pollInFlight: false, clockRtt: 0,
+    chatReply: null, replaceQueueId: 0, appliedStateAt: 0, pollInFlight: false, clockRtt: 0, chatBaseSig: '', chatKeyboardOpen: false, chatFocusIntentUntil: 0,
     listenCountedQueueId: 0, tabsSig: '', tintKey: '', tintCols: null, loadedSongId: 0
   };
   window.__groveRoomActive = false;
@@ -29278,6 +29313,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     try { if (window.__groveSyncVisualViewport) window.__groveSyncVisualViewport(); } catch (eSync) {}
     setTimeout(function () { try { if (window.__groveSyncVisualViewport) window.__groveSyncVisualViewport(); } catch (eS2) {} }, 120);
     setTimeout(function () { try { if (window.__groveSyncVisualViewport) window.__groveSyncVisualViewport(); } catch (eS3) {} }, 450);
+    setTimeout(function () { try { if (TG && TG.expand) TG.expand(); if (window.__groveSyncVisualViewport) window.__groveSyncVisualViewport(); } catch (eS4) {} }, 1000);
+    setTimeout(function () { try { if (window.__groveSyncVisualViewport) window.__groveSyncVisualViewport(); } catch (eS5) {} }, 2000);
     view.classList.add('open');
     view.setAttribute('aria-hidden', 'false');
     roomState.viewOpen = true;
@@ -29759,6 +29796,37 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     ].join('|');
     var skipBody = (roomState.scrubbing || renderSig === roomState.renderSig) && body.children.length > 0;
     if (!roomState.scrubbing) roomState.renderSig = renderSig;
+    // Chat-only update: a new message must never rebuild the composer.
+    // Replacing the input node and restoring focus reopened the keyboard
+    // for members who had deliberately closed it (activeElement can stay
+    // on the input after Android dismisses the keyboard). Update only
+    // the message list; the existing input node/focus/keyboard state is
+    // left exactly as the user left it.
+    var chatBaseSig = renderSig.replace(/\|[^|]*$/, '');
+    if (page === 'chat' && !skipBody && roomState.chatBaseSig === chatBaseSig) {
+      var existingChatList = roomEl('roomChatList');
+      var existingChatInput = roomEl('roomChatInput');
+      if (existingChatList && existingChatInput) {
+        var wasNearBottom = existingChatList.scrollHeight - existingChatList.scrollTop - existingChatList.clientHeight < 90;
+        var prevScroll = existingChatList.scrollTop;
+        var maxSeen = (room.chat || []).reduce(function (m, c) { return Math.max(m, Number(c.id) || 0); }, 0);
+        if (maxSeen > (Number(roomState.chatSeenId) || 0)) roomState.chatSeenId = maxSeen;
+        existingChatList.innerHTML = (room.chat || []).length ? (room.chat || []).map(function (c) {
+          return '<div class="room-chat-msg' + (c.isMe ? ' me' : '') + '" id="roomChatMsg-' + c.id + '">' +
+            '<div class="room-chat-name">' + escapeHtmlLocal(c.name) + (c.isAdmin ? ' ' + roomIcon('star') : '') + '</div>' +
+            (c.replyToId ? '<button type="button" class="room-chat-quote" data-room-quote="' + c.replyToId + '">' +
+              '<span class="room-chat-quote-name">' + escapeHtmlLocal(c.replyName || '') + '</span>' +
+              '<span class="room-chat-quote-text">' + escapeHtmlLocal(c.replyText || '') + '</span></button>' : '') +
+            escapeHtmlLocal(c.text) +
+            (Number(c.id) > 0 ? '<div><button type="button" class="room-chat-reply-btn" data-room-reply="' + c.id + '">↩ ' +
+              escapeHtmlLocal(t('roomChatReply')) + '</button></div>' : '') +
+            '</div>';
+        }).join('') : '<div class="room-empty">' + escapeHtmlLocal(t('roomChatEmpty')) + '</div>';
+        existingChatList.scrollTop = wasNearBottom ? existingChatList.scrollHeight : prevScroll;
+        return;
+      }
+    }
+    roomState.chatBaseSig = page === 'chat' ? chatBaseSig : '';
     var html = '';
 
     if (page === 'player') {
@@ -29997,9 +30065,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           ? chatList.scrollHeight : prevChatScroll;
       }
       roomState.chatJustOpened = false;
-      if (chatWasFocused) {
+      if (chatWasFocused && (roomState.chatKeyboardOpen || Date.now() < (roomState.chatFocusIntentUntil || 0))) {
         var ci = roomEl('roomChatInput');
-        if (ci) { ci.focus(); ci.setSelectionRange(ci.value.length, ci.value.length); }
+        if (ci) { ci.focus({ preventScroll: true }); ci.setSelectionRange(ci.value.length, ci.value.length); }
       }
     }
     if (page === 'player') roomApplyCoverTint(current, cover);
@@ -30059,12 +30127,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function roomShare() {
     var doShare = function (url) {
       if (!url) return;
-      var shareText = t('roomShareText');
-      if (TG && typeof TG.openTelegramLink === 'function') {
+      var token = roomState.token || ((String(url).match(/room_([a-zA-Z0-9_-]{8,64})/) || [])[1] || '');
+      // Clean share: inline mode posts a message with only the invite
+      // text + a Join button. The raw https://t.me/... address is never
+      // shown in the sent message (t.me/share/url always printed it).
+      if (token && TG && typeof TG.switchInlineQuery === 'function') {
         try {
-          TG.openTelegramLink('https://t.me/share/url?url=' + encodeURIComponent(url) + '&text=' + encodeURIComponent(shareText));
+          TG.switchInlineQuery('.room ' + token, ['users', 'groups', 'channels']);
           return;
-        } catch (e) {}
+        } catch (eInline) {}
       }
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(url).then(function () { showToast(t('roomLinkCopied'), '🔗'); }).catch(function () {});
@@ -30114,8 +30185,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           roomCopyFeedback(true);
           showToast(t('roomLinkCopied'), '🔗');
           try { if (TG && TG.HapticFeedback) TG.HapticFeedback.notificationOccurred('success'); } catch (e) {}
-        } else if (typeof window.prompt === 'function') {
-          window.prompt(t('copyLink'), url);
         } else {
           showToast(t('copyLinkErr'), '⚠️');
         }
@@ -30380,7 +30449,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       roomState.renderSig = '';
       renderRoom();
       var ci = roomEl('roomChatInput');
-      if (ci) ci.focus();
+      if (ci && (roomState.chatKeyboardOpen || Date.now() < (roomState.chatFocusIntentUntil || 0))) ci.focus({ preventScroll: true });
     }
     roomApi('chat', { roomId: roomState.roomId, text: text, replyToId: reply ? reply.id : 0 }).then(function (data) {
       if (data && data.ok && data.room) {
@@ -30509,8 +30578,41 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
     var body = roomEl('roomBody');
     if (body) body.addEventListener('input', function (e) {
-      if (e.target && e.target.id === 'roomChatInput') roomState.chatDraft = e.target.value;
+      if (e.target && e.target.id === 'roomChatInput') {
+        roomState.chatDraft = e.target.value;
+        roomState.chatKeyboardOpen = true;
+        roomState.chatFocusIntentUntil = Date.now() + 4000;
+      }
     });
+    if (body) body.addEventListener('pointerdown', function (e) {
+      if (e.target && e.target.id === 'roomChatInput') {
+        roomState.chatFocusIntentUntil = Date.now() + 4000;
+      }
+    }, true);
+    if (body) body.addEventListener('focusout', function (e) {
+      if (e.target && e.target.id === 'roomChatInput') {
+        roomState.chatKeyboardOpen = false;
+        roomState.chatFocusIntentUntil = 0;
+      }
+    });
+    // Android can dismiss the keyboard while the input stays focused.
+    // When the visual viewport grows back, blur it so a later render
+    // cannot resurrect the keyboard for this user.
+    if (window.visualViewport) {
+      var lastVvHeight = window.visualViewport.height || 0;
+      window.visualViewport.addEventListener('resize', function () {
+        var h = window.visualViewport.height || 0;
+        var ci = roomEl('roomChatInput');
+        if (ci && document.activeElement === ci && h > lastVvHeight + 80) {
+          roomState.chatKeyboardOpen = false;
+          roomState.chatFocusIntentUntil = 0;
+          ci.blur();
+        } else if (ci && document.activeElement === ci && h < lastVvHeight - 80) {
+          roomState.chatKeyboardOpen = true;
+        }
+        if (h) lastVvHeight = h;
+      }, { passive: true });
+    }
     if (body) body.addEventListener('keydown', function (e) {
       if (e.target && e.target.id === 'roomChatInput' && e.key === 'Enter') {
         e.preventDefault(); roomSendChat();
