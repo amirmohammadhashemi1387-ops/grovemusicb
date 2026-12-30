@@ -4389,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v257"';
+    const shellEtag = '"grove-shell-20261230v259"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11026,11 +11026,21 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .lyrics-view.lyrics-style-classic button.lyrics-line.active .lyrics-line-sub{color:color-mix(in srgb,var(--lyr-active,var(--fp-c2,var(--accent))) 85%,rgba(255,255,255,.88));font-weight:750}
     /* v256 chat never stretches/clips horizontally; last message clears
        composer + keyboard. */
-    .room-chat-page,.room-chat{width:100%;max-width:100%;box-sizing:border-box;overflow-x:hidden}
-    .room-chat-msg{max-width:min(85%,calc(100% - 4px));box-sizing:border-box}
+    .room-chat-page{width:100%;max-width:100%;box-sizing:border-box;overflow-x:hidden}
+    .room-chat{width:100%;max-width:100%;box-sizing:border-box;overflow-x:visible}
+    .room-chat-msg{max-width:min(85%,calc(100% - 52px));box-sizing:border-box}
     .room-chat-swipe-icon{inset-inline-start:4px}
     .room-chat-msg.me .room-chat-swipe-icon{inset-inline-end:4px}
     .room-chat-composer{box-sizing:border-box;max-width:min(532px,calc(100% - 28px))}
+    /* v258 keyboard transition: chat scroller is exactly the visual
+       viewport (not the taller layout viewport behind the keyboard),
+       composer moves instantly with the keyboard (no .18s transition
+       ghost/duplicate), and message padding clears only the composer —
+       kb is already accounted by the shrunken scroller, adding it again
+       left the newest message behind the composer. */
+    .room-view.room-chat-open{height:var(--grove-vvh,100dvh);max-height:var(--grove-vvh,100dvh);bottom:auto}
+    .room-chat-composer{transition:none}
+    .room-chat{padding-bottom:calc(var(--room-composer-h,60px) + var(--safe-bottom) + 16px)}
     .lyrics-line-sub.sub-enter{animation:lyricSubReveal .5s cubic-bezier(.22,1,.36,1)}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -12330,7 +12340,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v257';
+      var base = '/app/app.js?v=20261230v259';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13509,6 +13519,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   var _reanchorQueued = false;
   function reanchorFixedChrome() {
+    if (document.querySelector('.room-view.room-chat-open.open')) { reanchorFixedChromeNow(); return; }
     if (_reanchorQueued) return;
     _reanchorQueued = true;
     requestAnimationFrame(function () {
@@ -13583,7 +13594,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       try {
         var vvH = vv && vv.height ? vv.height : (window.innerHeight || 0);
         var kb = Math.max(0, Math.round((window.innerHeight || vvH) - vvH - ((vv && vv.offsetTop) || 0)));
-        if (kb < 80) kb = 0;
+        if (kb < 24) kb = 0;
         var prevKb = Number(document.documentElement.style.getPropertyValue('--grove-kb').replace('px','')) || 0;
         document.documentElement.style.setProperty('--grove-kb', kb + 'px');
         if (vvH) document.documentElement.style.setProperty('--grove-vvh', Math.floor(vvH) + 'px');
@@ -13591,8 +13602,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           var chatView = document.querySelector('.room-view.room-chat-open.open');
           var chatInput = document.getElementById('roomChatInput');
           if (chatView && (kb > 0 || (chatInput && document.activeElement === chatInput))) {
+            chatView.scrollTop = chatView.scrollHeight;
             requestAnimationFrame(function () { chatView.scrollTop = chatView.scrollHeight; });
-            setTimeout(function () { chatView.scrollTop = chatView.scrollHeight; }, 220);
           }
         }
       } catch (eKb) {}
@@ -30080,7 +30091,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         document.documentElement.style.setProperty('--room-composer-h', composerH + 'px');
         // Composer sits safe-bottom+8 above the screen edge; leave only
         // an 8px visual gap between the newest message and composer.
-        list.style.paddingBottom = 'calc(' + composerH + 'px + var(--safe-bottom) + var(--grove-kb,0px) + 16px)';
+        list.style.paddingBottom = 'calc(' + composerH + 'px + var(--safe-bottom) + 16px)';
       }
       var last = list.lastElementChild;
       var node = list;
@@ -31195,15 +31206,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         dx = ev.clientX - startX;
         var dy = ev.clientY - startY;
         if (!horizontal) {
-          if (Math.abs(dy) > 18 && Math.abs(dy) > Math.abs(dx) * 1.35) { tracking = false; reset(); return; }
-          if (Math.abs(dx) < 6) return;
+          if (Math.abs(dy) > 18 && Math.abs(dy) > Math.abs(dx) * 1.35) { tracking = false; cleanup(); reset(); return; }
+          if (Math.abs(dx) < 4 || Math.abs(dx) <= Math.abs(dy)) return;
           horizontal = true;
           msgEl.classList.add('swiping');
           try { msgEl.setPointerCapture(e.pointerId); } catch (e2) {}
         }
+        if (ev.cancelable) ev.preventDefault();
         var capped = Math.max(-48, Math.min(48, dx * 1.25));
         msgEl.style.transform = 'translateX(' + capped + 'px)';
-        if (icon) icon.style.opacity = String(Math.min(1, Math.abs(dx) / 30));
+        if (icon) icon.style.opacity = String(Math.min(1, Math.abs(dx) / 24));
       }
       function reset() {
         msgEl.classList.remove('swiping');
@@ -31214,7 +31226,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       function end(ev) {
         if (ev.pointerId !== e.pointerId) return;
         cleanup();
-        var armed = horizontal && Math.abs(dx) >= 30;
+        var armed = horizontal && Math.abs(dx) >= (ev.type === 'pointercancel' ? 36 : 24);
         reset();
         if (!armed || !roomState.data || !roomState.data.room) return;
         var rid = Number(msgEl.getAttribute('data-room-msg')) || 0;
@@ -31229,13 +31241,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       function cleanup() {
         tracking = false;
-        msgEl.removeEventListener('pointermove', move);
-        msgEl.removeEventListener('pointerup', end);
-        msgEl.removeEventListener('pointercancel', end);
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', end);
+        window.removeEventListener('pointercancel', end);
       }
-      msgEl.addEventListener('pointermove', move);
-      msgEl.addEventListener('pointerup', end);
-      msgEl.addEventListener('pointercancel', end);
+      // v259: track on window — listeners on the bubble itself lost the
+      // gesture as soon as the finger slid off a small message (and
+      // overflow-x:hidden clipped the slide), so swipe-reply never armed.
+      window.addEventListener('pointermove', move, { passive: false });
+      window.addEventListener('pointerup', end);
+      window.addEventListener('pointercancel', end);
     });
     // Drag-to-seek on the progress bar (host only): big hit area, live
     // preview bubble, seek fires on release.
