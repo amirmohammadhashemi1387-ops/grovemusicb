@@ -985,7 +985,7 @@ const clearState = (id, env) => env.MY_DB.prepare('UPDATE user_states SET state_
 // see search_choice.js. checkMembership is a const declared below, so
 // it is wrapped to avoid TDZ at instantiation time.
 const searchChoice = createSearchChoice({
-  tgApi, tgApiForm, btn, escapeHtml, isAdminUser,
+  tgApi, tgApiForm, btn, escapeHtml, isAdminUser, adminIds: ADMIN_IDS,
   getState, setState, clearState, signAudioStreamToken,
   handleAudioMessage,
   handleMySongsIncomingAudio: (m, env, origin) => handleMySongsIncomingAudio(m, env, origin),
@@ -1049,7 +1049,7 @@ async function signMiniAppUid(uid, botToken) {
 async function buildMiniAppUrl(origin, lang, userId, env, songId = null, tab = null, extraParams = null) {
   const safeLang = ['fa', 'en', 'ru', 'ar'].includes(String(lang || '')) ? lang : 'fa';
   const configuredOrigin = env && (env.APP_URL || env.WORKER_URL) ? String(env.APP_URL || env.WORKER_URL).replace(/\/+$/, '') : '';
-  let url = (configuredOrigin || origin) + '/app?v=20261231v318&lang=' + encodeURIComponent(safeLang);
+  let url = (configuredOrigin || origin) + '/app?v=20261231v319&lang=' + encodeURIComponent(safeLang);
   const cleanUid = userId != null ? String(userId).trim() : '';
   if (cleanUid && cleanUid !== 'guest') {
     url += '&uid=' + encodeURIComponent(cleanUid);

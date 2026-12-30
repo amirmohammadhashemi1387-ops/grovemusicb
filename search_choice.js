@@ -278,7 +278,7 @@ const COLLECTION_CAP = 30; // GET ALL / ZIP track cap
 
 export function createSearchChoice(deps) {
   const {
-    tgApi, tgApiForm, btn, escapeHtml, isAdminUser,
+    tgApi, tgApiForm, btn, escapeHtml, isAdminUser, adminIds,
     getState, setState, clearState, signAudioStreamToken,
     handleAudioMessage, handleMySongsIncomingAudio,
     checkMembership, sendForceJoin, getUserLang, T, buildMiniAppUrl,
@@ -313,7 +313,8 @@ export function createSearchChoice(deps) {
     let st = isolateStates.get(key);
     if (!st) {
       st = { flag: null, lang: new Map(), member: new Map(),
-        inline: new Map(), sessions: new Map(), refresh: new Map() };
+        inline: new Map(), sessions: new Map(), refresh: new Map(),
+        infoSize: null, infoSizeP: null };
       isolateStates.set(key, st);
     }
     return st;
@@ -470,9 +471,23 @@ export function createSearchChoice(deps) {
   // wins on merge; cached info only fills gaps and adds
   // also_available copies that pass the same strict match check, so
   // exactness is unchanged and the backend still verifies the file.
+  // Lyc 2026-12-31: stored information is never deleted. Search /
+  // catalog rows only stop being *served* after their freshness TTL
+  // (the row stays and is overwritten by a fresher identical key);
+  // per-track information has no expiry at all. Instead of deleting,
+  // new information stops being stored once a D1 database reaches
+  // 90% of the Workers Free per-database limit (500 MB), and the
+  // admins are notified once per database. The size is read from
+  // D1's own meta.size_after and cached in-isolate, so the fast
+  // read/write path gains no extra query except a rare probe when
+  // the cached size is stale or close to the stop line.
   const INFO_SEARCH_TTL_MS = 24 * 60 * 60 * 1000;
   const INFO_CATALOG_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-  const INFO_TRACK_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+  const INFO_TRACK_TTL_MS = Infinity;
+  const INFO_DB_LIMIT_BYTES_DEFAULT = 500 * 1000 * 1000;
+  const INFO_CAPACITY_STOP_RATIO = 0.9;
+  const INFO_SIZE_CACHE_MS = 5 * 60 * 1000;
+  const INFO_SIZE_NEAR_BYTES = 5 * 1000 * 1000;
   let infoSchemaDb = null;
   let infoSchemaP = null;
   async function ensureInfoCache(env) {
@@ -624,6 +639,160 @@ export function createSearchChoice(deps) {
     }
     return res && res.data && res.data.ok ? res.data : null;
   }
+  // ---- Capacity guard: stop storing at 90%, notify, never delete --
+  function infoDbLimitBytes(env) {
+    const parsed = Number(env && env.GROVE_INFO_DB_LIMIT_BYTES);
+    return Number.isFinite(parsed) && parsed >= 1000
+      ? Math.floor(parsed) : INFO_DB_LIMIT_BYTES_DEFAULT;
+  }
+  function infoStopBytes(env) {
+    return Math.floor(infoDbLimitBytes(env) * INFO_CAPACITY_STOP_RATIO);
+  }
+  function infoRowBytes(key, infoJson) {
+    // UTF-8 payload plus a generous per-row/index overhead estimate.
+    return new TextEncoder().encode(String(key || '')).length
+      + new TextEncoder().encode(String(infoJson || '')).length + 128;
+  }
+  function recordPrimaryDbSize(env, result) {
+    const rows = Array.isArray(result) ? result : [result];
+    let size = null;
+    for (const row of rows) {
+      const value = Number(row && row.meta && row.meta.size_after);
+      if (Number.isFinite(value) && value > 0) {
+        size = size == null ? value : Math.max(size, value);
+      }
+    }
+    if (size != null) {
+      isolateState(env).infoSize = { size, at: now() };
+    }
+    return size;
+  }
+  async function primaryDbSize(env, force) {
+    const st = isolateState(env);
+    const cached = st.infoSize;
+    if (!force && cached && now() - cached.at < INFO_SIZE_CACHE_MS) {
+      return cached.size;
+    }
+    if (st.infoSizeP) return st.infoSizeP;
+    const probe = (async () => {
+      try {
+        if (!(await ensureInfoCache(env))) {
+          return cached ? cached.size : null;
+        }
+        const res = await env.MY_DB.prepare(
+          'SELECT 1 AS grove_info_size_probe').run();
+        const size = recordPrimaryDbSize(env, res);
+        return size != null ? size : (cached ? cached.size : null);
+      } catch (e) { return cached ? cached.size : null; }
+    })();
+    st.infoSizeP = probe;
+    try { return await probe; } finally {
+      if (st.infoSizeP === probe) st.infoSizeP = null;
+    }
+  }
+  function infoAdminIds(env) {
+    const fromDeps = Array.isArray(adminIds) ? adminIds : [];
+    const fromEnv = String((env && env.GROVE_ADMIN_IDS) || '')
+      .split(/[,\s]+/).filter(Boolean);
+    return [...new Set([...fromDeps, ...fromEnv]
+      .map(Number).filter(id => Number.isFinite(id) && id > 0))];
+  }
+  async function notifyInfoCapacity(env, shard, sizeBytes, limitBytes) {
+    try {
+      const claimKey = 'sc_info_capacity_notified_' + shard;
+      const claim = await env.MY_DB.prepare(
+        'INSERT INTO settings(key,value) VALUES(?,?) '
+        + 'ON CONFLICT(key) DO NOTHING')
+        .bind(claimKey, String(now())).run();
+      if (!claim || !claim.meta || Number(claim.meta.changes || 0) < 1) {
+        return false; // already notified for this database
+      }
+      const limit = Number(limitBytes) || infoDbLimitBytes(env);
+      const size = Number(sizeBytes) || 0;
+      const pct = limit > 0 ? Math.floor(size * 100 / limit) : 90;
+      const where = shard === 'overflow'
+        ? 'دیتابیس دوم اطلاعات' : 'دیتابیس اصلی';
+      const text = '⚠️ فضای ذخیره اطلاعات Grove به ۹۰٪ رسید.\n'
+        + where + ': حدود ' + Math.round(size / 1000000) + ' از '
+        + Math.round(limit / 1000000) + ' مگابایت (' + pct + '٪).\n'
+        + 'ذخیره اطلاعات جدید در این دیتابیس متوقف شد؛ '
+        + 'اطلاعات قبلی حذف نمی‌شوند و همچنان استفاده می‌شوند.';
+      let delivered = 0;
+      for (const adminId of infoAdminIds(env)) {
+        try {
+          await tgApi('sendMessage', { chat_id: adminId, text }, env);
+          delivered++;
+        } catch (e) { /* try the next admin */ }
+      }
+      if (!delivered) {
+        // Nobody got it: release the claim so a later check retries.
+        await settingDelete(env, claimKey);
+        return false;
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+  async function clearInfoCapacityNotice(env, shard) {
+    try {
+      const claimKey = 'sc_info_capacity_notified_' + shard;
+      if (await settingGet(env, claimKey).catch(() => null)) {
+        await settingDelete(env, claimKey);
+      }
+    } catch (e) { /* notice state only */ }
+  }
+  // Returns { stopped, size, limit }. A cached size far below the
+  // stop line is trusted (fast path, no query); near the line or on
+  // a forced (hourly) check the real size is probed once.
+  async function primaryInfoCapacity(env, incomingBytes, force) {
+    const limit = infoDbLimitBytes(env);
+    const stop = infoStopBytes(env);
+    const incoming = Math.max(0, Number(incomingBytes) || 0);
+    let size = await primaryDbSize(env, false);
+    const near = size == null || size + incoming >= stop
+      || stop - size <= INFO_SIZE_NEAR_BYTES;
+    if (force || near) size = await primaryDbSize(env, true);
+    const stopped = size != null && size + incoming >= stop;
+    if (stopped) {
+      await notifyInfoCapacity(env, 'primary', size, limit);
+    } else if (force && size != null && size < stop) {
+      await clearInfoCapacityNotice(env, 'primary');
+    }
+    return { stopped, size, limit, stop };
+  }
+  async function overflowInfoCapacity(env, force) {
+    const limit = infoDbLimitBytes(env);
+    if (!overflowUrl(env)) {
+      return { stopped: false, available: false, size: null, limit,
+        stop: infoStopBytes(env) };
+    }
+    const data = await overflowFetch(env, '/v1/usage',
+      { limit_bytes: limit }).catch(() => null);
+    if (!data) {
+      return { stopped: false, available: false, size: null, limit,
+        stop: infoStopBytes(env) };
+    }
+    const size = Number(data.size_bytes);
+    const stopped = data.stopped === true
+      || (Number.isFinite(size) && size >= infoStopBytes(env));
+    if (stopped) {
+      await notifyInfoCapacity(env, 'overflow',
+        Number.isFinite(size) ? size : infoStopBytes(env), limit);
+    } else if (force) {
+      await clearInfoCapacityNotice(env, 'overflow');
+    }
+    return { stopped, available: true,
+      size: Number.isFinite(size) ? size : null,
+      limit, stop: infoStopBytes(env) };
+  }
+  async function handleOverflowWriteResult(env, res) {
+    if (res && (res.stopped === true || Number(res.skipped || 0) > 0)) {
+      await notifyInfoCapacity(env, 'overflow',
+        Number(res.size_bytes) || infoStopBytes(env),
+        Number(res.limit_bytes) || infoDbLimitBytes(env));
+      return true;
+    }
+    return false;
+  }
   async function primaryInfoRow(env, key) {
     if (!(await ensureInfoCache(env))) return null;
     return env.MY_DB.prepare(
@@ -632,17 +801,25 @@ export function createSearchChoice(deps) {
   }
   async function primaryInfoPut(env, key, infoJson, updatedAt) {
     if (!(await ensureInfoCache(env))) return false;
-    await env.MY_DB.prepare(
+    const capacity = await primaryInfoCapacity(
+      env, infoRowBytes(key, infoJson), false);
+    if (capacity.stopped) return false;
+    const res = await env.MY_DB.prepare(
       'INSERT INTO track_info_cache(cache_key,info_json,updated_at,hits) '
       + 'VALUES(?,?,?,0) ON CONFLICT(cache_key) DO UPDATE SET '
       + 'info_json=excluded.info_json, updated_at=excluded.updated_at'
     ).bind(key, infoJson, updatedAt).run();
+    const size = recordPrimaryDbSize(env, res);
+    if (size != null && size >= capacity.stop) {
+      await notifyInfoCapacity(env, 'primary', size, capacity.limit);
+    }
     return true;
   }
   async function infoCacheGet(env, key, ttlMs) {
     try {
       const fresh = row => row
-        && now() - Number(row.updated_at || 0) <= ttlMs
+        && (!Number.isFinite(ttlMs)
+          || now() - Number(row.updated_at || 0) <= ttlMs)
         ? JSON.parse(row.info_json) : null;
       if (overflowUrl(env) && infoShardOverflow(key)) {
         const data = await overflowFetch(env, '/v1/get', { key })
@@ -664,24 +841,22 @@ export function createSearchChoice(deps) {
       const updatedAt = now();
       if (overflowUrl(env) && infoShardOverflow(key)) {
         const res = await overflowFetch(env, '/v1/put',
-          { key, info_json: infoJson, updated_at: updatedAt })
+          { key, info_json: infoJson, updated_at: updatedAt,
+            limit_bytes: infoDbLimitBytes(env) })
           .catch(() => null);
-        if (res) return;
+        if (res) {
+          // A capacity stop on the overflow shard is final for this
+          // row: never reroute it into the primary database.
+          await handleOverflowWriteResult(env, res);
+          return;
+        }
       }
       await primaryInfoPut(env, key, infoJson, updatedAt);
     } catch (e) { /* cache only */ }
   }
-  async function infoCacheDelete(env, key) {
-    try {
-      if (await ensureInfoCache(env)) {
-        await env.MY_DB.prepare(
-          'DELETE FROM track_info_cache WHERE cache_key=?').bind(key).run();
-      }
-      if (overflowUrl(env)) {
-        await overflowFetch(env, '/v1/delete', { key }).catch(() => null);
-      }
-    } catch (e) { /* cache only */ }
-  }
+  // NOTE: there is deliberately no info-cache delete path. Stored
+  // information is retained forever; growth is bounded only by the
+  // 90% capacity stop above.
   const INFO_FIELDS = ['result_id', 'source', 'source_track_id', 'track_id',
     'id', 'spotify_id', 'isrc', 'title', 'artist', 'album', 'cover_url',
     'url', 'duration_ms', 'version_tags', 'release_date', 'year', 'genre',
@@ -718,19 +893,46 @@ export function createSearchChoice(deps) {
       }
       if (overflow.length) {
         const res = await overflowFetch(env, '/v1/batch-put',
-          { rows: overflow }).catch(() => null);
-        if (!res) primary.push(...overflow);
+          { rows: overflow, limit_bytes: infoDbLimitBytes(env) })
+          .catch(() => null);
+        if (res) {
+          await handleOverflowWriteResult(env, res);
+        } else {
+          // Overflow unreachable (not a capacity stop): primary
+          // fallback keeps the information, still capacity-guarded.
+          primary.push(...overflow);
+        }
       }
       if (!primary.length) return;
+      // Store only the prefix that fits below the 90% stop line.
+      const capacity = await primaryInfoCapacity(env, 0, false);
+      let fitting = primary;
+      if (capacity.size != null) {
+        fitting = [];
+        let projected = capacity.size;
+        for (const row of primary) {
+          const bytes = infoRowBytes(row.key, row.info_json);
+          if (projected + bytes >= capacity.stop) break;
+          projected += bytes;
+          fitting.push(row);
+        }
+        if (fitting.length < primary.length) {
+          await notifyInfoCapacity(env, 'primary',
+            Math.max(capacity.size, projected), capacity.limit);
+        }
+      }
+      if (!fitting.length) return;
       const stmt = 'INSERT INTO track_info_cache(cache_key,info_json,updated_at,hits) '
         + 'VALUES(?,?,?,0) ON CONFLICT(cache_key) DO UPDATE SET '
         + 'info_json=excluded.info_json, updated_at=excluded.updated_at';
-      const prepared = primary.map(row => env.MY_DB.prepare(stmt)
+      const prepared = fitting.map(row => env.MY_DB.prepare(stmt)
         .bind(row.key, row.info_json, row.updated_at));
-      if (typeof env.MY_DB.batch === 'function') {
-        await env.MY_DB.batch(prepared);
-      } else {
-        await Promise.all(prepared.map(p => p.run()));
+      const batchResults = typeof env.MY_DB.batch === 'function'
+        ? await env.MY_DB.batch(prepared)
+        : await Promise.all(prepared.map(p => p.run()));
+      const size = recordPrimaryDbSize(env, batchResults);
+      if (size != null && size >= capacity.stop) {
+        await notifyInfoCapacity(env, 'primary', size, capacity.limit);
       }
     } catch (e) { /* cache only */ }
   }
@@ -2348,8 +2550,9 @@ export function createSearchChoice(deps) {
         ]);
       }
       if (urlResp && urlResp.status === 409) {
-        // Stale cached info must not pin a no-exact verdict.
-        await infoCacheDelete(env, trackInfoKey(snapshot.result_id));
+        // Stored information is never deleted (Lyc 2026-12-31); the
+        // backend exact check still rejects a non-exact copy, and a
+        // fresh search overwrites this row with newer information.
         logStage('download_backend', backendT0, 'ok=0');
         await statusP;
         return fail('dl_no_exact');
@@ -2376,7 +2579,7 @@ export function createSearchChoice(deps) {
         return fail('dl_no_service');
       }
       if (resp.status === 409) {
-        await infoCacheDelete(env, trackInfoKey(snapshot.result_id));
+        // No-delete rule: keep stored information (see above).
         logStage('download_backend', backendT0, 'ok=0');
         await statusP;
         return fail('dl_no_exact');
@@ -2657,7 +2860,7 @@ export function createSearchChoice(deps) {
       catch (e) { appUrl = ''; }
     }
     if (!appUrl && env && env.APP_URL) {
-      appUrl = String(env.APP_URL).replace(/\/+$/, '') + '/app?v=20261231v318&lang='
+      appUrl = String(env.APP_URL).replace(/\/+$/, '') + '/app?v=20261231v319&lang='
         + encodeURIComponent(lang) + (songId ? '&song=' + songId : '');
     }
     return appUrl;
@@ -4290,7 +4493,7 @@ export function createSearchChoice(deps) {
   async function ingestDailyMetadata(env) {
     const ingestT0 = Date.now();
     const stats = { day: null, slot: null, queries: 0, results: 0, failures: 0,
-      skipped: null };
+      skipped: null, capacity: null };
     try {
       if (!env || !env.MY_DB) { stats.skipped = 'no_db'; return stats; }
       if (String(env.GROVE_INGEST || '1') === '0') {
@@ -4301,6 +4504,28 @@ export function createSearchChoice(deps) {
       const slot = iso.slice(0, 13); // UTC hour, e.g. 2026-12-31T03
       stats.day = day;
       stats.slot = slot;
+      // Hourly forced capacity check (also the 90% notification
+      // path if a database filled from non-info data). Stored
+      // information is never deleted; ingestion simply stops when
+      // every information database is at/above the stop line. If
+      // only one shard is full, the other keeps storing its half.
+      const primaryCap = await primaryInfoCapacity(env, 0, true);
+      const overflowCap = await overflowInfoCapacity(env, true);
+      stats.capacity = {
+        primary_size: primaryCap.size,
+        overflow_size: overflowCap.size,
+        limit: primaryCap.limit,
+        primary_stopped: primaryCap.stopped,
+        overflow_stopped: overflowCap.stopped
+      };
+      if (primaryCap.stopped
+          && (!overflowUrl(env) || overflowCap.stopped)) {
+        stats.skipped = 'capacity_90';
+        await settingSet(env, 'sc_ingest_last', JSON.stringify({
+          ...stats, at: now()
+        })).catch(() => {});
+        return stats;
+      }
       const guardKey = 'sc_ingest_hour_' + slot;
       if (await settingGet(env, guardKey).catch(() => null)) {
         stats.skipped = 'already_ran'; return stats;
@@ -4339,23 +4564,17 @@ export function createSearchChoice(deps) {
           if (++consecutiveFailures >= 3) break;
         }
       }
-      // Bounded cleanup once a day (03 UTC batch) so stored
-      // information cannot grow forever: drop rows older than the
-      // 30-day track TTL, max 500/day per shard.
-      if (slot.endsWith('T03')) try {
-        if (await ensureInfoCache(env)) {
-          await env.MY_DB.prepare(
-            'DELETE FROM track_info_cache WHERE cache_key IN '
-            + '(SELECT cache_key FROM track_info_cache '
-            + 'WHERE updated_at < ? ORDER BY updated_at ASC LIMIT 500)'
-          ).bind(now() - INFO_TRACK_TTL_MS - 86400000).run();
-        }
-      } catch (e) { /* cleanup only */ }
-      if (slot.endsWith('T03') && overflowUrl(env)) {
-        await overflowFetch(env, '/v1/cleanup', {
-          before: now() - INFO_TRACK_TTL_MS - 86400000, limit: 500
-        }).catch(() => null);
-      }
+      // No cleanup/deletion ever. Re-check capacity once after the
+      // batch so crossing 90% during ingestion notifies promptly.
+      const primaryAfter = await primaryInfoCapacity(env, 0, true);
+      const overflowAfter = await overflowInfoCapacity(env, true);
+      stats.capacity = {
+        primary_size: primaryAfter.size,
+        overflow_size: overflowAfter.size,
+        limit: primaryAfter.limit,
+        primary_stopped: primaryAfter.stopped,
+        overflow_stopped: overflowAfter.stopped
+      };
       await settingSet(env, 'sc_ingest_last', JSON.stringify({
         ...stats, at: now()
       })).catch(() => {});
