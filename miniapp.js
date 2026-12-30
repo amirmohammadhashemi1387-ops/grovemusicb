@@ -3987,6 +3987,14 @@ async function handleRoomApi(req, env, url, action) {
     await env.MY_DB.prepare('UPDATE room_members SET display_name=? WHERE room_id=? AND user_id=?')
       .bind(displayName, room.id, userId).run().catch(() => {});
   }
+  // Any creator action counts as presence, so roomTick restores the
+  // acting host to the creator instead of leaving it with a joiner.
+  if (roomCreatorId(room) === userId) {
+    memberRow.last_seen = now; memberRow.left = 0;
+    roomTickCache.delete(room.id);
+    await env.MY_DB.prepare('UPDATE room_members SET last_seen=?, left=0 WHERE room_id=? AND user_id=?')
+      .bind(now, room.id, userId).run().catch(() => {});
+  }
   room = await roomTick(env, room, now);
   const isHost = String(room.host_id) === userId;
   const isOwner = roomCreatorId(room) === userId;
@@ -4381,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v240"';
+    const shellEtag = '"grove-shell-20261230v241"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12267,7 +12275,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v240';
+      var base = '/app/app.js?v=20261230v241';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
