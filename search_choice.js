@@ -468,6 +468,34 @@ export function createSearchChoice(deps) {
   // every race. Success clears it; after cooldown it is half-open
   // (normal order again, one real request decides).
   const backendDownUntil = new Map();
+  // Backend capability version from /health (v19 = normal-fast).
+  // Normal races prefer updated+healthy backends and skip known-old
+  // ones (they may return a high file for a normal request).
+  const backendVersion = new Map(); // url -> {version, at}
+  function noteBackendHealth(url, resp) {
+    try {
+      if (!resp || !resp.ok || typeof resp.json !== 'function') return;
+      resp.json().then(info => {
+        const v = Number(info && info.version) || 0;
+        backendVersion.set(url, { version: v, at: Date.now() });
+      }).catch(() => {});
+    } catch (e) {}
+  }
+  function knownBackendVersion(url) {
+    const hit = backendVersion.get(url);
+    if (!hit || Date.now() - hit.at > 10 * 60 * 1000) return null;
+    return hit.version;
+  }
+  function wakePing(b) {
+    try {
+      const init = { method: 'GET' };
+      if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+        init.signal = AbortSignal.timeout(20000);
+      }
+      Promise.resolve(fetchFn(b.url + '/health', init))
+        .then(resp => noteBackendHealth(b.url, resp)).catch(() => {});
+    } catch (e) { /* wake ping only; the POST decides */ }
+  }
   function noteBackendResult(url, ok, kind) {
     // Scoped by kind: a download-IP-blocked backend still searches
     // fine, so only download failures demote it for downloads.
@@ -512,13 +540,7 @@ export function createSearchChoice(deps) {
         // Wake ping is fire-and-forget: awaiting it added a full
         // round trip (~1s live) before every search/download, and
         // the POST itself wakes a sleeping app anyway.
-        try {
-          const ping = { method: 'GET' };
-          if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
-            ping.signal = AbortSignal.timeout(20000);
-          }
-          Promise.resolve(fetchFn(b.url + '/health', ping)).catch(() => {});
-        } catch (e) { /* wake ping only; the POST decides */ }
+        wakePing(b);
         logStage(i > 0 ? 'backend_failover' : 'backend_warmup', attemptT0,
           'to=' + (i + 1) + ' path=' + path);
       }
@@ -555,9 +577,30 @@ export function createSearchChoice(deps) {
   // embeds cover/lyrics before responding, so the body can stream
   // straight to Telegram); losers aborted, never sent. 409 only
   // when ALL launched backends exact-fail.
-  async function backendDownloadRace(env, payload, timeoutMs, path) {
+  async function backendDownloadRace(env, payload, timeoutMs, path, opts) {
     path = path || '/download-result';
-    const { backends } = backendConfig(env);
+    const raceOpts = opts || {};
+    let { backends } = backendConfig(env);
+    const wantQuality = payload && payload.quality === 'normal'
+      ? 'normal' : 'high';
+    if (wantQuality === 'normal' && !raceOpts.allowOld) {
+      // Only healthy updated backends race for normal: known-old
+      // backends (pre-v19, no normal-fast pipeline / may serve the
+      // wrong quality) are skipped while an updated one exists.
+      // Unknown-version backends stay (Altare health has no version
+      // field) but rank after updated ones. Circuit-down backends
+      // are already demoted by backendConfig ordering; drop them
+      // from the normal race entirely while a healthy one exists.
+      const nowMs = Date.now();
+      const isDown = b =>
+        backendDownUntil.get('download|' + b.url) > nowMs;
+      const updated = backends.filter(b =>
+        (knownBackendVersion(b.url) || 0) >= 19 && !isDown(b));
+      const unknown = backends.filter(b =>
+        knownBackendVersion(b.url) === null && !isDown(b));
+      const healthy = updated.concat(unknown);
+      if (healthy.length) backends = healthy;
+    }
     if (backends.length === 1) {
       const single = await backendPost(env, path, payload, timeoutMs);
       try { single._backendUrl = backends[0].url; } catch (e) {}
@@ -567,6 +610,16 @@ export function createSearchChoice(deps) {
     return await new Promise((resolve, reject) => {
       const failures = []; const timers = [];
       let done = false, launched = 0, settled = 0;
+      if (raceOpts.signal) {
+        const onAbort = () => finish(reject, new Error('race_aborted'));
+        if (raceOpts.signal.aborted) {
+          // finish is defined below; defer to next tick.
+          timers.push(setTimeout(onAbort, 0));
+        } else if (raceOpts.signal.addEventListener) {
+          raceOpts.signal.addEventListener('abort', onAbort,
+            { once: true });
+        }
+      }
       const finish = (fn, val, winner) => {
         if (done) return; done = true;
         timers.forEach(clearTimeout);
@@ -580,8 +633,13 @@ export function createSearchChoice(deps) {
         if (done || i >= backends.length || i < launched) return;
         launched = i + 1;
         if (i + 1 < backends.length) {
+          // Normal hedge 2s (v19): the primary backend now races
+          // two direct copies itself and speculative prefetch may
+          // already be warming it; launching every backend at
+          // +250ms only stampeded all five cold downloads at once.
+          // A fast failure still launches the next backend at once.
           timers.push(setTimeout(() => launch(i + 1),
-            payload && payload.quality === 'normal' ? 250 : 1500));
+            payload && payload.quality === 'normal' ? 2000 : 1500));
         }
         (async () => {
           const b = backends[i];
@@ -591,10 +649,7 @@ export function createSearchChoice(deps) {
           || b.url.includes('.instabox.tech')) {
               // Fire-and-forget wake ping (was awaited up to 3s
               // before the download POST even started).
-              try {
-                Promise.resolve(fetchFn(b.url + '/health',
-                  { method: 'GET' })).catch(() => {});
-              } catch (e) {}
+              wakePing(b);
             }
             const timer = setTimeout(() => {
               try { controllers[i].abort(); } catch (e) {} },
@@ -613,6 +668,35 @@ export function createSearchChoice(deps) {
             if (resp.status < 500) noteBackendResult(b.url, true);
             else noteBackendResult(b.url, false);
             if (resp.status === 200) {
+              // Quality mismatch is a failure, never a delivery: an
+              // old backend answering a normal request with the
+              // high file (or vice versa) must not win the race.
+              const hdrQ = resp.headers && resp.headers.get
+                ? resp.headers.get('x-quality') : null;
+              if (hdrQ && String(hdrQ).toLowerCase() !== wantQuality) {
+                try { resp.body && resp.body.cancel(); } catch (e) {}
+                throw new Error('quality_mismatch');
+              }
+              if (path === '/download-result-url'
+                  && typeof resp.clone === 'function') {
+                try {
+                  const info = await resp.clone().json();
+                  if (info && info.quality
+                      && String(info.quality).toLowerCase()
+                        !== wantQuality) {
+                    try { resp.body && resp.body.cancel(); } catch (e) {}
+                    throw new Error('quality_mismatch');
+                  }
+                  if (info && info.backend_version) {
+                    backendVersion.set(b.url, {
+                      version: Number(info.backend_version) || 0,
+                      at: Date.now() });
+                  }
+                } catch (e) {
+                  if (e && e.message === 'quality_mismatch') throw e;
+                  // Unparseable body: downloadOne validates again.
+                }
+              }
               // Missing Content-Length (chunked) is not empty;
               // only an explicit zero length is.
               const lenRaw = resp.headers && resp.headers.get
@@ -669,17 +753,24 @@ export function createSearchChoice(deps) {
   // (no download, no server load beyond a disk lookup); first hit
   // wins. All-miss costs one parallel round trip, then the normal
   // hedged race runs unchanged. GROVE_CACHE_PROBE=0 disables.
-  async function backendCacheProbe(env, payload) {
-    if (String((env || {}).GROVE_CACHE_PROBE || '1') === '0') return null;
+  // Two-stage probe (v19): stage 1 waits ~120ms for an instant
+  // disk-cache hit; stage 2 keeps waiting up to ~1s for a backend
+  // transcoding warm-high -> normal (~0.5s) WHILE the race already
+  // runs, so a cold download is never delayed by a sleeping
+  // backend and a warm transcode still beats a cold race.
+  function backendCacheProbe(env, payload) {
+    const none = { first: Promise.resolve(null),
+                   full: Promise.resolve(null) };
+    if (String((env || {}).GROVE_CACHE_PROBE || '1') === '0') return none;
     const { backends } = backendConfig(env);
-    if (!backends.length) return null;
+    if (!backends.length) return none;
     const body = JSON.stringify({ ...payload, cache_only: true });
     const attempts = backends.map(async b => {
       const init = { method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Api-Key': b.key },
         body };
       if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
-        init.signal = AbortSignal.timeout(900);
+        init.signal = AbortSignal.timeout(1400);
       }
       const resp = await fetchFn(b.url + '/download-result-url', init);
       if (!resp || resp.status !== 200) {
@@ -689,25 +780,38 @@ export function createSearchChoice(deps) {
       try { resp._backendUrl = b.url; } catch (e) {}
       return resp;
     });
-    // First hit wins immediately; a cold download must not wait for
-    // the slowest sleeping backend. All-miss is only believed for
-    // 350ms, then the normal race starts (it hedges to warm
-    // backends anyway).
-    return await new Promise(resolve => {
-      let done = false, settled = 0;
-      const finish = v => { if (!done) { done = true; resolve(v); } };
-      const timer = setTimeout(() => finish(null), payload && payload.quality === 'normal' ? 100 : 350);
-      attempts.forEach(a => a.then(v => {
-        if (v) { clearTimeout(timer); finish(v); return; }
-        if (++settled >= attempts.length) {
-          clearTimeout(timer); finish(null);
+    const isNormal = payload && payload.quality === 'normal';
+    let settled = 0, hit = null;
+    const waiters = [];
+    const notify = () => {
+      while (waiters.length) waiters.shift()(hit);
+    };
+    attempts.forEach(a => a.then(v => {
+      if (v && !hit) {
+        // Reject a quality-mismatched probe hit too.
+        const hdrQ = v.headers && v.headers.get
+          ? v.headers.get('x-quality') : null;
+        if (hdrQ && String(hdrQ).toLowerCase()
+            !== (isNormal ? 'normal' : 'high')) {
+          try { v.body && v.body.cancel(); } catch (e) {}
+        } else {
+          hit = v;
         }
-      }).catch(() => {
-        if (++settled >= attempts.length) {
-          clearTimeout(timer); finish(null);
-        }
-      }));
+      } else if (v) {
+        try { v.body && v.body.cancel(); } catch (e) {}
+      }
+      settled++;
+      notify();
+    }).catch(() => { settled++; notify(); }));
+    const waitStage = ms => new Promise(resolve => {
+      if (hit || settled >= attempts.length) { resolve(hit); return; }
+      const timer = setTimeout(() => resolve(hit), ms);
+      waiters.push(v => { clearTimeout(timer); resolve(v); });
     });
+    return {
+      first: waitStage(isNormal ? 120 : 350),
+      full: waitStage(isNormal ? 1000 : 350),
+    };
   }
 
   // Recognition across ALL backends: a fast 200 {found:false} from the
@@ -873,6 +977,59 @@ export function createSearchChoice(deps) {
           .map(c => FILE_CACHE_PREFIX + hashKey(c.result_id) + suffix) : [])];
   }
   const prefetchSeen = new Map();
+  // Speculative warming for ONE track+quality on the first two
+  // healthy backends (bounded: 1 concurrent per backend, dedupe
+  // 30min, skipped when a Telegram file_id is already cached).
+  function prefetchOne(env, r, quality) {
+    try {
+      if (!env || String(env.GROVE_PREFETCH || '1') === '0') return;
+      if (!r || !r.result_id || r.downloadable === false) return;
+      const q = quality === 'normal' ? 'normal' : 'high';
+      const backends = backendConfig(env, 'download').backends
+        .filter(b => !(backendDownUntil.get('download|' + b.url)
+          > Date.now()))
+        .slice(0, 2);
+      if (!backends.length) return;
+      const nowMs = Date.now();
+      for (const [k, at] of prefetchSeen) {
+        if (nowMs - at > 30 * 60 * 1000) prefetchSeen.delete(k);
+      }
+      const seenKey = String(r.result_id) + '|' + q + '|'
+        + String(r.cover_url || '');
+      if (prefetchSeen.has(seenKey)) return;
+      if (prefetchSeen.size >= 256) prefetchSeen.clear();
+      prefetchSeen.set(seenKey, nowMs);
+      (async () => {
+        try {
+          const keys = fileCacheKeys(r, q);
+          const hits = await Promise.all(keys.map(k =>
+            settingGet(env, k).catch(() => null)));
+          if (hits.some(h => parseFileCache(h))) return;
+          const slim = Object.assign({}, r);
+          delete slim.match_reasons; delete slim.popularity;
+          delete slim.score;
+          await Promise.all(backends.map(b => {
+            wakePing(b);
+            const init = { method: 'POST',
+              headers: { 'Content-Type': 'application/json',
+                'X-Api-Key': b.key },
+              body: JSON.stringify({ result_id: r.result_id,
+                snapshot: slim, quality: q }) };
+            if (typeof AbortSignal !== 'undefined'
+                && AbortSignal.timeout) {
+              init.signal = AbortSignal.timeout(15000);
+            }
+            return Promise.resolve(
+              fetchFn(b.url + '/prefetch-result', init))
+              .then(resp => {
+                try { resp.body && resp.body.cancel(); } catch (e) {}
+              }).catch(() => {});
+          }));
+          logStage('prefetch', nowMs, 'queued=1 q=' + q);
+        } catch (e) { /* warming only */ }
+      })();
+    } catch (e) { /* warming only */ }
+  }
   function prefetchPopular(env, results) {
     try {
       if (!env || String(env.GROVE_PREFETCH || '1') === '0') return;
@@ -889,41 +1046,10 @@ export function createSearchChoice(deps) {
           || a.i - b.i)
         .slice(0, topN);
       if (!cands.length) return;
-      const backends = backendConfig(env, 'download').backends.slice(0, 2);
-      if (!backends.length) return;
-      const nowMs = Date.now();
-      for (const [k, at] of prefetchSeen) {
-        if (nowMs - at > 30 * 60 * 1000) prefetchSeen.delete(k);
-      }
-      for (const { r } of cands) {
-        const seenKey = String(r.result_id) + '|' + String(r.cover_url || '');
-        if (prefetchSeen.has(seenKey)) continue;
-        if (prefetchSeen.size >= 256) prefetchSeen.clear();
-        prefetchSeen.set(seenKey, nowMs);
-        (async () => {
-          try {
-            const keys = fileCacheKeys(r);
-            const hits = await Promise.all(keys.map(k =>
-              settingGet(env, k).catch(() => null)));
-            if (hits.some(h => parseFileCache(h))) return;
-            const slim = Object.assign({}, r);
-            delete slim.match_reasons; delete slim.popularity; delete slim.score;
-            await Promise.all(backends.map(b => {
-              const init = { method: 'POST',
-                headers: { 'Content-Type': 'application/json',
-                  'X-Api-Key': b.key },
-                body: JSON.stringify({ result_id: r.result_id, snapshot: slim }) };
-              if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
-                init.signal = AbortSignal.timeout(15000);
-              }
-              return Promise.resolve(fetchFn(b.url + '/prefetch-result', init))
-                .then(resp => { try { resp.body && resp.body.cancel(); } catch (e) {} })
-                .catch(() => {});
-            }));
-            logStage('prefetch', nowMs, 'queued=1');
-          } catch (e) { /* warming only */ }
-        })();
-      }
+      cands.forEach(({ r }) => prefetchOne(env, r, 'high'));
+      // Top popular also warms normal: the fast choice must not be
+      // the only cold path (v19).
+      if (cands.length) prefetchOne(env, cands[0].r, 'normal');
     } catch (e) { /* warming only */ }
   }
 
@@ -1701,9 +1827,23 @@ export function createSearchChoice(deps) {
     let resp = null;
     let lyricsEmbedded = false;
     try {
-      const urlResp = await backendCacheProbe(env, payload)
-        || await backendDownloadRace(env, payload, 300000,
-          '/download-result-url');
+      const probe = backendCacheProbe(env, payload);
+      let urlResp = await probe.first;
+      if (!urlResp) {
+        const raceAbort = new AbortController();
+        const raceP = backendDownloadRace(env, payload, 300000,
+          '/download-result-url', { signal: raceAbort.signal });
+        urlResp = await Promise.race([
+          raceP,
+          probe.full.then(hit => {
+            if (hit) {
+              try { raceAbort.abort(); } catch (e) {}
+              return hit;
+            }
+            return raceP;
+          }),
+        ]);
+      }
       if (urlResp && urlResp.status === 409) {
         logStage('download_backend', backendT0, 'ok=0');
         await statusP;
@@ -1712,7 +1852,9 @@ export function createSearchChoice(deps) {
       if (urlResp && urlResp.ok) {
         const info = await urlResp.json().catch(() => null);
         if (info && (info.file_url || info.file_path)
-            && Number(info.size) > 0) {
+            && Number(info.size) > 0
+            && (!info.quality
+                || String(info.quality).toLowerCase() === quality)) {
           lyricsEmbedded = !!info.lyrics_embedded;
           urlInfo = info;
           urlInfo._backendUrl = urlResp._backendUrl || '';
@@ -1721,7 +1863,8 @@ export function createSearchChoice(deps) {
     } catch (e) { /* fall back to streaming upload */ }
     if (!urlInfo) {
       try {
-        resp = await backendDownloadRace(env, payload, 300000);
+        resp = await backendDownloadRace(env, payload, 300000,
+          '/download-result', { allowOld: true });
       } catch (e) {
         logStage('download_backend', backendT0, 'ok=0');
         await statusP; // keep status-before-error message order
@@ -1828,7 +1971,8 @@ export function createSearchChoice(deps) {
       if (!sent) {
         // Temp file already consumed/gone: re-download and stream.
         try {
-          const again = await backendDownloadRace(env, payload, 300000);
+          const again = await backendDownloadRace(env, payload, 300000,
+            '/download-result', { allowOld: true });
           if (again && again.ok) {
             lyricsEmbedded = !!(again.headers && again.headers.get
               && again.headers.get('x-lyrics-embedded') === '1');
@@ -2536,6 +2680,11 @@ export function createSearchChoice(deps) {
       }
       return;
     }
+    // Speculative normal prefetch (v19): the user is about to pick
+    // a quality; warming the 128k file now hides most of the cold
+    // download behind their tap. Bounded/deduped in prefetchOne;
+    // a high pick simply leaves a harmless warm normal cache.
+    if (snap) prefetchOne(env, snap, 'normal');
     const label = snap
       ? '🎵 <b>' + escapeHtml([snap.artist, snap.title].filter(Boolean).join(' - ') || '🎵') + '</b>\n'
       : '';
