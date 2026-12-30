@@ -3973,44 +3973,93 @@ export function createSearchChoice(deps) {
     return true;
   }
 
-  // ---- Daily metadata ingestion (popular/new, NO audio) ------------------
-  // Once a day (dedicated cron trigger in wrangler.toml) gather
+  // ---- Hourly metadata ingestion (popular/new, NO audio) -----------------
+  // Every hour (dedicated cron trigger in wrangler.toml) gather
   // information for a rotating slice of popular/new queries into the
-  // D1 metadata cache, so likely searches/downloads skip gathering.
-  // Bounded far below free quotas (checked 2026-12-30, Cloudflare
-  // docs: D1 Free = 5M rows read/day, 100k rows written/day, 5GB):
-  // default 6 backend searches/day (hard clamp 12), 20 results each
-  // => at most ~126 D1 rows written/day (~0.13% of the write quota)
-  // plus a handful of guard/stat rows. No prefetch, no download, no
-  // audio bytes. Stops immediately on HTTP 429 and after 3 failures.
-  // GROVE_INGEST=0 disables; GROVE_INGEST_MAX_QUERIES overrides (<=12).
-  const INGEST_QUERIES = [
-    'top songs 2026', 'new music releases 2026', 'Billie Eilish',
-    'The Weeknd', 'Taylor Swift', 'Dua Lipa', 'Adele', 'Ed Sheeran',
-    'Eminem', 'Imagine Dragons', 'Coldplay', 'Bruno Mars',
+  // sharded D1 metadata cache, so likely searches/downloads skip
+  // gathering. Default 10 backend searches/hour (hard clamp 10),
+  // 20 results each => up to 240 searches and ~4,800 track-info
+  // results/day. Including search-response rows, that is roughly
+  // 5,040 row writes/day split across the two D1 accounts (~2,520
+  // each, ~2.5% of each account's 100k rows-written/day free quota;
+  // quota checked 2026-12-30 in Cloudflare docs). Searches run
+  // sequentially, so backend pressure stays at one search at a time.
+  // No prefetch, no download, no audio bytes. Stops immediately on
+  // HTTP 429 and after 3 consecutive failures.
+  // GROVE_INGEST=0 disables; GROVE_INGEST_MAX_QUERIES overrides (<=10).
+  const INGEST_ARTISTS = [
+    'Billie Eilish', 'The Weeknd', 'Taylor Swift', 'Dua Lipa', 'Adele',
+    'Ed Sheeran', 'Eminem', 'Imagine Dragons', 'Coldplay', 'Bruno Mars',
     'Ariana Grande', 'Justin Bieber', 'Shakira', 'BTS', 'BLACKPINK',
-    'Tame Impala', 'Arctic Monkeys', 'Lana Del Rey', 'Shadmehr Aghili',
-    'Mohsen Yeganeh', 'Alireza Talischi', 'Ebi', 'Googoosh', 'Hayedeh',
-    'Sirvan Khosravi', 'Reza Bahram', 'Mohsen Chavoshi', 'Behnam Bani',
-    'top Persian songs', 'new Persian songs', 'pop hits 2026',
-    'rap hits 2026', 'viral songs 2026', 'trending songs'
+    'Tame Impala', 'Arctic Monkeys', 'Lana Del Rey', 'Post Malone',
+    'Drake', 'Rihanna', 'Beyonce', 'Lady Gaga', 'Katy Perry',
+    'Selena Gomez', 'Miley Cyrus', 'Harry Styles', 'Olivia Rodrigo',
+    'Sabrina Carpenter', 'SZA', 'Kendrick Lamar', 'Travis Scott',
+    'Bad Bunny', 'Karol G', 'Rosalia', 'Anitta', 'Arijit Singh',
+    'Diljit Dosanjh', 'Atif Aslam', 'Nusrat Fateh Ali Khan',
+    'Shadmehr Aghili', 'Mohsen Yeganeh', 'Alireza Talischi', 'Ebi',
+    'Googoosh', 'Hayedeh', 'Sirvan Khosravi', 'Reza Bahram',
+    'Mohsen Chavoshi', 'Behnam Bani', 'Homayoun Shajarian',
+    'Mehdi Yarrahi', 'Moein', 'Dariush', 'Sattar', 'Leila Forouhar',
+    'Arash', 'Sasy', 'Tataloo', 'Yas', 'Hichkas', 'Zedbazi',
+    'Metallica', 'Queen', 'The Beatles', 'Pink Floyd', 'Led Zeppelin',
+    'AC/DC', 'Nirvana', 'Radiohead', 'Linkin Park', 'Evanescence',
+    'ABBA', 'Michael Jackson', 'Madonna', 'Elton John', 'Bob Dylan',
+    'Frank Sinatra', 'Louis Armstrong', 'Miles Davis', 'Ludovico Einaudi',
+    'Hans Zimmer', 'Yiruma', 'Two Steps From Hell', 'Alan Walker',
+    'Avicii', 'David Guetta', 'Calvin Harris', 'Martin Garrix',
+    'Marshmello', 'The Chainsmokers', 'Kygo', 'Zedd', 'Daft Punk'
   ];
+  const INGEST_TOPICS = [
+    'top songs 2026', 'new music releases 2026', 'pop hits 2026',
+    'rap hits 2026', 'viral songs 2026', 'trending songs',
+    'top Persian songs', 'new Persian songs', 'Persian pop hits',
+    'top songs 2025', 'top songs 2024', 'top songs 2023',
+    'top songs 2022', 'top songs 2021', 'top songs 2020',
+    'best songs 2019', 'best songs 2018', 'best songs 2017',
+    'best songs 2016', 'best songs 2015', '90s hits', '80s hits',
+    '70s hits', 'classic rock hits', 'rock hits', 'metal hits',
+    'hip hop hits', 'R&B hits', 'Latin hits', 'K-pop hits',
+    'Bollywood hits', 'Arabic hits', 'Turkish hits', 'French hits',
+    'Spanish hits', 'Italian hits', 'German hits', 'Russian hits',
+    'Japanese hits', 'Chinese hits', 'Afrobeats hits', 'reggaeton hits',
+    'EDM hits', 'house music hits', 'techno hits', 'trance hits',
+    'jazz classics', 'blues classics', 'classical music popular',
+    'piano music popular', 'lofi hits', 'chill songs', 'sad songs',
+    'love songs', 'workout songs', 'party songs', 'summer hits',
+    'Christmas songs', 'movie soundtrack songs', 'anime songs',
+    'game soundtrack songs', 'viral TikTok songs', 'new rap songs',
+    'new pop songs', 'new rock songs', 'new Latin songs',
+    'new K-pop songs', 'new Persian pop', 'old Persian songs',
+    'Persian rap', 'Persian classical music', 'Afghan songs',
+    'Kurdish songs', 'Azerbaijani songs', 'Uzbek songs'
+  ];
+  const INGEST_QUERIES = [...new Set([
+    ...INGEST_TOPICS,
+    ...INGEST_ARTISTS.flatMap(name => [
+      name, name + ' top songs', name + ' best songs',
+      name + ' new song', name + ' hits'
+    ])
+  ])];
   async function ingestDailyMetadata(env) {
     const ingestT0 = Date.now();
-    const stats = { day: null, queries: 0, results: 0, failures: 0,
+    const stats = { day: null, slot: null, queries: 0, results: 0, failures: 0,
       skipped: null };
     try {
       if (!env || !env.MY_DB) { stats.skipped = 'no_db'; return stats; }
       if (String(env.GROVE_INGEST || '1') === '0') {
         stats.skipped = 'disabled'; return stats;
       }
-      const day = new Date(now()).toISOString().slice(0, 10);
+      const iso = new Date(now()).toISOString();
+      const day = iso.slice(0, 10);
+      const slot = iso.slice(0, 13); // UTC hour, e.g. 2026-12-31T03
       stats.day = day;
-      const guardKey = 'sc_ingest_day_' + day;
+      stats.slot = slot;
+      const guardKey = 'sc_ingest_hour_' + slot;
       if (await settingGet(env, guardKey).catch(() => null)) {
         stats.skipped = 'already_ran'; return stats;
       }
-      // Atomic claim: only one isolate/cron tick runs today's batch.
+      // Atomic claim: only one isolate/cron tick runs this hour's batch.
       const claim = await env.MY_DB.prepare(
         'INSERT INTO settings(key,value) VALUES(?,?) '
         + 'ON CONFLICT(key) DO NOTHING'
@@ -4018,11 +4067,12 @@ export function createSearchChoice(deps) {
       if (!claim || !claim.meta || Number(claim.meta.changes || 0) < 1) {
         stats.skipped = 'claimed_elsewhere'; return stats;
       }
-      const maxQ = Math.max(0, Math.min(12,
-        parseInt(env.GROVE_INGEST_MAX_QUERIES || '6', 10) || 6));
-      const dayNumber = Math.floor(now() / 86400000);
+      const parsedMaxQ = parseInt(env.GROVE_INGEST_MAX_QUERIES || '10', 10);
+      const maxQ = Math.max(0, Math.min(10,
+        Number.isFinite(parsedMaxQ) ? parsedMaxQ : 10));
+      const hourNumber = Math.floor(now() / 3600000);
       const start = maxQ
-        ? (dayNumber * maxQ) % INGEST_QUERIES.length : 0;
+        ? (hourNumber * maxQ) % INGEST_QUERIES.length : 0;
       let consecutiveFailures = 0;
       for (let i = 0; i < maxQ; i++) {
         const query = INGEST_QUERIES[(start + i) % INGEST_QUERIES.length];
@@ -4043,9 +4093,10 @@ export function createSearchChoice(deps) {
           if (++consecutiveFailures >= 3) break;
         }
       }
-      // Bounded cleanup so stored information cannot grow forever:
-      // drop rows older than the 30-day track TTL, max 500/day.
-      try {
+      // Bounded cleanup once a day (03 UTC batch) so stored
+      // information cannot grow forever: drop rows older than the
+      // 30-day track TTL, max 500/day per shard.
+      if (slot.endsWith('T03')) try {
         if (await ensureInfoCache(env)) {
           await env.MY_DB.prepare(
             'DELETE FROM track_info_cache WHERE cache_key IN '
@@ -4054,7 +4105,7 @@ export function createSearchChoice(deps) {
           ).bind(now() - INFO_TRACK_TTL_MS - 86400000).run();
         }
       } catch (e) { /* cleanup only */ }
-      if (overflowUrl(env)) {
+      if (slot.endsWith('T03') && overflowUrl(env)) {
         await overflowFetch(env, '/v1/cleanup', {
           before: now() - INFO_TRACK_TTL_MS - 86400000, limit: 500
         }).catch(() => null);
@@ -4062,7 +4113,7 @@ export function createSearchChoice(deps) {
       await settingSet(env, 'sc_ingest_last', JSON.stringify({
         ...stats, at: now()
       })).catch(() => {});
-      logStage('ingest_daily', ingestT0,
+      logStage('ingest_hourly', ingestT0,
         'queries=' + stats.queries + ' results=' + stats.results
         + ' failures=' + stats.failures);
       return stats;

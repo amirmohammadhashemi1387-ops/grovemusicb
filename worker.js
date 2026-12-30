@@ -8129,10 +8129,10 @@ export const groveMusicWorker = {
       console.error('info overflow register error:', e);
     }
 
-    // Daily metadata ingestion (popular/new track information only,
-    // no audio): runs only on its dedicated daily cron trigger; the
-    // function itself also guards once-per-day in D1.
-    if (event && event.cron === '17 3 * * *') {
+    // Hourly metadata ingestion (popular/new track information only,
+    // no audio): runs only on its dedicated hourly cron trigger; the
+    // function itself also guards once-per-hour in D1.
+    if (event && event.cron === '17 * * * *') {
       try {
         await searchChoice.ingestDailyMetadata(env);
       } catch (e) {
