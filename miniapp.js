@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v303"';
+    const shellEtag = '"grove-shell-20261231v304"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -12590,7 +12590,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v303';
+      var base = '/app/app.js?v=20261231v304';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13842,7 +13842,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function kbDiagText() {
     var D = window.__groveKbDiag;
     var head = {
-      app: 'grove-kb-diag v303', at: new Date().toISOString(),
+      app: 'grove-kb-diag v304', at: new Date().toISOString(),
       ua: navigator.userAgent || '',
       platform: (typeof TG !== 'undefined' && TG && TG.platform) || '',
       tgVersion: (typeof TG !== 'undefined' && TG && TG.version) || '',
@@ -14084,7 +14084,54 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // plus the platform 285ms curve. Overlay-keyboard hide uses
         // Android's 200ms unsynced IME duration; native-resize hide
         // still snaps with the viewport above.
-        if (chatFocused && !wasKbFocused && !kbJustClosed) startKbAnim(kb > 24 ? kb : estKb, 285, 30);
+        // v304 settle-synced finish + learned duration (Lyc: v301
+        // closer, not complete). Diag logs: TG viewportStable (IME
+        // settled) arrives 124-329ms after focus, usually BEFORE the
+        // fixed 30+285ms animation ends, so the keyboard had arrived
+        // while the composer was still rising -- the remaining
+        // separation. Now: (1) learn this device's focus->stable time
+        // (EMA, persisted) and use it as the next open duration;
+        // (2) when stable-shrink lands mid-animation, finish the
+        // remaining travel in 70ms from the current eased position;
+        // (3) when stable-full-height lands on close (back gesture:
+        // 55-104ms before native expand/focusout in logs), start the
+        // 70ms fall immediately instead of hanging until expand snap.
+        var kbLearnedDur = 0;
+        try { kbLearnedDur = Number(localStorage.getItem('groveKbDur')) || 0; } catch (eKd) {}
+        if (!(kbLearnedDur >= 150 && kbLearnedDur <= 420)) kbLearnedDur = 0;
+        var kbOpenDelay = kbLearnedDur ? 15 : 30;
+        var kbOpenDur = kbLearnedDur ? Math.max(190, Math.min(300, kbLearnedDur - kbOpenDelay)) : 285;
+        var kbStableShrunk = !!(tgStable > 300 && baseline - tgStable > 100);
+        if (chatFocused && kbStableShrunk && window.__groveKbFocusAt && window.__groveKbDurFor !== window.__groveKbFocusAt) {
+          var kbSample = nowKbAnim - window.__groveKbFocusAt;
+          if (kbSample >= 90 && kbSample <= 600) {
+            window.__groveKbDurFor = window.__groveKbFocusAt;
+            var kbEma = kbLearnedDur ? Math.round(kbLearnedDur * 0.5 + kbSample * 0.5) : kbSample;
+            try { localStorage.setItem('groveKbDur', String(kbEma)); } catch (eKd2) {}
+          }
+        }
+        var kbEasedNow = function (a) {
+          var pr2 = (nowKbAnim - a.start - a.delay) / a.dur;
+          if (pr2 >= 1) return a.to;
+          if (pr2 <= 0) return a.from;
+          var lo2 = 0, hi2 = 1, tt2 = pr2;
+          for (var bi2 = 0; bi2 < 12; bi2++) { tt2 = (lo2 + hi2) / 2; var bx2 = 3 * (1 - tt2) * (1 - tt2) * tt2 * 0.2 + tt2 * tt2 * tt2; if (bx2 < pr2) lo2 = tt2; else hi2 = tt2; }
+          return a.from + (a.to - a.from) * (3 * (1 - tt2) * tt2 * tt2 + tt2 * tt2 * tt2);
+        };
+        if (chatFocused && kbStableShrunk && window.__groveKbAnim && window.__groveKbAnim.to > 24 && !window.__groveKbAnim.settled && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt > 60 && (window.__groveKbAnim.start + window.__groveKbAnim.delay + window.__groveKbAnim.dur - nowKbAnim) > 80) {
+          var kbSettleTo = window.__groveKbAnim.to;
+          curTotal = kbEasedNow(window.__groveKbAnim);
+          window.__groveKbTotal = curTotal;
+          startKbAnim(kbSettleTo, 70, 0);
+          if (window.__groveKbAnim) window.__groveKbAnim.settled = true;
+        } else if (curTotal > 24 && tgStable >= baseline - 2 && layoutShrink > 24 && !(window.__groveKbAnim && window.__groveKbAnim.to === 0) && (chatFocused || wasKbFocused) && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 500)) {
+          if (window.__groveKbAnim) { curTotal = kbEasedNow(window.__groveKbAnim); window.__groveKbTotal = curTotal; }
+          window.__groveKbClosedAt = nowKbAnim;
+          window.__groveKbBlurAt = nowKbAnim;
+          startKbAnim(0, 70, 0);
+          if (window.__groveKbAnim) window.__groveKbAnim.settled = true;
+        }
+        if (chatFocused && !wasKbFocused && !kbJustClosed && !window.__groveKbAnim) startKbAnim(kb > 24 ? kb : estKb, kbOpenDur, kbOpenDelay);
         else if (!chatFocused && wasKbFocused) {
           window.__groveKbBlurAt = nowKbAnim;
           // Blur while the WebView is still natively shrunk: a pad
@@ -14096,7 +14143,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           if (layoutShrink > 24 && !kbFrozen) { window.__groveKbAnim = null; cancelKbWaapi(Math.max(0, kbPadRaw(curTotal))); }
           else startKbAnim(0, 200, 0);
         }
-        else if (chatFocused && !window.__groveKbAnim && curTotal === 0 && !kbJustClosed) startKbAnim(estKb, 285, 30);
+        else if (chatFocused && !window.__groveKbAnim && curTotal === 0 && !kbJustClosed) startKbAnim(estKb, kbOpenDur, kbOpenDelay);
         if (window.__groveKbAnim) {
           var a = window.__groveKbAnim;
           var pr = (nowKbAnim - a.start - a.delay) / a.dur;
