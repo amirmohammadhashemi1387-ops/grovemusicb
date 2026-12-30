@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v276"';
+    const shellEtag = '"grove-shell-20261230v277"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12504,7 +12504,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v276';
+      var base = '/app/app.js?v=20261230v277';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13711,13 +13711,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       try {
         var vvScale = vv && Number(vv.scale);
         if (vvScale && vvScale > 1.01 && layoutW) candidates.push(layoutW / vvScale);
-        var bodyW = document.body && document.body.getBoundingClientRect ? document.body.getBoundingClientRect().width : 0;
-        if (bodyW >= 280 && bodyW <= 900) candidates.push(bodyW);
       } catch (eScale) {}
-      try {
-        var sw = window.screen && window.screen.width;
-        if (sw && sw >= 280 && sw <= 600) candidates.push(sw);
-      } catch (eScreen) {}
+      // v277: screen.width/body width can be SMALLER than the layout
+      // viewport in some clients; pinning to them shrank the room to
+      // ~83% and left home visible on the right. Only layout/visual
+      // (and scale correction) are trustworthy for the pin.
       candidates = candidates.filter(function (x) { return x && x > 0; });
       var w = candidates.length ? Math.min.apply(null, candidates) : 0;
       if (w > 0) {
@@ -30419,7 +30417,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (['player', 'queue', 'chat', 'people'].indexOf(roomState.page) < 0) roomState.page = 'player';
     var page = roomState.page;
     var roomViewEl = roomEl('roomView');
-    if (roomViewEl) roomViewEl.classList.toggle('room-chat-open', page === 'chat');
+    if (roomViewEl) {
+      var wasChatOpen = roomViewEl.classList.contains('room-chat-open');
+      roomViewEl.classList.toggle('room-chat-open', page === 'chat');
+      // v277: inline !important width pin from non-chat pages beats the
+      // chat inset:0 stylesheet; clear it the moment chat opens (and
+      // re-sync when leaving) so no home strip shows on the right.
+      if ((page === 'chat') !== wasChatOpen) {
+        roomViewEl.style.zoom = '';
+        roomViewEl.style.removeProperty('width');
+        roomViewEl.style.removeProperty('max-width');
+        roomViewEl.style.removeProperty('left');
+        roomViewEl.style.removeProperty('right');
+        if (window.__groveSyncVisualViewport) window.__groveSyncVisualViewport();
+      }
+    }
     var pages = roomPageList(room);
     var tabsEl = roomEl('roomTabs');
     var tabsSig = pages.map(function (pg) { return pg.id + ':' + (pg.badge || 0) + ':' + pg.count; }).join(',') + '|' + page;
