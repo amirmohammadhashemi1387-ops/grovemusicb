@@ -218,7 +218,7 @@ async function ensureMiniAppSchemaInner(env) {
       "CREATE TABLE IF NOT EXISTS user_favorites(user_id TEXT NOT NULL, song_id INTEGER NOT NULL, added_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, song_id))",
       "CREATE TABLE IF NOT EXISTS listening_events(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, song_id INTEGER NOT NULL, event_type TEXT NOT NULL, played_seconds REAL DEFAULT 0, playlist_id TEXT, created_at INTEGER NOT NULL)",
       "CREATE TABLE IF NOT EXISTS daily_mixes(user_id TEXT NOT NULL, day_key TEXT NOT NULL, song_ids_json TEXT NOT NULL, breakdown_json TEXT, created_at INTEGER NOT NULL, refreshed_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, day_key))",
-      "CREATE TABLE IF NOT EXISTS user_preferences(user_id TEXT PRIMARY KEY, daily_mix_notify INTEGER NOT NULL DEFAULT 0, last_notified_day TEXT, updated_at INTEGER NOT NULL, lyrics_view_style TEXT NOT NULL DEFAULT 'glass', lyrics_view_style_set INTEGER NOT NULL DEFAULT 0)",
+      "CREATE TABLE IF NOT EXISTS user_preferences(user_id TEXT PRIMARY KEY, daily_mix_notify INTEGER NOT NULL DEFAULT 0, last_notified_day TEXT, updated_at INTEGER NOT NULL, lyrics_view_style TEXT NOT NULL DEFAULT 'glass', lyrics_view_style_set INTEGER NOT NULL DEFAULT 0, app_theme TEXT NOT NULL DEFAULT 'midnight', app_theme_set INTEGER NOT NULL DEFAULT 0)",
       "CREATE TABLE IF NOT EXISTS guest_preview_usage(user_id TEXT NOT NULL, day_key TEXT NOT NULL, used_count INTEGER NOT NULL DEFAULT 0, played_song_ids_json TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, day_key))",
       "CREATE TABLE IF NOT EXISTS playlist_follows(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, playlist_id TEXT NOT NULL, followed_at INTEGER NOT NULL, last_seen_updated_at INTEGER NOT NULL DEFAULT 0, UNIQUE(user_id, playlist_id))",
       "CREATE TABLE IF NOT EXISTS channel_membership_state(user_id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'unknown', is_member INTEGER NOT NULL DEFAULT 0, left_at INTEGER NOT NULL DEFAULT 0, joined_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)",
@@ -277,7 +277,9 @@ async function ensureMiniAppSchemaInner(env) {
       ['last_notified_day', 'TEXT'],
       ['updated_at', 'INTEGER NOT NULL DEFAULT 0'],
       ['lyrics_view_style', "TEXT NOT NULL DEFAULT 'glass'"],
-      ['lyrics_view_style_set', 'INTEGER NOT NULL DEFAULT 0']
+      ['lyrics_view_style_set', 'INTEGER NOT NULL DEFAULT 0'],
+      ['app_theme', "TEXT NOT NULL DEFAULT 'midnight'"],
+      ['app_theme_set', 'INTEGER NOT NULL DEFAULT 0']
     ]));
     columnJobs.push(ensureTableColumns(env.MY_DB, 'daily_mixes', [
       ['breakdown_json', 'TEXT'],
@@ -3264,6 +3266,25 @@ export async function handleLyricsStylePref(req, env, urlObj, bodyObj) {
   return json({ ok: true, lyricsViewStyle: style === 'classic' ? 'old' : 'glass', canonicalStyle: style });
 }
 
+export async function handleThemePref(req, env, urlObj, bodyObj) {
+  const session = await resolveSessionAccess(req, bodyObj, urlObj, env, { skipMembership: true });
+  const uid = String(session && session.authId || '').trim();
+  if (!uid || uid === 'guest') return json({ ok: false, error: 'AUTH_REQUIRED' }, 401);
+  const VALID = new Set(['violet','midnight','neon','rose','sunset']);
+  if ((req.method || 'GET').toUpperCase() === 'GET') {
+    const row = await env.MY_DB.prepare('SELECT app_theme, app_theme_set FROM user_preferences WHERE user_id=?').bind(uid).first();
+    const stored = String((row && row.app_theme) || '').trim();
+    return json({ ok: true, hasPreference: Boolean(row && Number(row.app_theme_set) === 1 && VALID.has(stored)), theme: VALID.has(stored) ? stored : 'midnight' });
+  }
+  let body = bodyObj;
+  if (!body) { try { body = await req.json(); } catch (e) { body = {}; } }
+  const theme = String((body && body.theme) || '').trim();
+  if (!VALID.has(theme)) return json({ ok: false, error: 'INVALID_THEME' }, 400);
+  const now = Math.floor(Date.now() / 1000);
+  await env.MY_DB.prepare(`INSERT INTO user_preferences(user_id, app_theme, app_theme_set, updated_at) VALUES(?,?,1,?) ON CONFLICT(user_id) DO UPDATE SET app_theme=excluded.app_theme, app_theme_set=1, updated_at=excluded.updated_at`).bind(uid, theme, now).run();
+  return json({ ok: true, theme });
+}
+
 const GROVE_TEST_MOCK = `<script>
 window.__gmTest = { requests: [], errors: [] };
 window.addEventListener('error', e => window.__gmTest.errors.push(String(e.message||e.error||e)));
@@ -4391,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v282"';
+    const shellEtag = '"grove-shell-20261230v283"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -4434,6 +4455,12 @@ export async function handleMiniApp(req, env, ctx) {
     let bodyObj = null;
     if (req.method !== 'GET' && req.method !== 'HEAD') { try { bodyObj = await req.json(); } catch (e) { bodyObj = {}; } }
     return await handleLyricsStylePref(req, env, url, bodyObj);
+  }
+
+  if (p === '/api/app/prefs/theme') {
+    let bodyObj = null;
+    if (req.method !== 'GET' && req.method !== 'HEAD') { try { bodyObj = await req.json(); } catch (e) { bodyObj = {}; } }
+    return await handleThemePref(req, env, url, bodyObj);
   }
 
   if (p === '/api/app/art' && req.method === 'GET') {
@@ -12513,7 +12540,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v282';
+      var base = '/app/app.js?v=20261230v283';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13467,7 +13494,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   (function installTransientFetchRetry() {
     if (window.__groveFetchRetryInstalled || typeof window.fetch !== 'function') return;
     var nativeFetch = window.fetch.bind(window);
-    var safePostPaths = new Set(['/api/app/me', '/api/app/stream-token', '/api/app/lyrics/translate', '/api/app/lang', '/api/app/prefs/lyrics-style']);
+    var safePostPaths = new Set(['/api/app/me', '/api/app/stream-token', '/api/app/lyrics/translate', '/api/app/lang', '/api/app/prefs/lyrics-style', '/api/app/prefs/theme']);
     var wrappedFetch = function (input, init) {
       var rawUrl = typeof input === 'string' ? input : (input && input.url) || '';
       var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
@@ -15150,6 +15177,36 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     return false;
   }
 
+  var _themeSyncInFlight = null;
+  async function saveThemePreferenceToServer(theme) {
+    try {
+      var response = await fetch('/api/app/prefs/theme', { method: 'POST', headers: lyricsStyleAuthHeaders(true), body: JSON.stringify({ theme: theme }), keepalive: true });
+      return response.ok;
+    } catch (e) { return false; }
+  }
+  async function syncThemePreferenceFromServer() {
+    if (_themeSyncInFlight) return _themeSyncInFlight;
+    _themeSyncInFlight = (async function () {
+      try {
+        var response = await fetch('/api/app/prefs/theme', { method: 'GET', headers: lyricsStyleAuthHeaders(false), cache: 'no-store' });
+        if (!response.ok) return false;
+        var data = await response.json();
+        if (!data || !data.ok) return false;
+        if (data.hasPreference && data.theme) {
+          // Server is shared by both entry domains (Open and bot menu),
+          // unlike origin-scoped localStorage.
+          applyTheme(data.theme);
+          return true;
+        }
+        var localTheme = safeStore.get('gm_pref_theme', '') || safeStore.get('gm_theme', '');
+        if (localTheme) await saveThemePreferenceToServer(localTheme);
+        return true;
+      } catch (e) { return false; }
+      finally { _themeSyncInFlight = null; }
+    })();
+    return _themeSyncInFlight;
+  }
+
   function hasMemberFeatureAccess() {
     return Boolean(state.isMember || state.isAdmin);
   }
@@ -15180,6 +15237,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     state.theme = nextTheme;
     safeStore.set('gm_theme', nextTheme);
     if (hasMemberFeatureAccess()) safeStore.set('gm_pref_theme', nextTheme);
+    if (isUserInitiated) saveThemePreferenceToServer(nextTheme);
     document.documentElement.setAttribute('data-theme', nextTheme);
     document.body.setAttribute('data-theme', nextTheme);
 
@@ -32669,6 +32727,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     enforceMembershipLossRestrictions();
   }
   syncLyricsStylePreferenceFromServer();
+  syncThemePreferenceFromServer();
   updateAccessStatusPill();
   applyTheme(state.theme);
   requestAnimationFrame(function () {
