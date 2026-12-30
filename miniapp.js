@@ -4078,7 +4078,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v206"';
+    const shellEtag = '"grove-shell-20261230v207"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -8723,6 +8723,12 @@ export function buildMiniAppHTML() {
     .room-now.playing .room-eq i:nth-child(2){animation-delay:.25s}
     .room-now.playing .room-eq i:nth-child(3){animation-delay:.5s}
     @keyframes roomEq{from{height:4px}to{height:12px}}
+    .room-now{align-items:stretch}
+    .room-player-dock{align-self:stretch;width:calc(100% + 32px);max-width:none;box-sizing:border-box;margin:14px -16px -14px;padding:13px 16px 16px;border-radius:26px 26px 0 0;overflow:hidden}
+    .room-player-dock .room-progress,.room-player-dock .room-times,.room-player-dock .room-play-controls{width:100%;max-width:none;box-sizing:border-box}
+    .room-player-dock .room-times{display:flex;justify-content:space-between}
+    .room-player-dock .room-seek-hint{align-self:center;text-align:center}
+    @media (max-width:380px){.room-player-dock{width:calc(100% + 24px);margin:12px -12px -12px;padding:12px 14px 14px}}
     .room-hero-chips{display:inline-flex;gap:6px;min-width:0}
     .room-chip{display:inline-flex;align-items:center;justify-content:center;gap:5px;max-width:100%;padding:6px 11px;border-radius:14px;background:rgba(8,6,20,.5);border:1px solid rgba(255,255,255,.18);color:rgba(255,255,255,.92);font-size:11.5px;font-weight:700;line-height:1.45;text-align:center;white-space:normal;overflow:visible;overflow-wrap:anywhere;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)} .room-icon{width:18px;height:18px;flex:none;display:inline-flex} .room-icon svg{width:100%;height:100%} .room-play-btn,.room-skip-btn,.room-shortcut{display:inline-flex;align-items:center;justify-content:center;gap:8px} .room-pick-loading,.room-pick-end{padding:14px;text-align:center;color:var(--text-muted);font-size:12.5px;font-weight:700} .room-pick-retry{margin:4px auto;padding:10px 16px;border-radius:999px;border:1px solid var(--border-light);background:var(--surface,#1b1630);color:var(--text);font-weight:800;cursor:pointer}
     .room-cover-wrap{position:relative;margin-top:8px;width:min(54vw,214px);aspect-ratio:1;flex:none}
@@ -11624,7 +11630,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v206';
+      var base = '/app/app.js?v=20261230v207';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
