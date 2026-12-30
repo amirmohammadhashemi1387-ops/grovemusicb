@@ -2850,7 +2850,7 @@ export function normalizeConversationalPersian(text) {
 
 export function normalizeKnownLyricTranslation(orig, translated, targetLang) {
   const source = String(orig || '').trim().replace(/[’‘]/g, "'");
-  let output = String(translated || '').trim();
+  let output = String(translated || '').trim().replace(/^[\s\)\]\}）］｝﴾]+/, '').trim();
   const knownVocal = translateKnownVocalization(source, targetLang);
   if (knownVocal) return knownVocal;
   // Models/NMT sometimes append emoji or decorative symbols that are not in
@@ -4389,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v253"';
+    const shellEtag = '"grove-shell-20261230v254"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11039,6 +11039,23 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
       box-shadow:inset 0 1px 0 rgba(255,255,255,.18);will-change:transform}
     button.lyrics-line.active .lyrics-line-main{text-shadow:none}
     .lyrics-ctrl-play .lyr-ring-prog{filter:none}
+    /* v254 active lyric brightest, others dimmer (tinted active colour
+       read dimmer than the near-white inactive lines). */
+    button.lyrics-line .lyrics-line-main{color:rgba(255,255,255,.42)}
+    button.lyrics-line.near .lyrics-line-main{color:rgba(255,255,255,.60)}
+    button.lyrics-line.mid .lyrics-line-main{color:rgba(255,255,255,.38)}
+    button.lyrics-line.far .lyrics-line-main{color:rgba(255,255,255,.26)}
+    button.lyrics-line .lyrics-line-sub{color:rgba(255,255,255,.34)}
+    button.lyrics-line.near .lyrics-line-sub{color:rgba(255,255,255,.48)}
+    button.lyrics-line.mid .lyrics-line-sub{color:rgba(255,255,255,.30)}
+    button.lyrics-line.far .lyrics-line-sub{color:rgba(255,255,255,.22)}
+    .lyrics-content.is-manual-scrolling button.lyrics-line .lyrics-line-main{color:rgba(255,255,255,.72)}
+    .lyrics-content.is-manual-scrolling .lyrics-line-sub{color:rgba(255,255,255,.58)}
+    button.lyrics-line.active .lyrics-line-main,
+    .lyrics-view.lyrics-style-classic button.lyrics-line.active .lyrics-line-main,
+    .lyrics-content.is-manual-scrolling button.lyrics-line.active .lyrics-line-main{color:#ffffff;opacity:1;font-weight:850}
+    button.lyrics-line.active .lyrics-line-sub,
+    .lyrics-view.lyrics-style-classic button.lyrics-line.active .lyrics-line-sub{color:rgba(255,255,255,.96);opacity:1}
     .lyrics-bottom-bar .wavy-thumb{box-shadow:0 2px 8px rgba(0,0,0,.4)}
 
   </style>
@@ -12297,7 +12314,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v253';
+      var base = '/app/app.js?v=20261230v254';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -21687,7 +21704,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     var domChanged = Boolean(oldBadge) || Boolean(badgeText && (isLoading || hasAny));
     lyricsContentEl.querySelectorAll('button.lyrics-line').forEach(function (btnEl, idx) {
-      var trText = trList[idx] ? String(trList[idx]).trim() : '';
+      var trText = trList[idx] ? String(trList[idx]).trim().replace(/^[\s\)\]\}）］｝﴾]+/, '').trim() : '';
       if ((state.lyricsTargetLang || 'fa') === 'fa') {
         trText = trText.replace(/[()（）［］\[\]{}｛｝﴾﴿]/g, '').replace(/\s{2,}/g, ' ').trim();
       }
