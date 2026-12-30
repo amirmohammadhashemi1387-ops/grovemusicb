@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v269"';
+    const shellEtag = '"grove-shell-20261230v270"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11117,6 +11117,21 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-chat-input::placeholder{opacity:.55}
     .room-chat-send{width:42px;height:42px;padding:0;border-radius:50%;display:grid;place-items:center;background:var(--primary);box-shadow:0 2px 8px rgba(0,0,0,.30)}
     .room-chat-send svg{width:20px;height:20px;display:block}
+    /* v270 chat overlap/squash audit: bubbles and composer parts are
+       never flex-shrunk when keyboard/reply-bar shrink the list; enter
+       animations are opacity+small translate only (scale made bubbles
+       visually squash/overlap neighbours); no permanent compositor
+       layer per message. */
+    .room-chat{flex:1 1 auto;min-height:0}
+    .room-chat-msg{flex:0 0 auto;min-height:min-content;transform:none;will-change:auto}
+    .room-chat-composer,.room-chat-reply-bar,.room-chat-row{flex:0 0 auto}
+    .room-chat-msg.msg-enter{animation:roomMsgEnter270 .24s cubic-bezier(.22,1,.36,1) both}
+    @keyframes roomMsgEnter270{from{opacity:0;transform:translate3d(0,6px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+    .room-chat-reply-bar{animation:roomReplyEnter270 .2s cubic-bezier(.22,1,.36,1) both}
+    @keyframes roomReplyEnter270{from{opacity:0;transform:translate3d(0,4px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+    .room-chat-page{animation:roomChatPageEnter270 .2s ease both}
+    @keyframes roomChatPageEnter270{from{opacity:.4}to{opacity:1}}
+    @media (prefers-reduced-motion:reduce){.room-chat-msg.msg-enter,.room-chat-reply-bar,.room-chat-page{animation:none}}
     .lyrics-line-sub.sub-enter{animation:lyricSubReveal .5s cubic-bezier(.22,1,.36,1)}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -12416,7 +12431,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v269';
+      var base = '/app/app.js?v=20261230v270';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13735,8 +13750,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             // Keep newest pinned only while keyboard is up / input focused;
             // never yank a user who scrolled up to read history.
             if (cl0 && (kbNow > 0 || (inp0 && document.activeElement === inp0))) {
-              var nearBottom = cl0.scrollHeight - cl0.scrollTop - cl0.clientHeight < 140;
-              if (nearBottom || kbNow > 0) cl0.scrollTop = cl0.scrollHeight;
+              // v270 pin latch: decide once, when the keyboard starts
+              // moving, whether the user was at the newest message.
+              // Forcing scrollTop every frame while kb>0 yanked history
+              // readers and made bubbles overlap during the animation.
+              if (window.__groveKbPinChat === undefined) {
+                window.__groveKbPinChat = cl0.scrollHeight - cl0.scrollTop - cl0.clientHeight < 140;
+              }
+              if (window.__groveKbPinChat) cl0.scrollTop = cl0.scrollHeight;
+              if (kbNow === 0 && !(inp0 && document.activeElement === inp0)) window.__groveKbPinChat = undefined;
             }
           }
         };
@@ -31286,7 +31308,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       roomState.chatReplyRenderedSig = '';
       roomState.renderSig = '';
       var bar = cancelBtn.closest('.room-chat-reply-bar');
-      if (bar) { bar.classList.add('reply-leaving'); setTimeout(function () { bar.remove(); }, 150); }
+      if (bar) bar.remove(); // v270 instant: leaving animation kept composer tall, then messages jumped
       var rci2 = roomEl('roomChatInput');
       if (rci2 && document.activeElement !== rci2) rci2.focus({ preventScroll: true });
     }, true);
