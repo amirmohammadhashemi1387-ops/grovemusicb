@@ -4046,7 +4046,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v199"';
+    const shellEtag = '"grove-shell-20261230v200"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -8628,15 +8628,37 @@ export function buildMiniAppHTML() {
     .room-tab-badge{min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#38bdf8;color:#06202e;font-size:10.5px;font-weight:900;display:inline-flex;align-items:center;justify-content:center}
     .room-body{padding:2px 14px 8px;max-width:560px;width:100%;margin:0 auto;box-sizing:border-box}
     .room-page{display:flex;flex-direction:column}
-    .room-now{display:flex;flex-direction:column;align-items:center;gap:5px;padding:10px 0 2px}
-    .room-cover{position:relative;width:min(66vw,272px);aspect-ratio:1;border-radius:24px;overflow:hidden;background:var(--surface,#1b1630);display:flex;align-items:center;justify-content:center;font-size:60px;box-shadow:0 16px 40px rgba(0,0,0,.42)}
+    .room-player-page{gap:10px;padding-bottom:6px;min-width:0}
+    .room-now{position:relative;display:flex;flex-direction:column;align-items:center;gap:5px;padding:12px 16px 14px;border-radius:28px;overflow:hidden;background:linear-gradient(160deg,rgba(56,189,248,.20),rgba(168,85,247,.16) 55%,rgba(255,255,255,.03));border:1px solid var(--border-light);box-shadow:0 18px 44px rgba(0,0,0,.38);box-sizing:border-box;min-width:0}
+    .room-hero-bg{position:absolute;inset:-40px;width:calc(100% + 80px);height:calc(100% + 80px);object-fit:cover;filter:blur(46px) saturate(1.5);opacity:.5;pointer-events:none}
+    .room-now::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,6,20,.18),rgba(8,6,20,.55) 72%,rgba(8,6,20,.72));pointer-events:none}
+    .room-now>*{position:relative;z-index:1}
+    .room-now>.room-hero-bg{position:absolute;z-index:0}
+    .room-hero-top{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-width:0}
+    .room-live-pill{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:999px;background:rgba(8,6,20,.55);border:1px solid rgba(255,255,255,.22);color:#fff;font-size:12px;font-weight:800;white-space:nowrap;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+    .room-live-dot{width:8px;height:8px;border-radius:50%;background:#34d399;flex:none;box-shadow:0 0 0 0 rgba(52,211,153,.55)}
+    .room-now.playing .room-live-dot{animation:roomLivePulse 1.8s ease-out infinite}
+    @keyframes roomLivePulse{0%{box-shadow:0 0 0 0 rgba(52,211,153,.55)}70%{box-shadow:0 0 0 8px rgba(52,211,153,0)}100%{box-shadow:0 0 0 0 rgba(52,211,153,0)}}
+    .room-eq{display:inline-flex;align-items:flex-end;gap:2px;height:12px}
+    .room-eq i{width:3px;border-radius:2px;background:linear-gradient(180deg,#7dd3fc,#c084fc);height:5px}
+    .room-now.playing .room-eq i{animation:roomEq .9s ease-in-out infinite alternate}
+    .room-now.playing .room-eq i:nth-child(2){animation-delay:.25s}
+    .room-now.playing .room-eq i:nth-child(3){animation-delay:.5s}
+    @keyframes roomEq{from{height:4px}to{height:12px}}
+    .room-hero-chips{display:inline-flex;gap:6px;min-width:0}
+    .room-chip{display:inline-flex;align-items:center;gap:4px;max-width:38vw;padding:6px 11px;border-radius:999px;background:rgba(8,6,20,.5);border:1px solid rgba(255,255,255,.18);color:rgba(255,255,255,.92);font-size:11.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+    .room-cover-wrap{position:relative;margin-top:8px;width:min(54vw,214px);aspect-ratio:1;flex:none}
+    .room-cover-glow{position:absolute;inset:6% -4% -8%;width:108%;height:102%;object-fit:cover;border-radius:32px;filter:blur(34px) saturate(1.6);opacity:.75;pointer-events:none}
+    .room-cover{position:relative;width:100%;height:100%;aspect-ratio:1;border-radius:26px;overflow:hidden;background:linear-gradient(140deg,rgba(56,189,248,.35),rgba(168,85,247,.35));border:1px solid rgba(255,255,255,.22);display:flex;align-items:center;justify-content:center;font-size:60px;box-shadow:0 22px 48px rgba(0,0,0,.5)}
     .room-cover img{width:100%;height:100%;object-fit:cover;pointer-events:none}
     .room-reaction-layer{position:absolute;inset:0;pointer-events:none;overflow:hidden}
     .room-reaction-float{position:absolute;bottom:8px;font-size:30px;animation:roomFloat 2.6s ease-out forwards}
     @keyframes roomFloat{0%{transform:translateY(0) scale(.7);opacity:0}15%{opacity:1}100%{transform:translateY(-190px) scale(1.25);opacity:0}}
-    .room-song-title{font-weight:800;font-size:17.5px;color:var(--text);text-align:center;margin-top:10px;max-width:100%;overflow-wrap:anywhere}
-    .room-song-artist{font-size:13.5px;color:var(--text-muted);text-align:center;max-width:100%;overflow-wrap:anywhere}
-    .room-progress{position:relative;width:calc(100% - 22px);height:34px;margin-top:4px;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent}
+    .room-song-title{font-weight:900;font-size:19px;line-height:1.35;color:#fff;text-align:center;margin-top:10px;max-width:100%;overflow-wrap:anywhere;text-shadow:0 2px 14px rgba(0,0,0,.45)}
+    .room-song-artist{font-size:14px;color:rgba(255,255,255,.78);text-align:center;max-width:100%;overflow-wrap:anywhere}
+    .room-meta-chips{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;max-width:100%;margin-top:4px}
+    .room-now .room-queue-picker{padding:4px 11px;border-radius:999px;background:rgba(8,6,20,.45);border:1px solid rgba(255,255,255,.16);color:rgba(255,255,255,.85);font-size:11.5px;max-width:100%;box-sizing:border-box}
+    .room-progress{position:relative;width:calc(100% - 22px);height:34px;margin-top:8px;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent}
     .room-progress::before{content:'';position:absolute;left:0;right:0;top:50%;height:8px;transform:translateY(-50%);border-radius:99px;background:rgba(255,255,255,.15)}
     .room-progress-fill{position:absolute;inset-inline-start:0;top:50%;height:8px;transform:translateY(-50%);border-radius:99px;background:linear-gradient(90deg,#38bdf8,#a855f7);transition:width .9s linear;min-width:8px;max-width:100%}
     .room-progress.scrubbing .room-progress-fill{transition:none}
@@ -8646,15 +8668,51 @@ export function buildMiniAppHTML() {
     [dir="rtl"] .room-seek-bubble{transform:translateX(-50%)}
     .room-progress.scrubbing .room-seek-bubble{opacity:1}
     .room-progress.locked{cursor:default}
-    .room-times{width:calc(100% - 22px);display:flex;justify-content:space-between;font-size:12.5px;color:var(--text-muted);font-variant-numeric:tabular-nums;margin-top:-3px;direction:ltr}
-    .room-times span:first-child{color:var(--text);font-weight:800}
-    .room-seek-hint{font-size:11px;color:var(--text-muted)}
-    .room-status{font-size:13px;color:#38bdf8;font-weight:700;text-align:center;padding:2px 0}
-    .room-play-controls{display:flex;gap:8px;justify-content:center;padding:12px 0 2px}
-    .room-play-btn{flex:1;max-width:190px;padding:13px 10px;border:0;border-radius:16px;background:linear-gradient(135deg,#38bdf8,#a855f7);color:#fff;font-weight:900;font-size:14.5px;cursor:pointer}
-    .room-skip-btn{flex:1;max-width:150px;padding:13px 10px;border-radius:16px;background:var(--surface,#1b1630);border:1px solid var(--border-light);color:var(--text);font-weight:800;font-size:14px;cursor:pointer}
-    .room-next-card{display:flex;align-items:center;gap:11px;width:100%;margin-top:14px;padding:10px 12px;border-radius:16px;background:var(--surface,#1b1630);border:1px solid var(--border-light);color:var(--text);text-align:start;cursor:pointer;box-sizing:border-box}
+    .room-times{width:calc(100% - 22px);display:flex;justify-content:space-between;font-size:12.5px;color:rgba(255,255,255,.72);font-variant-numeric:tabular-nums;margin-top:-3px;direction:ltr}
+    .room-times span:first-child{color:#fff;font-weight:800}
+    .room-seek-hint{font-size:11px;color:rgba(255,255,255,.6)}
+    .room-status{font-size:12.5px;color:#7dd3fc;font-weight:800;text-align:center;padding:5px 14px;border-radius:999px;background:rgba(56,189,248,.16);border:1px solid rgba(56,189,248,.35);max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+    .room-listeners{display:flex;align-items:center;gap:11px;width:100%;padding:10px 14px;border-radius:20px;background:var(--surface,#1b1630);border:1px solid var(--border-light);color:var(--text);text-align:start;cursor:pointer;box-sizing:border-box;min-width:0}
+    .room-avatars{display:flex;flex:none;padding-inline-start:2px}
+    .room-avatar{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:900;color:#fff;border:2px solid var(--bg,#0e0a18);margin-inline-start:-9px;box-sizing:border-box;flex:none}
+    .room-avatar:first-child{margin-inline-start:0}
+    .room-avatar.av0{background:linear-gradient(135deg,#38bdf8,#2563eb)}
+    .room-avatar.av1{background:linear-gradient(135deg,#a855f7,#ec4899)}
+    .room-avatar.av2{background:linear-gradient(135deg,#34d399,#0ea5e9)}
+    .room-avatar.av3{background:linear-gradient(135deg,#f59e0b,#ef4444)}
+    .room-avatar.av4{background:linear-gradient(135deg,#818cf8,#38bdf8)}
+    .room-avatar.more{background:rgba(255,255,255,.14);color:var(--text);font-size:11.5px}
+    .room-avatar.host{box-shadow:0 0 0 2px #fbbf24}
+    .room-listeners-meta{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
+    .room-listeners-count{font-weight:800;font-size:13.5px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .room-listeners-names{font-size:11.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .room-chevron{flex:none;font-size:19px;color:var(--text-muted);line-height:1}
+    [dir="rtl"] .room-chevron{transform:scaleX(-1)}
+    .room-play-controls{display:flex;gap:10px;justify-content:center;padding:2px 0}
+    .room-play-btn{flex:1.35;min-width:0;max-width:230px;padding:16px 12px;border:0;border-radius:20px;background:linear-gradient(135deg,#38bdf8,#a855f7);color:#fff;font-weight:900;font-size:15.5px;cursor:pointer;box-shadow:0 12px 30px rgba(124,58,237,.42);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .room-play-btn:active,.room-pick-cta:active{transform:scale(.98)}
+    .room-skip-btn{flex:1;min-width:0;max-width:170px;padding:16px 10px;border-radius:20px;background:var(--surface,#1b1630);border:1px solid var(--border-light);color:var(--text);font-weight:800;font-size:14px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .room-pick-cta{display:flex;align-items:center;gap:12px;width:100%;padding:13px 16px;border:0;border-radius:20px;background:linear-gradient(135deg,#38bdf8,#a855f7);color:#fff;text-align:start;cursor:pointer;box-sizing:border-box;box-shadow:0 12px 30px rgba(56,189,248,.30);min-width:0}
+    .room-pick-cta.ghost{background:var(--surface,#1b1630);border:1px solid var(--border-light);color:var(--text);box-shadow:none}
+    .room-pick-cta-icon{flex:none;width:42px;height:42px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:20px;background:rgba(255,255,255,.22)}
+    .room-pick-cta.ghost .room-pick-cta-icon{background:linear-gradient(135deg,rgba(56,189,248,.35),rgba(168,85,247,.35))}
+    .room-pick-cta-meta{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
+    .room-pick-cta-title{font-weight:900;font-size:15.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .room-pick-cta-sub{font-size:12px;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .room-pick-cta .room-chevron{color:inherit;opacity:.85}
+    .room-queue-preview{display:flex;flex-direction:column;gap:8px;width:100%;padding:12px 14px;border-radius:20px;background:var(--surface,#1b1630);border:1px solid var(--border-light);color:var(--text);text-align:start;cursor:pointer;box-sizing:border-box;min-width:0}
+    .room-queue-preview.empty{border-style:dashed;align-items:center;text-align:center;color:var(--text-muted);font-size:13px;font-weight:700;padding:16px 14px}
+    .room-preview-head{display:flex;align-items:center;gap:8px;width:100%;min-width:0}
+    .room-preview-title{font-weight:900;font-size:13.5px;color:var(--text)}
+    .room-preview-head .room-chevron{margin-inline-start:auto}
+    .room-preview-row{display:flex;align-items:center;gap:11px;width:100%;min-width:0}
+    .room-preview-row img{width:46px;height:46px;border-radius:12px;object-fit:cover;pointer-events:none;flex:none}
+    .room-preview-row.second{opacity:.72}
+    .room-preview-row.second img,.room-preview-row.second .room-queue-cover{width:36px;height:36px;border-radius:10px}
     .room-next-label{flex:none;font-size:11px;font-weight:800;color:#7dd3fc}
+    .room-shortcuts{display:flex;gap:8px;flex-wrap:wrap}
+    .room-shortcut{flex:1;min-width:0;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:11px 8px;border-radius:16px;background:var(--surface,#1b1630);border:1px solid var(--border-light);color:var(--text);font-weight:800;font-size:12.5px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .room-shortcut .room-tab-badge{flex:none}
     .room-reactions{display:flex;justify-content:center;gap:8px;padding:12px 0 4px}
     .room-react-btn{font-size:21px;padding:7px 11px;border-radius:999px;background:var(--surface,#1b1630);border:1px solid var(--border-light);cursor:pointer}
     .room-host-controls,.room-mode-row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;padding:8px 0 2px}
@@ -11489,7 +11547,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v199';
+      var base = '/app/app.js?v=20261230v200';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -12865,7 +12923,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       favTitle: 'آهنگ‌های مورد علاقه', plTitle: 'پلی‌لیست‌ها', plPlaceholder: 'نام پلی‌لیست جدید...', plCreate: 'ساخت',
       queueTitle: 'صف پخش جاری', queueSearchPlaceholder: 'جستجو در صف پخش...', clearQueue: 'پاکسازی صف', selectAll: 'انتخاب همه', addToQueue: '+ صف', cancel: 'انصراف', save: 'ذخیره', delete: 'حذف', remove: 'حذف از صف',
       noTrack: 'آهنگی انتخاب نشده', nowPlaying: 'در حال پخش', lyrics: 'متن ترانه', rhythmGame: 'بازی ریتمیک', fav: 'علاقه‌مندی', sendTg: 'تلگرام',
-      shareSongTitle: 'اشتراک‌گذاری آهنگ', copyLink: 'کپی لینک', linkCopied: 'لینک آهنگ کپی شد', copyLinkErr: 'کپی لینک ناموفق بود', forwardTelegram: 'ارسال به...', shareCaption: 'گوش دادن در Grove Music', homeNewest: 'تازه‌ترین‌ها', homeTrending: 'ترند هفته', homeToday: 'پیشنهاد امروز', sharePrivateBlocked: 'این آهنگ خصوصی است و لینک اشتراک عمومی ندارد', continueListening: 'ادامهٔ گوش دادن', clearHistory: 'پاک کردن تاریخچهٔ پخش', historyCleared: 'تاریخچهٔ پخش پاک شد', radio: 'رادیو', radioStarted: 'رادیو شروع شد؛ آهنگ‌های مشابه در صف‌اند', radioEmpty: 'آهنگ مشابهی پیدا نشد', sleepTimer: 'تایمر خواب', sleepOff: 'خاموش', sleepEndOfTrack: 'پایان این آهنگ', sleepSet: 'تایمر خواب تنظیم شد', sleepCancelled: 'تایمر خواب لغو شد', sleepDone: 'تایمر خواب: پخش متوقف شد', minutesShort: '{n} دقیقه', recentSearches: 'جستجوهای اخیر', clearSearchHistory: 'پاک کردن جستجوها', searchSuggestions: 'پیشنهادها', playbackSpeed: 'سرعت پخش', activityTitle: 'فعالیت من', roomTitle: 'اتاق زنده', roomCreate: 'اتاق زنده بساز', roomCreateSub: 'با دوستات هم‌زمان گوش بده، لینک بفرست بیان', roomOpen: 'اتاق زندهٔ تو', roomJoinListen: 'ورود و گوش دادن', roomShare: 'اشتراک لینک', roomLeave: 'خروج', roomShareText: 'بیا تو اتاق زندهٔ Grove با هم آهنگ گوش بدیم 🎧', roomLinkCopied: 'لینک اتاق کپی شد', roomCreated: 'اتاق ساخته شد؛ لینکش رو بفرست برای دوستات', roomPresent: 'نفر حاضر', roomMembers: 'اعضا', roomQueue: 'صف آهنگ‌ها', roomQueueEmpty: 'صف خالیه', roomNoSong: 'هنوز آهنگی انتخاب نشده', roomWaitingPick: 'منتظر انتخاب آهنگ…', roomTurnOf: 'نوبت {name} است که آهنگ انتخاب کند', roomNextTurnOf: 'آهنگ بعدی را {name} انتخاب می‌کند', roomPickedBy: 'افزوده‌شده توسط {name}', roomPaused: 'پخش متوقف است', roomPickSong: 'انتخاب آهنگ', roomSearchPick: 'جستجوی آهنگ یا خواننده…', roomPass: 'رد کردن نوبت', roomPicked: 'به صف اضافه شد', roomNoResults: 'آهنگی پیدا نشد', roomModeHost: 'فقط مالک', roomModeDelegate: 'ادمین‌ها', roomModeRotation: 'چرخشی نوبتی', roomDelegateHint: 'از لیست اعضا ادمین انتخاب کن؛ هر ادمین بعد از افزودن آهنگ ۳۰ ثانیه صبر می‌کند و فقط آهنگ خودش را می‌تواند حذف کند', roomMakeDj: 'ادمین کن', roomRemoveAdmin: 'حذف ادمین', roomPickerBadge: 'نوبت اوست', roomUpcomingPickers: 'نوبت‌های بعدی', roomCooldownWait: 'تا {n} ثانیه دیگر می‌توانی آهنگ اضافه کنی', roomKick: 'اخراج', roomHostBadge: 'مالک', roomDjBadge: 'ادمین', roomYou: 'تو', roomPause: 'توقف', roomResume: 'ادامه', roomSkip: 'رد کردن آهنگ', roomLock: 'قفل اتاق', roomUnlock: 'باز کردن قفل', roomClose: 'بستن اتاق', roomGuestCap: 'سقف آهنگ رایگان امروزت تمام شد؛ برای ادامه در کانال عضو شو', roomMemberOnly: 'ساختن اتاق فقط برای عضوهای کاناله', roomClosedMsg: 'این اتاق بسته شده', roomKickedMsg: 'از این اتاق اخراج شدی', roomFullMsg: 'اتاق پره', roomLockedMsg: 'اتاق قفله و عضو جدید نمی‌گیره', roomNotFound: 'اتاق پیدا نشد؛ لینک شاید عوض شده', roomAlreadyQueued: 'این آهنگ الان توی صفه یا در حال پخشه', roomNotYourTurn: 'الان نوبت انتخاب تو نیست', roomQueueFull: 'صف پره', roomRemoveQueue: 'حذف از صف', roomSeekHint: 'نوار را بکش تا جلو یا عقب بروی', roomChat: 'گفتگو', roomChatPh: 'پیام بنویس…', roomChatSend: 'ارسال', roomChatOff: 'گفتگو برای اعضا خاموشه', roomChatOnBtn: 'گفتگو: روشن', roomChatOffBtn: 'گفتگو: خاموش', roomTabPlayer: 'پخش', roomTabQueue: 'صف', roomTabPeople: 'اعضا', roomSettings: 'تنظیمات روم', roomPickMode: 'چه کسی آهنگ انتخاب کند؟', roomChatSetting: 'گفتگوی اعضا', roomChatSettingSub: 'وقتی روشن باشد، صفحهٔ گفتگو برای همهٔ اعضا باز می‌شود', roomChatEmpty: 'هنوز پیامی نیست؛ اولین پیام را بفرست', roomNextUp: 'آهنگ بعدی', roomNowPlaying: 'در حال پخش', statsTitle: 'آمار شنیدن من (۷ روز)', statsWeekMinutes: '{n} دقیقه', statsTracks: '{n} پخش', statsTopGenre: 'سبک محبوب', statsTopArtist: 'خوانندهٔ محبوب', statsGuestNote: 'بر اساس تاریخچهٔ همین دستگاه', statsEmpty: 'هنوز آماری نیست؛ چند آهنگ گوش بده', viewArtist: 'مشاهدهٔ خواننده',
+      shareSongTitle: 'اشتراک‌گذاری آهنگ', copyLink: 'کپی لینک', linkCopied: 'لینک آهنگ کپی شد', copyLinkErr: 'کپی لینک ناموفق بود', forwardTelegram: 'ارسال به...', shareCaption: 'گوش دادن در Grove Music', homeNewest: 'تازه‌ترین‌ها', homeTrending: 'ترند هفته', homeToday: 'پیشنهاد امروز', sharePrivateBlocked: 'این آهنگ خصوصی است و لینک اشتراک عمومی ندارد', continueListening: 'ادامهٔ گوش دادن', clearHistory: 'پاک کردن تاریخچهٔ پخش', historyCleared: 'تاریخچهٔ پخش پاک شد', radio: 'رادیو', radioStarted: 'رادیو شروع شد؛ آهنگ‌های مشابه در صف‌اند', radioEmpty: 'آهنگ مشابهی پیدا نشد', sleepTimer: 'تایمر خواب', sleepOff: 'خاموش', sleepEndOfTrack: 'پایان این آهنگ', sleepSet: 'تایمر خواب تنظیم شد', sleepCancelled: 'تایمر خواب لغو شد', sleepDone: 'تایمر خواب: پخش متوقف شد', minutesShort: '{n} دقیقه', recentSearches: 'جستجوهای اخیر', clearSearchHistory: 'پاک کردن جستجوها', searchSuggestions: 'پیشنهادها', playbackSpeed: 'سرعت پخش', activityTitle: 'فعالیت من', roomTitle: 'اتاق زنده', roomCreate: 'اتاق زنده بساز', roomCreateSub: 'با دوستات هم‌زمان گوش بده، لینک بفرست بیان', roomOpen: 'اتاق زندهٔ تو', roomJoinListen: 'ورود و گوش دادن', roomShare: 'اشتراک لینک', roomLeave: 'خروج', roomShareText: 'بیا تو اتاق زندهٔ Grove با هم آهنگ گوش بدیم 🎧', roomLinkCopied: 'لینک اتاق کپی شد', roomCreated: 'اتاق ساخته شد؛ لینکش رو بفرست برای دوستات', roomPresent: 'نفر حاضر', roomMembers: 'اعضا', roomQueue: 'صف آهنگ‌ها', roomQueueEmpty: 'صف خالیه', roomNoSong: 'هنوز آهنگی انتخاب نشده', roomWaitingPick: 'منتظر انتخاب آهنگ…', roomTurnOf: 'نوبت {name} است که آهنگ انتخاب کند', roomNextTurnOf: 'آهنگ بعدی را {name} انتخاب می‌کند', roomPickedBy: 'افزوده‌شده توسط {name}', roomPaused: 'پخش متوقف است', roomPickSong: 'انتخاب آهنگ', roomSearchPick: 'جستجوی آهنگ یا خواننده…', roomPass: 'رد کردن نوبت', roomPicked: 'به صف اضافه شد', roomNoResults: 'آهنگی پیدا نشد', roomModeHost: 'فقط مالک', roomModeDelegate: 'ادمین‌ها', roomModeRotation: 'چرخشی نوبتی', roomDelegateHint: 'از لیست اعضا ادمین انتخاب کن؛ هر ادمین بعد از افزودن آهنگ ۳۰ ثانیه صبر می‌کند و فقط آهنگ خودش را می‌تواند حذف کند', roomMakeDj: 'ادمین کن', roomRemoveAdmin: 'حذف ادمین', roomPickerBadge: 'نوبت اوست', roomUpcomingPickers: 'نوبت‌های بعدی', roomCooldownWait: 'تا {n} ثانیه دیگر می‌توانی آهنگ اضافه کنی', roomKick: 'اخراج', roomHostBadge: 'مالک', roomDjBadge: 'ادمین', roomYou: 'تو', roomPause: 'توقف', roomResume: 'ادامه', roomSkip: 'رد کردن آهنگ', roomLock: 'قفل اتاق', roomUnlock: 'باز کردن قفل', roomClose: 'بستن اتاق', roomGuestCap: 'سقف آهنگ رایگان امروزت تمام شد؛ برای ادامه در کانال عضو شو', roomMemberOnly: 'ساختن اتاق فقط برای عضوهای کاناله', roomClosedMsg: 'این اتاق بسته شده', roomKickedMsg: 'از این اتاق اخراج شدی', roomFullMsg: 'اتاق پره', roomLockedMsg: 'اتاق قفله و عضو جدید نمی‌گیره', roomNotFound: 'اتاق پیدا نشد؛ لینک شاید عوض شده', roomAlreadyQueued: 'این آهنگ الان توی صفه یا در حال پخشه', roomNotYourTurn: 'الان نوبت انتخاب تو نیست', roomQueueFull: 'صف پره', roomRemoveQueue: 'حذف از صف', roomSeekHint: 'نوار را بکش تا جلو یا عقب بروی', roomChat: 'گفتگو', roomChatPh: 'پیام بنویس…', roomChatSend: 'ارسال', roomChatOff: 'گفتگو برای اعضا خاموشه', roomChatOnBtn: 'گفتگو: روشن', roomChatOffBtn: 'گفتگو: خاموش', roomTabPlayer: 'پخش', roomTabQueue: 'صف', roomTabPeople: 'اعضا', roomSettings: 'تنظیمات روم', roomPickMode: 'چه کسی آهنگ انتخاب کند؟', roomChatSetting: 'گفتگوی اعضا', roomChatSettingSub: 'وقتی روشن باشد، صفحهٔ گفتگو برای همهٔ اعضا باز می‌شود', roomChatEmpty: 'هنوز پیامی نیست؛ اولین پیام را بفرست', roomChatEnable: 'روشن کردن گفتگو', roomNextUp: 'آهنگ بعدی', roomNowPlaying: 'در حال پخش', statsTitle: 'آمار شنیدن من (۷ روز)', statsWeekMinutes: '{n} دقیقه', statsTracks: '{n} پخش', statsTopGenre: 'سبک محبوب', statsTopArtist: 'خوانندهٔ محبوب', statsGuestNote: 'بر اساس تاریخچهٔ همین دستگاه', statsEmpty: 'هنوز آماری نیست؛ چند آهنگ گوش بده', viewArtist: 'مشاهدهٔ خواننده',
       loading: 'در حال بارگذاری...', loadingLyrics: 'در حال بارگذاری متن...', lyricsNotFound: 'متن آهنگ پیدا نشد 🖤', lyricsError: 'خطا در دریافت متن ترانه', lyricsTranslateError: 'خطا در ترجمه متن ترانه', lyricsUnsynced: 'زمان‌بندی دقیق این متن در دسترس نیست؛ متن به‌صورت ثابت نمایش داده می‌شود.',
       optLyricsTranslate: 'ترجمه زیرنویس متن ترانه', lyrSkipLabel: 'ترجمه نکن', lyrTargetLabel: 'ترجمه کن به',
       langNone: 'هیچکدام (همیشه)', langFa: 'فارسی', langEn: 'انگلیسی', langRu: 'روسی', langAr: 'عربی',
@@ -12937,7 +12995,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       favTitle: 'Favorite Songs', plTitle: 'Playlists', plPlaceholder: 'New playlist name...', plCreate: 'Create',
       queueTitle: 'Current Queue', queueSearchPlaceholder: 'Search in queue...', clearQueue: 'Clear Queue', selectAll: 'Select All', addToQueue: '+ Queue', cancel: 'Cancel', save: 'Save', delete: 'Delete', remove: 'Remove Queue',
       noTrack: 'No track selected', nowPlaying: 'Now Playing', lyrics: 'Lyrics', rhythmGame: 'Rhythm Game', fav: 'Favorite', sendTg: 'Telegram',
-      shareSongTitle: 'Share Track', copyLink: 'Copy Link', linkCopied: 'Link copied', copyLinkErr: 'Could not copy link', forwardTelegram: 'Send to...', shareCaption: 'Listen on Grove Music', homeNewest: 'Newest', homeTrending: 'Trending this week', homeToday: "Today's picks", sharePrivateBlocked: 'This is a private track, so it has no public share link', continueListening: 'Continue listening', clearHistory: 'Clear listening history', historyCleared: 'Listening history cleared', radio: 'Radio', radioStarted: 'Radio on: similar tracks queued', radioEmpty: 'No similar tracks found', sleepTimer: 'Sleep timer', sleepOff: 'Off', sleepEndOfTrack: 'End of this track', sleepSet: 'Sleep timer set', sleepCancelled: 'Sleep timer cancelled', sleepDone: 'Sleep timer: playback stopped', minutesShort: '{n} min', recentSearches: 'Recent searches', clearSearchHistory: 'Clear searches', searchSuggestions: 'Suggestions', playbackSpeed: 'Playback speed', activityTitle: 'My Activity', roomTitle: 'Live Room', roomCreate: 'Create a Live Room', roomCreateSub: 'Listen together in sync — send the link', roomOpen: 'Your Live Room', roomJoinListen: 'Join & listen', roomShare: 'Share link', roomLeave: 'Leave', roomShareText: 'Join my Grove Live Room and lets listen together 🎧', roomLinkCopied: 'Room link copied', roomCreated: 'Room created — send the link to friends', roomPresent: 'here', roomMembers: 'Members', roomQueue: 'Up next', roomQueueEmpty: 'Queue is empty', roomNoSong: 'No song picked yet', roomWaitingPick: 'Waiting for a song pick…', roomTurnOf: '{name} picks the song', roomNextTurnOf: '{name} picks next', roomPickedBy: 'added by {name}', roomPaused: 'Paused', roomPickSong: 'Pick a song', roomSearchPick: 'Search song or artist…', roomPass: 'Pass turn', roomPicked: 'Added to queue', roomNoResults: 'No songs found', roomModeHost: 'Owner only', roomModeDelegate: 'Admins', roomModeRotation: 'Rotation', roomDelegateHint: 'Make members admins; each admin waits 30s after adding a song and can remove only their own songs', roomMakeDj: 'Make admin', roomRemoveAdmin: 'Remove admin', roomPickerBadge: 'Picking', roomUpcomingPickers: 'Up next to pick', roomCooldownWait: 'You can add a song in {n}s', roomKick: 'Kick', roomHostBadge: 'Owner', roomDjBadge: 'Admin', roomYou: 'you', roomPause: 'Pause', roomResume: 'Resume', roomSkip: 'Skip', roomLock: 'Lock room', roomUnlock: 'Unlock', roomClose: 'Close room', roomGuestCap: 'Your free tracks for today are used up — join the channel to keep listening', roomMemberOnly: 'Creating a room is for channel members', roomClosedMsg: 'This room is closed', roomKickedMsg: 'You were removed from this room', roomFullMsg: 'Room is full', roomLockedMsg: 'Room is locked', roomNotFound: 'Room not found — the link may have changed', roomAlreadyQueued: 'That song is already playing or queued', roomNotYourTurn: 'It is not your turn to pick', roomQueueFull: 'Queue is full', roomRemoveQueue: 'Remove from queue', roomSeekHint: 'Drag the bar to seek', roomChat: 'Chat', roomChatPh: 'Write a message…', roomChatSend: 'Send', roomChatOff: 'Chat is off for members', roomChatOnBtn: 'Chat: on', roomChatOffBtn: 'Chat: off', roomTabPlayer: 'Player', roomTabQueue: 'Queue', roomTabPeople: 'People', roomSettings: 'Room settings', roomPickMode: 'Who picks songs?', roomChatSetting: 'Member chat', roomChatSettingSub: 'When on, the chat page opens for every member', roomChatEmpty: 'No messages yet — send the first one', roomNextUp: 'Next up', roomNowPlaying: 'Now playing', statsTitle: 'My listening (7 days)', statsWeekMinutes: '{n} min', statsTracks: '{n} plays', statsTopGenre: 'Top genre', statsTopArtist: 'Top artist', statsGuestNote: 'Based on this device history', statsEmpty: 'No stats yet; play a few tracks', viewArtist: 'View artist',
+      shareSongTitle: 'Share Track', copyLink: 'Copy Link', linkCopied: 'Link copied', copyLinkErr: 'Could not copy link', forwardTelegram: 'Send to...', shareCaption: 'Listen on Grove Music', homeNewest: 'Newest', homeTrending: 'Trending this week', homeToday: "Today's picks", sharePrivateBlocked: 'This is a private track, so it has no public share link', continueListening: 'Continue listening', clearHistory: 'Clear listening history', historyCleared: 'Listening history cleared', radio: 'Radio', radioStarted: 'Radio on: similar tracks queued', radioEmpty: 'No similar tracks found', sleepTimer: 'Sleep timer', sleepOff: 'Off', sleepEndOfTrack: 'End of this track', sleepSet: 'Sleep timer set', sleepCancelled: 'Sleep timer cancelled', sleepDone: 'Sleep timer: playback stopped', minutesShort: '{n} min', recentSearches: 'Recent searches', clearSearchHistory: 'Clear searches', searchSuggestions: 'Suggestions', playbackSpeed: 'Playback speed', activityTitle: 'My Activity', roomTitle: 'Live Room', roomCreate: 'Create a Live Room', roomCreateSub: 'Listen together in sync — send the link', roomOpen: 'Your Live Room', roomJoinListen: 'Join & listen', roomShare: 'Share link', roomLeave: 'Leave', roomShareText: 'Join my Grove Live Room and lets listen together 🎧', roomLinkCopied: 'Room link copied', roomCreated: 'Room created — send the link to friends', roomPresent: 'here', roomMembers: 'Members', roomQueue: 'Up next', roomQueueEmpty: 'Queue is empty', roomNoSong: 'No song picked yet', roomWaitingPick: 'Waiting for a song pick…', roomTurnOf: '{name} picks the song', roomNextTurnOf: '{name} picks next', roomPickedBy: 'added by {name}', roomPaused: 'Paused', roomPickSong: 'Pick a song', roomSearchPick: 'Search song or artist…', roomPass: 'Pass turn', roomPicked: 'Added to queue', roomNoResults: 'No songs found', roomModeHost: 'Owner only', roomModeDelegate: 'Admins', roomModeRotation: 'Rotation', roomDelegateHint: 'Make members admins; each admin waits 30s after adding a song and can remove only their own songs', roomMakeDj: 'Make admin', roomRemoveAdmin: 'Remove admin', roomPickerBadge: 'Picking', roomUpcomingPickers: 'Up next to pick', roomCooldownWait: 'You can add a song in {n}s', roomKick: 'Kick', roomHostBadge: 'Owner', roomDjBadge: 'Admin', roomYou: 'you', roomPause: 'Pause', roomResume: 'Resume', roomSkip: 'Skip', roomLock: 'Lock room', roomUnlock: 'Unlock', roomClose: 'Close room', roomGuestCap: 'Your free tracks for today are used up — join the channel to keep listening', roomMemberOnly: 'Creating a room is for channel members', roomClosedMsg: 'This room is closed', roomKickedMsg: 'You were removed from this room', roomFullMsg: 'Room is full', roomLockedMsg: 'Room is locked', roomNotFound: 'Room not found — the link may have changed', roomAlreadyQueued: 'That song is already playing or queued', roomNotYourTurn: 'It is not your turn to pick', roomQueueFull: 'Queue is full', roomRemoveQueue: 'Remove from queue', roomSeekHint: 'Drag the bar to seek', roomChat: 'Chat', roomChatPh: 'Write a message…', roomChatSend: 'Send', roomChatOff: 'Chat is off for members', roomChatOnBtn: 'Chat: on', roomChatOffBtn: 'Chat: off', roomTabPlayer: 'Player', roomTabQueue: 'Queue', roomTabPeople: 'People', roomSettings: 'Room settings', roomPickMode: 'Who picks songs?', roomChatSetting: 'Member chat', roomChatSettingSub: 'When on, the chat page opens for every member', roomChatEmpty: 'No messages yet — send the first one', roomChatEnable: 'Turn chat on', roomNextUp: 'Next up', roomNowPlaying: 'Now playing', statsTitle: 'My listening (7 days)', statsWeekMinutes: '{n} min', statsTracks: '{n} plays', statsTopGenre: 'Top genre', statsTopArtist: 'Top artist', statsGuestNote: 'Based on this device history', statsEmpty: 'No stats yet; play a few tracks', viewArtist: 'View artist',
       loading: 'Loading...', loadingLyrics: 'Loading lyrics...', lyricsNotFound: 'Lyrics not found 🖤', lyricsError: 'Error loading lyrics', lyricsTranslateError: 'Error translating lyrics', lyricsUnsynced: 'Timing data is unavailable for this track; lyrics are shown as plain text.',
       optLyricsTranslate: 'Lyrics Subtitle Translation', lyrSkipLabel: 'Do not translate', lyrTargetLabel: 'Translate to',
       langNone: 'None (Always)', langFa: 'Persian', langEn: 'English', langRu: 'Russian', langAr: 'Arabic',
@@ -28515,7 +28573,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       room.presentCount, room.pickerName, room.mode === 'rotation' ? turnLeft : 0,
       current ? current.queueId + ':' + current.id + ':' + current.pickerName + ':' + current.duration : '',
       room.queue.map(function (q) { return q.queueId + ':' + q.id + ':' + (q.pickerIsMine ? 1 : 0) + ':' + q.pickerName; }).join(','),
-      room.members.map(function (mm) { return mm.key + (mm.present ? 1 : 0) + (mm.isHost ? 'h' : '') + (mm.isAdmin ? 'a' : '') + (mm.isPicker ? 'p' : ''); }).join(','),
+      room.members.map(function (mm) { return mm.key + ':' + mm.name + (mm.present ? 1 : 0) + (mm.isHost ? 'h' : '') + (mm.isAdmin ? 'a' : '') + (mm.isPicker ? 'p' : ''); }).join(','),
       (room.upcomingPickers || []).map(function (u) { return u.name + (u.current ? '*' : ''); }).join(','),
       room.chatEnabled ? 'chat1' : 'chat0',
       (room.chat || []).map(function (c) { return c.id; }).join(',')
@@ -28525,18 +28583,56 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var html = '';
 
     if (page === 'player') {
-      html += '<div class="room-page"><div class="room-now">' +
+      var presentMembers = room.members.filter(function (m) { return m.present; });
+      var shownMembers = presentMembers.slice(0, 5);
+      var extraMembers = presentMembers.length - shownMembers.length;
+      var modeLabel = room.mode === 'delegate' ? t('roomModeDelegate')
+        : room.mode === 'rotation' ? t('roomModeRotation') : t('roomModeHost');
+      var isPlaying = Boolean(current) && room.playbackState !== 'paused';
+      var heroState = !current ? t('roomWaitingPick')
+        : room.playbackState === 'paused' ? t('roomPaused') : t('roomNowPlaying');
+      var metaChips = '';
+      if (current && current.album) metaChips += '<span class="room-chip">💿 ' + escapeHtmlLocal(current.album) + '</span>';
+      if (current && current.genre) metaChips += '<span class="room-chip">' + escapeHtmlLocal(current.genre) + '</span>';
+      if (current && dur) metaChips += '<span class="room-chip">⏱ ' + roomFmtTime(dur) + '</span>';
+      var unreadChat = room.chatEnabled ? (room.chat || []).filter(function (c) {
+        return !c.isMe && Number(c.id) > (Number(roomState.chatSeenId) || 0);
+      }).length : 0;
+      html += '<div class="room-page room-player-page"><div class="room-now' + (isPlaying ? ' playing' : '') + '">' +
+        (cover ? '<img class="room-hero-bg" src="' + escapeHtmlLocal(cover) + '" alt="" aria-hidden="true" onerror="this.remove()">' : '') +
+        '<div class="room-hero-top"><span class="room-live-pill"><span class="room-live-dot"></span>' +
+        escapeHtmlLocal(heroState) +
+        (current ? '<span class="room-eq" aria-hidden="true"><i></i><i></i><i></i></span>' : '') + '</span>' +
+        '<span class="room-hero-chips"><span class="room-chip">' + escapeHtmlLocal(modeLabel) + '</span>' +
+        (room.locked ? '<span class="room-chip" aria-label="' + escapeHtmlLocal(t('roomLock')) + '">🔒</span>' : '') +
+        '</span></div>' +
+        '<div class="room-cover-wrap">' +
+        (cover ? '<img class="room-cover-glow" src="' + escapeHtmlLocal(cover) + '" alt="" aria-hidden="true" onerror="this.remove()">' : '') +
         '<div class="room-cover">' + (cover ? '<img src="' + escapeHtmlLocal(cover) + '" alt="" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-size="640" data-cover-id="' + escapeHtmlLocal(current ? String(current.id) : '') + '" data-cover-title="' + escapeHtmlLocal(current ? current.title : '') + '" data-cover-artist="' + escapeHtmlLocal(current ? current.artist : '') + '">' : '<span>🎵</span>') +
-        '</div>' +
+        '</div></div>' +
         '<div class="room-song-title">' + escapeHtmlLocal(current ? current.title : t('roomNoSong')) + '</div>' +
         '<div class="room-song-artist">' + escapeHtmlLocal(current ? current.artist : '') + '</div>' +
         (current && current.pickerName ? '<div class="room-queue-picker">👤 ' + escapeHtmlLocal(t('roomPickedBy', { name: current.pickerName })) + '</div>' : '') +
+        (metaChips ? '<div class="room-meta-chips">' + metaChips + '</div>' : '') +
         '<div class="room-progress' + (room.isHost && current ? '' : ' locked') + '" id="roomProgress" role="slider" aria-label="' + escapeHtmlLocal(t('roomSeekHint')) + '"><div class="room-progress-fill" style="width:' + pct + '%"><span class="room-progress-thumb"></span><span class="room-seek-bubble" id="roomSeekBubble"></span></div></div>' +
         '<div class="room-times"><span>' + roomFmtTime(expected) + '</span><span>' + (dur ? roomFmtTime(dur) : '--:--') + '</span></div>' +
         (room.isHost && current ? '<div class="room-seek-hint">↔ ' + escapeHtmlLocal(t('roomSeekHint')) + '</div>' : '') +
-        (statusLine ? '<div class="room-status">' + escapeHtmlLocal(statusLine) +
-          (room.mode === 'rotation' && room.pickerName && turnLeft ? ' · ' + turnLeft + 's' : '') + '</div>' : '') +
+        (room.mode === 'rotation' && room.pickerName && statusLine ? '<div class="room-status">' + escapeHtmlLocal(statusLine) +
+          (turnLeft ? ' · ' + turnLeft + 's' : '') + '</div>' : '') +
         '</div>';
+      // Who is listening right now -> People page.
+      html += '<button type="button" class="room-listeners" data-room-page="people">' +
+        '<span class="room-avatars">' + shownMembers.map(function (m, i) {
+          return '<span class="room-avatar av' + (i % 5) + (m.isHost ? ' host' : '') + '" title="' +
+            escapeHtmlLocal(m.name) + '">' +
+            escapeHtmlLocal((String(m.name || '?').trim().charAt(0) || '?').toUpperCase()) + '</span>';
+        }).join('') +
+        (extraMembers > 0 ? '<span class="room-avatar more">+' + extraMembers + '</span>' : '') + '</span>' +
+        '<span class="room-listeners-meta"><span class="room-listeners-count">🎧 ' +
+        room.presentCount + ' ' + escapeHtmlLocal(t('roomPresent')) + '</span>' +
+        '<span class="room-listeners-names">' +
+        escapeHtmlLocal(presentMembers.map(function (m) { return m.name; }).join(' · ')) + '</span></span>' +
+        '<span class="room-chevron" aria-hidden="true">›</span></button>';
       if (room.isHost) {
         html += '<div class="room-play-controls">' +
           '<button type="button" class="room-play-btn" data-room-act="' + (room.playbackState === 'paused' ? 'resume' : 'pause') + '">' +
@@ -28545,16 +28641,54 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           '<button type="button" class="room-skip-btn" data-room-act="skip">⏭ ' + escapeHtmlLocal(t('roomSkip')) + '</button>' +
           '</div>';
       }
+      // Pick-song CTA: the pick search itself lives on the Queue page.
+      html += '<button type="button" class="room-pick-cta' + (room.canPick ? '' : ' ghost') + '" data-room-page="queue">' +
+        '<span class="room-pick-cta-icon" aria-hidden="true">🎵</span>' +
+        '<span class="room-pick-cta-meta"><span class="room-pick-cta-title">' +
+        escapeHtmlLocal(room.canPick ? t('roomPickSong') : t('roomQueue')) + '</span>' +
+        '<span class="room-pick-cta-sub">' + escapeHtmlLocal(room.queue.length
+          ? t('roomQueue') + ' (' + room.queue.length + '/' + (room.queueMax || 30) + ')'
+          : t('roomQueueEmpty')) + '</span></span>' +
+        '<span class="room-chevron" aria-hidden="true">›</span></button>';
+      // Queue preview: next two tracks -> Queue page.
       if (room.queue.length) {
-        var nxt = room.queue[0];
-        var nc = resolveSongCoverSrc(nxt);
-        html += '<button type="button" class="room-next-card" data-room-page="queue">' +
-          (nc ? '<img src="' + escapeHtmlLocal(nc) + '" alt="" style="width:44px;height:44px;border-radius:10px;object-fit:cover;flex:none" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-id="' + escapeHtmlLocal(String(nxt.id)) + '" data-cover-title="' + escapeHtmlLocal(nxt.title) + '" data-cover-artist="' + escapeHtmlLocal(nxt.artist) + '">' : '<span class="room-queue-cover">🎵</span>') +
-          '<span class="room-queue-meta"><span class="room-next-label">' + escapeHtmlLocal(t('roomNextUp')) + '</span>' +
-          '<span class="room-queue-title">' + escapeHtmlLocal(nxt.title) + '</span>' +
-          '<span class="room-queue-artist">' + escapeHtmlLocal(nxt.artist) + '</span></span>' +
-          '<span class="room-tab-count">' + room.queue.length + '</span></button>';
+        html += '<button type="button" class="room-queue-preview" data-room-page="queue">' +
+          '<span class="room-preview-head"><span class="room-preview-title">' +
+          escapeHtmlLocal(t('roomQueue')) + '</span>' +
+          '<span class="room-tab-count">' + room.queue.length + '/' + (room.queueMax || 30) + '</span>' +
+          '<span class="room-chevron" aria-hidden="true">›</span></span>' +
+          room.queue.slice(0, 2).map(function (q, i) {
+            var qc = resolveSongCoverSrc(q);
+            return '<span class="room-preview-row' + (i ? ' second' : '') + '">' +
+              (qc ? '<img src="' + escapeHtmlLocal(qc) + '" alt="" onerror="window.__roomCoverFallback&&window.__roomCoverFallback(this)" data-cover-id="' + escapeHtmlLocal(String(q.id)) + '" data-cover-title="' + escapeHtmlLocal(q.title) + '" data-cover-artist="' + escapeHtmlLocal(q.artist) + '">' : '<span class="room-queue-cover">🎵</span>') +
+              '<span class="room-queue-meta">' +
+              (i === 0 ? '<span class="room-next-label">' + escapeHtmlLocal(t('roomNextUp')) + '</span>' : '') +
+              '<span class="room-queue-title">' + escapeHtmlLocal(q.title) + '</span>' +
+              '<span class="room-queue-artist">' + escapeHtmlLocal(q.artist) +
+              (q.pickerName ? ' · ' + escapeHtmlLocal(t('roomPickedBy', { name: q.pickerName })) : '') +
+              '</span></span></span>';
+          }).join('') + '</button>';
+      } else {
+        html += '<button type="button" class="room-queue-preview empty" data-room-page="queue">' +
+          escapeHtmlLocal(t('roomQueue')) + ' · ' + escapeHtmlLocal(t('roomQueueEmpty')) + '</button>';
       }
+      // Settings shortcuts (same role gates as the People page).
+      html += '<div class="room-shortcuts">' +
+        '<button type="button" class="room-shortcut" data-room-page="people">⚙️ ' +
+        escapeHtmlLocal(t('roomSettings')) + '</button>' +
+        (room.chatEnabled
+          ? '<button type="button" class="room-shortcut" data-room-page="chat">💬 ' +
+            escapeHtmlLocal(t('roomChat')) +
+            (unreadChat ? '<span class="room-tab-badge">' + (unreadChat > 99 ? '99+' : unreadChat) + '</span>' : '') +
+            '</button>'
+          : ((room.isHost || room.isAdmin)
+            ? '<button type="button" class="room-shortcut" data-room-chat-toggle="1">💬 ' +
+              escapeHtmlLocal(t('roomChatEnable')) + '</button>' : '')) +
+        (room.isHost
+          ? '<button type="button" class="room-shortcut" data-room-act="lock" data-locked="' +
+            (room.locked ? '0' : '1') + '">' + (room.locked ? '🔓 ' : '🔒 ') +
+            escapeHtmlLocal(room.locked ? t('roomUnlock') : t('roomLock')) + '</button>' : '') +
+        '</div>';
       html += '</div>';
     } else if (page === 'queue') {
       html += '<div class="room-page">';
