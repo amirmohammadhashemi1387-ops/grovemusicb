@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v281"';
+    const shellEtag = '"grove-shell-20261230v282"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11212,8 +11212,8 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     /* v280 attach tuning: Android keyboard animates ~300ms ease-in-out
        starting ~45ms after focus; match it on open (delay only while
        kb-open), close follows immediately with no delay. */
-    .room-view.room-chat-open{transition:padding-bottom .26s cubic-bezier(.4,0,.2,1)}
-    .room-view.room-chat-open.kb-open{transition:padding-bottom .30s cubic-bezier(.4,0,.2,1) 45ms}
+    .room-view.room-chat-open{transition:padding-bottom .25s cubic-bezier(.2,0,0,1)}
+    .room-view.room-chat-open.kb-open{transition:padding-bottom .25s cubic-bezier(.2,0,0,1)}
     @media (prefers-reduced-motion:reduce){.room-view.room-chat-open{transition:none}.room-chat-msg.msg-enter{animation:none}}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -12513,7 +12513,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v281';
+      var base = '/app/app.js?v=20261230v282';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13810,7 +13810,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // Measured kb arriving mid-animation retargeted the CSS
         // transition every frame, so the composer trailed the keyboard
         // with a long ease-out tail instead of riding attached to it.
-        if (chatFocused && prevKbPad > 0 && window.__groveKbFocusAt && Date.now() - window.__groveKbFocusAt < 350) targetKbPad = prevKbPad;
         var chatView0 = document.querySelector('.room-view.room-chat-open.open');
         var reduceMotion = false;
         try { reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (eRm) {}
