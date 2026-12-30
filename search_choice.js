@@ -344,6 +344,158 @@ export function createSearchChoice(deps) {
       await env.MY_DB.prepare('DELETE FROM settings WHERE key=?').bind(key).run();
     } catch (e) { /* cleanup only */ }
   }
+
+  // ---- Metadata/info cache (D1, NO audio file) ---------------------------
+  // Lyc 2026-12-30: most download latency is gathering information
+  // (five-source search, exact-copy discovery, enrichment), not the
+  // audio bytes. So persist only information in D1: whole search /
+  // catalog responses and per-track snapshots (ids, also_available
+  // exact copies, cover/date/genre/lyrics text). No MP3, no Telegram
+  // file_id and no user-specific exact context (sent_features /
+  // sent_duration_ms) is stored here. The displayed snapshot always
+  // wins on merge; cached info only fills gaps and adds
+  // also_available copies that pass the same strict match check, so
+  // exactness is unchanged and the backend still verifies the file.
+  const INFO_SEARCH_TTL_MS = 24 * 60 * 60 * 1000;
+  const INFO_CATALOG_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+  const INFO_TRACK_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+  let infoSchemaDb = null;
+  let infoSchemaP = null;
+  async function ensureInfoCache(env) {
+    if (!env || !env.MY_DB) return false;
+    if (infoSchemaDb === env.MY_DB && infoSchemaP) return infoSchemaP;
+    infoSchemaDb = env.MY_DB;
+    infoSchemaP = (async () => {
+      try {
+        await env.MY_DB.prepare(
+          'CREATE TABLE IF NOT EXISTS track_info_cache('
+          + 'cache_key TEXT PRIMARY KEY, info_json TEXT NOT NULL, '
+          + 'updated_at INTEGER NOT NULL, hits INTEGER DEFAULT 0)'
+        ).run();
+        return true;
+      } catch (e) { return false; }
+    })();
+    return infoSchemaP;
+  }
+  function stableInfoKey(value) {
+    if (Array.isArray(value)) return value.map(stableInfoKey);
+    if (value && typeof value === 'object') {
+      const out = {};
+      for (const k of Object.keys(value).sort()) {
+        if (value[k] === undefined) continue;
+        out[k] = stableInfoKey(value[k]);
+      }
+      return out;
+    }
+    return value;
+  }
+  function infoCacheKey(kind, value) {
+    return kind + ':' + hashKey(JSON.stringify(stableInfoKey(value)));
+  }
+  async function infoCacheGet(env, key, ttlMs) {
+    try {
+      if (!(await ensureInfoCache(env))) return null;
+      const row = await env.MY_DB.prepare(
+        'SELECT info_json, updated_at FROM track_info_cache WHERE cache_key=?'
+      ).bind(key).first();
+      if (!row || now() - Number(row.updated_at || 0) > ttlMs) return null;
+      return JSON.parse(row.info_json);
+    } catch (e) { return null; }
+  }
+  async function infoCachePut(env, key, data) {
+    try {
+      if (!(await ensureInfoCache(env))) return;
+      await env.MY_DB.prepare(
+        'INSERT INTO track_info_cache(cache_key,info_json,updated_at,hits) '
+        + 'VALUES(?,?,?,0) ON CONFLICT(cache_key) DO UPDATE SET '
+        + 'info_json=excluded.info_json, updated_at=excluded.updated_at'
+      ).bind(key, JSON.stringify(data), now()).run();
+    } catch (e) { /* cache only */ }
+  }
+  async function infoCacheDelete(env, key) {
+    try {
+      if (!(await ensureInfoCache(env))) return;
+      await env.MY_DB.prepare(
+        'DELETE FROM track_info_cache WHERE cache_key=?').bind(key).run();
+    } catch (e) { /* cache only */ }
+  }
+  const INFO_FIELDS = ['result_id', 'source', 'source_track_id', 'track_id',
+    'id', 'spotify_id', 'isrc', 'title', 'artist', 'album', 'cover_url',
+    'url', 'duration_ms', 'version_tags', 'release_date', 'year', 'genre',
+    'lyrics', 'downloadable'];
+  function slimTrackInfo(r, depth) {
+    if (!r || typeof r !== 'object' || !r.result_id) return null;
+    const out = {};
+    for (const f of INFO_FIELDS) {
+      if (r[f] !== undefined && r[f] !== null && r[f] !== '') out[f] = r[f];
+    }
+    if (!depth && Array.isArray(r.also_available)) {
+      out.also_available = r.also_available.slice(0, 5)
+        .map(c => slimTrackInfo(c, 1)).filter(Boolean);
+    }
+    return out;
+  }
+  function trackInfoKey(resultId) {
+    return infoCacheKey('track', String(resultId || ''));
+  }
+  async function rememberTrackInfo(env, results) {
+    try {
+      const rows = (Array.isArray(results) ? results : [results])
+        .slice(0, 40).map(r => slimTrackInfo(r, 0)).filter(Boolean);
+      if (!rows.length || !(await ensureInfoCache(env))) return;
+      const stmt = 'INSERT INTO track_info_cache(cache_key,info_json,updated_at,hits) '
+        + 'VALUES(?,?,?,0) ON CONFLICT(cache_key) DO UPDATE SET '
+        + 'info_json=excluded.info_json, updated_at=excluded.updated_at';
+      const prepared = rows.map(info => env.MY_DB.prepare(stmt)
+        .bind(trackInfoKey(info.result_id), JSON.stringify(info), now()));
+      if (typeof env.MY_DB.batch === 'function') {
+        await env.MY_DB.batch(prepared);
+      } else {
+        await Promise.all(prepared.map(p => p.run()));
+      }
+    } catch (e) { /* cache only */ }
+  }
+  // Merge cached info into the displayed snapshot without ever
+  // overriding what the user saw (title/artist/cover/duration/
+  // version/ISRC stay the snapshot's). Identity must match strictly;
+  // a mismatched cache row is ignored, never substituted.
+  function mergeTrackInfo(snapshot, info) {
+    if (!snapshot || !info || String(info.result_id || '')
+        !== String(snapshot.result_id || '')) return snapshot;
+    if (normTitleKey(info.title) !== normTitleKey(snapshot.title)
+        || normTitleKey(info.artist) !== normTitleKey(snapshot.artist)) {
+      return snapshot;
+    }
+    const tags = a => (Array.isArray(a) ? a.slice().sort().join(',') : '');
+    if (tags(info.version_tags) !== tags(snapshot.version_tags)) return snapshot;
+    if (snapshot.isrc && info.isrc
+        && String(snapshot.isrc) !== String(info.isrc)) return snapshot;
+    if (snapshot.duration_ms && info.duration_ms
+        && Math.abs(Number(snapshot.duration_ms)
+          - Number(info.duration_ms)) > 8000) return snapshot;
+    const out = { ...snapshot };
+    for (const f of INFO_FIELDS) {
+      if ((out[f] === undefined || out[f] === null || out[f] === '')
+          && info[f] !== undefined) out[f] = info[f];
+    }
+    const seen = new Set((out.also_available || [])
+      .map(c => String(c && c.result_id || '')));
+    const extra = (Array.isArray(info.also_available)
+      ? info.also_available : [])
+      .filter(c => c && c.result_id && !seen.has(String(c.result_id))
+        && copyMatchesSnapshot(out, c));
+    if (extra.length) {
+      out.also_available = [...(out.also_available || []), ...extra]
+        .slice(0, 5);
+    }
+    return out;
+  }
+  async function withCachedTrackInfo(env, snapshot) {
+    if (!snapshot || !snapshot.result_id) return snapshot;
+    const info = await infoCacheGet(
+      env, trackInfoKey(snapshot.result_id), INFO_TRACK_TTL_MS);
+    return info ? mergeTrackInfo(snapshot, info) : snapshot;
+  }
   // Atomic-ish compare-and-swap on the stored JSON string.
   async function settingCas(env, key, oldValue, newValue) {
     const res = await env.MY_DB.prepare(
@@ -1423,7 +1575,10 @@ export function createSearchChoice(deps) {
       if (!r0 || !r0.found || !String(r0.title || '').trim()) return null;
       const t = String(r0.title).trim(), a = String(r0.artist || '').trim();
       try {
-        const r = await backendPost(env, '/search', {
+        // backendJson = D1 metadata cache first, backend gather
+        // only on a miss. null = service failure; a successful
+        // empty results array stays a valid empty search.
+        const j = await backendJson(env, '/search', {
           query: (t + ' ' + a).trim(), title: t, artist: a,
           duration_ms: sentDurationMs || (r0.duration ? Math.round(Number(r0.duration) * 1000) : undefined),
           exact_version: m === 'exact', exact_mode: m === 'exact', fast: m === 'fast',
@@ -1434,10 +1589,7 @@ export function createSearchChoice(deps) {
           sources: ['spotify', 'ytmusic', 'soundcloud', 'deezer', 'itunes'],
           limit: m === 'exact' ? 30 : SEARCH_LIMIT
         }, 60000);
-        const j = await r.json().catch(() => null);
-        // null = service failure (network/HTTP/malformed); a
-        // successful empty results array stays a valid empty search.
-        return (r.ok && j && j.ok === true && Array.isArray(j.results)) ? j : null;
+        return (j && Array.isArray(j.results)) ? j : null;
       } catch (e) { return null; }
     };
     const searchT0 = Date.now();
@@ -1748,6 +1900,9 @@ export function createSearchChoice(deps) {
       return { ok: false, error };
     };
     if (!snapshot || !snapshot.result_id) return { ok: false, error: 'dl_unavailable' };
+    // Fill information gaps (exact copies, genre/date/lyrics) from
+    // the D1 metadata cache; displayed identity never changes.
+    snapshot = await withCachedTrackInfo(env, snapshot);
     const duration = Number(snapshot.duration_ms) > 0
       ? Math.round(Number(snapshot.duration_ms) / 1000) : undefined;
     // v6: older caches could serve a remix also_available file (same cover)
@@ -1853,6 +2008,8 @@ export function createSearchChoice(deps) {
         ]);
       }
       if (urlResp && urlResp.status === 409) {
+        // Stale cached info must not pin a no-exact verdict.
+        await infoCacheDelete(env, trackInfoKey(snapshot.result_id));
         logStage('download_backend', backendT0, 'ok=0');
         await statusP;
         return fail('dl_no_exact');
@@ -1879,6 +2036,7 @@ export function createSearchChoice(deps) {
         return fail('dl_no_service');
       }
       if (resp.status === 409) {
+        await infoCacheDelete(env, trackInfoKey(snapshot.result_id));
         logStage('download_backend', backendT0, 'ok=0');
         await statusP;
         return fail('dl_no_exact');
@@ -2007,6 +2165,8 @@ export function createSearchChoice(deps) {
         Promise.all(cacheKeys.map(k => settingSet(env, k,
           JSON.stringify({ file_id: fileId, lyrics: lyricsEmbedded,
             ts: Date.now() })).catch(() => {}))),
+        // Information only: this snapshot verified downloadable.
+        rememberTrackInfo(env, [snapshot]),
         o.onFileId
           ? Promise.resolve().then(() => o.onFileId(fileId)).catch(() => {})
           : Promise.resolve(),
@@ -2585,14 +2745,18 @@ export function createSearchChoice(deps) {
     }
     const statusP = tgApi('sendMessage',
       { chat_id: chatId, text: L.zip_preparing }, env).catch(() => {});
-    // Essential snapshot fields only (request body stays small).
-    const snapshots = tracks.map(t => ({
+    // Essential snapshot fields only (request body stays small),
+    // information gaps filled from the D1 metadata cache first.
+    const enriched = await Promise.all(
+      tracks.map(t => withCachedTrackInfo(env, t)));
+    const snapshots = enriched.map(t => ({
       result_id: t.result_id, source: t.source,
       source_track_id: t.source_track_id, title: t.title,
       artist: t.artist, album: t.album, genre: t.genre,
       year: t.year, release_date: t.release_date,
       duration_ms: t.duration_ms, cover_url: t.cover_url,
-      url: t.url, version_tags: t.version_tags,
+      url: t.url, version_tags: t.version_tags, isrc: t.isrc,
+      lyrics: t.lyrics,
       also_available: (t.also_available || []).slice(0, 3)
     }));
     let resp;
@@ -2817,6 +2981,40 @@ export function createSearchChoice(deps) {
   }
 
   async function backendJson(env, path, payload, timeoutMs) {
+    // D1 metadata cache: a repeated search/catalog request returns
+    // the stored information immediately instead of re-gathering it
+    // from five sources on a backend. Only clean, non-empty
+    // responses are stored; errors/empty results never pin.
+    const cacheable = path === '/search' || path.endsWith('-tracks')
+      || path.startsWith('/search-');
+    let infoKey = null;
+    if (cacheable) {
+      const normPayload = { ...payload };
+      for (const f of ['query', 'title', 'artist']) {
+        if (typeof normPayload[f] === 'string') {
+          normPayload[f] = normPayload[f].trim().toLowerCase()
+            .replace(/\s+/g, ' ');
+        }
+      }
+      if (Array.isArray(normPayload.sources)) {
+        normPayload.sources = [...normPayload.sources].sort();
+      }
+      infoKey = infoCacheKey('search', { path, payload: normPayload });
+      const hitT0 = Date.now();
+      const cached = await infoCacheGet(env, infoKey,
+        path.endsWith('-tracks') ? INFO_CATALOG_TTL_MS
+          : INFO_SEARCH_TTL_MS);
+      if (cached && cached.ok === true
+          && Array.isArray(cached.results) && cached.results.length) {
+        logStage('info_cache', hitT0, 'hit=1 path=' + path);
+        if (path === '/search') warmBackends(env);
+        if (path === '/search' || path.endsWith('-tracks')) {
+          prefetchPopular(env, cached.results);
+        }
+        return cached;
+      }
+      logStage('info_cache', hitT0, 'hit=0 path=' + path);
+    }
     let r = await backendPost(env, path, payload, timeoutMs || 60000);
     if (path === '/search' && r.ok) warmBackends(env);
     let data = await r.json().catch(() => null);
@@ -2834,6 +3032,20 @@ export function createSearchChoice(deps) {
       prefetchPopular(env, data.results);
     }
     if (!r.ok || !data || data.ok !== true) return null;
+    if (infoKey && Array.isArray(data.results) && data.results.length
+        && !(data.source_errors
+          && Object.keys(data.source_errors).length)) {
+      // Store information only (response + per-track snapshots);
+      // awaited D1 writes are milliseconds next to the seconds a
+      // fresh five-source gather costs, and guarantee the cache is
+      // actually persisted before this isolate can be recycled.
+      await Promise.all([
+        infoCachePut(env, infoKey, data),
+        (path === '/search' || path.endsWith('-tracks'))
+          ? rememberTrackInfo(env, data.results)
+          : Promise.resolve()
+      ]);
+    }
     return data;
   }
 
