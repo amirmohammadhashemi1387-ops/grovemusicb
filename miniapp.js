@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v315"';
+    const shellEtag = '"grove-shell-20261231v316"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -12611,7 +12611,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v315';
+      var base = '/app/app.js?v=20261231v316';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13931,7 +13931,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             window.__groveKbPadVisual = commitPad;
           }
         };
-        var startKbWaapi = function (fromTotal, toTotal, dur, delay, elapsed) {
+        var startKbWaapi = function (fromTotal, toTotal, dur, delay, elapsed, s0) {
           var page = kbPageEl();
           if (!page || typeof page.animate !== 'function') { cancelKbWaapi(null); return false; }
           var fromPad = kbPadRaw(fromTotal);
@@ -13939,11 +13939,26 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           var toPad = toTotal <= 0 ? 0 : Math.max(0, kbPadRaw(toTotal));
           var old = window.__groveKbWaapi;
           var anim;
+          // v316: sampled keyframes of the blended curve (see kbCurveY)
+          // instead of one cubic-bezier. The blend starts gentler and
+          // lands softer than the raw Android curve, and the s0 term
+          // carries the composer's current velocity into a reversal,
+          // so rapid open/close no longer stops dead then restarts.
+          var kbFrames = [];
+          for (var kfi = 0; kfi <= 16; kfi++) {
+            var kpr = kfi / 16;
+            var kTot = fromTotal + (toTotal - fromTotal) * kbCurveY(kpr, s0 || 0);
+            // Linear pad mapping (endpoints exact) so a velocity dip
+            // below zero total still shows as a few px of continued
+            // travel instead of clamping flat.
+            var kPad = fromPad + (kTot - fromTotal) + (toPad - fromPad - (toTotal - fromTotal)) * kpr;
+            if (kPad < -4) kPad = -4;
+            if (kfi === 0) kPad = fromPad;
+            if (kfi === 16) kPad = toPad;
+            kbFrames.push({ transform: kbTransformFor(kPad) || 'translate3d(0,0,0)', offset: kpr });
+          }
           try {
-            anim = page.animate([
-              { transform: kbTransformFor(fromPad) || 'translate3d(0,0,0)' },
-              { transform: kbTransformFor(toPad) || 'translate3d(0,0,0)' }
-            ], { duration: dur, delay: delay || 0, easing: 'cubic-bezier(.2,0,0,1)', fill: 'both' });
+            anim = page.animate(kbFrames, { duration: dur, delay: delay || 0, easing: 'linear', fill: 'both' });
           } catch (eWa) { cancelKbWaapi(null); return false; }
           // Phase-preserved retarget (native resize mid-flight):
           // same curve, same clock, keyframes recomputed against
@@ -14004,9 +14019,33 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           for (var bi = 0; bi < 14; bi++) { tt = (lo + hi) / 2; var bx = 3 * (1 - tt) * (1 - tt) * tt * 0.2 + tt * tt * tt; if (bx < pr) lo = tt; else hi = tt; }
           return 3 * (1 - tt) * tt * tt + tt * tt * tt;
         };
+        // v316 curve: Android IME bezier softened with smootherstep.
+        // Same arrival time, but lower peak velocity, gentler first
+        // frames (composer no longer races ahead of the keyboard)
+        // and a softer landing. s0 is the normalized initial slope
+        // carried over from the previous animation: on a reversal it
+        // is negative, so the composer keeps travelling a few px in
+        // its old direction and curves back -- velocity stays
+        // continuous instead of stopping dead and restarting.
+        var kbCurveY = function (pr, s0) {
+          if (pr <= 0) return 0;
+          if (pr >= 1) return 1;
+          var smooth = pr * pr * pr * (pr * (pr * 6 - 15) + 10);
+          var y = 0.75 * kbBezierY(pr) + 0.25 * smooth;
+          if (s0) y += s0 * pr * (1 - pr) * (1 - pr);
+          return y;
+        };
+        var kbCurveVel = function (a, at) {
+          if (!a || !a.dur) return 0;
+          var pr = (at - a.start - a.delay) / a.dur;
+          if (pr <= 0 || pr >= 1) return 0;
+          var e = 0.01;
+          var dy = (kbCurveY(Math.min(1, pr + e), a.s0 || 0) - kbCurveY(Math.max(0, pr - e), a.s0 || 0)) / (Math.min(1, pr + e) - Math.max(0, pr - e));
+          return (a.to - a.from) * dy / a.dur;
+        };
         var kbAnimPos = function (a, at) {
           if (!a) return curTotal;
-          return a.from + (a.to - a.from) * kbBezierY((at - a.start - a.delay) / a.dur);
+          return a.from + (a.to - a.from) * kbCurveY((at - a.start - a.delay) / a.dur, a.s0 || 0);
         };
         var kbSampleCurrent = function () {
           if (window.__groveKbAnim) { curTotal = kbAnimPos(window.__groveKbAnim, nowKbAnim); window.__groveKbTotal = curTotal; }
@@ -14026,8 +14065,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           // clock at sync time left the composer behind the IME for
           // that whole lag. WAAPI gets the elapsed offset instead.
           var origin = (to > 24 && fromTotal < 2 && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt < 200) ? window.__groveKbFocusAt : nowKbAnim;
-          window.__groveKbAnim = { start: origin, from: fromTotal, to: to, dur: dur, delay: delay || 0 }; window.__groveKbState = to > 24 ? 'opening' : 'closing';
-          startKbWaapi(fromTotal, to, dur, delay || 0, nowKbAnim - origin);
+          // v316: carry current velocity into the new animation.
+          var kbS0 = 0;
+          if (prevAnim && Math.abs(to - fromTotal) > 2) {
+            kbS0 = kbCurveVel(prevAnim, nowKbAnim) * dur / (to - fromTotal);
+            if (kbS0 > 1.2) kbS0 = 1.2;
+            if (kbS0 < -1.2) kbS0 = -1.2;
+            if (Math.abs(kbS0) < 0.05) kbS0 = 0;
+          }
+          window.__groveKbAnim = { start: origin, from: fromTotal, to: to, dur: dur, delay: delay || 0, s0: kbS0 }; window.__groveKbState = to > 24 ? 'opening' : 'closing';
+          startKbWaapi(fromTotal, to, dur, delay || 0, nowKbAnim - origin, kbS0);
         };
         // v306 ROOT FIX: v304 treated TG viewportStable as "IME
         // settled" and accelerated the composer (learned duration +
@@ -14042,19 +14089,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // back gesture, blur otherwise) and falls 200ms (unsync IME
         // duration); with the frozen room the native expand no
         // longer snaps it (see expand guard above).
-        // v314: same total open travel as v312 (315ms), but movement starts
-        // 15ms earlier and eases over 15ms longer -- less initial lag behind
-        // the IME and a softer landing, without arriving ahead of it.
-        var kbOpenDelay = 50;
-        var kbOpenDur = 265;
+        // v316: 30+285ms with the blended curve -- same arrival as
+        // v314, but movement starts earlier and gentler, peak
+        // velocity ~23% lower, landing softer: glued, not racing.
+        var kbOpenDelay = 30;
+        var kbOpenDur = 285;
         var kbStableShrunk = !!(tgStable > 300 && baseline - tgStable > 100);
         var kbEasedNow = function (a) { return kbAnimPos(a, nowKbAnim); };
-        if (window.__groveKbExpandFall) { window.__groveKbExpandFall = false; if (!(window.__groveKbAnim && window.__groveKbAnim.to === 0)) startKbAnim(0, 230, 0); }
+        if (window.__groveKbExpandFall) { window.__groveKbExpandFall = false; if (!(window.__groveKbAnim && window.__groveKbAnim.to === 0)) startKbAnim(0, 215, 0); }
         if (curTotal > 24 && tgStable >= baseline - 2 && layoutShrink > 24 && !(window.__groveKbAnim && window.__groveKbAnim.to === 0) && (chatFocused || wasKbFocused) && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 500)) {
           if (window.__groveKbAnim) { curTotal = kbEasedNow(window.__groveKbAnim); window.__groveKbTotal = curTotal; }
           window.__groveKbClosedAt = nowKbAnim;
           window.__groveKbBlurAt = nowKbAnim;
-          startKbAnim(0, 250, 0);
+          startKbAnim(0, 230, 0);
         }
         if (chatFocused && !wasKbFocused && !kbJustClosed && !window.__groveKbAnim) startKbAnim(kb > 24 ? kb : estKb, kbOpenDur, kbOpenDelay);
         else if (!chatFocused && wasKbFocused && !(window.__groveKbAnim && window.__groveKbAnim.to === 0)) {
@@ -14071,7 +14118,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           // room the fall is visible, so start it on blur itself and
           // ride the IME down; the later expand must not restart it.
           window.__groveKbHold = false;
-          startKbAnim(0, 250, 0);
+          startKbAnim(0, 230, 0);
         }
         else if (chatFocused && !window.__groveKbAnim && curTotal === 0 && !kbJustClosed) startKbAnim(estKb, kbOpenDur, kbOpenDelay);
         if (window.__groveKbAnim) {
@@ -14080,7 +14127,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           if (nowKbAnim >= a.start + a.delay + a.dur) window.__groveKbAnim = null;
           window.__groveKbTotal = curTotal;
         } else if (chatFocused && !kbJustClosed && kb > 24 && Math.abs(kb - curTotal) > 2 && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt > 400) {
-          startKbAnim(kb, 180, 0);
+          startKbAnim(kb, 200, 0);
           curTotal = window.__groveKbTotal || curTotal;
         } else if (!chatFocused && curTotal !== 0 && !window.__groveKbAnim && !window.__groveKbHold) {
           curTotal = 0; window.__groveKbTotal = 0;
@@ -14095,7 +14142,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (!kbFrozen && window.__groveKbWaapi && Math.abs(layoutShrink - window.__groveKbWaapi.shrink) > 24) {
           var wa = window.__groveKbAnim;
           if (wa && nowKbAnim - wa.start < wa.delay + wa.dur) {
-            startKbWaapi(wa.from, wa.to, wa.dur, wa.delay, nowKbAnim - wa.start);
+            startKbWaapi(wa.from, wa.to, wa.dur, wa.delay, nowKbAnim - wa.start, wa.s0 || 0);
           } else {
             cancelKbWaapi(curTotal <= 0 ? 0 : Math.max(0, kbPadRaw(curTotal)));
           }
