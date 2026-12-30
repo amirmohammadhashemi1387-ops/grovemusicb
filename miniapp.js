@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v264"';
+    const shellEtag = '"grove-shell-20261230v265"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11086,6 +11086,10 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     /* v264 chat bubbles/composer never squash when keyboard shrinks list. */
     .room-chat-msg{flex:none}
     .room-chat-composer{flex:none}
+    /* v265 opaque full-height room: chat column shrinks above keyboard
+       via bottom padding, but room background always covers full screen
+       so home never shows underneath during keyboard move. */
+    .room-view.room-chat-open{height:100dvh;max-height:100dvh;bottom:0;padding-bottom:var(--grove-kb,0px);background:var(--bg,#0e0a18);box-shadow:0 40dvh 0 40dvh var(--bg,#0e0a18)}
     .lyrics-line-sub.sub-enter{animation:lyricSubReveal .5s cubic-bezier(.22,1,.36,1)}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -12385,7 +12389,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v264';
+      var base = '/app/app.js?v=20261230v265';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13700,21 +13704,34 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             }
           }
         };
-        if (!chatView0 || reduceMotion || !prevVvh || !kbFallback || Math.abs(targetVvh - prevVvh) < 24) {
+        // v265 clean keyboard motion: exponential smoothing (tau 55ms)
+        // toward the latest target, retargeted continuously by native
+        // resize events. No restart-per-event lag, no snap, no squash;
+        // room background is full-height opaque so nothing shows below.
+        window.__groveKbGoal = { kb: targetKb, vvh: targetVvh };
+        if (!chatView0 || reduceMotion || !prevVvh || Math.abs(targetVvh - prevVvh) < 4) {
           if (window.__groveKbAnim) { cancelAnimationFrame(window.__groveKbAnim); window.__groveKbAnim = 0; }
-          window.__groveKbTarget = targetVvh;
+          window.__groveKbCur = { kb: targetKb, vvh: targetVvh };
           applyKbFrame(targetKb, targetVvh);
-        } else if (window.__groveKbTarget !== targetVvh) {
-          window.__groveKbTarget = targetVvh;
-          if (window.__groveKbAnim) cancelAnimationFrame(window.__groveKbAnim);
-          var fromKb = prevKb, fromVvh = prevVvh, animStart = 0;
+        } else if (!window.__groveKbAnim) {
+          if (!window.__groveKbCur) window.__groveKbCur = { kb: prevKb, vvh: prevVvh };
+          var lastTs = 0;
           var stepKb = function (ts) {
-            if (!animStart) animStart = ts;
-            var t = Math.min(1, (ts - animStart) / 220);
-            var e = 1 - Math.pow(1 - t, 3);
-            applyKbFrame(fromKb + (targetKb - fromKb) * e, fromVvh + (targetVvh - fromVvh) * e);
-            if (t < 1 && window.__groveKbTarget === targetVvh) window.__groveKbAnim = requestAnimationFrame(stepKb);
-            else { window.__groveKbAnim = 0; applyKbFrame(targetKb, targetVvh); }
+            var goal = window.__groveKbGoal, cur = window.__groveKbCur;
+            if (!goal || !cur) { window.__groveKbAnim = 0; return; }
+            var dt = lastTs ? Math.min(50, ts - lastTs) : 16;
+            lastTs = ts;
+            var f = 1 - Math.exp(-dt / 55);
+            cur.kb += (goal.kb - cur.kb) * f;
+            cur.vvh += (goal.vvh - cur.vvh) * f;
+            if (Math.abs(goal.vvh - cur.vvh) < 0.6 && Math.abs(goal.kb - cur.kb) < 0.6) {
+              cur.kb = goal.kb; cur.vvh = goal.vvh;
+              window.__groveKbAnim = 0;
+              applyKbFrame(cur.kb, cur.vvh);
+              return;
+            }
+            applyKbFrame(cur.kb, cur.vvh);
+            window.__groveKbAnim = requestAnimationFrame(stepKb);
           };
           window.__groveKbAnim = requestAnimationFrame(stepKb);
         }
