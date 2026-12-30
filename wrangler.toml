@@ -20,7 +20,7 @@ tag = "v1"
 new_sqlite_classes = ["GroveJobDO"]
 
 [triggers]
-crons = ["* * * * *"]
+crons = ["* * * * *", "17 3 * * *"]
 
 [observability]
 enabled = true

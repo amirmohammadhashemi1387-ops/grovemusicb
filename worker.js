@@ -8118,6 +8118,17 @@ export const groveMusicWorker = {
       console.error('scheduled channel button update error:', e);
     }
 
+    // Daily metadata ingestion (popular/new track information only,
+    // no audio): runs only on its dedicated daily cron trigger; the
+    // function itself also guards once-per-day in D1.
+    if (event && event.cron === '17 3 * * *') {
+      try {
+        await searchChoice.ingestDailyMetadata(env);
+      } catch (e) {
+        console.error('scheduled metadata ingestion error:', e);
+      }
+    }
+
     // Opt-in Daily Mix notifications (strictly opt-in via user_preferences.daily_mix_notify = 1)
     try {
       await dispatchOptInDailyMixNotifications(env);

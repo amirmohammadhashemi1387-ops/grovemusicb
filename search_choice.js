@@ -2980,7 +2980,8 @@ export function createSearchChoice(deps) {
     }
   }
 
-  async function backendJson(env, path, payload, timeoutMs) {
+  async function backendJson(env, path, payload, timeoutMs, opts) {
+    const bopts = opts || {};
     // D1 metadata cache: a repeated search/catalog request returns
     // the stored information immediately instead of re-gathering it
     // from five sources on a backend. Only clean, non-empty
@@ -3001,14 +3002,15 @@ export function createSearchChoice(deps) {
       }
       infoKey = infoCacheKey('search', { path, payload: normPayload });
       const hitT0 = Date.now();
-      const cached = await infoCacheGet(env, infoKey,
+      const cached = bopts.force ? null : await infoCacheGet(env, infoKey,
         path.endsWith('-tracks') ? INFO_CATALOG_TTL_MS
           : INFO_SEARCH_TTL_MS);
       if (cached && cached.ok === true
           && Array.isArray(cached.results) && cached.results.length) {
         logStage('info_cache', hitT0, 'hit=1 path=' + path);
-        if (path === '/search') warmBackends(env);
-        if (path === '/search' || path.endsWith('-tracks')) {
+        if (path === '/search' && !bopts.noPrefetch) warmBackends(env);
+        if (!bopts.noPrefetch
+            && (path === '/search' || path.endsWith('-tracks'))) {
           prefetchPopular(env, cached.results);
         }
         return cached;
@@ -3016,7 +3018,8 @@ export function createSearchChoice(deps) {
       logStage('info_cache', hitT0, 'hit=0 path=' + path);
     }
     let r = await backendPost(env, path, payload, timeoutMs || 60000);
-    if (path === '/search' && r.ok) warmBackends(env);
+    if (path === '/search' && r.ok && !bopts.noPrefetch) warmBackends(env);
+    if (bopts.onStatus) { try { bopts.onStatus(r.status); } catch (e) {} }
     let data = await r.json().catch(() => null);
     if (r.ok && !data) {
       // Live 2026-12-30: Instabox proxy intermittently returns 200
@@ -3027,7 +3030,7 @@ export function createSearchChoice(deps) {
       r = await backendPost(env, path, payload, timeoutMs || 60000);
       data = await r.json().catch(() => null);
     }
-    if (r.ok && data && Array.isArray(data.results)
+    if (!bopts.noPrefetch && r.ok && data && Array.isArray(data.results)
         && (path === '/search' || path.endsWith('-tracks'))) {
       prefetchPopular(env, data.results);
     }
@@ -3723,5 +3726,99 @@ export function createSearchChoice(deps) {
     return true;
   }
 
-  return { maybeInterceptMedia, maybeInterceptText, maybePromptSearch, handleCallback, handleInlineQuery, handleChosenInlineResult, flagEnabled };
+  // ---- Daily metadata ingestion (popular/new, NO audio) ------------------
+  // Once a day (dedicated cron trigger in wrangler.toml) gather
+  // information for a rotating slice of popular/new queries into the
+  // D1 metadata cache, so likely searches/downloads skip gathering.
+  // Bounded far below free quotas (checked 2026-12-30, Cloudflare
+  // docs: D1 Free = 5M rows read/day, 100k rows written/day, 5GB):
+  // default 6 backend searches/day (hard clamp 12), 20 results each
+  // => at most ~126 D1 rows written/day (~0.13% of the write quota)
+  // plus a handful of guard/stat rows. No prefetch, no download, no
+  // audio bytes. Stops immediately on HTTP 429 and after 3 failures.
+  // GROVE_INGEST=0 disables; GROVE_INGEST_MAX_QUERIES overrides (<=12).
+  const INGEST_QUERIES = [
+    'top songs 2026', 'new music releases 2026', 'Billie Eilish',
+    'The Weeknd', 'Taylor Swift', 'Dua Lipa', 'Adele', 'Ed Sheeran',
+    'Eminem', 'Imagine Dragons', 'Coldplay', 'Bruno Mars',
+    'Ariana Grande', 'Justin Bieber', 'Shakira', 'BTS', 'BLACKPINK',
+    'Tame Impala', 'Arctic Monkeys', 'Lana Del Rey', 'Shadmehr Aghili',
+    'Mohsen Yeganeh', 'Alireza Talischi', 'Ebi', 'Googoosh', 'Hayedeh',
+    'Sirvan Khosravi', 'Reza Bahram', 'Mohsen Chavoshi', 'Behnam Bani',
+    'top Persian songs', 'new Persian songs', 'pop hits 2026',
+    'rap hits 2026', 'viral songs 2026', 'trending songs'
+  ];
+  async function ingestDailyMetadata(env) {
+    const ingestT0 = Date.now();
+    const stats = { day: null, queries: 0, results: 0, failures: 0,
+      skipped: null };
+    try {
+      if (!env || !env.MY_DB) { stats.skipped = 'no_db'; return stats; }
+      if (String(env.GROVE_INGEST || '1') === '0') {
+        stats.skipped = 'disabled'; return stats;
+      }
+      const day = new Date(now()).toISOString().slice(0, 10);
+      stats.day = day;
+      const guardKey = 'sc_ingest_day_' + day;
+      if (await settingGet(env, guardKey).catch(() => null)) {
+        stats.skipped = 'already_ran'; return stats;
+      }
+      // Atomic claim: only one isolate/cron tick runs today's batch.
+      const claim = await env.MY_DB.prepare(
+        'INSERT INTO settings(key,value) VALUES(?,?) '
+        + 'ON CONFLICT(key) DO NOTHING'
+      ).bind(guardKey, String(now())).run();
+      if (!claim || !claim.meta || Number(claim.meta.changes || 0) < 1) {
+        stats.skipped = 'claimed_elsewhere'; return stats;
+      }
+      const maxQ = Math.max(0, Math.min(12,
+        parseInt(env.GROVE_INGEST_MAX_QUERIES || '6', 10) || 6));
+      const dayNumber = Math.floor(now() / 86400000);
+      const start = maxQ
+        ? (dayNumber * maxQ) % INGEST_QUERIES.length : 0;
+      let consecutiveFailures = 0;
+      for (let i = 0; i < maxQ; i++) {
+        const query = INGEST_QUERIES[(start + i) % INGEST_QUERIES.length];
+        let status = 0;
+        const data = await backendJson(env, '/search', {
+          query,
+          sources: ['spotify', 'ytmusic', 'soundcloud', 'deezer', 'itunes'],
+          limit: 20, fast: true
+        }, 30000, { force: true, noPrefetch: true,
+          onStatus: s => { status = s; } }).catch(() => null);
+        stats.queries++;
+        if (status === 429) { stats.failures++; break; }
+        if (data && Array.isArray(data.results) && data.results.length) {
+          stats.results += data.results.length;
+          consecutiveFailures = 0;
+        } else {
+          stats.failures++;
+          if (++consecutiveFailures >= 3) break;
+        }
+      }
+      // Bounded cleanup so stored information cannot grow forever:
+      // drop rows older than the 30-day track TTL, max 500/day.
+      try {
+        if (await ensureInfoCache(env)) {
+          await env.MY_DB.prepare(
+            'DELETE FROM track_info_cache WHERE cache_key IN '
+            + '(SELECT cache_key FROM track_info_cache '
+            + 'WHERE updated_at < ? ORDER BY updated_at ASC LIMIT 500)'
+          ).bind(now() - INFO_TRACK_TTL_MS - 86400000).run();
+        }
+      } catch (e) { /* cleanup only */ }
+      await settingSet(env, 'sc_ingest_last', JSON.stringify({
+        ...stats, at: now()
+      })).catch(() => {});
+      logStage('ingest_daily', ingestT0,
+        'queries=' + stats.queries + ' results=' + stats.results
+        + ' failures=' + stats.failures);
+      return stats;
+    } catch (e) {
+      stats.skipped = 'error';
+      return stats;
+    }
+  }
+
+  return { maybeInterceptMedia, maybeInterceptText, maybePromptSearch, handleCallback, handleInlineQuery, handleChosenInlineResult, flagEnabled, ingestDailyMetadata };
 }
