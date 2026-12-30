@@ -2296,6 +2296,8 @@ function cleanTranslatedLineArtifact(s) {
   str = str.replace(/^(?:ترجمه\s*:?)\s*/gi, '');
   return str
     .replace(/^(?:\[?\d+\]?\s*\|\|\|\s*|\[\s*#\d+\s*\]\s*|【\s*\d+\s*】\s*)/, '')
+    .replace(/^[.\-–—:：]?\s*[\d۰-۹٠-٩]{1,3}\s*[.)\-–—:：]\s*/, '')
+    .replace(/^\.\s*[\d۰-۹٠-٩]{1,3}\s*/, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
@@ -4389,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v260"';
+    const shellEtag = '"grove-shell-20261230v261"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12354,7 +12356,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v260';
+      var base = '/app/app.js?v=20261230v261';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -21777,7 +21779,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     var domChanged = Boolean(oldBadge) || Boolean(badgeText && (isLoading || hasAny));
     lyricsContentEl.querySelectorAll('button.lyrics-line').forEach(function (btnEl, idx) {
-      var trText = trList[idx] ? String(trList[idx]).trim().replace(/^[\s\)\]\}）］｝﴾]+/, '').trim() : '';
+      var trText = trList[idx] ? String(trList[idx]).trim().replace(/^[\s\)\]\}）］｝﴾]+/, '').replace(/^[.\-–—:：]?\s*[\d۰-۹٠-٩]{1,3}\s*[.)\-–—:：]\s*/, '').replace(/^\.\s*[\d۰-۹٠-٩]{1,3}\s*/, '').trim() : '';
       if ((state.lyricsTargetLang || 'fa') === 'fa') {
         trText = trText.replace(/[()（）［］\[\]{}｛｝﴾﴿]/g, '').replace(/\s{2,}/g, ' ').trim();
       }
