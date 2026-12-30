@@ -299,6 +299,7 @@ async function ensureMiniAppSchemaInner(env) {
     ]));
 
     columnJobs.push(ensureTableColumns(env.MY_DB, 'rooms', [
+      ['creator_id', "TEXT NOT NULL DEFAULT ''"],
       ['chat_enabled', 'INTEGER NOT NULL DEFAULT 0'],
       ['pick_queue_id', 'INTEGER NOT NULL DEFAULT 0'],
       ['deleted', 'INTEGER NOT NULL DEFAULT 0']
@@ -314,6 +315,16 @@ async function ensureMiniAppSchemaInner(env) {
     ]));
 
     await Promise.all(columnJobs);
+
+    // Ownership is the creator, immutable. host_id is only the acting
+    // host and transfers when the creator is away; that transfer used to
+    // make a joiner look like the room's creator in My Rooms. Backfill
+    // creator_id from the earliest member (the creator joins first).
+    try {
+      await env.MY_DB.prepare(
+        "UPDATE rooms SET creator_id=COALESCE((SELECT user_id FROM room_members WHERE room_id=rooms.id ORDER BY join_seq ASC, joined_at ASC LIMIT 1), host_id) WHERE creator_id IS NULL OR creator_id=''"
+      ).run();
+    } catch (e) { console.warn('creator_id backfill notice:', e && e.message ? e.message : e); }
 
     // 3. Create indexes inside try/catch so existing or duplicate indexes never abort startup
     const indexes = [
@@ -3454,15 +3465,16 @@ function roomCurrentPosition(room, now) {
   if (!started || now <= started) return base;
   return base + (now - started) / 1000;
 }
+function roomCreatorId(room) { return String((room && (room.creator_id || room.host_id)) || ''); }
 async function roomSave(env, room) {
   room.updated_at = Date.now();
   await env.MY_DB.prepare(
-    'UPDATE rooms SET host_id=?, token_hash=?, name=?, mode=?, delegate_id=?, locked=?, closed=?, ' +
+    'UPDATE rooms SET host_id=?, creator_id=?, token_hash=?, name=?, mode=?, delegate_id=?, locked=?, closed=?, ' +
     'current_queue_id=?, current_song_id=?, playback_state=?, base_position=?, started_at=?, version=?, ' +
     'queue_version=?, members_version=?, last_picker_id=?, pick_user_id=?, pick_deadline=?, ' +
     'last_activity_at=?, updated_at=?, chat_enabled=?, pick_queue_id=?, deleted=? WHERE id=?'
   ).bind(
-    room.host_id, room.token_hash, room.name, room.mode, room.delegate_id || '', room.locked ? 1 : 0,
+    room.host_id, roomCreatorId(room), room.token_hash, room.name, room.mode, room.delegate_id || '', room.locked ? 1 : 0,
     room.closed ? 1 : 0, room.current_queue_id || 0, room.current_song_id || 0, room.playback_state,
     Number(room.base_position) || 0, Number(room.started_at) || 0, room.version || 1,
     room.queue_version || 1, room.members_version || 1, room.last_picker_id || '', room.pick_user_id || '',
@@ -3576,7 +3588,15 @@ async function roomTick(env, room, now) {
   const members = await roomMembers(env, room.id);
   const hostRow = members.find((m) => String(m.user_id) === String(room.host_id));
   const hostSeen = hostRow ? (Number(hostRow.last_seen) || 0) : 0;
-  if (now - hostSeen > ROOM_HOST_TRANSFER_MS) {
+  const creatorId = roomCreatorId(room);
+  const creatorRow = members.find((m) => String(m.user_id) === creatorId);
+  if (creatorId && String(room.host_id) !== creatorId && creatorRow && !creatorRow.left &&
+      now - (Number(creatorRow.last_seen) || 0) <= ROOM_PRESENT_MS) {
+    room.host_id = creatorId;
+    room.version = (room.version || 1) + 1; room.members_version = (room.members_version || 1) + 1;
+    room.last_activity_at = now;
+    await roomSave(env, room);
+  } else if (now - hostSeen > ROOM_HOST_TRANSFER_MS) {
     const present = roomEligiblePickers(members, now).filter((m) => String(m.user_id) !== String(room.host_id));
     if (present.length) {
       room.host_id = String(present[0].user_id);
@@ -3748,7 +3768,7 @@ async function roomRequireMember(env, room, userId) {
 const ROOM_OWNED_LIMIT = 3;
 async function roomOwnedOpenCount(env, userId, excludeRoomId) {
   const row = await env.MY_DB.prepare(
-    'SELECT COUNT(*) AS c FROM rooms WHERE host_id=? AND deleted=0 AND closed=0 AND id<>?'
+    'SELECT COUNT(*) AS c FROM rooms WHERE COALESCE(NULLIF(creator_id,\'\'),host_id)=? AND deleted=0 AND closed=0 AND id<>?'
   ).bind(String(userId), String(excludeRoomId || '')).first();
   return Number(row && row.c) || 0;
 }
@@ -3797,8 +3817,8 @@ async function handleRoomApi(req, env, url, action) {
     const mode = ['host', 'delegate', 'rotation'].includes(String(body.mode)) ? String(body.mode) : 'host';
     const name = chosenName;
     await env.MY_DB.prepare(
-      'INSERT INTO rooms(id, host_id, token_hash, name, mode, delegate_id, locked, closed, current_queue_id, current_song_id, playback_state, base_position, started_at, version, queue_version, members_version, last_picker_id, pick_user_id, pick_deadline, last_activity_at, created_at, updated_at, chat_enabled) VALUES(?,?,?,?,?,?,?,?,0,0,?,0,0,1,1,1,?,?,0,?,?,?,0)'
-    ).bind(roomId, String(access.authId), await roomSha256Hex(token), name, mode, '', 0, 0, 'waiting', '', '', now, now, now).run();
+      'INSERT INTO rooms(id, host_id, creator_id, token_hash, name, mode, delegate_id, locked, closed, current_queue_id, current_song_id, playback_state, base_position, started_at, version, queue_version, members_version, last_picker_id, pick_user_id, pick_deadline, last_activity_at, created_at, updated_at, chat_enabled) VALUES(?,?,?,?,?,?,?,?,?,0,0,?,0,0,1,1,1,?,?,0,?,?,?,0)'
+    ).bind(roomId, String(access.authId), String(access.authId), await roomSha256Hex(token), name, mode, '', 0, 0, 'waiting', '', '', now, now, now).run();
     await env.MY_DB.prepare(
       'INSERT INTO room_members(room_id, user_id, display_name, join_seq, joined_at, last_seen, kicked, left) VALUES(?,?,?,?,?,?,0,0)'
     ).bind(roomId, String(access.authId), displayName, 1, now, now).run();
@@ -3834,7 +3854,7 @@ async function handleRoomApi(req, env, url, action) {
     if (room.closed) {
       // The owner re-entering their own closed room (e.g. from My Rooms)
       // reopens it, subject to the same owned-rooms limit for non-admins.
-      if (String(room.host_id) !== userId) return json({ ok: false, error: 'ROOM_CLOSED' }, 410);
+      if (roomCreatorId(room) !== userId) return json({ ok: false, error: 'ROOM_CLOSED' }, 410);
       if (!isAdminUser(userId) && (await roomOwnedOpenCount(env, userId, room.id)) >= ROOM_OWNED_LIMIT) {
         return json({ ok: false, error: 'ROOM_LIMIT', limit: ROOM_OWNED_LIMIT }, 403);
       }
@@ -3910,15 +3930,15 @@ async function handleRoomApi(req, env, url, action) {
       'SELECT r.id, r.name, r.mode, r.locked, r.closed, r.created_at, r.last_activity_at, ' +
       '(SELECT COUNT(*) FROM room_members m WHERE m.room_id=r.id AND m.kicked=0 AND m.left=0 AND m.last_seen>=?) AS present_count, ' +
       '(SELECT COUNT(*) FROM room_members m WHERE m.room_id=r.id AND m.kicked=0) AS member_count ' +
-      'FROM rooms r WHERE r.host_id=? AND r.deleted=0 ORDER BY r.closed ASC, r.last_activity_at DESC LIMIT 100'
+      'FROM rooms r WHERE COALESCE(NULLIF(r.creator_id,\'\'),r.host_id)=? AND r.deleted=0 ORDER BY r.closed ASC, r.last_activity_at DESC LIMIT 100'
     ).bind(presentSince, userId).all();
     const joinedRes = await env.MY_DB.prepare(
       'SELECT r.id, r.name, r.mode, r.locked, r.closed, r.created_at, r.last_activity_at, ' +
-      '(SELECT display_name FROM room_members h WHERE h.room_id=r.id AND h.user_id=r.host_id) AS host_name, ' +
+      '(SELECT display_name FROM room_members h WHERE h.room_id=r.id AND h.user_id=COALESCE(NULLIF(r.creator_id,\'\'),r.host_id)) AS host_name, ' +
       '(SELECT COUNT(*) FROM room_members m WHERE m.room_id=r.id AND m.kicked=0 AND m.left=0 AND m.last_seen>=?) AS present_count, ' +
       '(SELECT COUNT(*) FROM room_members m WHERE m.room_id=r.id AND m.kicked=0) AS member_count ' +
       'FROM rooms r JOIN room_members me ON me.room_id=r.id AND me.user_id=? AND me.kicked=0 ' +
-      'WHERE r.host_id<>? AND r.deleted=0 ORDER BY r.closed ASC, r.last_activity_at DESC LIMIT 100'
+      'WHERE COALESCE(NULLIF(r.creator_id,\'\'),r.host_id)<>? AND r.deleted=0 ORDER BY r.closed ASC, r.last_activity_at DESC LIMIT 100'
     ).bind(presentSince, userId, userId).all();
     const shape = (r, isOwner) => ({
       id: r.id, name: r.name || '', mode: r.mode || 'host', locked: Boolean(r.locked),
@@ -3939,7 +3959,7 @@ async function handleRoomApi(req, env, url, action) {
   if (action === 'rename_room' || action === 'delete_room') {
     const target = await roomLoad(env, String(body.roomId || '').trim());
     if (!target || target.deleted) return json({ ok: false, error: 'ROOM_NOT_FOUND' }, 404);
-    if (String(target.host_id) !== userId) return json({ ok: false, error: 'NOT_OWNER' }, 403);
+    if (roomCreatorId(target) !== userId) return json({ ok: false, error: 'NOT_OWNER' }, 403);
     if (action === 'rename_room') {
       const newName = String(body.name || '').trim() ? roomCleanName(body.name, '').slice(0, 60) : '';
       if (!newName) return json({ ok: false, error: 'NAME_REQUIRED' }, 400);
@@ -4353,7 +4373,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v238"';
+    const shellEtag = '"grove-shell-20261230v239"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12239,7 +12259,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v238';
+      var base = '/app/app.js?v=20261230v239';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
