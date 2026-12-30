@@ -4389,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v256"';
+    const shellEtag = '"grove-shell-20261230v257"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11017,12 +11017,13 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     button.lyrics-line.active{transform:translateY(0) scale(1.008);background:linear-gradient(135deg,rgba(255,255,255,.11),color-mix(in srgb,var(--fp-c1,#7c6cff) 10%,rgba(255,255,255,.03)));border-color:rgba(255,255,255,.17);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 8px 22px rgba(0,0,0,.16)}
     button.lyrics-line.active .lyrics-line-main{font-weight:720;text-shadow:0 0 10px color-mix(in srgb,var(--lyr-active,var(--fp-c2,var(--accent))) 34%,transparent)}
     .lyrics-view.lyrics-style-classic button.lyrics-line.active{transform:translateY(0) scale(1.008)}
-    /* v256 active lyric keeps its distinct cover colour, only brighter
-       and bolder than the rest (never the same white as other lines). */
+    /* v257 active lyric: saturated cover accent at full strength, bold —
+       no white mix (v256's 68% mix still washed out to near-white). */
     button.lyrics-line.active .lyrics-line-main,
     .lyrics-view.lyrics-style-classic button.lyrics-line.active .lyrics-line-main,
-    .lyrics-content.is-manual-scrolling button.lyrics-line.active .lyrics-line-main{color:color-mix(in srgb,var(--lyr-active,var(--fp-c2,var(--accent))) 68%,#ffffff);font-weight:850;text-shadow:0 0 16px color-mix(in srgb,var(--lyr-active,var(--fp-c2,var(--accent))) 60%,transparent)}
-    button.lyrics-line.active .lyrics-line-sub{color:color-mix(in srgb,var(--lyr-active,var(--fp-c2,var(--accent))) 52%,rgba(255,255,255,.94));font-weight:650}
+    .lyrics-content.is-manual-scrolling button.lyrics-line.active .lyrics-line-main{color:var(--lyr-active,var(--fp-c2,var(--accent)));font-weight:900;text-shadow:0 0 18px color-mix(in srgb,var(--lyr-active,var(--fp-c2,var(--accent))) 65%,transparent)}
+    button.lyrics-line.active .lyrics-line-sub,
+    .lyrics-view.lyrics-style-classic button.lyrics-line.active .lyrics-line-sub{color:color-mix(in srgb,var(--lyr-active,var(--fp-c2,var(--accent))) 85%,rgba(255,255,255,.88));font-weight:750}
     /* v256 chat never stretches/clips horizontally; last message clears
        composer + keyboard. */
     .room-chat-page,.room-chat{width:100%;max-width:100%;box-sizing:border-box;overflow-x:hidden}
@@ -11064,11 +11065,13 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     button.lyrics-line.far .lyrics-line-sub{color:rgba(255,255,255,.22)}
     .lyrics-content.is-manual-scrolling button.lyrics-line .lyrics-line-main{color:rgba(255,255,255,.72)}
     .lyrics-content.is-manual-scrolling .lyrics-line-sub{color:rgba(255,255,255,.58)}
+    /* v257 final override: saturated cover accent, bold, no white mix.
+       (v254's white here sat after v256 and silently won the cascade.) */
     button.lyrics-line.active .lyrics-line-main,
     .lyrics-view.lyrics-style-classic button.lyrics-line.active .lyrics-line-main,
-    .lyrics-content.is-manual-scrolling button.lyrics-line.active .lyrics-line-main{color:#ffffff;opacity:1;font-weight:850}
+    .lyrics-content.is-manual-scrolling button.lyrics-line.active .lyrics-line-main{color:var(--lyr-active,var(--fp-c2,var(--accent)));opacity:1;font-weight:900;text-shadow:0 0 18px color-mix(in srgb,var(--lyr-active,var(--fp-c2,var(--accent))) 65%,transparent)}
     button.lyrics-line.active .lyrics-line-sub,
-    .lyrics-view.lyrics-style-classic button.lyrics-line.active .lyrics-line-sub{color:rgba(255,255,255,.96);opacity:1}
+    .lyrics-view.lyrics-style-classic button.lyrics-line.active .lyrics-line-sub{color:color-mix(in srgb,var(--lyr-active,var(--fp-c2,var(--accent))) 85%,rgba(255,255,255,.88));opacity:1;font-weight:750}
     .lyrics-bottom-bar .wavy-thumb{box-shadow:0 2px 8px rgba(0,0,0,.4)}
 
   </style>
@@ -11156,17 +11159,17 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
   <main id="tabLibrary" class="tab-view active">
     <div class="list-scrub-wrap">
       <div class="room-home-row">
-        <button id="roomHomeCard" class="room-home-card" type="button">
-          <span class="room-home-icon">🎧</span>
+        <button id="roomMyBtn" class="room-home-card" type="button">
+          <span class="room-home-icon">🏠</span>
           <span class="room-home-meta">
-            <span id="roomHomeLabel" class="room-home-label" data-i18n="roomCreate">Live Room</span>
-            <span id="roomHomeSub" class="room-home-sub" data-i18n="roomCreateSub">Listen together, in sync</span>
+            <span id="roomHomeLabel" class="room-home-label" data-i18n="roomMyRooms">My Rooms</span>
+            <span id="roomHomeSub" class="room-home-sub" data-i18n="roomMyRoomsSub">Rooms you created or joined</span>
           </span>
           <span class="room-home-arrow">›</span>
         </button>
-        <button id="roomMyBtn" class="room-my-btn" type="button">
-          <span class="room-home-icon">🏠</span>
-          <span data-i18n="roomMyRooms">My Rooms</span>
+        <button id="roomCreateBtn" class="room-my-btn" type="button">
+          <span class="room-home-icon">🎧</span>
+          <span data-i18n="roomCreateBtn">Create room</span>
         </button>
       </div>
       <div id="homeSectionsMount"></div>
@@ -12327,7 +12330,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v256';
+      var base = '/app/app.js?v=20261230v257';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13800,7 +13803,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       favTitle: 'آهنگ‌های مورد علاقه', plTitle: 'پلی‌لیست‌ها', plPlaceholder: 'نام پلی‌لیست جدید...', plCreate: 'ساخت',
       queueTitle: 'صف پخش جاری', queueSearchPlaceholder: 'جستجو در صف پخش...', clearQueue: 'پاکسازی صف', selectAll: 'انتخاب همه', addToQueue: '+ صف', cancel: 'انصراف', save: 'ذخیره', delete: 'حذف', remove: 'حذف از صف',
       noTrack: 'آهنگی انتخاب نشده', nowPlaying: 'در حال پخش', lyrics: 'متن ترانه', rhythmGame: 'بازی ریتمیک', fav: 'علاقه‌مندی', sendTg: 'تلگرام',
-      shareSongTitle: 'اشتراک‌گذاری آهنگ', copyLink: 'کپی لینک', linkCopied: 'لینک آهنگ کپی شد', copyLinkErr: 'کپی لینک ناموفق بود', forwardTelegram: 'ارسال به...', shareCaption: 'گوش دادن در Grove Music', homeNewest: 'تازه‌ترین‌ها', homeTrending: 'ترند هفته', homeToday: 'پیشنهاد امروز', sharePrivateBlocked: 'این آهنگ خصوصی است و لینک اشتراک عمومی ندارد', continueListening: 'ادامهٔ گوش دادن', clearHistory: 'پاک کردن تاریخچهٔ پخش', historyCleared: 'تاریخچهٔ پخش پاک شد', radio: 'رادیو', radioStarted: 'رادیو شروع شد؛ آهنگ‌های مشابه در صف‌اند', radioEmpty: 'آهنگ مشابهی پیدا نشد', sleepTimer: 'تایمر خواب', sleepOff: 'خاموش', sleepEndOfTrack: 'پایان این آهنگ', sleepSet: 'تایمر خواب تنظیم شد', sleepCancelled: 'تایمر خواب لغو شد', sleepDone: 'تایمر خواب: پخش متوقف شد', minutesShort: '{n} دقیقه', recentSearches: 'جستجوهای اخیر', clearSearchHistory: 'پاک کردن جستجوها', searchSuggestions: 'پیشنهادها', playbackSpeed: 'سرعت پخش', activityTitle: 'فعالیت من', roomTitle: 'اتاق زنده', roomCreate: 'اتاق زنده بساز', roomCreateSub: 'با دوستات هم‌زمان گوش بده، لینک بفرست بیان', roomOpen: 'اتاق زندهٔ تو', roomJoinListen: 'ورود و گوش دادن', roomShare: 'اشتراک لینک', roomLeave: 'خروج', roomShareText: 'بیا تو اتاق زندهٔ Grove با هم آهنگ گوش بدیم 🎧', roomLinkCopied: 'لینک اتاق کپی شد', roomCreated: 'اتاق ساخته شد؛ لینکش رو بفرست برای دوستات', roomPresent: 'نفر حاضر', roomMembers: 'اعضا', roomQueue: 'صف آهنگ‌ها', roomQueueEmpty: 'صف خالیه', roomNoSong: 'هنوز آهنگی انتخاب نشده', roomWaitingPick: 'منتظر انتخاب آهنگ…', roomTurnOf: 'نوبت {name} است که آهنگ انتخاب کند', roomNextTurnOf: 'آهنگ بعدی را {name} انتخاب می‌کند', roomPickedBy: 'افزوده‌شده توسط {name}', roomPaused: 'پخش متوقف است', roomPickSong: 'انتخاب آهنگ', roomSearchPick: 'جستجوی آهنگ یا خواننده…', roomPass: 'رد کردن نوبت', roomPicked: 'به صف اضافه شد', roomNoResults: 'آهنگی پیدا نشد', roomModeHost: 'فقط مالک', roomModeDelegate: 'ادمین‌ها', roomModeRotation: 'چرخشی نوبتی', roomDelegateHint: 'از لیست اعضا ادمین انتخاب کن؛ هر ادمین بعد از افزودن آهنگ ۳۰ ثانیه صبر می‌کند و فقط آهنگ خودش را می‌تواند حذف کند', roomMakeDj: 'ادمین کن', roomRemoveAdmin: 'حذف ادمین', roomPickerBadge: 'نوبت اوست', roomUpcomingPickers: 'نوبت‌های بعدی', roomCooldownWait: 'تا {n} ثانیه دیگر می‌توانی آهنگ اضافه کنی', roomKick: 'اخراج', roomHostBadge: 'مالک', roomDjBadge: 'ادمین', roomYou: 'تو', roomPause: 'توقف', roomResume: 'ادامه', roomSkip: 'رد کردن آهنگ', roomLock: 'قفل اتاق', roomUnlock: 'باز کردن قفل', roomClose: 'بستن اتاق', roomGuestCap: 'سقف آهنگ رایگان امروزت تمام شد؛ برای ادامه در کانال عضو شو', roomMemberOnly: 'ساختن اتاق فقط برای عضوهای کاناله', roomClosedMsg: 'این اتاق بسته شده', roomKickedMsg: 'از این اتاق اخراج شدی', roomFullMsg: 'اتاق پره', roomLockedMsg: 'اتاق قفله و عضو جدید نمی‌گیره', roomNotFound: 'اتاق پیدا نشد؛ لینک شاید عوض شده', roomAlreadyQueued: 'این آهنگ الان توی صفه یا در حال پخشه', roomNotYourTurn: 'الان نوبت انتخاب تو نیست', roomQueueFull: 'صف پره', roomRemoveQueue: 'حذف از صف', roomSeekHint: 'نوار را بکش تا جلو یا عقب بروی', roomChat: 'گفتگو', roomChatPh: 'پیام بنویس…', roomChatSend: 'ارسال', roomChatOff: 'گفتگو برای اعضا خاموشه', roomChatOnBtn: 'گفتگو: روشن', roomChatOffBtn: 'گفتگو: خاموش', roomTabPlayer: 'پخش', roomTabQueue: 'صف', roomTabPeople: 'اعضا', roomSettings: 'تنظیمات روم', roomPickMode: 'چه کسی آهنگ انتخاب کند؟', roomChatSetting: 'گفتگوی اعضا', roomChatSettingSub: 'وقتی روشن باشد، صفحهٔ گفتگو برای همهٔ اعضا باز می‌شود', roomChatEmpty: 'هنوز پیامی نیست؛ اولین پیام را بفرست', roomChatEnable: 'روشن کردن گفتگو', roomNextUp: 'آهنگ بعدی', roomNowPlaying: 'در حال پخش', roomReplaceSong: 'تعویض آهنگ', roomReplaceHint: '{name} می‌تواند آهنگ صف‌شده‌اش را عوض کند', roomReplaceMine: 'می‌توانی آهنگت را عوض کنی؛ انتخاب بعدی جای همان آهنگ می‌نشیند', roomDoneTurn: 'تمام شد، نوبت بعدی', roomChatReply: 'پاسخ', roomReplyingTo: 'پاسخ به {name}', roomCancelReply: 'لغو پاسخ', roomReplaced: 'آهنگ عوض شد', roomRequestJoin: 'درخواست ورود', roomRequestSent: 'درخواست ارسال شد', roomRequestHint: 'از این روم اخراج شدی؛ می‌تونی درخواست ورود دوباره بدی', roomRequests: 'درخواست‌های ورود', roomRequestMsg: '{name} درخواست ورود دوباره به روم را دارد', roomAccept: 'قبول', roomReject: 'رد', roomRequestAccepted: 'درخواست قبول شد', roomRequestRejected: 'درخواست رد شد', roomMyRooms: 'روم‌های من', roomMyOwned: 'روم‌های ساختهٔ تو', roomMyJoined: 'روم‌هایی که عضوشان هستی', roomMyEmpty: 'هنوز رومی نداری؛ یکی بساز یا با لینک وارد یک روم شو', roomNameTitle: 'اسم رومت رو انتخاب کن', roomNamePh: 'مثلاً روم شبانه', roomNameRequired: 'اول یک اسم برای روم انتخاب کن', roomCreateBtn: 'ساخت روم', roomRename: 'تغییر اسم', roomRenameTitle: 'اسم جدید روم', roomDelete: 'حذف روم', roomDeleteConfirm: 'این روم برای همه حذف می‌شه و لینکش دیگه کار نمی‌کنه. مطمئنی؟', roomDeleted: 'روم حذف شد', roomRenamed: 'اسم روم عوض شد', roomLimitMsg: 'حداکثر ۳ روم باز می‌تونی داشته باشی؛ برای ساخت روم جدید، اول یکی رو حذف یا ببند', roomLimitLine: '{n} از {limit} روم باز', roomClosedBadge: 'بسته', roomOwnerBadge: 'مالک تویی', roomHostOf: 'مالک: {name}', roomMembersCount: '{n} عضو', roomSave: 'ذخیره', statsTitle: 'آمار شنیدن من (۷ روز)', statsWeekMinutes: '{n} دقیقه', statsTracks: '{n} پخش', statsTopGenre: 'سبک محبوب', statsTopArtist: 'خوانندهٔ محبوب', statsGuestNote: 'بر اساس تاریخچهٔ همین دستگاه', statsEmpty: 'هنوز آماری نیست؛ چند آهنگ گوش بده', viewArtist: 'مشاهدهٔ خواننده',
+      shareSongTitle: 'اشتراک‌گذاری آهنگ', copyLink: 'کپی لینک', linkCopied: 'لینک آهنگ کپی شد', copyLinkErr: 'کپی لینک ناموفق بود', forwardTelegram: 'ارسال به...', shareCaption: 'گوش دادن در Grove Music', homeNewest: 'تازه‌ترین‌ها', homeTrending: 'ترند هفته', homeToday: 'پیشنهاد امروز', sharePrivateBlocked: 'این آهنگ خصوصی است و لینک اشتراک عمومی ندارد', continueListening: 'ادامهٔ گوش دادن', clearHistory: 'پاک کردن تاریخچهٔ پخش', historyCleared: 'تاریخچهٔ پخش پاک شد', radio: 'رادیو', radioStarted: 'رادیو شروع شد؛ آهنگ‌های مشابه در صف‌اند', radioEmpty: 'آهنگ مشابهی پیدا نشد', sleepTimer: 'تایمر خواب', sleepOff: 'خاموش', sleepEndOfTrack: 'پایان این آهنگ', sleepSet: 'تایمر خواب تنظیم شد', sleepCancelled: 'تایمر خواب لغو شد', sleepDone: 'تایمر خواب: پخش متوقف شد', minutesShort: '{n} دقیقه', recentSearches: 'جستجوهای اخیر', clearSearchHistory: 'پاک کردن جستجوها', searchSuggestions: 'پیشنهادها', playbackSpeed: 'سرعت پخش', activityTitle: 'فعالیت من', roomTitle: 'اتاق زنده', roomCreate: 'اتاق زنده بساز', roomCreateSub: 'با دوستات هم‌زمان گوش بده، لینک بفرست بیان', roomOpen: 'اتاق زندهٔ تو', roomJoinListen: 'ورود و گوش دادن', roomShare: 'اشتراک لینک', roomLeave: 'خروج', roomShareText: 'بیا تو اتاق زندهٔ Grove با هم آهنگ گوش بدیم 🎧', roomLinkCopied: 'لینک اتاق کپی شد', roomCreated: 'اتاق ساخته شد؛ لینکش رو بفرست برای دوستات', roomPresent: 'نفر حاضر', roomMembers: 'اعضا', roomQueue: 'صف آهنگ‌ها', roomQueueEmpty: 'صف خالیه', roomNoSong: 'هنوز آهنگی انتخاب نشده', roomWaitingPick: 'منتظر انتخاب آهنگ…', roomTurnOf: 'نوبت {name} است که آهنگ انتخاب کند', roomNextTurnOf: 'آهنگ بعدی را {name} انتخاب می‌کند', roomPickedBy: 'افزوده‌شده توسط {name}', roomPaused: 'پخش متوقف است', roomPickSong: 'انتخاب آهنگ', roomSearchPick: 'جستجوی آهنگ یا خواننده…', roomPass: 'رد کردن نوبت', roomPicked: 'به صف اضافه شد', roomNoResults: 'آهنگی پیدا نشد', roomModeHost: 'فقط مالک', roomModeDelegate: 'ادمین‌ها', roomModeRotation: 'چرخشی نوبتی', roomDelegateHint: 'از لیست اعضا ادمین انتخاب کن؛ هر ادمین بعد از افزودن آهنگ ۳۰ ثانیه صبر می‌کند و فقط آهنگ خودش را می‌تواند حذف کند', roomMakeDj: 'ادمین کن', roomRemoveAdmin: 'حذف ادمین', roomPickerBadge: 'نوبت اوست', roomUpcomingPickers: 'نوبت‌های بعدی', roomCooldownWait: 'تا {n} ثانیه دیگر می‌توانی آهنگ اضافه کنی', roomKick: 'اخراج', roomHostBadge: 'مالک', roomDjBadge: 'ادمین', roomYou: 'تو', roomPause: 'توقف', roomResume: 'ادامه', roomSkip: 'رد کردن آهنگ', roomLock: 'قفل اتاق', roomUnlock: 'باز کردن قفل', roomClose: 'بستن اتاق', roomGuestCap: 'سقف آهنگ رایگان امروزت تمام شد؛ برای ادامه در کانال عضو شو', roomMemberOnly: 'ساختن اتاق فقط برای عضوهای کاناله', roomClosedMsg: 'این اتاق بسته شده', roomKickedMsg: 'از این اتاق اخراج شدی', roomFullMsg: 'اتاق پره', roomLockedMsg: 'اتاق قفله و عضو جدید نمی‌گیره', roomNotFound: 'اتاق پیدا نشد؛ لینک شاید عوض شده', roomAlreadyQueued: 'این آهنگ الان توی صفه یا در حال پخشه', roomNotYourTurn: 'الان نوبت انتخاب تو نیست', roomQueueFull: 'صف پره', roomRemoveQueue: 'حذف از صف', roomSeekHint: 'نوار را بکش تا جلو یا عقب بروی', roomChat: 'گفتگو', roomChatPh: 'پیام بنویس…', roomChatSend: 'ارسال', roomChatOff: 'گفتگو برای اعضا خاموشه', roomChatOnBtn: 'گفتگو: روشن', roomChatOffBtn: 'گفتگو: خاموش', roomTabPlayer: 'پخش', roomTabQueue: 'صف', roomTabPeople: 'اعضا', roomSettings: 'تنظیمات روم', roomPickMode: 'چه کسی آهنگ انتخاب کند؟', roomChatSetting: 'گفتگوی اعضا', roomChatSettingSub: 'وقتی روشن باشد، صفحهٔ گفتگو برای همهٔ اعضا باز می‌شود', roomChatEmpty: 'هنوز پیامی نیست؛ اولین پیام را بفرست', roomChatEnable: 'روشن کردن گفتگو', roomNextUp: 'آهنگ بعدی', roomNowPlaying: 'در حال پخش', roomReplaceSong: 'تعویض آهنگ', roomReplaceHint: '{name} می‌تواند آهنگ صف‌شده‌اش را عوض کند', roomReplaceMine: 'می‌توانی آهنگت را عوض کنی؛ انتخاب بعدی جای همان آهنگ می‌نشیند', roomDoneTurn: 'تمام شد، نوبت بعدی', roomChatReply: 'پاسخ', roomReplyingTo: 'پاسخ به {name}', roomCancelReply: 'لغو پاسخ', roomReplaced: 'آهنگ عوض شد', roomRequestJoin: 'درخواست ورود', roomRequestSent: 'درخواست ارسال شد', roomRequestHint: 'از این روم اخراج شدی؛ می‌تونی درخواست ورود دوباره بدی', roomRequests: 'درخواست‌های ورود', roomRequestMsg: '{name} درخواست ورود دوباره به روم را دارد', roomAccept: 'قبول', roomReject: 'رد', roomRequestAccepted: 'درخواست قبول شد', roomRequestRejected: 'درخواست رد شد', roomMyRooms: 'روم‌های من', roomMyRoomsSub: 'روم‌های ساخته‌شده و عضویت‌های تو', roomMyOwned: 'روم‌های ساختهٔ تو', roomMyJoined: 'روم‌هایی که عضوشان هستی', roomMyEmpty: 'هنوز رومی نداری؛ یکی بساز یا با لینک وارد یک روم شو', roomNameTitle: 'اسم رومت رو انتخاب کن', roomNamePh: 'مثلاً روم شبانه', roomNameRequired: 'اول یک اسم برای روم انتخاب کن', roomCreateBtn: 'ساخت روم', roomRename: 'تغییر اسم', roomRenameTitle: 'اسم جدید روم', roomDelete: 'حذف روم', roomDeleteConfirm: 'این روم برای همه حذف می‌شه و لینکش دیگه کار نمی‌کنه. مطمئنی؟', roomDeleted: 'روم حذف شد', roomRenamed: 'اسم روم عوض شد', roomLimitMsg: 'حداکثر ۳ روم باز می‌تونی داشته باشی؛ برای ساخت روم جدید، اول یکی رو حذف یا ببند', roomLimitLine: '{n} از {limit} روم باز', roomClosedBadge: 'بسته', roomOwnerBadge: 'مالک تویی', roomHostOf: 'مالک: {name}', roomMembersCount: '{n} عضو', roomSave: 'ذخیره', statsTitle: 'آمار شنیدن من (۷ روز)', statsWeekMinutes: '{n} دقیقه', statsTracks: '{n} پخش', statsTopGenre: 'سبک محبوب', statsTopArtist: 'خوانندهٔ محبوب', statsGuestNote: 'بر اساس تاریخچهٔ همین دستگاه', statsEmpty: 'هنوز آماری نیست؛ چند آهنگ گوش بده', viewArtist: 'مشاهدهٔ خواننده',
       loading: 'در حال بارگذاری...', loadingLyrics: 'در حال بارگذاری متن...', lyricsNotFound: 'متن آهنگ پیدا نشد 🖤', lyricsError: 'خطا در دریافت متن ترانه', lyricsTranslateError: 'خطا در ترجمه متن ترانه', lyricsUnsynced: 'زمان‌بندی دقیق این متن در دسترس نیست؛ متن به‌صورت ثابت نمایش داده می‌شود.',
       optLyricsTranslate: 'ترجمه زیرنویس متن ترانه', lyrSkipLabel: 'ترجمه نکن', lyrTargetLabel: 'ترجمه کن به', lyrLangPickerHint: 'زبان ترجمه را انتخاب کن؛ بعداً با نگه‌داشتن دکمهٔ ترجمه می‌توانی عوضش کنی.',
       langNone: 'هیچکدام (همیشه)', langFa: 'فارسی', langEn: 'انگلیسی', langRu: 'روسی', langAr: 'عربی',
@@ -13875,7 +13878,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       favTitle: 'Favorite Songs', plTitle: 'Playlists', plPlaceholder: 'New playlist name...', plCreate: 'Create',
       queueTitle: 'Current Queue', queueSearchPlaceholder: 'Search in queue...', clearQueue: 'Clear Queue', selectAll: 'Select All', addToQueue: '+ Queue', cancel: 'Cancel', save: 'Save', delete: 'Delete', remove: 'Remove Queue',
       noTrack: 'No track selected', nowPlaying: 'Now Playing', lyrics: 'Lyrics', rhythmGame: 'Rhythm Game', fav: 'Favorite', sendTg: 'Telegram',
-      shareSongTitle: 'Share Track', copyLink: 'Copy Link', linkCopied: 'Link copied', copyLinkErr: 'Could not copy link', forwardTelegram: 'Send to...', shareCaption: 'Listen on Grove Music', homeNewest: 'Newest', homeTrending: 'Trending this week', homeToday: "Today's picks", sharePrivateBlocked: 'This is a private track, so it has no public share link', continueListening: 'Continue listening', clearHistory: 'Clear listening history', historyCleared: 'Listening history cleared', radio: 'Radio', radioStarted: 'Radio on: similar tracks queued', radioEmpty: 'No similar tracks found', sleepTimer: 'Sleep timer', sleepOff: 'Off', sleepEndOfTrack: 'End of this track', sleepSet: 'Sleep timer set', sleepCancelled: 'Sleep timer cancelled', sleepDone: 'Sleep timer: playback stopped', minutesShort: '{n} min', recentSearches: 'Recent searches', clearSearchHistory: 'Clear searches', searchSuggestions: 'Suggestions', playbackSpeed: 'Playback speed', activityTitle: 'My Activity', roomTitle: 'Live Room', roomCreate: 'Create a Live Room', roomCreateSub: 'Listen together in sync — send the link', roomOpen: 'Your Live Room', roomJoinListen: 'Join & listen', roomShare: 'Share link', roomLeave: 'Leave', roomShareText: 'Join my Grove Live Room and lets listen together 🎧', roomLinkCopied: 'Room link copied', roomCreated: 'Room created — send the link to friends', roomPresent: 'here', roomMembers: 'Members', roomQueue: 'Up next', roomQueueEmpty: 'Queue is empty', roomNoSong: 'No song picked yet', roomWaitingPick: 'Waiting for a song pick…', roomTurnOf: '{name} picks the song', roomNextTurnOf: '{name} picks next', roomPickedBy: 'added by {name}', roomPaused: 'Paused', roomPickSong: 'Pick a song', roomSearchPick: 'Search song or artist…', roomPass: 'Pass turn', roomPicked: 'Added to queue', roomNoResults: 'No songs found', roomModeHost: 'Owner only', roomModeDelegate: 'Admins', roomModeRotation: 'Rotation', roomDelegateHint: 'Make members admins; each admin waits 30s after adding a song and can remove only their own songs', roomMakeDj: 'Make admin', roomRemoveAdmin: 'Remove admin', roomPickerBadge: 'Picking', roomUpcomingPickers: 'Up next to pick', roomCooldownWait: 'You can add a song in {n}s', roomKick: 'Kick', roomHostBadge: 'Owner', roomDjBadge: 'Admin', roomYou: 'you', roomPause: 'Pause', roomResume: 'Resume', roomSkip: 'Skip', roomLock: 'Lock room', roomUnlock: 'Unlock', roomClose: 'Close room', roomGuestCap: 'Your free tracks for today are used up — join the channel to keep listening', roomMemberOnly: 'Creating a room is for channel members', roomClosedMsg: 'This room is closed', roomKickedMsg: 'You were removed from this room', roomFullMsg: 'Room is full', roomLockedMsg: 'Room is locked', roomNotFound: 'Room not found — the link may have changed', roomAlreadyQueued: 'That song is already playing or queued', roomNotYourTurn: 'It is not your turn to pick', roomQueueFull: 'Queue is full', roomRemoveQueue: 'Remove from queue', roomSeekHint: 'Drag the bar to seek', roomChat: 'Chat', roomChatPh: 'Write a message…', roomChatSend: 'Send', roomChatOff: 'Chat is off for members', roomChatOnBtn: 'Chat: on', roomChatOffBtn: 'Chat: off', roomTabPlayer: 'Player', roomTabQueue: 'Queue', roomTabPeople: 'People', roomSettings: 'Room settings', roomPickMode: 'Who picks songs?', roomChatSetting: 'Member chat', roomChatSettingSub: 'When on, the chat page opens for every member', roomChatEmpty: 'No messages yet — send the first one', roomChatEnable: 'Turn chat on', roomNextUp: 'Next up', roomNowPlaying: 'Now playing', roomReplaceSong: 'Replace song', roomReplaceHint: '{name} can replace their queued song', roomReplaceMine: 'You can replace your song; the next pick takes its place', roomDoneTurn: 'Done, next turn', roomChatReply: 'Reply', roomReplyingTo: 'Replying to {name}', roomCancelReply: 'Cancel reply', roomReplaced: 'Song replaced', roomRequestJoin: 'Request to join', roomRequestSent: 'Request sent', roomRequestHint: 'You were removed from this room; you can request to rejoin', roomRequests: 'Join requests', roomRequestMsg: '{name} requested to rejoin the room', roomAccept: 'Accept', roomReject: 'Reject', roomRequestAccepted: 'Request accepted', roomRequestRejected: 'Request rejected', roomMyRooms: 'My Rooms', roomMyOwned: 'Rooms you created', roomMyJoined: 'Rooms you joined', roomMyEmpty: 'No rooms yet; create one or join with a link', roomNameTitle: 'Choose your room name', roomNamePh: 'e.g. Night Room', roomNameRequired: 'Choose a room name first', roomCreateBtn: 'Create room', roomRename: 'Rename', roomRenameTitle: 'New room name', roomDelete: 'Delete room', roomDeleteConfirm: 'This room will be deleted for everyone and its link will stop working. Sure?', roomDeleted: 'Room deleted', roomRenamed: 'Room renamed', roomLimitMsg: 'You can have at most 3 open rooms; delete or close one before creating another', roomLimitLine: '{n} of {limit} open rooms', roomClosedBadge: 'Closed', roomOwnerBadge: 'You own it', roomHostOf: 'Owner: {name}', roomMembersCount: '{n} members', roomSave: 'Save', statsTitle: 'My listening (7 days)', statsWeekMinutes: '{n} min', statsTracks: '{n} plays', statsTopGenre: 'Top genre', statsTopArtist: 'Top artist', statsGuestNote: 'Based on this device history', statsEmpty: 'No stats yet; play a few tracks', viewArtist: 'View artist',
+      shareSongTitle: 'Share Track', copyLink: 'Copy Link', linkCopied: 'Link copied', copyLinkErr: 'Could not copy link', forwardTelegram: 'Send to...', shareCaption: 'Listen on Grove Music', homeNewest: 'Newest', homeTrending: 'Trending this week', homeToday: "Today's picks", sharePrivateBlocked: 'This is a private track, so it has no public share link', continueListening: 'Continue listening', clearHistory: 'Clear listening history', historyCleared: 'Listening history cleared', radio: 'Radio', radioStarted: 'Radio on: similar tracks queued', radioEmpty: 'No similar tracks found', sleepTimer: 'Sleep timer', sleepOff: 'Off', sleepEndOfTrack: 'End of this track', sleepSet: 'Sleep timer set', sleepCancelled: 'Sleep timer cancelled', sleepDone: 'Sleep timer: playback stopped', minutesShort: '{n} min', recentSearches: 'Recent searches', clearSearchHistory: 'Clear searches', searchSuggestions: 'Suggestions', playbackSpeed: 'Playback speed', activityTitle: 'My Activity', roomTitle: 'Live Room', roomCreate: 'Create a Live Room', roomCreateSub: 'Listen together in sync — send the link', roomOpen: 'Your Live Room', roomJoinListen: 'Join & listen', roomShare: 'Share link', roomLeave: 'Leave', roomShareText: 'Join my Grove Live Room and lets listen together 🎧', roomLinkCopied: 'Room link copied', roomCreated: 'Room created — send the link to friends', roomPresent: 'here', roomMembers: 'Members', roomQueue: 'Up next', roomQueueEmpty: 'Queue is empty', roomNoSong: 'No song picked yet', roomWaitingPick: 'Waiting for a song pick…', roomTurnOf: '{name} picks the song', roomNextTurnOf: '{name} picks next', roomPickedBy: 'added by {name}', roomPaused: 'Paused', roomPickSong: 'Pick a song', roomSearchPick: 'Search song or artist…', roomPass: 'Pass turn', roomPicked: 'Added to queue', roomNoResults: 'No songs found', roomModeHost: 'Owner only', roomModeDelegate: 'Admins', roomModeRotation: 'Rotation', roomDelegateHint: 'Make members admins; each admin waits 30s after adding a song and can remove only their own songs', roomMakeDj: 'Make admin', roomRemoveAdmin: 'Remove admin', roomPickerBadge: 'Picking', roomUpcomingPickers: 'Up next to pick', roomCooldownWait: 'You can add a song in {n}s', roomKick: 'Kick', roomHostBadge: 'Owner', roomDjBadge: 'Admin', roomYou: 'you', roomPause: 'Pause', roomResume: 'Resume', roomSkip: 'Skip', roomLock: 'Lock room', roomUnlock: 'Unlock', roomClose: 'Close room', roomGuestCap: 'Your free tracks for today are used up — join the channel to keep listening', roomMemberOnly: 'Creating a room is for channel members', roomClosedMsg: 'This room is closed', roomKickedMsg: 'You were removed from this room', roomFullMsg: 'Room is full', roomLockedMsg: 'Room is locked', roomNotFound: 'Room not found — the link may have changed', roomAlreadyQueued: 'That song is already playing or queued', roomNotYourTurn: 'It is not your turn to pick', roomQueueFull: 'Queue is full', roomRemoveQueue: 'Remove from queue', roomSeekHint: 'Drag the bar to seek', roomChat: 'Chat', roomChatPh: 'Write a message…', roomChatSend: 'Send', roomChatOff: 'Chat is off for members', roomChatOnBtn: 'Chat: on', roomChatOffBtn: 'Chat: off', roomTabPlayer: 'Player', roomTabQueue: 'Queue', roomTabPeople: 'People', roomSettings: 'Room settings', roomPickMode: 'Who picks songs?', roomChatSetting: 'Member chat', roomChatSettingSub: 'When on, the chat page opens for every member', roomChatEmpty: 'No messages yet — send the first one', roomChatEnable: 'Turn chat on', roomNextUp: 'Next up', roomNowPlaying: 'Now playing', roomReplaceSong: 'Replace song', roomReplaceHint: '{name} can replace their queued song', roomReplaceMine: 'You can replace your song; the next pick takes its place', roomDoneTurn: 'Done, next turn', roomChatReply: 'Reply', roomReplyingTo: 'Replying to {name}', roomCancelReply: 'Cancel reply', roomReplaced: 'Song replaced', roomRequestJoin: 'Request to join', roomRequestSent: 'Request sent', roomRequestHint: 'You were removed from this room; you can request to rejoin', roomRequests: 'Join requests', roomRequestMsg: '{name} requested to rejoin the room', roomAccept: 'Accept', roomReject: 'Reject', roomRequestAccepted: 'Request accepted', roomRequestRejected: 'Request rejected', roomMyRooms: 'My Rooms', roomMyRoomsSub: 'Rooms you created or joined', roomMyOwned: 'Rooms you created', roomMyJoined: 'Rooms you joined', roomMyEmpty: 'No rooms yet; create one or join with a link', roomNameTitle: 'Choose your room name', roomNamePh: 'e.g. Night Room', roomNameRequired: 'Choose a room name first', roomCreateBtn: 'Create room', roomRename: 'Rename', roomRenameTitle: 'New room name', roomDelete: 'Delete room', roomDeleteConfirm: 'This room will be deleted for everyone and its link will stop working. Sure?', roomDeleted: 'Room deleted', roomRenamed: 'Room renamed', roomLimitMsg: 'You can have at most 3 open rooms; delete or close one before creating another', roomLimitLine: '{n} of {limit} open rooms', roomClosedBadge: 'Closed', roomOwnerBadge: 'You own it', roomHostOf: 'Owner: {name}', roomMembersCount: '{n} members', roomSave: 'Save', statsTitle: 'My listening (7 days)', statsWeekMinutes: '{n} min', statsTracks: '{n} plays', statsTopGenre: 'Top genre', statsTopArtist: 'Top artist', statsGuestNote: 'Based on this device history', statsEmpty: 'No stats yet; play a few tracks', viewArtist: 'View artist',
       loading: 'Loading...', loadingLyrics: 'Loading lyrics...', lyricsNotFound: 'Lyrics not found 🖤', lyricsError: 'Error loading lyrics', lyricsTranslateError: 'Error translating lyrics', lyricsUnsynced: 'Timing data is unavailable for this track; lyrics are shown as plain text.',
       optLyricsTranslate: 'Lyrics Subtitle Translation', lyrSkipLabel: 'Do not translate', lyrTargetLabel: 'Translate to', lyrLangPickerHint: 'Choose the translation language. Later, long-press the translation button to change it.',
       langNone: 'None (Always)', langFa: 'Persian', langEn: 'English', langRu: 'Russian', langAr: 'Arabic',
@@ -15800,6 +15803,33 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (max > cap) rgb = rgb.map(function (v) { return Math.round(v * cap / max); });
     return 'rgb(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ')';
   }
+  function saturatedLyricColor(col) {
+    var rgb = parseColorRgbTriplet(col, null);
+    if (!rgb) return col;
+    var r = rgb[0] / 255, g = rgb[1] / 255, b = rgb[2] / 255;
+    var mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    var h = 0;
+    if (d > 0) {
+      if (mx === r) h = ((g - b) / d) % 6;
+      else if (mx === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h *= 60; if (h < 0) h += 360;
+    }
+    var l = (mx + mn) / 2;
+    var sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+    /* v257: active lyric uses the saturated cover accent itself —
+       saturation pushed up, lightness clamped readable, never mixed
+       toward white (that washed it out to the same white as the rest). */
+    sat = Math.max(sat, 0.88);
+    l = Math.min(0.70, Math.max(0.62, l));
+    var c = (1 - Math.abs(2 * l - 1)) * sat;
+    var x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    var m = l - c / 2, out;
+    if (h < 60) out = [c, x, 0]; else if (h < 120) out = [x, c, 0];
+    else if (h < 180) out = [0, c, x]; else if (h < 240) out = [0, x, c];
+    else if (h < 300) out = [x, 0, c]; else out = [c, 0, x];
+    return 'rgb(' + out.map(function (v) { return Math.round((v + m) * 255); }).join(',') + ')';
+  }
   function setLiquidColors(c1, c2, c3, isCoverDerived) {
     var themeDefaults = getThemeLiquidColors(state && state.theme);
     var raw1 = (c1 && String(c1).indexOf('var(') !== 0) ? c1 : themeDefaults[0];
@@ -15838,12 +15868,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         else if (lum < 0.30) { lyrCol1 = '#7c3aed'; lyrCol2 = '#c084fc'; lyrCol3 = '#a855f7'; lyrActive = '#c084fc'; }
         else { lyrCol1 = '#0d9488'; lyrCol2 = '#2dd4bf'; lyrCol3 = '#38bdf8'; lyrActive = '#2dd4bf'; }
       } else {
-        var c2rgb = parseColorRgbTriplet(lyrCol2, null);
-        if (c2rgb) {
-          var light = c2rgb.map(function (v) { return Math.round(v + (255 - v) * 0.28); });
-          lyrActive = 'rgb(' + light[0] + ',' + light[1] + ',' + light[2] + ')';
-        }
+        var best = null, bestSat = -1;
+        [lyrCol1, lyrCol2, lyrCol3].forEach(function (col) {
+          var rgb = parseColorRgbTriplet(col, null);
+          if (!rgb) return;
+          var mx2 = Math.max(rgb[0], rgb[1], rgb[2]);
+          var s2 = mx2 > 0 ? (mx2 - Math.min(rgb[0], rgb[1], rgb[2])) / mx2 : 0;
+          if (s2 > bestSat) { bestSat = s2; best = rgb; }
+        });
+        if (best) lyrActive = 'rgb(' + best[0] + ',' + best[1] + ',' + best[2] + ')';
       }
+      if (lyrActive) lyrActive = saturatedLyricColor(lyrActive);
     })();
     var paletteKey = col1 + '|' + col2 + '|' + col3 + '|' + miniCol1 + '|' + miniCol2 + '|' + miniCol3 + '|' + lyrCol1 + '|' + lyrCol2 + '|' + lyrCol3 + '|' + (lyrActive || '') + '|' + (isCoverDerived ? '1' : '0');
     if (window.__gmPaletteKey === paletteKey) return;
@@ -30521,12 +30556,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var label = roomEl('roomHomeLabel');
     var sub = roomEl('roomHomeSub');
     if (!label) return;
+    label.textContent = t('roomMyRooms');
     if (roomState.active && roomState.data) {
-      label.textContent = t('roomOpen');
       sub.textContent = (roomState.data.room.name || '') + ' · ' + roomState.data.room.presentCount + ' ' + t('roomPresent');
     } else {
-      label.textContent = t('roomCreate');
-      sub.textContent = t('roomCreateSub');
+      sub.textContent = t('roomMyRoomsSub');
     }
   }
   // User-visible/copied room link is always the bare t.me startapp link,
@@ -30659,8 +30693,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }).catch(function () { done(); showToast(t('accessError'), '⚠️'); });
   }
   var roomCreateChecking = false;
-  function createRoomFlow() {
-    if (roomState.active && roomState.roomId) {
+  function createRoomFlow(forceCreate) {
+    if (!forceCreate && roomState.active && roomState.roomId) {
       // Never reopen a stale (deleted/closed) room from cached state:
       // verify with the server first, exit if gone, then create fresh.
       roomApi('state', { roomId: roomState.roomId }).then(function (data) {
@@ -30918,8 +30952,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
   }
   function initRoomUi() {
-    var card = roomEl('roomHomeCard');
-    if (card) card.addEventListener('click', createRoomFlow);
+    var createBtn = roomEl('roomCreateBtn');
+    if (createBtn) createBtn.addEventListener('click', function () { createRoomFlow(true); });
     var myBtn = roomEl('roomMyBtn');
     if (myBtn) myBtn.addEventListener('click', function () { openMyRooms(); });
     var myClose = roomEl('roomMyCloseBtn');
