@@ -4158,7 +4158,7 @@ async function handleRoomApi(req, env, url, action) {
     const senderIsAdmin = String(room.host_id) === userId || roomIsAdminMember(room, meRow);
     const chatOn = room.chat_enabled == null ? false : Boolean(room.chat_enabled);
     if (!chatOn) return json({ ok: false, error: 'CHAT_DISABLED' }, 403);
-    if (!roomRateOk('chat:' + userId, 20, 60 * 1000)) return json({ ok: false, error: 'RATE_LIMIT' }, 429);
+    if (!roomRateOk('chat:' + userId, 60, 60 * 1000)) return json({ ok: false, error: 'RATE_LIMIT' }, 429);
     // Reply: only to a message in this same room; snapshot name/text so the
     // quote survives the 50-message window. Client-supplied quote text is
     // never trusted.
@@ -4439,7 +4439,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v317"';
+    const shellEtag = '"grove-shell-20261231v318"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -9365,10 +9365,10 @@ export function buildMiniAppHTML() {
     .room-chat-quote{display:block;width:100%;text-align:start;margin:2px 0 6px;padding:6px 9px;border-radius:10px;border:0;border-inline-start:3px solid var(--primary);background:rgba(255,255,255,.08);color:var(--text);cursor:pointer;font-size:12px;line-height:1.45}
     .room-chat-quote-name{font-weight:800;color:#7dd3fc}
     .room-chat-quote-text{display:block;opacity:.82;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .room-chat-msg.flash{outline:2px solid var(--primary);outline-offset:2px;animation:roomChatFlash 1.4s ease both}
-    @keyframes roomChatFlash{0%,55%{background:color-mix(in srgb,var(--primary) 42%,transparent)}100%{background:transparent}}
+    .room-chat-msg.flash{outline:2px solid var(--primary);outline-offset:2px;box-shadow:0 0 0 6px color-mix(in srgb,var(--primary) 28%,transparent),0 4px 18px color-mix(in srgb,var(--primary) 45%,transparent);animation:roomChatFlash 2.2s ease .3s both}
+    @keyframes roomChatFlash{0%,60%{background:color-mix(in srgb,var(--primary) 62%,#1b1630)}100%{background:var(--surface,#1e1a30)}}
     .room-chat-msg.me.flash{animation-name:roomChatFlashMe}
-    @keyframes roomChatFlashMe{0%,55%{background:color-mix(in srgb,#fff 34%,var(--primary))}100%{}}
+    @keyframes roomChatFlashMe{0%,60%{background:color-mix(in srgb,#fff 48%,var(--primary))}100%{background:color-mix(in srgb,var(--primary) 72%,#123)}}
     .room-chat-reply-bar{display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:8px 11px;border-radius:14px;background:color-mix(in srgb,var(--primary) 18%,transparent);border:1px solid color-mix(in srgb,var(--primary) 45%,transparent);font-size:12.5px;color:var(--text)}
     .room-chat-reply-bar .grow{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .room-chat-reply-cancel{flex:none;border:0;background:rgba(255,255,255,.10);color:var(--text);border-radius:999px;padding:4px 10px;font-weight:800;cursor:pointer}
@@ -12641,7 +12641,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v317';
+      var base = '/app/app.js?v=20261231v318';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -14061,7 +14061,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           if (pr <= 0) return 0;
           if (pr >= 1) return 1;
           var smooth = pr * pr * pr * (pr * (pr * 6 - 15) + 10);
-          var y = 0.75 * kbBezierY(pr) + 0.25 * smooth;
+          var y = 0.55 * kbBezierY(pr) + 0.45 * smooth;
           if (s0) y += s0 * pr * (1 - pr) * (1 - pr);
           return y;
         };
@@ -14122,16 +14122,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // v316: 30+285ms with the blended curve -- same arrival as
         // v314, but movement starts earlier and gentler, peak
         // velocity ~23% lower, landing softer: glued, not racing.
-        var kbOpenDelay = 30;
-        var kbOpenDur = 285;
+        var kbOpenDelay = 80;
+        var kbOpenDur = 340;
         var kbStableShrunk = !!(tgStable > 300 && baseline - tgStable > 100);
         var kbEasedNow = function (a) { return kbAnimPos(a, nowKbAnim); };
-        if (window.__groveKbExpandFall) { window.__groveKbExpandFall = false; if (!(window.__groveKbAnim && window.__groveKbAnim.to === 0)) startKbAnim(0, 215, 0); }
+        if (window.__groveKbExpandFall) { window.__groveKbExpandFall = false; if (!(window.__groveKbAnim && window.__groveKbAnim.to === 0)) startKbAnim(0, 240, 0); }
         if (curTotal > 24 && tgStable >= baseline - 2 && layoutShrink > 24 && !(window.__groveKbAnim && window.__groveKbAnim.to === 0) && (chatFocused || wasKbFocused) && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 500)) {
           if (window.__groveKbAnim) { curTotal = kbEasedNow(window.__groveKbAnim); window.__groveKbTotal = curTotal; }
           window.__groveKbClosedAt = nowKbAnim;
           window.__groveKbBlurAt = nowKbAnim;
-          startKbAnim(0, 230, 0);
+          startKbAnim(0, 250, 0);
         }
         if (chatFocused && !wasKbFocused && !kbJustClosed && !window.__groveKbAnim) startKbAnim(kb > 24 ? kb : estKb, kbOpenDur, kbOpenDelay);
         else if (!chatFocused && wasKbFocused && !(window.__groveKbAnim && window.__groveKbAnim.to === 0)) {
@@ -14148,7 +14148,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           // room the fall is visible, so start it on blur itself and
           // ride the IME down; the later expand must not restart it.
           window.__groveKbHold = false;
-          startKbAnim(0, 230, 0);
+          startKbAnim(0, 250, 0);
         }
         else if (chatFocused && !window.__groveKbAnim && curTotal === 0 && !kbJustClosed) startKbAnim(estKb, kbOpenDur, kbOpenDelay);
         if (window.__groveKbAnim) {
@@ -30862,7 +30862,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     (roomState.chatHistoryExtra || []).forEach(function (c) { byId[String(c.id)] = c; });
     ((room && room.chat) || []).forEach(function (c) { byId[String(c.id)] = c; });
     return Object.keys(byId).map(function (k) { return byId[k]; })
-      .sort(function (a, b) { return Number(a.id) - Number(b.id); });
+      .sort(function (a, b) {
+        // v318: optimistic temp ids are negative (-Date.now()); plain
+        // numeric sort put the just-sent message at the TOP of the list
+        // (offscreen), so sending looked broken. Temps always sort last,
+        // oldest temp first.
+        var at = Number(a.id) < 0, bt = Number(b.id) < 0;
+        if (at && bt) return (-Number(a.id)) - (-Number(b.id));
+        if (at) return 1;
+        if (bt) return -1;
+        return Number(a.id) - Number(b.id);
+      });
   }
   function roomJumpToChatMessage(id) {
     var list = roomEl('roomChatList');
@@ -30881,8 +30891,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     el.classList.remove('flash');
     void el.offsetWidth; // restart the highlight even on repeat taps
     el.classList.add('flash');
+    // v318: remember the target so a poll re-render cannot strip the
+    // Telegram-like color highlight before it finishes.
+    roomState.chatFlashId = Number(id) || 0;
+    roomState.chatFlashUntil = Date.now() + 2600;
     clearTimeout(roomState.chatFlashTimer);
-    roomState.chatFlashTimer = setTimeout(function () { el.classList.remove('flash'); }, 1500);
+    roomState.chatFlashTimer = setTimeout(function () {
+      el.classList.remove('flash');
+      if (roomState.chatFlashId === (Number(id) || 0)) roomState.chatFlashId = 0;
+    }, 2600);
     return true;
   }
   function roomQuoteJump(id) {
@@ -31060,6 +31077,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
               else existingChatList.insertAdjacentHTML('beforeend', roomChatMsgHtml(c, true));
             }
           });
+        }
+        if (roomState.chatFlashId && Date.now() < (roomState.chatFlashUntil || 0)) {
+          var flashNode = roomEl('roomChatMsg-' + roomState.chatFlashId);
+          if (flashNode && !flashNode.classList.contains('flash')) flashNode.classList.add('flash');
         }
         // Reply bar only when the reply target actually changes.
         var replySig = roomState.chatReply ? [roomState.chatReply.id, roomState.chatReply.name, roomState.chatReply.text].join('\u0001') : '';
@@ -31888,8 +31909,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           roomState.renderSig = '';
           renderRoom();
         }
+        // v318: never lose the typed message on a failed send.
+        if (!roomState.chatDraft) { roomState.chatDraft = text; var ri = roomEl('roomChatInput'); if (ri && !ri.value) ri.value = text; }
+        if (reply && !roomState.chatReply) { roomState.chatReply = reply; roomState.chatReplyRenderedSig = ''; roomState.renderSig = ''; renderRoom(); }
         if (data && data.error === 'CHAT_DISABLED') showToast(t('roomChatOff'), '💬');
-        else showToast(t('accessError'), '⚠️');
+        else showToast(t('actionFailed'), '⚠️');
       }
     }).catch(function () {
       if (roomState.data && roomState.data.room) {
@@ -31898,7 +31922,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         roomState.renderSig = '';
         renderRoom();
       }
-      showToast(t('accessError'), '⚠️');
+      if (!roomState.chatDraft) { roomState.chatDraft = text; var ri2 = roomEl('roomChatInput'); if (ri2 && !ri2.value) ri2.value = text; }
+      if (reply && !roomState.chatReply) { roomState.chatReply = reply; roomState.chatReplyRenderedSig = ''; roomState.renderSig = ''; renderRoom(); }
+      showToast(t('actionFailed'), '⚠️');
     });
   }
   function initRoomUi() {
