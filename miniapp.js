@@ -4123,6 +4123,33 @@ async function handleRoomApi(req, env, url, action) {
     return json(await roomStatePayload(env, room, userId, body.reactionCursor));
   }
 
+  if (action === 'chat_jump') {
+    // Telegram-like quote tap: return a window around the replied-to
+    // message so the client can scroll to it even when it fell out of
+    // the latest-50 chat window. Member + chat-enabled only.
+    const chatOnJump = room.chat_enabled == null ? false : Boolean(room.chat_enabled);
+    if (!chatOnJump) return json({ ok: false, error: 'CHAT_DISABLED' }, 403);
+    if (!roomRateOk('chatjump:' + userId, 30, 60 * 1000)) return json({ ok: false, error: 'RATE_LIMIT' }, 429);
+    const jumpId = parseInt(String(body.messageId || '0'), 10) || 0;
+    if (!(jumpId > 0)) return json({ ok: false, error: 'BAD_MESSAGE' }, 400);
+    const cols = 'id, user_id, display_name, is_admin, text, created_at, reply_to_id, reply_name, reply_text';
+    const beforeRes = await env.MY_DB.prepare(
+      'SELECT ' + cols + ' FROM room_chat WHERE room_id=? AND id<=? ORDER BY id DESC LIMIT 21'
+    ).bind(room.id, jumpId).all().catch(() => null);
+    const afterRes = await env.MY_DB.prepare(
+      'SELECT ' + cols + ' FROM room_chat WHERE room_id=? AND id>? ORDER BY id ASC LIMIT 20'
+    ).bind(room.id, jumpId).all().catch(() => null);
+    const rows = [].concat(((beforeRes && beforeRes.results) || []).reverse(), (afterRes && afterRes.results) || []);
+    if (!rows.some((c) => Number(c.id) === jumpId)) return json({ ok: false, error: 'MESSAGE_NOT_FOUND' }, 404);
+    return json({ ok: true, messages: rows.map((c) => ({
+      id: c.id, name: c.display_name || 'Guest', text: c.text || '',
+      isAdmin: Boolean(c.is_admin), isMe: String(c.user_id) === String(userId),
+      ts: Number(c.created_at) || 0,
+      replyToId: Number(c.reply_to_id) || 0,
+      replyName: c.reply_name || '', replyText: c.reply_text || '',
+    })) });
+  }
+
   if (action === 'chat') {
     const text = String(body.text || '').replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 500);
     if (!text) return json({ ok: false, error: 'EMPTY' }, 400);
@@ -4412,7 +4439,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v316"';
+    const shellEtag = '"grove-shell-20261231v317"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -9338,7 +9365,10 @@ export function buildMiniAppHTML() {
     .room-chat-quote{display:block;width:100%;text-align:start;margin:2px 0 6px;padding:6px 9px;border-radius:10px;border:0;border-inline-start:3px solid var(--primary);background:rgba(255,255,255,.08);color:var(--text);cursor:pointer;font-size:12px;line-height:1.45}
     .room-chat-quote-name{font-weight:800;color:#7dd3fc}
     .room-chat-quote-text{display:block;opacity:.82;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .room-chat-msg.flash{outline:2px solid var(--primary);outline-offset:2px}
+    .room-chat-msg.flash{outline:2px solid var(--primary);outline-offset:2px;animation:roomChatFlash 1.4s ease both}
+    @keyframes roomChatFlash{0%,55%{background:color-mix(in srgb,var(--primary) 42%,transparent)}100%{background:transparent}}
+    .room-chat-msg.me.flash{animation-name:roomChatFlashMe}
+    @keyframes roomChatFlashMe{0%,55%{background:color-mix(in srgb,#fff 34%,var(--primary))}100%{}}
     .room-chat-reply-bar{display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:8px 11px;border-radius:14px;background:color-mix(in srgb,var(--primary) 18%,transparent);border:1px solid color-mix(in srgb,var(--primary) 45%,transparent);font-size:12.5px;color:var(--text)}
     .room-chat-reply-bar .grow{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .room-chat-reply-cancel{flex:none;border:0;background:rgba(255,255,255,.10);color:var(--text);border-radius:999px;padding:4px 10px;font-weight:800;cursor:pointer}
@@ -12611,7 +12641,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v316';
+      var base = '/app/app.js?v=20261231v317';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -30355,6 +30385,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     updateRoomHomeCard();
   }
   function roomExitSession(notifyServer) {
+    roomState.chatHistoryExtra = [];
     // Invalidate every in-flight room callback (poll, track load, preload,
     // control) so a late response can never resurrect room audio or fight
     // personal playback after leaving.
@@ -30820,6 +30851,59 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         '<span class="room-chat-quote-text">' + escapeHtmlLocal(c.replyText || '') + '</span></button>' : '') +
       escapeHtmlLocal(c.text) + '</div>';
   }
+  // v317 quote tap (Telegram-like): scroll ONLY the chat list so the
+  // replied-to message lands centered and flashes. scrollIntoView also
+  // scrolled ancestors and fought the transformed chat page, so the
+  // jump often did nothing visible. If the original fell out of the
+  // latest-50 window, fetch a window around it, merge it into the
+  // history buffer (polls keep it), then jump.
+  function roomChatAllMessages(room) {
+    var byId = {};
+    (roomState.chatHistoryExtra || []).forEach(function (c) { byId[String(c.id)] = c; });
+    ((room && room.chat) || []).forEach(function (c) { byId[String(c.id)] = c; });
+    return Object.keys(byId).map(function (k) { return byId[k]; })
+      .sort(function (a, b) { return Number(a.id) - Number(b.id); });
+  }
+  function roomJumpToChatMessage(id) {
+    var list = roomEl('roomChatList');
+    var el = roomEl('roomChatMsg-' + id);
+    if (!list || !el) return false;
+    var listRect = list.getBoundingClientRect();
+    var elRect = el.getBoundingClientRect();
+    var top = list.scrollTop + (elRect.top - listRect.top) - Math.max(0, (list.clientHeight - el.offsetHeight) / 2);
+    var reduceMotion = false;
+    try { reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (eRm2) {}
+    // A poll landing mid-jump must not snap back to the bottom.
+    roomState.chatScrollToken = (roomState.chatScrollToken || 0) + 1;
+    roomState.chatJumpUntil = Date.now() + 1000;
+    try { list.scrollTo({ top: Math.max(0, top), behavior: reduceMotion ? 'auto' : 'smooth' }); }
+    catch (eSc) { list.scrollTop = Math.max(0, top); }
+    el.classList.remove('flash');
+    void el.offsetWidth; // restart the highlight even on repeat taps
+    el.classList.add('flash');
+    clearTimeout(roomState.chatFlashTimer);
+    roomState.chatFlashTimer = setTimeout(function () { el.classList.remove('flash'); }, 1500);
+    return true;
+  }
+  function roomQuoteJump(id) {
+    id = Number(id) || 0;
+    if (!(id > 0)) return;
+    if (roomJumpToChatMessage(id)) return;
+    if (roomState.chatJumpBusy === id) return;
+    roomState.chatJumpBusy = id;
+    roomApi('chat_jump', { roomId: roomState.roomId, messageId: id }).then(function (data) {
+      roomState.chatJumpBusy = 0;
+      if (!data || !data.ok || !Array.isArray(data.messages) || !data.messages.length) return;
+      var extra = {};
+      (roomState.chatHistoryExtra || []).forEach(function (c) { extra[String(c.id)] = c; });
+      data.messages.forEach(function (c) { extra[String(c.id)] = c; });
+      roomState.chatHistoryExtra = Object.keys(extra).map(function (k) { return extra[k]; })
+        .sort(function (a, b) { return Number(a.id) - Number(b.id); }).slice(-240);
+      roomState.renderSig = '';
+      renderRoom();
+      requestAnimationFrame(function () { roomJumpToChatMessage(id); });
+    }).catch(function () { roomState.chatJumpBusy = 0; });
+  }
   function renderRoom() {
     var data = roomState.data;
     var body = roomEl('roomBody');
@@ -30925,7 +31009,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (existingChatList && existingChatInput && existingComposer) {
         var wasNearBottom = existingChatList.scrollHeight - existingChatList.scrollTop - existingChatList.clientHeight < 90;
         var prevScroll = existingChatList.scrollTop;
-        var chats = room.chat || [];
+        var chats = roomChatAllMessages(room);
         var maxSeen = chats.reduce(function (m, c) { return Math.max(m, Number(c.id) || 0); }, 0);
         if (maxSeen > (Number(roomState.chatSeenId) || 0)) roomState.chatSeenId = maxSeen;
         var desired = {};
@@ -30947,7 +31031,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             delete roomState.chatTempReal[tempId];
           });
         }
-        var hasNewMessage = chats.some(function (c) { return !roomEl('roomChatMsg-' + c.id); });
+        var hasNewMessage = (room.chat || []).some(function (c) { return !roomEl('roomChatMsg-' + c.id); });
         Array.prototype.slice.call(existingChatList.children).forEach(function (node) {
           var mid = node.getAttribute && node.getAttribute('data-room-msg');
           if (!mid || !desired[mid]) node.remove();
@@ -30985,7 +31069,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           if (oldBar) oldBar.remove();
           if (roomState.chatReply) {
             existingComposer.insertAdjacentHTML('afterbegin',
-              '<div class="room-chat-reply-bar"><span class="grow">↩ ' +
+              '<div class="room-chat-reply-bar"><span class="grow" data-room-quote="' + roomState.chatReply.id + '" style="cursor:pointer">↩ ' +
               escapeHtmlLocal(t('roomReplyingTo', { name: roomState.chatReply.name })) + ': ' +
               escapeHtmlLocal(roomState.chatReply.text) + '</span>' +
               '<button type="button" class="room-chat-reply-cancel" id="roomChatReplyCancel" aria-label="' + escapeHtmlLocal(t('roomCancelReply')) + '">\u00d7</button></div>');
@@ -30994,7 +31078,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (roomState.chatJustOpened || hasNewMessage) {
           roomScrollChatToNewest(existingChatList, false);
           roomState.chatJustOpened = false;
-        } else if (wasNearBottom) existingChatList.scrollTop = existingChatList.scrollHeight;
+        } else if (wasNearBottom && Date.now() > (roomState.chatJumpUntil || 0)) existingChatList.scrollTop = existingChatList.scrollHeight;
         else if (existingChatList.scrollTop !== prevScroll) existingChatList.scrollTop = prevScroll;
         var stablePickBox = roomEl('roomPickBox');
         if (stablePickBox) stablePickBox.style.display = 'none';
@@ -31146,13 +31230,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var maxChatId = (room.chat || []).reduce(function (m, c) { return Math.max(m, Number(c.id) || 0); }, 0);
       if (maxChatId > (Number(roomState.chatSeenId) || 0)) roomState.chatSeenId = maxChatId;
       html += '<div class="room-page room-chat-page">';
+      var chatAll = roomChatAllMessages(room);
       html += '<div class="room-chat" id="roomChatList">' +
-        ((room.chat || []).length ? (room.chat || []).map(roomChatMsgHtml).join('')
+        (chatAll.length ? chatAll.map(roomChatMsgHtml).join('')
           : '<div class="room-empty">' + escapeHtmlLocal(t('roomChatEmpty')) + '</div>') +
         '</div>';
       html += '<div class="room-chat-composer">';
       if (roomState.chatReply) {
-        html += '<div class="room-chat-reply-bar"><span class="grow">↩ ' +
+        html += '<div class="room-chat-reply-bar"><span class="grow" data-room-quote="' + roomState.chatReply.id + '" style="cursor:pointer">↩ ' +
           escapeHtmlLocal(t('roomReplyingTo', { name: roomState.chatReply.name })) + ': ' +
           escapeHtmlLocal(roomState.chatReply.text) + '</span>' +
           '<button type="button" class="room-chat-reply-cancel" id="roomChatReplyCancel" aria-label="' + escapeHtmlLocal(t('roomCancelReply')) + '">\u00d7</button></div>';
@@ -31973,6 +32058,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // (felt like ~3s unresponsive). Cancel instantly, remove the bar
     // directly, keep composer focus; the later click is a no-op.
     if (body) body.addEventListener('pointerdown', function (e) {
+      // v317: tapping a quote jumps to the original; keep composer
+      // focus so the keyboard does not close/open around the jump.
+      if (e.target.closest && e.target.closest('[data-room-quote]')) { e.preventDefault(); return; }
       var sendBtn = e.target.closest && e.target.closest('#roomChatSend');
       if (sendBtn) {
         // v311: send on touch-down and keep input focus. Click-only
@@ -32067,15 +32155,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         return;
       }
       var quoteBtn = e.target.closest('[data-room-quote]');
-      if (quoteBtn) {
-        var qEl = roomEl('roomChatMsg-' + quoteBtn.getAttribute('data-room-quote'));
-        if (qEl) {
-          qEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          qEl.classList.add('flash');
-          setTimeout(function () { qEl.classList.remove('flash'); }, 1400);
-        }
-        return;
-      }
+      if (quoteBtn) { roomQuoteJump(quoteBtn.getAttribute('data-room-quote')); return; }
       var chatToggle = e.target.closest('[data-room-chat-toggle]');
       if (chatToggle) {
         roomControl('chat_toggle', { enabled: chatToggle.getAttribute('data-room-chat-toggle') === '1' });
@@ -32142,7 +32222,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         reset();
         if (!armed || !roomState.data || !roomState.data.room) return;
         var rid = Number(msgEl.getAttribute('data-room-msg')) || 0;
-        var target = (roomState.data.room.chat || []).find(function (c) { return Number(c.id) === rid; });
+        var target = roomChatAllMessages(roomState.data.room).find(function (c) { return Number(c.id) === rid; });
         if (!target || rid <= 0) return;
         if (!armedHaptic) { try { if (window.Telegram && Telegram.WebApp && Telegram.WebApp.HapticFeedback) Telegram.WebApp.HapticFeedback.impactOccurred('light'); } catch (e3) {} }
         roomState.chatReply = { id: rid, name: target.name, text: String(target.text || '').slice(0, 160) };
