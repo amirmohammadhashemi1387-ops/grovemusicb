@@ -4353,7 +4353,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v223"';
+    const shellEtag = '"grove-shell-20261230v224"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12151,7 +12151,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v223';
+      var base = '/app/app.js?v=20261230v224';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -29754,6 +29754,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       room.members.map(function (mm) { return mm.key + ':' + mm.name + (mm.present ? 1 : 0) + (mm.isHost ? 'h' : '') + (mm.isAdmin ? 'a' : '') + (mm.isPicker ? 'p' : ''); }).join(','),
       (room.upcomingPickers || []).map(function (u) { return u.name + (u.current ? '*' : ''); }).join(','),
       room.chatEnabled ? 'chat1' : 'chat0',
+      (room.joinRequests || []).map(function (r) { return r.key; }).join(','),
       (room.chat || []).map(function (c) { return c.id; }).join(',')
     ].join('|');
     var skipBody = (roomState.scrubbing || renderSig === roomState.renderSig) && body.children.length > 0;
@@ -31060,7 +31061,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="17.5" cy="17.5" r="3.5"/><path d="M21 12.5V8.5a1.5 1.5 0 0 0-1.5-1.5H16"/></svg>'
     ,'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
     '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 3v18M5 8c4 3 10 3 14 0M5 16c4-3 10-3 14 0"/></svg>'
-  , (room.joinRequests || []).map(function (r) { return r.key; }).join(',')];
+  ];
 
   function renderGuideSlide(idx) {
     var slides = (I18N[currentLang] && Array.isArray(I18N[currentLang].guideSlides))
