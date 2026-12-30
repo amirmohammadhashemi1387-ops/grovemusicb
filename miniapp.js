@@ -4353,7 +4353,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v235"';
+    const shellEtag = '"grove-shell-20261230v236"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -10952,6 +10952,15 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .mini-player{left:max(6px,env(safe-area-inset-left,0px));right:max(6px,env(safe-area-inset-right,0px));box-sizing:border-box}
     .mini-wave-bar{left:8px;right:8px;width:auto;height:4px}
 
+    /* v236 gentle lyric line change: slow fade/slide, no scale/font jump/flash. */
+    button.lyrics-line{transform:translateY(2px) scale(1);transition:background-color .55s cubic-bezier(.22,1,.36,1),border-color .55s cubic-bezier(.22,1,.36,1),box-shadow .55s cubic-bezier(.22,1,.36,1),transform .55s cubic-bezier(.22,1,.36,1),opacity .55s ease}
+    .lyrics-line-main,.lyrics-line-sub{transition:color .55s cubic-bezier(.22,1,.36,1),opacity .55s ease,transform .55s cubic-bezier(.22,1,.36,1),text-shadow .55s ease}
+    button.lyrics-line .lyrics-line-main{font-weight:720}
+    button.lyrics-line.active{transform:translateY(0) scale(1.008);background:linear-gradient(135deg,rgba(255,255,255,.11),color-mix(in srgb,var(--fp-c1,#7c6cff) 10%,rgba(255,255,255,.03)));border-color:rgba(255,255,255,.17);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 8px 22px rgba(0,0,0,.16)}
+    button.lyrics-line.active .lyrics-line-main{font-weight:720;text-shadow:0 0 10px color-mix(in srgb,var(--lyr-active,var(--fp-c2,var(--accent))) 34%,transparent)}
+    .lyrics-view.lyrics-style-classic button.lyrics-line.active{transform:translateY(0) scale(1.008)}
+    .lyrics-line-sub.sub-enter{animation:lyricSubReveal .5s cubic-bezier(.22,1,.36,1)}
+
   </style>
 </head>
 <body>
@@ -12208,7 +12217,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v235';
+      var base = '/app/app.js?v=20261230v236';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -21443,7 +21452,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!lyricScrollAnimId) {
       lyricSpringPos = lyricsContentEl.scrollTop;
       lyricSpringLastTs = performance.now();
-      var omega = 9.2;
+      var omega = 6.0;
       function stepScroll(now) {
         if (!lyricsContentEl) {
           lyricScrollAnimId = 0;
