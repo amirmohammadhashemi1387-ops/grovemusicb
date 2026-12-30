@@ -532,6 +532,7 @@ export function createSearchChoice(deps) {
       }
       try {
         const resp = await fetchFn(b.url + path, init);
+        try { resp._backendUrl = b.url; } catch (e) {}
         if (resp.status < 500) noteBackendResult(b.url, true, path.includes('download') ? 'download' : 'other');
         if (resp.status === 429 || resp.status >= 500) {
           if (resp.status >= 500) noteBackendResult(b.url, false, path.includes('download') ? 'download' : 'other');
@@ -2659,9 +2660,18 @@ export function createSearchChoice(deps) {
   }
 
   async function backendJson(env, path, payload, timeoutMs) {
-    const r = await backendPost(env, path, payload, timeoutMs || 60000);
+    let r = await backendPost(env, path, payload, timeoutMs || 60000);
     if (path === '/search' && r.ok) warmBackends(env);
-    const data = await r.json().catch(() => null);
+    let data = await r.json().catch(() => null);
+    if (r.ok && !data) {
+      // Live 2026-12-30: Instabox proxy intermittently returns 200
+      // with Content-Length set but an empty/truncated body. That
+      // is a service failure, not "no results": demote that backend
+      // for non-download calls and retry once on the next backend.
+      try { if (r._backendUrl) noteBackendResult(r._backendUrl, false, 'other'); } catch (e) {}
+      r = await backendPost(env, path, payload, timeoutMs || 60000);
+      data = await r.json().catch(() => null);
+    }
     if (r.ok && data && Array.isArray(data.results)
         && (path === '/search' || path.endsWith('-tracks'))) {
       prefetchPopular(env, data.results);
