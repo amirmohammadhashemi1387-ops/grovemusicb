@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v288"';
+    const shellEtag = '"grove-shell-20261231v289"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12554,7 +12554,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v288';
+      var base = '/app/app.js?v=20261231v289';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -17177,7 +17177,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var maxIdx = Math.max(0, total - 1);
       // True scrollbar: pointer ratio maps proportionally to the whole list.
       desiredFloatIdx = currentPtrRatio * maxIdx;
-      var alpha = 1 - Math.exp(-15 * dtSec);
+      var alpha = 1 - Math.exp(-28 * dtSec);
       displayFloatIdx += (desiredFloatIdx - displayFloatIdx) * alpha;
       if (Math.abs(desiredFloatIdx - displayFloatIdx) < 0.02 ||
           currentPtrRatio <= 0 || currentPtrRatio >= 1) {
@@ -17188,7 +17188,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           displayFloatIdx = desiredFloatIdx;
         }
       }
-      var vAlpha = 1 - Math.exp(-22 * dtSec);
+      var vAlpha = 1 - Math.exp(-34 * dtSec);
       var nextVisual = visualThumbRatio + (currentPtrRatio - visualThumbRatio) * vAlpha;
       if (Math.abs(currentPtrRatio - nextVisual) < 0.0015) nextVisual = currentPtrRatio;
       setThumbRatio(nextVisual);
@@ -17229,13 +17229,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (Math.abs(targetFloat - displayFloatIdx) > 0.5) {
           state.scrubbingActive = true;
           var glideLast = performance.now();
+          var glideStart = glideLast;
           var glideStep = function (ts) {
             if (dragging) { settleRafId = 0; return; }
             var dt = Math.min(0.05, Math.max(0.004, (ts - glideLast) / 1000));
             glideLast = ts;
-            var a = 1 - Math.exp(-15 * dt);
+            var a = 1 - Math.exp(-24 * dt);
             displayFloatIdx += (targetFloat - displayFloatIdx) * a;
-            if (Math.abs(targetFloat - displayFloatIdx) < 0.05) {
+            if (Math.abs(targetFloat - displayFloatIdx) < 0.05 || ts - glideStart > 450) {
               displayFloatIdx = targetFloat;
               setThumbRatio(currentPtrRatio);
               cfg.onScrub(displayFloatIdx, true, total);
@@ -17277,7 +17278,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       settleRafId = requestAnimationFrame(settleStep);
     }
     function cancelDrag() {
-      if (!dragging) { stopLoops(); hideScrubBubble(); return; }
+      if (!dragging) { stopLoops(); state.scrubbingActive = false; hideScrubBubble(); return; }
       endDrag(false);
     }
     function onScrubTouchMove(e) {
@@ -17294,7 +17295,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (e && typeof e.clientY === 'number' && e.clientY > 0) updatePointerCoords(e.clientY);
       endDrag(true);
     }
-    function onScrubPointerCancel() { endDrag(false); }
+    function onScrubPointerCancel() { endDrag(true); } // v289: Telegram may cancel the pointer instead of pointerup; commit to the finger position instead of stopping partway
     host.addEventListener('pointerdown', function (e) {
       if (e.isPrimary === false) return;
       if (!syncVisibility()) return;
@@ -17510,7 +17511,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       lastScrubDesiredFloat = floatIdx;
       lastScrubMoveAt = moveNow;
     }
-    if (moveNow - lastScrubMoveAt < 320) return;
+    // v289: do not wait for the finger to settle before loading the next
+    // window -- a continuous drag to the end never settled, so the list
+    // stopped partway. Load at most every 350ms while moving instead;
+    // that is slow enough to avoid the sudden-refresh feel of v286.
+    if (moveNow - lastScrubMoveAt < 320 && moveNow - lastScrubJumpAt < 350) return;
     var winStart = targetOffset <= 18 ? 0 : Math.max(0, targetOffset - 18);
     var now = performance.now();
     if (state.loading) {
@@ -18021,7 +18026,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         document.getElementById('loadingIndicator').style.display = 'none';
         if (pendingScrubJump && state.activeTab === 'tabLibrary') {
           setTimeout(runPendingScrubJump, loadSucceeded ? 0 : Math.max(1200, libraryRetryNotBefore - Date.now()));
-        } else if (!fromScrub && state.hasMore && !libraryBlocked) {
+        } else if (state.hasMore && !libraryBlocked) {
           scheduleLibraryLoadCheck(loadSucceeded ? 100 : Math.max(1200, libraryRetryNotBefore - Date.now()));
         }
       }
