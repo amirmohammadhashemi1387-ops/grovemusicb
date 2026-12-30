@@ -4389,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v252"';
+    const shellEtag = '"grove-shell-20261230v253"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12297,7 +12297,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v252';
+      var base = '/app/app.js?v=20261230v253';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -15228,7 +15228,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
     });
   }
-  ['dwSheet', 'settingsModal', 'cacheLimitSheet', 'playlistPickerSheet', 'playlistFormSheet', 'plTrackCoverSheet', 'addTracksSheet', 'sharePlaylistSheet', 'promptSheet', 'plSettingsSheet', 'queueSheet', 'shareSongSheet', 'lyricsLangPickerSheet', 'sleepSheet', 'speedSheet'].forEach(bindSheetDragToClose);
+  // v253: bind drag-to-close to EVERY sheet overlay (activity/My Status
+  // and speed sheets were missing from the old hand-kept list).
+  document.querySelectorAll('.sheet-overlay').forEach(function (el) {
+    if (el.id) bindSheetDragToClose(el.id);
+  });
 
   /* Toast with horizontal-only swipe dismiss + optional Undo button & custom Shuffle banner (Req #4 & #23) */
   var toastSwipeRules = typeof __createToastSwipeRules === 'function'
