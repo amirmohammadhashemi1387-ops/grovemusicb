@@ -4353,7 +4353,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v226"';
+    const shellEtag = '"grove-shell-20261230v227"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -10921,6 +10921,10 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-player-dock .room-play-controls{padding:2px 0}
     .room-player-dock .room-status{margin-top:2px;padding:7px 16px;line-height:1.45}
 
+    /* v227 modal stacking: confirm dialogs must sit above room surfaces
+       (room view 590, join/My Rooms/name gates 595), not under them. */
+    .confirm-dialog{z-index:700}
+
   </style>
 </head>
 <body>
@@ -12176,7 +12180,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v226';
+      var base = '/app/app.js?v=20261230v227';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
