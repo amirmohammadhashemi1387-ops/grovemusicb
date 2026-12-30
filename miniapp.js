@@ -12554,7 +12554,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v289';
+      var base = '/app/app.js?v=20261231v290';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13784,7 +13784,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var tgStable = (typeof TG !== 'undefined' && TG && TG.viewportStableHeight) || 0;
         var vvRaw = vv && vv.height ? vv.height : 0;
         var innerH = window.innerHeight || 0;
-        var visCandidates = [vvRaw, tgH, innerH].filter(function (x) { return x > 200; });
+        var visCandidates = [vvRaw, innerH].filter(function (x) { return x > 200; });
         var vvH = visCandidates.length ? Math.min.apply(null, visCandidates) : 0;
         var chatFocused = !!(document.activeElement && document.activeElement.id === 'roomChatInput');
         if (!chatFocused && vvH) window.__groveStableH = Math.max(tgStable || 0, vvH);
@@ -13796,11 +13796,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // no guessed easing, so the composer is glued to the real
         // keyboard edge exactly like Telegram's own chat.
         if (baseline && vvRaw && vv && vv.scale <= 1.01) kb = Math.max(kb, Math.round(baseline - vvRaw - (vv.offsetTop || 0)));
+        // v290 alternative: VirtualKeyboard geometrychange reports the
+        // real IME rectangle frame-by-frame in Chromium WebView, unlike
+        // TG.viewportHeight whose refresh rate Telegram itself says is
+        // too low to pin bottom elements (that late jump is why v288
+        // changed nothing on Lyc's phone). Measured vk height wins.
+        var vkH = window.__groveVkH || 0;
+        if (vkH > 24) { kb = Math.max(kb, Math.round(vkH)); window.__groveKbMeasured = true; }
+        if (kb > 24 && chatFocused) window.__groveKbMeasured = true;
         var kbFallback = false;
         if (kb < 24) kb = 0;
         if (chatFocused) {
           if (!window.__groveKbFocusAt) window.__groveKbFocusAt = Date.now();
-          if (kb === 0 && window.__groveKbMode !== 'native' && Date.now() - window.__groveKbFocusAt > 120) {
+          if (kb === 0 && window.__groveKbMode !== 'native' && !window.__groveKbMeasured) {
             // v288: fallback estimate ONLY when no measured signal
             // arrived within 120ms of focus. Applying the full
             // estimate at the focus edge made the composer jump up
@@ -13879,11 +13887,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // real keyboard. Easing toward a moving target (v285) is
         // what made the composer trail/detach. Easing remains only
         // for the no-signal fallback estimate and its close.
-        if (kbFallback && !window.__groveKbAnim) window.__groveKbAnim = { start: nowKbAnim, from: prevKbPad };
-        if (!chatFocused && wasKbFocused && prevKbPad > 0 && targetKbPad === 0) window.__groveKbAnim = { start: nowKbAnim, from: prevKbPad };
+        if (kbFallback && !window.__groveKbAnim) window.__groveKbAnim = { start: window.__groveKbFocusAt || nowKbAnim, from: prevKbPad, delay: 40 };
+        if (!window.__groveKbAnim && prevKbPad > 0 && targetKbPad === 0 && (!chatFocused && wasKbFocused || chatFocused && window.__groveKbMeasured && kb === 0)) window.__groveKbAnim = { start: nowKbAnim, from: prevKbPad, delay: 0 };
         if (!kbFallback && chatFocused) window.__groveKbAnim = null;
         if (window.__groveKbAnim && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
-          var kbAnimP = (nowKbAnim - window.__groveKbAnim.start) / 250;
+          var kbAnimP = (nowKbAnim - window.__groveKbAnim.start - (window.__groveKbAnim.delay || 0)) / 260;
           if (kbAnimP < 1) {
             var kbAnimE = 1 - Math.pow(1 - Math.max(0, kbAnimP), 3);
             targetKbPad = window.__groveKbAnim.from + (targetKbPad - window.__groveKbAnim.from) * kbAnimE;
@@ -13972,7 +13980,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   setTimeout(reanchorFixedChrome, 600);
   window.addEventListener('resize', reanchorFixedChrome, { passive: true });
   function groveKbFrameSync(until) { if (window.__groveKbRaf) cancelAnimationFrame(window.__groveKbRaf); var step = function () { syncVisualViewportVars(); if (Date.now() < until) window.__groveKbRaf = requestAnimationFrame(step); }; window.__groveKbRaf = requestAnimationFrame(step); }
-  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbFocusAt = Date.now(); syncVisualViewportVars(); groveKbFrameSync(Date.now() + 900); } }, true);
+  try { if (navigator.virtualKeyboard && /Android/i.test(navigator.userAgent || '')) { navigator.virtualKeyboard.overlaysContent = true; navigator.virtualKeyboard.addEventListener('geometrychange', function (e) { try { window.__groveVkH = (e.target && e.target.boundingRect && e.target.boundingRect.height) || 0; } catch (eVk) { window.__groveVkH = 0; } syncVisualViewportVars(); }); } } catch (eVkBoot) {}
+  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbFocusAt = Date.now(); window.__groveKbMeasured = false; window.__groveKbAnim = null; syncVisualViewportVars(); groveKbFrameSync(Date.now() + 900); } }, true);
   document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'roomChatInput') { syncVisualViewportVars(); groveKbFrameSync(Date.now() + 700); setTimeout(syncVisualViewportVars, 60); setTimeout(syncVisualViewportVars, 350); setTimeout(function () { syncVisualViewportVars(); try { var cl = document.getElementById('roomChatList'); if (cl && window.__groveKbPinChat !== false) cl.scrollTop = cl.scrollHeight; window.__groveKbPinChat = undefined; } catch (ePin) {} }, 800); } }, true);
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', syncVisualViewportVars, { passive: true });
