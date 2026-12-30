@@ -4353,7 +4353,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v234"';
+    const shellEtag = '"grove-shell-20261230v235"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -10948,6 +10948,10 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-chat-swipe-icon{position:absolute;top:50%;inset-inline-start:-38px;width:30px;height:30px;margin-top:-15px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--primary) 34%,transparent);color:var(--text);font-size:15px;font-weight:900;opacity:0;pointer-events:none}
     .room-chat-msg.me .room-chat-swipe-icon{inset-inline-start:auto;inset-inline-end:-38px}
 
+    /* v235 mini-player song bar: full width with safe screen margins. */
+    .mini-player{left:max(6px,env(safe-area-inset-left,0px));right:max(6px,env(safe-area-inset-right,0px));box-sizing:border-box}
+    .mini-wave-bar{left:8px;right:8px;width:auto;height:4px}
+
   </style>
 </head>
 <body>
@@ -12204,7 +12208,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v234';
+      var base = '/app/app.js?v=20261230v235';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
