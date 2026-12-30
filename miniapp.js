@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v277"';
+    const shellEtag = '"grove-shell-20261230v278"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -10949,7 +10949,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        off at both sides. Pin the room and join gate to the *visual*
        viewport width/offset synced from JS (--grove-vvw/--grove-vv-left),
        never wider than 100dvw. */
-    .room-view,.room-join-gate{left:var(--grove-vv-left,0px);right:auto;width:min(100dvw,var(--grove-vvw,100dvw));max-width:min(100dvw,var(--grove-vvw,100dvw));min-width:0;box-sizing:border-box;overflow-x:clip;transform:none}
+    .room-view,.room-join-gate{position:fixed;inset:0;width:auto;max-width:none;min-width:0;box-sizing:border-box;overflow-x:clip;transform:none;transition:none}
     .room-join-gate{padding-inline:max(16px,env(safe-area-inset-left,0px)) max(16px,env(safe-area-inset-right,0px))}
     .room-join-card{width:100%;max-width:min(380px,100%)}
     .room-header,.room-tabs,.room-body,.room-pick-box{max-width:100%}
@@ -10961,7 +10961,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        width inline; these rules make every room surface shrink inside it
        and force the compact layout from the measured width, not from a
        possibly wider layout-viewport media query. */
-    .room-view,.room-join-gate{left:0!important;right:auto!important;width:min(100dvw,var(--grove-vvw,100dvw))!important;max-width:100dvw!important;min-width:0!important;overflow-x:clip!important}
+    .room-view,.room-join-gate{position:fixed!important;inset:0!important;width:auto!important;max-width:none!important;min-width:0!important;overflow-x:clip!important;transform:none!important;transition:none}
     .room-view *, .room-join-gate *{min-width:0}
     .room-view.room-narrow .room-header{gap:5px;padding-inline:8px}
     .room-view.room-narrow .room-header-btn{padding-inline:7px;max-width:30vw}
@@ -11172,7 +11172,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        removed, bubble floor dropped, input 16px. Keyboard inset
        logic (v267, user-confirmed) untouched. */
     .room-view{contain:none}
-    .room-view.room-chat-open{width:100dvw!important;max-width:100dvw!important;zoom:1}
+    .room-view.room-chat-open{width:auto!important;max-width:none!important}
     .room-chat-msg{contain:none;min-width:0}
     .room-chat-input{font-size:16px}
 
@@ -11188,7 +11188,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        composer a normal block at the column bottom. The only JS
        keyboard input left is --grove-kb-pad: padding for overlay
        keyboards that do not resize the WebView at all. */
-    .room-view.room-chat-open{position:fixed;top:0;left:0;right:0;bottom:0;width:auto!important;max-width:none!important;height:auto;max-height:none;zoom:1;contain:none;overflow:hidden;padding-top:var(--safe-top);padding-bottom:var(--grove-kb-pad,0px);background:var(--bg,#0e0a18);box-shadow:none;transition:none}
+    .room-view.room-chat-open{position:fixed;top:0;left:0;right:0;bottom:0;width:auto!important;max-width:none!important;height:auto;max-height:none;contain:none;overflow:hidden;padding-top:var(--safe-top);padding-bottom:var(--grove-kb-pad,0px);background:var(--bg,#0e0a18);box-shadow:none;transition:none}
     .room-view.room-chat-open .room-header,.room-view.room-chat-open .room-tabs{flex:none}
     .room-view.room-chat-open .room-body{flex:1 1 auto;min-height:0;width:100%;max-width:560px;margin-inline:auto;display:flex;flex-direction:column;padding:0 12px}
     .room-chat-page{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;animation:none;overflow:visible}
@@ -12504,7 +12504,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v277';
+      var base = '/app/app.js?v=20261230v278';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13699,68 +13699,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function syncVisualViewportVars() {
     try {
       var vv = window.visualViewport;
+      // v278: no width pinning and no zoom anywhere. The room and its
+      // gates are plain position:fixed;inset:0 in CSS, so the WebView
+      // itself defines the box. Earlier JS pinning to a measured width
+      // (and auto-fit zoom) is what shifted the room and left home
+      // visible beside it. Only the narrow-layout class is measured.
       var layoutW = document.documentElement.clientWidth || window.innerWidth || 0;
-      var visualW = vv && vv.width ? vv.width : layoutW;
-      // The visible width can never exceed the layout width. In the
-      // official client an invite launch may report a wider layout
-      // viewport than what is actually on screen; pin to the smallest
-      // sane candidate. screen.width is the device CSS width and stays
-      // truthful even when the WebView layout/visual viewport is stale
-      // or zoomed (official Telegram startapp launches).
-      var candidates = [layoutW, visualW];
-      try {
-        var vvScale = vv && Number(vv.scale);
-        if (vvScale && vvScale > 1.01 && layoutW) candidates.push(layoutW / vvScale);
-      } catch (eScale) {}
-      // v277: screen.width/body width can be SMALLER than the layout
-      // viewport in some clients; pinning to them shrank the room to
-      // ~83% and left home visible on the right. Only layout/visual
-      // (and scale correction) are trustworthy for the pin.
-      candidates = candidates.filter(function (x) { return x && x > 0; });
-      var w = candidates.length ? Math.min.apply(null, candidates) : 0;
-      if (w > 0) {
-        var px = Math.floor(w) + 'px';
-        document.documentElement.style.setProperty('--grove-vvw', px);
-        document.documentElement.style.setProperty('--grove-vv-left', '0px');
-        // Inline pinning beats any stale stylesheet/var state and is
-        // refreshed on every viewport event + room open retries.
-        ['roomView', 'roomJoinGate', 'roomMyGate', 'roomNameGate'].forEach(function (id) {
-          var el = document.getElementById(id);
-          if (!el) return;
-          // v274: chat owns its width via 100dvw CSS; a stale pin/zoom
-          // from invite-link auto-fit must not squeeze bubbles.
-          if (id === 'roomView' && el.classList.contains('room-chat-open')) {
-            // v275: chat is plain fixed inset:0; no pin/zoom at all.
-            el.style.zoom = '';
-            el.style.removeProperty('width');
-            el.style.removeProperty('max-width');
-            el.style.removeProperty('left');
-            el.style.removeProperty('right');
-            el.classList.toggle('room-narrow', w < 440);
-            return;
-          }
-          el.style.setProperty('left', '0px', 'important');
-          el.style.setProperty('right', 'auto', 'important');
-          el.style.setProperty('width', px, 'important');
-          el.style.setProperty('max-width', px, 'important');
-          if (id === 'roomView') el.classList.toggle('room-narrow', w < 440);
-        });
-      }
-      // Measured auto-fit: if room content is still wider than the
-      // visible width (whatever the WebView reports), scale the room
-      // down just enough to fit instead of clipping both sides.
-      try {
-        var rv = document.getElementById('roomView');
-        var kbNow = Math.max(0, Math.round((window.innerHeight || 0) - ((vv && vv.height) || window.innerHeight || 0) - ((vv && vv.offsetTop) || 0))); if (kbNow < 80) kbNow = 0;
-        if (rv && w > 0 && rv.classList.contains('open') && !rv.classList.contains('room-chat-open') && kbNow === 0 && !(document.activeElement && document.activeElement.id === 'roomChatInput')) {
-          rv.style.zoom = '';
-          var need = 0;
-          rv.querySelectorAll('.room-header,.room-tabs,.room-body,.room-pick-box').forEach(function (n) {
-            need = Math.max(need, n.scrollWidth || 0, n.offsetWidth || 0);
-          });
-          if (need > w + 1) rv.style.zoom = String(Math.max(0.7, w / need));
-        }
-      } catch (eFit) {}
+      var rv0 = document.getElementById('roomView');
+      if (rv0) rv0.classList.toggle('room-narrow', !!layoutW && layoutW < 440);
       // v250 keyboard: composer/messages ride above the keyboard and
       // return when it closes. kb>0 only when the keyboard overlays the
       // layout viewport; when Telegram resizes the WebView kb stays 0
@@ -30420,17 +30366,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (roomViewEl) {
       var wasChatOpen = roomViewEl.classList.contains('room-chat-open');
       roomViewEl.classList.toggle('room-chat-open', page === 'chat');
-      // v277: inline !important width pin from non-chat pages beats the
-      // chat inset:0 stylesheet; clear it the moment chat opens (and
-      // re-sync when leaving) so no home strip shows on the right.
-      if ((page === 'chat') !== wasChatOpen) {
-        roomViewEl.style.zoom = '';
-        roomViewEl.style.removeProperty('width');
-        roomViewEl.style.removeProperty('max-width');
-        roomViewEl.style.removeProperty('left');
-        roomViewEl.style.removeProperty('right');
-        if (window.__groveSyncVisualViewport) window.__groveSyncVisualViewport();
-      }
+      // v278: room is fixed inset:0 with no pin/zoom; only re-sync the
+      // keyboard inset when entering/leaving chat.
+      if ((page === 'chat') !== wasChatOpen && window.__groveSyncVisualViewport) window.__groveSyncVisualViewport();
     }
     var pages = roomPageList(room);
     var tabsEl = roomEl('roomTabs');
