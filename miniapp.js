@@ -4082,7 +4082,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v211"';
+    const shellEtag = '"grove-shell-20261230v212"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -8764,7 +8764,7 @@ export function buildMiniAppHTML() {
     .room-player-dock{overflow:visible}
     .room-player-dock .room-progress{overflow:visible;z-index:20}
     .room-seek-bubble{bottom:30px;z-index:30;left:clamp(34px,calc(var(--room-pct) * 100%),calc(100% - 34px))}
-    .room-player-dock{display:grid;grid-template-columns:52px minmax(0,1fr) 52px;grid-template-rows:24px 42px;align-items:center;column-gap:6px;row-gap:0;margin-top:6px;padding:4px 12px 7px;border-radius:20px 20px 0 0}
+    .room-player-dock{display:grid;grid-template-columns:52px minmax(0,1fr) 52px;grid-template-rows:22px 36px;align-items:center;column-gap:6px;row-gap:0;margin-top:6px;padding:4px 12px 7px;border-radius:20px 20px 0 0}
     .room-player-dock .room-progress{grid-column:1/-1;grid-row:1;height:24px;user-select:none;-webkit-user-select:none}
     .room-player-dock .room-times{display:contents}
     .room-player-dock .room-times span:first-child{grid-column:1;grid-row:2;justify-self:start}
@@ -8772,13 +8772,13 @@ export function buildMiniAppHTML() {
     .room-player-dock .room-times span{align-self:center;font-size:11px;line-height:1;font-variant-numeric:tabular-nums}
     .room-player-dock .room-seek-hint{display:none}
     .room-player-dock .room-status{grid-column:1/-1;grid-row:3;justify-self:center;margin-top:2px}
-    .room-player-dock .room-play-controls{grid-column:2;grid-row:2;display:flex;align-items:center;justify-content:center;gap:10px;padding:0;margin:0}
+    .room-player-dock .room-play-controls{grid-column:2;grid-row:2;display:flex;align-items:center;justify-content:center;gap:8px;padding:0;margin:0}
     .room-player-dock .room-play-btn,.room-player-dock .room-skip-btn{flex:none;display:grid;place-items:center;padding:0;margin:0;line-height:0;border:0;box-shadow:none;outline:none;-webkit-tap-highlight-color:transparent}
-    .room-player-dock .room-play-btn{width:42px;height:42px;max-width:42px;background:color-mix(in srgb,var(--fp-c1) 78%,#111827)}
-    .room-player-dock .room-skip-btn{width:36px;height:36px;max-width:36px;background:rgba(255,255,255,.08)}
-    .room-player-dock .room-play-btn .room-icon,.room-player-dock .room-skip-btn .room-icon{display:block;width:20px;height:20px;margin:0;padding:0;line-height:0}
+    .room-player-dock .room-play-btn{width:36px;height:36px;max-width:36px;font-size:0;color:#fff;background:color-mix(in srgb,var(--fp-c1) 62%,#111827);border:1px solid rgba(255,255,255,.22)}
+    .room-player-dock .room-skip-btn{width:32px;height:32px;max-width:32px;font-size:0;color:#fff;background:rgba(255,255,255,.17);border:1px solid rgba(255,255,255,.28)}
+    .room-player-dock .room-play-btn .room-icon,.room-player-dock .room-skip-btn .room-icon{display:block;width:16px;height:16px;margin:0;padding:0;line-height:0}
     .room-player-dock .room-play-btn .room-icon svg,.room-player-dock .room-skip-btn .room-icon svg{display:block;width:100%;height:100%}
-    .room-player-dock .room-skip-btn .room-icon{width:18px;height:18px}
+    .room-player-dock .room-skip-btn .room-icon{width:15px;height:15px}
     .room-progress.scrubbing .room-progress-thumb{transform:translate(-50%,-50%) scale(1.14)}
     @media (max-width:380px){.room-player-dock{grid-template-columns:46px minmax(0,1fr) 46px;padding:3px 10px 6px}}
     .room-pick-cta{margin-bottom:calc(var(--safe-bottom) + 10px)}
@@ -11684,7 +11684,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v211';
+      var base = '/app/app.js?v=20261230v212';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -29088,7 +29088,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         (room.isHost && current ? '<div class="room-seek-hint">↔ ' + escapeHtmlLocal(t('roomSeekHint')) + '</div>' : '') +
         (room.mode === 'rotation' && room.pickerName && statusLine ? '<div class="room-status">' + escapeHtmlLocal(statusLine) +
           (turnLeft ? ' · ' + turnLeft + 's' : '') + '</div>' : '') +
-        (room.isHost ? '<div class="room-play-controls"><button type="button" class="room-play-btn" aria-label="' + escapeHtmlLocal(room.playbackState === 'paused' ? t('roomResume') : t('roomPause')) + '" data-room-act="' + (room.playbackState === 'paused' ? 'resume' : 'pause') + '">' + roomIcon(room.playbackState === 'paused' ? 'play' : 'pause') + escapeHtmlLocal(room.playbackState === 'paused' ? t('roomResume') : t('roomPause')) + '</button><button type="button" class="room-skip-btn" aria-label="' + escapeHtmlLocal(t('roomSkip')) + '" data-room-act="skip">' + roomIcon('skip') + escapeHtmlLocal(t('roomSkip')) + '</button></div>' : '') +
+        (room.isHost ? '<div class="room-play-controls"><button type="button" class="room-play-btn" aria-label="' + escapeHtmlLocal(room.playbackState === 'paused' ? t('roomResume') : t('roomPause')) + '" data-room-act="' + (room.playbackState === 'paused' ? 'resume' : 'pause') + '">' + roomIcon(room.playbackState === 'paused' ? 'play' : 'pause') + '</button><button type="button" class="room-skip-btn" aria-label="' + escapeHtmlLocal(t('roomSkip')) + '" data-room-act="skip">'  + roomIcon('skip') + '</button></div>' : '') +
         '</div></div>';
       // Who is listening right now -> People page.
       html += '<button type="button" class="room-listeners" data-room-page="people">' +
