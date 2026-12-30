@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v300"';
+    const shellEtag = '"grove-shell-20261231v301"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -11263,6 +11263,18 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        no scroll pinning during motion. */
     .room-view.room-chat-open{padding-bottom:0}
     .room-chat-page{will-change:transform;backface-visibility:hidden}
+    /* v301 ARCHITECTURE (Lycoris review): freeze the chat room at the
+       stable full height while chat is open. The one-shot native
+       WebView resize (735->480) must not relayout/shrink the message
+       list mid-animation -- that instant list collapse is what
+       detached messages/composer from the keyboard. JS sets the
+       frozen height inline; the chat page then translates by the
+       TOTAL keyboard inset on the compositor, messages+composer
+       together, top sliding under the tabs (body clips), exactly
+       like Telegram. Native resize becomes a no-op for layout. */
+    .room-view.room-chat-open.kb-frozen{bottom:auto!important;max-height:none!important}
+    .room-view.room-chat-open .room-body{overflow:hidden}
+    .room-view.room-chat-open .room-header,.room-view.room-chat-open .room-tabs{position:relative;z-index:3}
     @media (prefers-reduced-motion:reduce){.room-view.room-chat-open{transition:none}.room-chat-msg.msg-enter{animation:none}}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -12567,7 +12579,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v300';
+      var base = '/app/app.js?v=20261231v301';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13819,7 +13831,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function kbDiagText() {
     var D = window.__groveKbDiag;
     var head = {
-      app: 'grove-kb-diag v300', at: new Date().toISOString(),
+      app: 'grove-kb-diag v301', at: new Date().toISOString(),
       ua: navigator.userAgent || '',
       platform: (typeof TG !== 'undefined' && TG && TG.platform) || '',
       tgVersion: (typeof TG !== 'undefined' && TG && TG.version) || '',
@@ -13927,6 +13939,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (kb < 24) kb = 0;
         var nowKbAnim = Date.now();
         var layoutShrink = baseline ? Math.max(0, baseline - (innerH || baseline)) : 0;
+        // v301: frozen-height architecture (see CSS). Only freeze when
+        // a stable unfocused height is known, so a cold start with the
+        // keyboard already open falls back to the old pad remainder.
+        var chatViewEarly = document.querySelector('.room-view.room-chat-open.open');
+        var frozenH = window.__groveStableH || 0;
+        var kbFrozen = !!(chatViewEarly && frozenH > 300 && frozenH >= vvH - 2);
+        if (chatViewEarly) {
+          chatViewEarly.classList.toggle('kb-frozen', kbFrozen);
+          var wantH = kbFrozen ? Math.round(frozenH) + 'px' : '';
+          if (chatViewEarly.style.height !== wantH) chatViewEarly.style.height = wantH;
+        } else if (rv0 && rv0.style.height) { rv0.style.height = ''; rv0.classList.remove('kb-frozen'); }
         var rootEl = document.documentElement;
         var prevKbPad = window.__groveKbPadCur || 0;
         var prevVvh = Number(rootEl.style.getPropertyValue('--grove-vvh').replace('px','')) || 0;
@@ -13967,7 +13990,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // transform. If WAAPI is unavailable, the old rAF write in
         // applyKbFrame remains as fallback.
         var kbPageEl = function () { var cv = document.querySelector('.room-view.room-chat-open.open'); return cv ? cv.querySelector('.room-chat-page') : null; };
-        var kbPadRaw = function (total) { return total - layoutShrink - (window.__groveSafeBottomPx || 0); };
+        var kbPadRaw = function (total) { return total - (kbFrozen ? 0 : layoutShrink) - (window.__groveSafeBottomPx || 0); };
         var kbTransformFor = function (pad) { return Math.abs(pad) > 0.05 ? 'translate3d(0,' + (-pad).toFixed(2) + 'px,0)' : ''; };
         var cancelKbWaapi = function (commitPad) {
           var w = window.__groveKbWaapi;
@@ -14026,7 +14049,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // and the input still looks focused in the resize frame.
         var prevShrink = window.__groveKbPrevShrink || 0;
         window.__groveKbPrevShrink = layoutShrink;
-        if (prevShrink > 24 && layoutShrink < 24 && curTotal > 0) {
+        if (prevShrink > 24 && layoutShrink < 24 && curTotal > 0 && !(window.__groveKbAnim && window.__groveKbAnim.to === 0)) {
           window.__groveKbAnim = null;
           cancelKbWaapi(0);
           window.__groveKbTotal = 0;
@@ -14059,7 +14082,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           // hang-then-fall after expand. Hold tot until the native
           // expand snaps it to 0 above. Overlay keyboards (no shrink)
           // keep the visible 250ms fall.
-          if (layoutShrink > 24) { window.__groveKbAnim = null; cancelKbWaapi(Math.max(0, kbPadRaw(curTotal))); }
+          if (layoutShrink > 24 && !kbFrozen) { window.__groveKbAnim = null; cancelKbWaapi(Math.max(0, kbPadRaw(curTotal))); }
           else startKbAnim(0, 200, 0);
         }
         else if (chatFocused && !window.__groveKbAnim && curTotal === 0 && !kbJustClosed) startKbAnim(estKb, 285, 30);
@@ -14091,7 +14114,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // code let applyKbFrame snap pad to ~0 in that frame,
         // which was the visible detachment on early resizes
         // (v298 log: resize at +158ms, composer jumped ~80px).
-        if (window.__groveKbWaapi && Math.abs(layoutShrink - window.__groveKbWaapi.shrink) > 24) {
+        if (!kbFrozen && window.__groveKbWaapi && Math.abs(layoutShrink - window.__groveKbWaapi.shrink) > 24) {
           var wa = window.__groveKbAnim;
           if (wa && nowKbAnim - wa.start < wa.delay + wa.dur) {
             startKbWaapi(wa.from, wa.to, wa.dur, wa.delay, nowKbAnim - wa.start);
@@ -14100,7 +14123,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           }
         }
         var targetKb = Math.round(curTotal);
-        var targetKbPad = Math.max(0, curTotal - layoutShrink - (window.__groveSafeBottomPx || 0));
+        var targetKbPad = Math.max(0, curTotal - (kbFrozen ? 0 : layoutShrink) - (window.__groveSafeBottomPx || 0));
         if (curTotal === 0) targetKbPad = 0;
         var targetVvh = baseline ? Math.max(240, Math.round(baseline - curTotal)) : prevVvh;
         var chatView0 = document.querySelector('.room-view.room-chat-open.open');
@@ -14138,7 +14161,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         window.__groveKbCur = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
         if (chatView0) { chatView0.classList.remove('kb-anim'); chatView0.classList.toggle('kb-open', targetKbPad > 0); }
         applyKbFrame(targetKb, targetVvh, targetKbPad);
-        kbDiagLog(window.__groveKbDiagEv || 'sync', { base: baseline, kb: kb, tot: curTotal, pad: targetKbPad, shrink: layoutShrink, est: estKb, safeB: window.__groveSafeBottomPx || 0, wa: window.__groveKbWaapi ? 1 : 0 }); window.__groveKbDiagEv = '';
+        kbDiagLog(window.__groveKbDiagEv || 'sync', { base: baseline, kb: kb, tot: curTotal, pad: targetKbPad, shrink: layoutShrink, est: estKb, safeB: window.__groveSafeBottomPx || 0, wa: window.__groveKbWaapi ? 1 : 0, frz: kbFrozen ? 1 : 0 }); window.__groveKbDiagEv = '';
         if (window.__groveKbAnim && !window.__groveKbAnimRaf) { window.__groveKbAnimRaf = true; requestAnimationFrame(function () { window.__groveKbAnimRaf = false; syncVisualViewportVars(); }); }
       } catch (eKb) {}
       if (window.scrollX) window.scrollTo(0, window.scrollY || 0);
