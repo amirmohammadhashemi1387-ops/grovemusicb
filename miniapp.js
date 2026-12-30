@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v285"';
+    const shellEtag = '"grove-shell-20261230v286"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11318,7 +11318,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
       };
       var t=document.getElementById('groveBootText');if(t)t.textContent=texts[lang][0];
       var b=document.getElementById('groveBootRetryBtn');if(b)b.textContent=texts[lang][1];
-      var boot=document.getElementById('groveBootLoading');if(boot)boot.dir=(lang==='ar')?'rtl':'ltr';
+      var boot=document.getElementById('groveBootLoading');if(boot)boot.dir='ltr';
     }catch(e){}})();
   </script>
   <header class="top-header">
@@ -12549,7 +12549,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v285';
+      var base = '/app/app.js?v=20261230v286';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13600,7 +13600,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var isAr = navLang === 'ar';
     var isRu = navLang === 'ru';
     document.documentElement.lang = isFa ? 'fa' : isAr ? 'ar' : isRu ? 'ru' : 'en';
-    document.documentElement.dir = isAr ? 'rtl' : 'ltr'; // Persian UI stays LTR
+    document.documentElement.dir = 'ltr'; // All languages use English LTR layout
     var msg = isFa
       ? 'این اپلیکیشن فقط از طریق ربات تلگرام Grove Music قابل اجراست.'
       : isAr
@@ -14716,7 +14716,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   function applyI18n() {
     document.documentElement.lang = currentLang;
-    document.documentElement.dir = currentLang === 'ar' ? 'rtl' : 'ltr'; // Persian text, LTR layout
+    document.documentElement.dir = 'ltr'; // All languages use English LTR layout
     document.querySelectorAll('[data-i18n]').forEach(function (el) {
       if (el.id === 'miniTitle' && state.currentSong) return;
       var k = el.getAttribute('data-i18n');
