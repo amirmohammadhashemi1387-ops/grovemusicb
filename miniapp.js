@@ -4145,7 +4145,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v218"';
+    const shellEtag = '"grove-shell-20261230v219"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -8375,6 +8375,19 @@ export function buildMiniAppHTML() {
     .lyrics-round-btn { width: 38px; height: 38px; border-radius: var(--radius-full); background: rgba(255, 255, 255, 0.11); display: flex; align-items: center; justify-content: center; color: #fff; font-size: 15px; cursor: pointer; border: 1px solid rgba(255, 255, 255, 0.14); flex-shrink: 0; touch-action: manipulation; transition: transform 0.14s, background 0.18s, border-color 0.18s, box-shadow 0.18s; }
     .lyrics-round-btn:active { transform: scale(0.91); }
     .lyrics-tr-btn.active { background: rgba(255, 255, 255, 0.22); border-color: rgba(255, 255, 255, 0.45); box-shadow: 0 0 18px rgba(255, 255, 255, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.28); }
+    .lyrics-tr-btn { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+    .lyrics-lang-inline { display: none; position: relative; z-index: 30; flex-shrink: 0; margin: 10px 14px 0; padding: 14px; border-radius: 20px; background: color-mix(in srgb, var(--fp-c1, #181926) 18%, rgba(12, 13, 22, 0.92)); border: 1px solid rgba(255, 255, 255, 0.18); box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 16px 42px rgba(0,0,0,.42); backdrop-filter: blur(22px) saturate(150%); -webkit-backdrop-filter: blur(22px) saturate(150%); color: #fff; }
+    .lyrics-lang-inline.open { display: block; animation: lyricSubReveal .22s cubic-bezier(.22,1,.36,1); }
+    .lyrics-lang-inline-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .lyrics-lang-inline-title { font-size: 14px; font-weight: 850; line-height: 1.35; }
+    .lyrics-lang-inline-hint { margin-top: 3px; font-size: 11.5px; line-height: 1.55; color: rgba(255,255,255,.66); }
+    .lyrics-lang-inline-close { width: 30px; height: 30px; flex: 0 0 30px; border-radius: 50%; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.09); color: #fff; cursor: pointer; }
+    .lyrics-lang-inline-field { margin-top: 12px; }
+    .lyrics-lang-inline-label { margin-bottom: 7px; font-size: 11px; font-weight: 800; color: rgba(255,255,255,.72); }
+    .lyrics-lang-inline-options { display: flex; flex-wrap: wrap; gap: 7px; }
+    .lyrics-lang-chip { min-height: 34px; padding: 7px 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.08); color: rgba(255,255,255,.88); font: inherit; font-size: 12px; font-weight: 750; cursor: pointer; }
+    .lyrics-lang-chip.selected { border-color: rgba(255,255,255,.72); background: color-mix(in srgb, var(--fp-c1, var(--primary)) 58%, rgba(255,255,255,.18)); color: #fff; box-shadow: 0 6px 18px rgba(0,0,0,.24), inset 0 1px 0 rgba(255,255,255,.34); }
+    .lyrics-lang-inline-apply { width: 100%; min-height: 40px; margin-top: 14px; border: 1px solid rgba(255,255,255,.28); border-radius: 13px; background: color-mix(in srgb, var(--fp-c1, var(--primary)) 62%, rgba(255,255,255,.16)); color: #fff; font: inherit; font-size: 13px; font-weight: 850; cursor: pointer; }
     .lyrics-stage { position: relative; z-index: 10; flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; overflow: hidden; }
     .lyrics-stage::before,
     .lyrics-stage::after { content: ''; position: absolute; inset-inline: 0; height: 40px; z-index: 15; pointer-events: none; transition: opacity 0.25s ease; }
@@ -11227,11 +11240,29 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
         </div>
       </div>
       <div class="lyrics-top-actions">
-        <button id="lyricsTranslateToggleBtn" class="lyrics-round-btn lyrics-tr-btn" type="button" data-i18n-title="optLyricsTranslate" aria-label="Lyrics Subtitle Translation" aria-pressed="false">
+        <button id="lyricsTranslateToggleBtn" class="lyrics-round-btn lyrics-tr-btn" type="button" data-i18n-title="optLyricsTranslate" aria-label="Lyrics Subtitle Translation" aria-pressed="false" aria-haspopup="true" aria-expanded="false" aria-controls="lyricsLangInlinePanel">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M7 15h4M15 15h2M7 11h2M13 11h4"/></svg>
         </button>
         <button id="lyricsCloseBtn" class="lyrics-round-btn" type="button" aria-label="Close">✕</button>
       </div>
+    </div>
+    <div id="lyricsLangInlinePanel" class="lyrics-lang-inline" role="dialog" aria-modal="false" aria-labelledby="lyricsLangInlineTitle">
+      <div class="lyrics-lang-inline-head">
+        <div>
+          <div id="lyricsLangInlineTitle" class="lyrics-lang-inline-title" data-i18n="optLyricsTranslate">Lyrics Subtitle Translation</div>
+          <div class="lyrics-lang-inline-hint" data-i18n="lyrLangPickerHint">Choose the translation language. Later, long-press the translation button to change it.</div>
+        </div>
+        <button id="lyricsLangInlineCloseBtn" class="lyrics-lang-inline-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="lyrics-lang-inline-field">
+        <div class="lyrics-lang-inline-label" data-i18n="lyrTargetLabel">Translate to</div>
+        <div id="lyricsInlineTargetOptions" class="lyrics-lang-inline-options"></div>
+      </div>
+      <div class="lyrics-lang-inline-field">
+        <div class="lyrics-lang-inline-label" data-i18n="lyrSkipLabel">Do not translate</div>
+        <div id="lyricsInlineSkipOptions" class="lyrics-lang-inline-options"></div>
+      </div>
+      <button id="lyricsLangInlineApplyBtn" class="lyrics-lang-inline-apply" type="button" data-i18n="save">Save</button>
     </div>
     <div id="lyricsStage" class="lyrics-stage"><div id="lyricsContent" class="lyrics-content"><div class="lyrics-empty-state" data-i18n="loadingLyrics">Loading lyrics...</div></div></div>
     <div class="lyrics-bottom-bar">
@@ -11858,7 +11889,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v218';
+      var base = '/app/app.js?v=20261230v219';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13245,7 +13276,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       noTrack: 'آهنگی انتخاب نشده', nowPlaying: 'در حال پخش', lyrics: 'متن ترانه', rhythmGame: 'بازی ریتمیک', fav: 'علاقه‌مندی', sendTg: 'تلگرام',
       shareSongTitle: 'اشتراک‌گذاری آهنگ', copyLink: 'کپی لینک', linkCopied: 'لینک آهنگ کپی شد', copyLinkErr: 'کپی لینک ناموفق بود', forwardTelegram: 'ارسال به...', shareCaption: 'گوش دادن در Grove Music', homeNewest: 'تازه‌ترین‌ها', homeTrending: 'ترند هفته', homeToday: 'پیشنهاد امروز', sharePrivateBlocked: 'این آهنگ خصوصی است و لینک اشتراک عمومی ندارد', continueListening: 'ادامهٔ گوش دادن', clearHistory: 'پاک کردن تاریخچهٔ پخش', historyCleared: 'تاریخچهٔ پخش پاک شد', radio: 'رادیو', radioStarted: 'رادیو شروع شد؛ آهنگ‌های مشابه در صف‌اند', radioEmpty: 'آهنگ مشابهی پیدا نشد', sleepTimer: 'تایمر خواب', sleepOff: 'خاموش', sleepEndOfTrack: 'پایان این آهنگ', sleepSet: 'تایمر خواب تنظیم شد', sleepCancelled: 'تایمر خواب لغو شد', sleepDone: 'تایمر خواب: پخش متوقف شد', minutesShort: '{n} دقیقه', recentSearches: 'جستجوهای اخیر', clearSearchHistory: 'پاک کردن جستجوها', searchSuggestions: 'پیشنهادها', playbackSpeed: 'سرعت پخش', activityTitle: 'فعالیت من', roomTitle: 'اتاق زنده', roomCreate: 'اتاق زنده بساز', roomCreateSub: 'با دوستات هم‌زمان گوش بده، لینک بفرست بیان', roomOpen: 'اتاق زندهٔ تو', roomJoinListen: 'ورود و گوش دادن', roomShare: 'اشتراک لینک', roomLeave: 'خروج', roomShareText: 'بیا تو اتاق زندهٔ Grove با هم آهنگ گوش بدیم 🎧', roomLinkCopied: 'لینک اتاق کپی شد', roomCreated: 'اتاق ساخته شد؛ لینکش رو بفرست برای دوستات', roomPresent: 'نفر حاضر', roomMembers: 'اعضا', roomQueue: 'صف آهنگ‌ها', roomQueueEmpty: 'صف خالیه', roomNoSong: 'هنوز آهنگی انتخاب نشده', roomWaitingPick: 'منتظر انتخاب آهنگ…', roomTurnOf: 'نوبت {name} است که آهنگ انتخاب کند', roomNextTurnOf: 'آهنگ بعدی را {name} انتخاب می‌کند', roomPickedBy: 'افزوده‌شده توسط {name}', roomPaused: 'پخش متوقف است', roomPickSong: 'انتخاب آهنگ', roomSearchPick: 'جستجوی آهنگ یا خواننده…', roomPass: 'رد کردن نوبت', roomPicked: 'به صف اضافه شد', roomNoResults: 'آهنگی پیدا نشد', roomModeHost: 'فقط مالک', roomModeDelegate: 'ادمین‌ها', roomModeRotation: 'چرخشی نوبتی', roomDelegateHint: 'از لیست اعضا ادمین انتخاب کن؛ هر ادمین بعد از افزودن آهنگ ۳۰ ثانیه صبر می‌کند و فقط آهنگ خودش را می‌تواند حذف کند', roomMakeDj: 'ادمین کن', roomRemoveAdmin: 'حذف ادمین', roomPickerBadge: 'نوبت اوست', roomUpcomingPickers: 'نوبت‌های بعدی', roomCooldownWait: 'تا {n} ثانیه دیگر می‌توانی آهنگ اضافه کنی', roomKick: 'اخراج', roomHostBadge: 'مالک', roomDjBadge: 'ادمین', roomYou: 'تو', roomPause: 'توقف', roomResume: 'ادامه', roomSkip: 'رد کردن آهنگ', roomLock: 'قفل اتاق', roomUnlock: 'باز کردن قفل', roomClose: 'بستن اتاق', roomGuestCap: 'سقف آهنگ رایگان امروزت تمام شد؛ برای ادامه در کانال عضو شو', roomMemberOnly: 'ساختن اتاق فقط برای عضوهای کاناله', roomClosedMsg: 'این اتاق بسته شده', roomKickedMsg: 'از این اتاق اخراج شدی', roomFullMsg: 'اتاق پره', roomLockedMsg: 'اتاق قفله و عضو جدید نمی‌گیره', roomNotFound: 'اتاق پیدا نشد؛ لینک شاید عوض شده', roomAlreadyQueued: 'این آهنگ الان توی صفه یا در حال پخشه', roomNotYourTurn: 'الان نوبت انتخاب تو نیست', roomQueueFull: 'صف پره', roomRemoveQueue: 'حذف از صف', roomSeekHint: 'نوار را بکش تا جلو یا عقب بروی', roomChat: 'گفتگو', roomChatPh: 'پیام بنویس…', roomChatSend: 'ارسال', roomChatOff: 'گفتگو برای اعضا خاموشه', roomChatOnBtn: 'گفتگو: روشن', roomChatOffBtn: 'گفتگو: خاموش', roomTabPlayer: 'پخش', roomTabQueue: 'صف', roomTabPeople: 'اعضا', roomSettings: 'تنظیمات روم', roomPickMode: 'چه کسی آهنگ انتخاب کند؟', roomChatSetting: 'گفتگوی اعضا', roomChatSettingSub: 'وقتی روشن باشد، صفحهٔ گفتگو برای همهٔ اعضا باز می‌شود', roomChatEmpty: 'هنوز پیامی نیست؛ اولین پیام را بفرست', roomChatEnable: 'روشن کردن گفتگو', roomNextUp: 'آهنگ بعدی', roomNowPlaying: 'در حال پخش', roomReplaceSong: 'تعویض آهنگ', roomReplaceHint: '{name} می‌تواند آهنگ صف‌شده‌اش را عوض کند', roomReplaceMine: 'می‌توانی آهنگت را عوض کنی؛ انتخاب بعدی جای همان آهنگ می‌نشیند', roomDoneTurn: 'تمام شد، نوبت بعدی', roomChatReply: 'پاسخ', roomReplyingTo: 'پاسخ به {name}', roomCancelReply: 'لغو پاسخ', roomReplaced: 'آهنگ عوض شد', statsTitle: 'آمار شنیدن من (۷ روز)', statsWeekMinutes: '{n} دقیقه', statsTracks: '{n} پخش', statsTopGenre: 'سبک محبوب', statsTopArtist: 'خوانندهٔ محبوب', statsGuestNote: 'بر اساس تاریخچهٔ همین دستگاه', statsEmpty: 'هنوز آماری نیست؛ چند آهنگ گوش بده', viewArtist: 'مشاهدهٔ خواننده',
       loading: 'در حال بارگذاری...', loadingLyrics: 'در حال بارگذاری متن...', lyricsNotFound: 'متن آهنگ پیدا نشد 🖤', lyricsError: 'خطا در دریافت متن ترانه', lyricsTranslateError: 'خطا در ترجمه متن ترانه', lyricsUnsynced: 'زمان‌بندی دقیق این متن در دسترس نیست؛ متن به‌صورت ثابت نمایش داده می‌شود.',
-      optLyricsTranslate: 'ترجمه زیرنویس متن ترانه', lyrSkipLabel: 'ترجمه نکن', lyrTargetLabel: 'ترجمه کن به',
+      optLyricsTranslate: 'ترجمه زیرنویس متن ترانه', lyrSkipLabel: 'ترجمه نکن', lyrTargetLabel: 'ترجمه کن به', lyrLangPickerHint: 'زبان ترجمه را انتخاب کن؛ بعداً با نگه‌داشتن دکمهٔ ترجمه می‌توانی عوضش کنی.',
       langNone: 'هیچکدام (همیشه)', langFa: 'فارسی', langEn: 'انگلیسی', langRu: 'روسی', langAr: 'عربی',
       lyricsTranslating: 'در حال ترجمه هوشمند متن...', lyricsTranslatedBadge: 'زیرنویس هوشمند · {lang}', lyricsAlreadyInTarget: 'متن این ترانه هم‌اکنون به زبان مقصد است',
       optLyricsStyle: 'طرح نمایش متن آهنگ', lyricsStyleGlass: 'طرح جدید (شیشه‌ای)', lyricsStyleGlassSub: 'کادر شیشه‌ای نرم', lyricsStyleClassic: 'طرح قدیمی (کلاسیک)', lyricsStyleClassicSub: 'ساده، سبک و کلاسیک', lyricsStyleChanged: 'طرح نمایش متن آهنگ تغییر یافت',
@@ -13320,7 +13351,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       noTrack: 'No track selected', nowPlaying: 'Now Playing', lyrics: 'Lyrics', rhythmGame: 'Rhythm Game', fav: 'Favorite', sendTg: 'Telegram',
       shareSongTitle: 'Share Track', copyLink: 'Copy Link', linkCopied: 'Link copied', copyLinkErr: 'Could not copy link', forwardTelegram: 'Send to...', shareCaption: 'Listen on Grove Music', homeNewest: 'Newest', homeTrending: 'Trending this week', homeToday: "Today's picks", sharePrivateBlocked: 'This is a private track, so it has no public share link', continueListening: 'Continue listening', clearHistory: 'Clear listening history', historyCleared: 'Listening history cleared', radio: 'Radio', radioStarted: 'Radio on: similar tracks queued', radioEmpty: 'No similar tracks found', sleepTimer: 'Sleep timer', sleepOff: 'Off', sleepEndOfTrack: 'End of this track', sleepSet: 'Sleep timer set', sleepCancelled: 'Sleep timer cancelled', sleepDone: 'Sleep timer: playback stopped', minutesShort: '{n} min', recentSearches: 'Recent searches', clearSearchHistory: 'Clear searches', searchSuggestions: 'Suggestions', playbackSpeed: 'Playback speed', activityTitle: 'My Activity', roomTitle: 'Live Room', roomCreate: 'Create a Live Room', roomCreateSub: 'Listen together in sync — send the link', roomOpen: 'Your Live Room', roomJoinListen: 'Join & listen', roomShare: 'Share link', roomLeave: 'Leave', roomShareText: 'Join my Grove Live Room and lets listen together 🎧', roomLinkCopied: 'Room link copied', roomCreated: 'Room created — send the link to friends', roomPresent: 'here', roomMembers: 'Members', roomQueue: 'Up next', roomQueueEmpty: 'Queue is empty', roomNoSong: 'No song picked yet', roomWaitingPick: 'Waiting for a song pick…', roomTurnOf: '{name} picks the song', roomNextTurnOf: '{name} picks next', roomPickedBy: 'added by {name}', roomPaused: 'Paused', roomPickSong: 'Pick a song', roomSearchPick: 'Search song or artist…', roomPass: 'Pass turn', roomPicked: 'Added to queue', roomNoResults: 'No songs found', roomModeHost: 'Owner only', roomModeDelegate: 'Admins', roomModeRotation: 'Rotation', roomDelegateHint: 'Make members admins; each admin waits 30s after adding a song and can remove only their own songs', roomMakeDj: 'Make admin', roomRemoveAdmin: 'Remove admin', roomPickerBadge: 'Picking', roomUpcomingPickers: 'Up next to pick', roomCooldownWait: 'You can add a song in {n}s', roomKick: 'Kick', roomHostBadge: 'Owner', roomDjBadge: 'Admin', roomYou: 'you', roomPause: 'Pause', roomResume: 'Resume', roomSkip: 'Skip', roomLock: 'Lock room', roomUnlock: 'Unlock', roomClose: 'Close room', roomGuestCap: 'Your free tracks for today are used up — join the channel to keep listening', roomMemberOnly: 'Creating a room is for channel members', roomClosedMsg: 'This room is closed', roomKickedMsg: 'You were removed from this room', roomFullMsg: 'Room is full', roomLockedMsg: 'Room is locked', roomNotFound: 'Room not found — the link may have changed', roomAlreadyQueued: 'That song is already playing or queued', roomNotYourTurn: 'It is not your turn to pick', roomQueueFull: 'Queue is full', roomRemoveQueue: 'Remove from queue', roomSeekHint: 'Drag the bar to seek', roomChat: 'Chat', roomChatPh: 'Write a message…', roomChatSend: 'Send', roomChatOff: 'Chat is off for members', roomChatOnBtn: 'Chat: on', roomChatOffBtn: 'Chat: off', roomTabPlayer: 'Player', roomTabQueue: 'Queue', roomTabPeople: 'People', roomSettings: 'Room settings', roomPickMode: 'Who picks songs?', roomChatSetting: 'Member chat', roomChatSettingSub: 'When on, the chat page opens for every member', roomChatEmpty: 'No messages yet — send the first one', roomChatEnable: 'Turn chat on', roomNextUp: 'Next up', roomNowPlaying: 'Now playing', roomReplaceSong: 'Replace song', roomReplaceHint: '{name} can replace their queued song', roomReplaceMine: 'You can replace your song; the next pick takes its place', roomDoneTurn: 'Done, next turn', roomChatReply: 'Reply', roomReplyingTo: 'Replying to {name}', roomCancelReply: 'Cancel reply', roomReplaced: 'Song replaced', statsTitle: 'My listening (7 days)', statsWeekMinutes: '{n} min', statsTracks: '{n} plays', statsTopGenre: 'Top genre', statsTopArtist: 'Top artist', statsGuestNote: 'Based on this device history', statsEmpty: 'No stats yet; play a few tracks', viewArtist: 'View artist',
       loading: 'Loading...', loadingLyrics: 'Loading lyrics...', lyricsNotFound: 'Lyrics not found 🖤', lyricsError: 'Error loading lyrics', lyricsTranslateError: 'Error translating lyrics', lyricsUnsynced: 'Timing data is unavailable for this track; lyrics are shown as plain text.',
-      optLyricsTranslate: 'Lyrics Subtitle Translation', lyrSkipLabel: 'Do not translate', lyrTargetLabel: 'Translate to',
+      optLyricsTranslate: 'Lyrics Subtitle Translation', lyrSkipLabel: 'Do not translate', lyrTargetLabel: 'Translate to', lyrLangPickerHint: 'Choose the translation language. Later, long-press the translation button to change it.',
       langNone: 'None (Always)', langFa: 'Persian', langEn: 'English', langRu: 'Russian', langAr: 'Arabic',
       lyricsTranslating: 'Translating subtitles...', lyricsTranslatedBadge: 'AI Subtitles · {lang}', lyricsAlreadyInTarget: 'Lyrics are already in the target language',
       optLyricsStyle: 'Lyrics View Style', lyricsStyleGlass: 'New (Glass)', lyricsStyleGlassSub: 'Soft frosted card', lyricsStyleClassic: 'Old (Classic)', lyricsStyleClassicSub: 'Clean & lightweight', lyricsStyleChanged: 'Lyrics style updated',
@@ -13395,7 +13426,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       noTrack: 'Трек не выбран', nowPlaying: 'Сейчас играет', lyrics: 'Текст', rhythmGame: 'Ритм-игра', fav: 'Избранное', sendTg: 'Telegram',
       shareSongTitle: 'Поделиться треком', copyLink: 'Копировать ссылку', linkCopied: 'Ссылка скопирована', copyLinkErr: 'Не удалось скопировать', forwardTelegram: 'Отправить в...', shareCaption: 'Слушать в Grove Music', homeNewest: 'Новинки', homeTrending: 'Тренды недели', homeToday: 'Выбор дня', sharePrivateBlocked: 'Это приватный трек, публичной ссылки нет', continueListening: 'Продолжить слушать', clearHistory: 'Очистить историю', historyCleared: 'История очищена', radio: 'Радио', radioStarted: 'Радио включено: похожие треки в очереди', radioEmpty: 'Похожих треков нет', sleepTimer: 'Таймер сна', sleepOff: 'Выкл', sleepEndOfTrack: 'Конец этого трека', sleepSet: 'Таймер сна установлен', sleepCancelled: 'Таймер сна отменён', sleepDone: 'Таймер сна: воспроизведение остановлено', minutesShort: '{n} мин', recentSearches: 'Недавние поиски', clearSearchHistory: 'Очистить поиски', searchSuggestions: 'Подсказки', playbackSpeed: 'Скорость', activityTitle: 'Моя активность', roomTitle: 'Живая комната', roomCreate: 'Создать живую комнату', roomCreateSub: 'Слушайте вместе синхронно', roomJoinListen: 'Войти и слушать', roomShare: 'Ссылка', roomLeave: 'Выйти', statsTitle: 'Моя статистика (7 дней)', statsWeekMinutes: '{n} мин', statsTracks: '{n} прослушиваний', statsTopGenre: 'Любимый жанр', statsTopArtist: 'Любимый исполнитель', statsGuestNote: 'По истории этого устройства', statsEmpty: 'Статистики пока нет', viewArtist: 'Открыть исполнителя',
       loading: 'Загрузка...', loadingLyrics: 'Загрузка текста...', lyricsNotFound: 'Текст не найден 🖤', lyricsError: 'Ошибка загрузки текста', lyricsTranslateError: 'Ошибка перевода текста', lyricsUnsynced: 'Синхронизация текста недоступна; показан обычный текст.',
-      optLyricsTranslate: 'Перевод субтитров текста', lyrSkipLabel: 'Не переводить', lyrTargetLabel: 'Перевести на',
+      optLyricsTranslate: 'Перевод субтитров текста', lyrSkipLabel: 'Не переводить', lyrTargetLabel: 'Перевести на', lyrLangPickerHint: 'Выберите язык перевода. Позже удерживайте кнопку перевода, чтобы изменить его.',
       langNone: 'Нет (всегда)', langFa: 'Персидский', langEn: 'Английский', langRu: 'Русский', langAr: 'Арабский',
       lyricsTranslating: 'Перевод субтитров...', lyricsTranslatedBadge: 'ИИ субтитры · {lang}', lyricsAlreadyInTarget: 'Текст уже на выбранном языке',
       optLyricsStyle: 'Стиль экрана текста', lyricsStyleGlass: 'Новый (Стекло)', lyricsStyleGlassSub: 'Стеклянная карточка', lyricsStyleClassic: 'Старый (Классика)', lyricsStyleClassicSub: 'Простой и лёгкий', lyricsStyleChanged: 'Стиль текста обновлён',
@@ -13467,7 +13498,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       noTrack: 'لم يتم اختيار أغنية', nowPlaying: 'قيد التشغيل', lyrics: 'الكلمات', rhythmGame: 'لعبة الإيقاع', fav: 'المفضلة', sendTg: 'تيليغرام',
       shareSongTitle: 'مشاركة الأغنية', copyLink: 'نسخ الرابط', linkCopied: 'تم نسخ الرابط', copyLinkErr: 'تعذر نسخ الرابط', forwardTelegram: 'إرسال إلى...', shareCaption: 'استمع على Grove Music', homeNewest: 'الأحدث', homeTrending: 'رائج هذا الأسبوع', homeToday: 'اختيارات اليوم', sharePrivateBlocked: 'هذه أغنية خاصة وليس لها رابط مشاركة عام', continueListening: 'متابعة الاستماع', clearHistory: 'مسح سجل الاستماع', historyCleared: 'تم مسح سجل الاستماع', radio: 'راديو', radioStarted: 'بدأ الراديو: أغانٍ مشابهة في القائمة', radioEmpty: 'لا أغانٍ مشابهة', sleepTimer: 'مؤقّت النوم', sleepOff: 'إيقاف', sleepEndOfTrack: 'نهاية هذه الأغنية', sleepSet: 'تم ضبط مؤقّت النوم', sleepCancelled: 'أُلغي مؤقّت النوم', sleepDone: 'مؤقّت النوم: توقّف التشغيل', minutesShort: '{n} دقيقة', recentSearches: 'عمليات بحث أخيرة', clearSearchHistory: 'مسح عمليات البحث', searchSuggestions: 'اقتراحات', playbackSpeed: 'سرعة التشغيل', activityTitle: 'نشاطي', roomTitle: 'الغرفة الحية', roomCreate: 'إنشاء غرفة حية', roomCreateSub: 'استمعوا معًا بالتزامن', roomJoinListen: 'الدخول والاستماع', roomShare: 'مشاركة الرابط', roomLeave: 'خروج', statsTitle: 'إحصائياتي (7 أيام)', statsWeekMinutes: '{n} دقيقة', statsTracks: '{n} تشغيل', statsTopGenre: 'النوع المفضل', statsTopArtist: 'الفنان المفضل', statsGuestNote: 'حسب سجل هذا الجهاز', statsEmpty: 'لا إحصائيات بعد', viewArtist: 'عرض الفنان',
       loading: 'جارٍ التحميل...', loadingLyrics: 'جارٍ تحميل الكلمات...', lyricsNotFound: 'لم يتم العثور على الكلمات 🖤', lyricsError: 'خطأ في تحميل الكلمات', lyricsTranslateError: 'خطأ في ترجمة الكلمات', lyricsUnsynced: 'بيانات التوقيت غير متاحة؛ يتم عرض الكلمات كنص عادي.',
-      optLyricsTranslate: 'ترجمة كلمات الأغنية', lyrSkipLabel: 'لا تترجم', lyrTargetLabel: 'ترجم إلى',
+      optLyricsTranslate: 'ترجمة كلمات الأغنية', lyrSkipLabel: 'لا تترجم', lyrTargetLabel: 'ترجم إلى', lyrLangPickerHint: 'اختر لغة الترجمة. لاحقًا اضغط مطولًا على زر الترجمة لتغييرها.',
       langNone: 'لا شيء (دائماً)', langFa: 'الفارسية', langEn: 'الإنجليزية', langRu: 'الروسية', langAr: 'العربية',
       lyricsTranslating: 'جارٍ الترجمة الذكية...', lyricsTranslatedBadge: 'ترجمة ذكية · {lang}', lyricsAlreadyInTarget: 'الكلمات بالفعل باللغة المطلوبة',
       optLyricsStyle: 'نمط عرض الكلمات', lyricsStyleGlass: 'الجديد (زجاجي)', lyricsStyleGlassSub: 'بطاقة زجاجية وتأثير سينمائي', lyricsStyleClassic: 'القديم (كلاسيكي)', lyricsStyleClassicSub: 'بسيط وخفيف', lyricsStyleChanged: 'تم تحديث نمط عرض الكلمات',
@@ -13740,6 +13771,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     lyricsStyle: readSavedLyricsStyle(),
     lyricsSkipLang: safeStore.get('gm_lyr_tr_skip', 'fa') || 'fa',
     lyricsTargetLang: safeStore.get('gm_lyr_tr_target', 'fa') || 'fa',
+    lyricsLangConfigured: safeStore.get('gm_lyr_tr_lang_configured', '') === 'true' || Boolean(safeStore.get('gm_lyr_tr_target', '') || safeStore.get('gm_lyr_tr_skip', '')),
     lyricsTranslations: [], lyricsTranslatedKey: '', lyricsTranslating: false,
     activeTab: 'tabLibrary', openPlaylistId: null,
     lyrics: [], lyricsRawPlain: '', lyricsActiveIndex: -1, lyricsLoadedForSongId: null, lyricsLoadedDuration: 0, lyricsUserScrollUntil: 0, lyricsSeekLockUntil: 0,
@@ -21778,6 +21810,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var fsBtn = document.getElementById('lyricsFullscreenBtn');
       if (fsBtn) fsBtn.setAttribute('aria-pressed', 'false');
     }
+    var inlineLangPanel = document.getElementById('lyricsLangInlinePanel');
+    if (inlineLangPanel) inlineLangPanel.classList.remove('open');
+    var inlineLangBtn = document.getElementById('lyricsTranslateToggleBtn');
+    if (inlineLangBtn) inlineLangBtn.setAttribute('aria-expanded', 'false');
     document.body.classList.remove('lyrics-open');
     popOverlay('lyricsView');
   }
@@ -21800,29 +21836,130 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   var lyricsSubToggleBtn = document.getElementById('lyricsTranslateToggleBtn');
   if (lyricsSubToggleBtn) {
-    lyricsSubToggleBtn.addEventListener('click', function () {
-      if (!state.isMember && !state.isAdmin) {
-        openContextualGate('memberGateReason', function () {
-          state.lyricsTranslateEnabled = true;
-          safeStore.set('gm_lyr_tr_on', 'true');
-          updateOptionsLabels();
-          if (state.currentSong) requestLyricsTranslation(state.currentSong, { manual: true });
-        });
-        return;
-      }
-      state.lyricsTranslateEnabled = !state.lyricsTranslateEnabled;
+    var lyricsLangInlinePanel = document.getElementById('lyricsLangInlinePanel');
+    var lyricsInlineDraft = { target: state.lyricsTargetLang || 'fa', skip: state.lyricsSkipLang || 'fa' };
+    var lyricsLongPressTimer = null;
+    var lyricsLongPressFired = false;
+    var lyricsPressStart = null;
+
+    function setLyricsTranslationEnabled(enabled, manual) {
+      state.lyricsTranslateEnabled = Boolean(enabled);
       safeStore.set('gm_lyr_tr_on', String(state.lyricsTranslateEnabled));
       state.lyricsTranslatedKey = '';
       updateOptionsLabels();
-      haptic('light');
       if (state.lyricsTranslateEnabled) {
-        requestLyricsTranslation(state.currentSong, { manual: true });
+        requestLyricsTranslation(state.currentSong, { manual: Boolean(manual) });
       } else {
         lyricsTransSeq++;
         state.lyricsTranslations = [];
         state.lyricsTranslating = false;
         applyLyricsTranslationsToDOM([], '', false);
       }
+    }
+    function closeLyricsLangInline() {
+      if (lyricsLangInlinePanel) lyricsLangInlinePanel.classList.remove('open');
+      lyricsSubToggleBtn.setAttribute('aria-expanded', 'false');
+    }
+    function renderLyricsLangInlineOptions() {
+      var keyMap = { none: 'langNone', fa: 'langFa', en: 'langEn', ru: 'langRu', ar: 'langAr' };
+      function renderInto(el, codes, selected, onPick) {
+        if (!el) return;
+        el.innerHTML = '';
+        codes.forEach(function (code) {
+          var chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'lyrics-lang-chip' + (code === selected ? ' selected' : '');
+          chip.setAttribute('aria-pressed', code === selected ? 'true' : 'false');
+          chip.textContent = t(keyMap[code] || 'langFa');
+          chip.addEventListener('click', function () { onPick(code); });
+          el.appendChild(chip);
+        });
+      }
+      renderInto(document.getElementById('lyricsInlineTargetOptions'), ['fa', 'en', 'ru', 'ar'], lyricsInlineDraft.target, function (code) {
+        lyricsInlineDraft.target = code;
+        renderLyricsLangInlineOptions();
+        haptic('light');
+      });
+      renderInto(document.getElementById('lyricsInlineSkipOptions'), ['none', 'fa', 'en', 'ru', 'ar'], lyricsInlineDraft.skip, function (code) {
+        lyricsInlineDraft.skip = code;
+        renderLyricsLangInlineOptions();
+        haptic('light');
+      });
+    }
+    function openLyricsLangInline() {
+      if (!lyricsLangInlinePanel) return;
+      lyricsInlineDraft = { target: state.lyricsTargetLang || 'fa', skip: state.lyricsSkipLang || 'fa' };
+      renderLyricsLangInlineOptions();
+      lyricsLangInlinePanel.classList.add('open');
+      lyricsSubToggleBtn.setAttribute('aria-expanded', 'true');
+      haptic('light');
+    }
+    function withLyricsTranslationAccess(action) {
+      if (!state.isMember && !state.isAdmin) {
+        openContextualGate('memberGateReason', action);
+        return;
+      }
+      action();
+    }
+    var lyricsLangInlineCloseBtn = document.getElementById('lyricsLangInlineCloseBtn');
+    if (lyricsLangInlineCloseBtn) lyricsLangInlineCloseBtn.addEventListener('click', closeLyricsLangInline);
+    var lyricsLangInlineApplyBtn = document.getElementById('lyricsLangInlineApplyBtn');
+    if (lyricsLangInlineApplyBtn) {
+      lyricsLangInlineApplyBtn.addEventListener('click', function () {
+        state.lyricsTargetLang = lyricsInlineDraft.target;
+        state.lyricsSkipLang = lyricsInlineDraft.skip;
+        state.lyricsLangConfigured = true;
+        safeStore.set('gm_lyr_tr_target', state.lyricsTargetLang);
+        safeStore.set('gm_lyr_tr_skip', state.lyricsSkipLang);
+        safeStore.set('gm_lyr_tr_lang_configured', 'true');
+        closeLyricsLangInline();
+        haptic('light');
+        setLyricsTranslationEnabled(true, true);
+      });
+    }
+    function clearLyricsLongPress() {
+      if (lyricsLongPressTimer) clearTimeout(lyricsLongPressTimer);
+      lyricsLongPressTimer = null;
+      lyricsPressStart = null;
+    }
+    lyricsSubToggleBtn.addEventListener('pointerdown', function (e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      clearLyricsLongPress();
+      lyricsLongPressFired = false;
+      lyricsPressStart = { x: e.clientX, y: e.clientY };
+      lyricsLongPressTimer = setTimeout(function () {
+        lyricsLongPressTimer = null;
+        lyricsLongPressFired = true;
+        withLyricsTranslationAccess(openLyricsLangInline);
+      }, 550);
+    });
+    lyricsSubToggleBtn.addEventListener('pointermove', function (e) {
+      if (!lyricsPressStart) return;
+      if (Math.abs(e.clientX - lyricsPressStart.x) > 10 || Math.abs(e.clientY - lyricsPressStart.y) > 10) clearLyricsLongPress();
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (eventName) {
+      lyricsSubToggleBtn.addEventListener(eventName, clearLyricsLongPress);
+    });
+    lyricsSubToggleBtn.addEventListener('contextmenu', function (e) {
+      e.preventDefault();
+      clearLyricsLongPress();
+      if (!lyricsLongPressFired) withLyricsTranslationAccess(openLyricsLangInline);
+      lyricsLongPressFired = true;
+    });
+    lyricsSubToggleBtn.addEventListener('click', function () {
+      if (lyricsLongPressFired) {
+        lyricsLongPressFired = false;
+        return;
+      }
+      withLyricsTranslationAccess(function () {
+        if (!state.lyricsLangConfigured) {
+          openLyricsLangInline();
+          return;
+        }
+        closeLyricsLangInline();
+        haptic('light');
+        setLyricsTranslationEnabled(!state.lyricsTranslateEnabled, true);
+      });
     });
   }
 
@@ -27901,6 +28038,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           state.lyricsTargetLang = code;
           safeStore.set('gm_lyr_tr_target', code);
         }
+        state.lyricsLangConfigured = true;
+        safeStore.set('gm_lyr_tr_lang_configured', 'true');
         state.lyricsTranslatedKey = '';
         updateOptionsLabels();
         haptic('light');
