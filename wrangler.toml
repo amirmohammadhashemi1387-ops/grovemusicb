@@ -40,3 +40,6 @@ persist = true
 
 [observability.issues]
 enabled = true
+
+[vars]
+DOWNLOADER_API_URL_6 = "https://media-api.go.altare.global"
