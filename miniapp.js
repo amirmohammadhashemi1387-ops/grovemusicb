@@ -4389,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v249"';
+    const shellEtag = '"grove-shell-20261230v250"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -10996,7 +10996,9 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        float above the bottom when the chat had few messages), and reply
        is a swipe gesture on the message instead of a button. */
     .room-chat-page{padding-bottom:0}.room-view.room-chat-open{padding-bottom:0}.room-chat{padding-bottom:calc(var(--room-composer-h,60px) + var(--safe-bottom) + 16px)}
-    .room-chat-composer{position:fixed;left:14px;right:14px;bottom:calc(var(--safe-bottom) + 8px);z-index:20;max-width:532px;margin:0 auto}
+    .room-chat-composer{position:fixed;left:14px;right:14px;bottom:calc(var(--safe-bottom) + 8px + var(--grove-kb,0px));z-index:20;max-width:532px;margin:0 auto;transition:bottom .18s ease}
+    .room-chat-page{min-height:calc(var(--grove-vvh,100dvh) - 210px)}
+    .room-chat{padding-bottom:calc(var(--room-composer-h,60px) + var(--safe-bottom) + var(--grove-kb,0px) + 16px)}
     .room-chat-composer .room-chat-row{position:static}
     .room-chat-msg{touch-action:pan-y;user-select:none;-webkit-user-select:none;will-change:transform}
     .room-chat-msg.swiping{transition:none}
@@ -12295,7 +12297,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v249';
+      var base = '/app/app.js?v=20261230v250';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13531,7 +13533,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       // down just enough to fit instead of clipping both sides.
       try {
         var rv = document.getElementById('roomView');
-        if (rv && w > 0 && rv.classList.contains('open')) {
+        var kbNow = Math.max(0, Math.round((window.innerHeight || 0) - ((vv && vv.height) || window.innerHeight || 0) - ((vv && vv.offsetTop) || 0))); if (kbNow < 80) kbNow = 0;
+        if (rv && w > 0 && rv.classList.contains('open') && kbNow === 0 && !(document.activeElement && document.activeElement.id === 'roomChatInput')) {
           rv.style.zoom = '';
           var need = 0;
           rv.querySelectorAll('.room-header,.room-tabs,.room-body,.room-pick-box').forEach(function (n) {
@@ -13540,6 +13543,26 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           if (need > w + 1) rv.style.zoom = String(Math.max(0.7, w / need));
         }
       } catch (eFit) {}
+      // v250 keyboard: composer/messages ride above the keyboard and
+      // return when it closes. kb>0 only when the keyboard overlays the
+      // layout viewport; when Telegram resizes the WebView kb stays 0
+      // and fixed positioning already sits above it.
+      try {
+        var vvH = vv && vv.height ? vv.height : (window.innerHeight || 0);
+        var kb = Math.max(0, Math.round((window.innerHeight || vvH) - vvH - ((vv && vv.offsetTop) || 0)));
+        if (kb < 80) kb = 0;
+        var prevKb = Number(document.documentElement.style.getPropertyValue('--grove-kb').replace('px','')) || 0;
+        document.documentElement.style.setProperty('--grove-kb', kb + 'px');
+        if (vvH) document.documentElement.style.setProperty('--grove-vvh', Math.floor(vvH) + 'px');
+        if (kb !== prevKb) {
+          var chatView = document.querySelector('.room-view.room-chat-open.open');
+          var chatInput = document.getElementById('roomChatInput');
+          if (chatView && (kb > 0 || (chatInput && document.activeElement === chatInput))) {
+            requestAnimationFrame(function () { chatView.scrollTop = chatView.scrollHeight; });
+            setTimeout(function () { chatView.scrollTop = chatView.scrollHeight; }, 220);
+          }
+        }
+      } catch (eKb) {}
       if (window.scrollX) window.scrollTo(0, window.scrollY || 0);
       if (document.documentElement.scrollLeft) document.documentElement.scrollLeft = 0;
       if (document.body && document.body.scrollLeft) document.body.scrollLeft = 0;
@@ -27271,7 +27294,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   })();
 
   /* Artist view */
-  var artistSongsCache = [], artistReturnScrollY = 0;
+  var artistSongsCache = [], artistReturnScrollY = 0, artistReturnToPlayer = false;
   async function openArtistView(name) {
     if (typeof groveGhostNav === 'function' && groveGhostNav()) return;
     var artist = String(name || '').trim();
@@ -27280,6 +27303,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (!view) return;
     // Open immediately in front: the full player (z205) used to cover
     // the artist view (z190), so it only appeared after closing player.
+    artistReturnToPlayer = !!state.playerOpen;
     if (state.playerOpen && typeof closeFullPlayer === 'function') closeFullPlayer();
     artistReturnScrollY = Math.max(0, window.scrollY || window.pageYOffset || 0);
     document.getElementById('artistName').textContent = artist;
@@ -27319,7 +27343,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     view.setAttribute('aria-hidden', 'true');
     popOverlay('artistView');
     if (overlayStack.length === 0) document.body.classList.remove('overlay-scroll-lock');
-    requestAnimationFrame(function () { window.scrollTo(0, artistReturnScrollY); });
+    if (artistReturnToPlayer && state.currentSong && typeof openFullPlayer === 'function') {
+      artistReturnToPlayer = false;
+      openFullPlayer();
+    } else {
+      artistReturnToPlayer = false;
+      requestAnimationFrame(function () { window.scrollTo(0, artistReturnScrollY); });
+    }
   }
   var artistBackBtn = document.getElementById('artistBackBtn');
   if (artistBackBtn) artistBackBtn.addEventListener('click', closeArtistView);
