@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v262"';
+    const shellEtag = '"grove-shell-20261230v263"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11058,6 +11058,31 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-chat{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:6px 2px 10px;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
     .room-view.room-chat-open{height:var(--grove-vvh,100dvh);max-height:var(--grove-vvh,100dvh)}
     .room-chat-composer{position:static;flex:none;left:auto;right:auto;bottom:auto;width:100%;max-width:100%;margin:6px 0 calc(var(--safe-bottom) + 8px);box-sizing:border-box}
+    /* v263 smooth chat: compositor-only entrances, spring swipe return,
+       reply bar/composer micro-motion. Keyboard height itself is eased
+       in JS (syncVisualViewportVars) so layout never jumps/ghosts. */
+    .room-chat{scroll-behavior:auto;contain:layout style}
+    .room-chat-msg{transform:translate3d(0,0,0);backface-visibility:hidden}
+    .room-chat-msg.msg-enter{animation:roomMsgEnter .26s cubic-bezier(.22,1,.36,1) both}
+    @keyframes roomMsgEnter{from{opacity:0;transform:translate3d(0,10px,0) scale(.98)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
+    .room-chat-msg.swipe-back{transition:transform .3s cubic-bezier(.22,1.25,.36,1)}
+    .room-chat-swipe-icon{transition:opacity .12s ease,transform .18s cubic-bezier(.22,1,.36,1);transform:scale(.7)}
+    .room-chat-msg.swiping .room-chat-swipe-icon{transform:scale(1)}
+    .room-chat-composer{transform:translate3d(0,0,0)}
+    .room-chat-row{transition:border-color .2s ease,box-shadow .2s ease,background-color .2s ease}
+    .room-chat-row:focus-within{border-color:color-mix(in srgb,var(--primary) 55%,transparent);box-shadow:0 6px 24px rgba(0,0,0,.28)}
+    .room-chat-input{transition:background-color .2s ease,border-color .2s ease}
+    .room-chat-send{transition:transform .15s cubic-bezier(.22,1,.36,1),opacity .15s ease,filter .15s ease;touch-action:manipulation}
+    .room-chat-send:active{transform:scale(.94);filter:brightness(1.12)}
+    .room-chat-reply-bar{animation:roomReplyEnter .24s cubic-bezier(.22,1,.36,1) both;transform-origin:bottom center}
+    @keyframes roomReplyEnter{from{opacity:0;transform:translate3d(0,8px,0) scale(.98)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
+    .room-chat-reply-bar.reply-leaving{animation:roomReplyLeave .16s ease both}
+    @keyframes roomReplyLeave{to{opacity:0;transform:translate3d(0,6px,0) scale(.98)}}
+    .room-chat-reply-cancel{position:relative;z-index:2;min-width:64px;min-height:36px;padding:8px 14px;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:transform .12s ease,background-color .12s ease}
+    .room-chat-reply-cancel:active{transform:scale(.93);background:rgba(255,255,255,.2)}
+    .room-chat-page{animation:roomChatPageEnter .24s cubic-bezier(.22,1,.36,1) both}
+    @keyframes roomChatPageEnter{from{opacity:.35;transform:translate3d(0,6px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+    @media (prefers-reduced-motion:reduce){.room-chat-msg.msg-enter,.room-chat-reply-bar,.room-chat-page{animation:none}.room-chat-msg.swipe-back{transition:none}}
     .lyrics-line-sub.sub-enter{animation:lyricSubReveal .5s cubic-bezier(.22,1,.36,1)}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -12357,7 +12382,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v262';
+      var base = '/app/app.js?v=20261230v263';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13643,16 +13668,50 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           window.__groveKbFocusAt = 0;
           if (window.__groveKbTimer) { clearTimeout(window.__groveKbTimer); window.__groveKbTimer = null; }
         }
-        var prevKb = Number(document.documentElement.style.getPropertyValue('--grove-kb').replace('px','')) || 0;
-        document.documentElement.style.setProperty('--grove-kb', kb + 'px');
-        if (vvH) document.documentElement.style.setProperty('--grove-vvh', Math.floor(vvH) + 'px');
-        if (kb !== prevKb) {
-          var chatView = document.querySelector('.room-view.room-chat-open.open');
-          var chatInput = document.getElementById('roomChatInput');
-          if (chatView && (kb > 0 || (chatInput && document.activeElement === chatInput))) {
-            var cl = document.getElementById('roomChatList');
-            if (cl) { cl.scrollTop = cl.scrollHeight; requestAnimationFrame(function () { cl.scrollTop = cl.scrollHeight; }); }
+        // v263 ease keyboard/viewport changes instead of snapping the
+        // whole chat column (fallback overlay inset especially). The
+        // composer stays in normal flow inside the column, so easing
+        // --grove-vvh moves composer+messages together with no ghost.
+        // Retargetable: a new viewport event mid-flight continues from
+        // the current eased value. Small deltas / reduced motion snap.
+        var rootEl = document.documentElement;
+        var prevKb = Number(rootEl.style.getPropertyValue('--grove-kb').replace('px','')) || 0;
+        var prevVvh = Number(rootEl.style.getPropertyValue('--grove-vvh').replace('px','')) || 0;
+        var targetKb = kb, targetVvh = vvH ? Math.floor(vvH) : prevVvh;
+        var chatView0 = document.querySelector('.room-view.room-chat-open.open');
+        var reduceMotion = false;
+        try { reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (eRm) {}
+        var applyKbFrame = function (kbNow, vvhNow) {
+          rootEl.style.setProperty('--grove-kb', Math.round(kbNow) + 'px');
+          if (vvhNow) rootEl.style.setProperty('--grove-vvh', Math.round(vvhNow) + 'px');
+          if (chatView0) {
+            var cl0 = document.getElementById('roomChatList');
+            var inp0 = document.getElementById('roomChatInput');
+            // Keep newest pinned only while keyboard is up / input focused;
+            // never yank a user who scrolled up to read history.
+            if (cl0 && (kbNow > 0 || (inp0 && document.activeElement === inp0))) {
+              var nearBottom = cl0.scrollHeight - cl0.scrollTop - cl0.clientHeight < 140;
+              if (nearBottom || kbNow > 0) cl0.scrollTop = cl0.scrollHeight;
+            }
           }
+        };
+        if (!chatView0 || reduceMotion || !prevVvh || Math.abs(targetVvh - prevVvh) < 24) {
+          if (window.__groveKbAnim) { cancelAnimationFrame(window.__groveKbAnim); window.__groveKbAnim = 0; }
+          window.__groveKbTarget = targetVvh;
+          applyKbFrame(targetKb, targetVvh);
+        } else if (window.__groveKbTarget !== targetVvh) {
+          window.__groveKbTarget = targetVvh;
+          if (window.__groveKbAnim) cancelAnimationFrame(window.__groveKbAnim);
+          var fromKb = prevKb, fromVvh = prevVvh, animStart = 0;
+          var stepKb = function (ts) {
+            if (!animStart) animStart = ts;
+            var t = Math.min(1, (ts - animStart) / 280);
+            var e = 1 - Math.pow(1 - t, 3);
+            applyKbFrame(fromKb + (targetKb - fromKb) * e, fromVvh + (targetVvh - fromVvh) * e);
+            if (t < 1 && window.__groveKbTarget === targetVvh) window.__groveKbAnim = requestAnimationFrame(stepKb);
+            else { window.__groveKbAnim = 0; applyKbFrame(targetKb, targetVvh); }
+          };
+          window.__groveKbAnim = requestAnimationFrame(stepKb);
         }
       } catch (eKb) {}
       if (window.scrollX) window.scrollTo(0, window.scrollY || 0);
@@ -30131,6 +30190,18 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // No ancestor scrolling / scrollIntoView (those fought the fixed
     // composer and left the newest message hidden behind it).
     var token = (roomState.chatScrollToken = (roomState.chatScrollToken || 0) + 1);
+    var reduceMotion = false;
+    try { reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (eRm) {}
+    if (smooth && !reduceMotion && list.scrollHeight - list.scrollTop - list.clientHeight > 4) {
+      // One eased scroll; the old repeated instant pins cancelled it.
+      try { list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' }); }
+      catch (eSm) { list.scrollTop = list.scrollHeight; }
+      setTimeout(function () {
+        if (token !== roomState.chatScrollToken || !list.isConnected || roomState.page !== 'chat') return;
+        if (list.scrollHeight - list.scrollTop - list.clientHeight > 24) list.scrollTop = list.scrollHeight;
+      }, 420);
+      return;
+    }
     var go = function () {
       if (token !== roomState.chatScrollToken || !list.isConnected || roomState.page !== 'chat') return;
       list.scrollTop = list.scrollHeight;
@@ -30143,8 +30214,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function roomChatMsgSig(c) {
     return [c.id, c.isMe ? 1 : 0, c.isAdmin ? 1 : 0, c.name || '', c.text || '', c.replyToId || 0, c.replyName || '', c.replyText || ''].join('\u0001');
   }
-  function roomChatMsgHtml(c) {
-    return '<div class="room-chat-msg' + (c.isMe ? ' me' : '') + '" id="roomChatMsg-' + c.id + '" data-room-msg="' + c.id + '" data-chat-sig="' + escapeHtmlLocal(roomChatMsgSig(c)) + '"><span class="room-chat-swipe-icon" aria-hidden="true">↩</span>' +
+  function roomChatMsgHtml(c, enter) {
+    return '<div class="room-chat-msg' + (c.isMe ? ' me' : '') + (enter ? ' msg-enter' : '') + '" id="roomChatMsg-' + c.id + '" data-room-msg="' + c.id + '" data-chat-sig="' + escapeHtmlLocal(roomChatMsgSig(c)) + '"><span class="room-chat-swipe-icon" aria-hidden="true">↩</span>' +
       '<div class="room-chat-name">' + escapeHtmlLocal(c.name) + (c.isAdmin ? ' ' + roomIcon('star') : '') + '</div>' +
       (c.replyToId ? '<button type="button" class="room-chat-quote" data-room-quote="' + c.replyToId + '">' +
         '<span class="room-chat-quote-name">' + escapeHtmlLocal(c.replyName || '') + '</span>' +
@@ -30280,8 +30351,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
                 anchor = roomEl('roomChatMsg-' + chats[j].id);
                 if (anchor) break;
               }
-              if (anchor) anchor.insertAdjacentHTML('beforebegin', roomChatMsgHtml(c));
-              else existingChatList.insertAdjacentHTML('beforeend', roomChatMsgHtml(c));
+              if (anchor) anchor.insertAdjacentHTML('beforebegin', roomChatMsgHtml(c, true));
+              else existingChatList.insertAdjacentHTML('beforeend', roomChatMsgHtml(c, true));
             }
           });
         }
@@ -31138,6 +31209,24 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (h) lastVvHeight = h;
       }, { passive: true });
     }
+    // v263 reply-cancel must respond on touch-down, not after click:
+    // focusing the composer starts keyboard/viewport motion and the
+    // button could move under the finger, so the click landed late
+    // (felt like ~3s unresponsive). Cancel instantly, remove the bar
+    // directly, keep composer focus; the later click is a no-op.
+    if (body) body.addEventListener('pointerdown', function (e) {
+      var cancelBtn = e.target.closest && e.target.closest('#roomChatReplyCancel');
+      if (!cancelBtn) return;
+      e.preventDefault(); e.stopPropagation();
+      if (!roomState.chatReply) return;
+      roomState.chatReply = null;
+      roomState.chatReplyRenderedSig = '';
+      roomState.renderSig = '';
+      var bar = cancelBtn.closest('.room-chat-reply-bar');
+      if (bar) { bar.classList.add('reply-leaving'); setTimeout(function () { bar.remove(); }, 150); }
+      var rci2 = roomEl('roomChatInput');
+      if (rci2 && document.activeElement !== rci2) rci2.focus({ preventScroll: true });
+    }, true);
     if (body) body.addEventListener('keydown', function (e) {
       if (e.target && e.target.id === 'roomChatInput' && e.key === 'Enter') {
         e.preventDefault(); roomSendChat();
@@ -31185,9 +31274,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         return;
       }
       if (e.target.closest('#roomChatReplyCancel')) {
+        if (!roomState.chatReply) return;
         roomState.chatReply = null;
+        roomState.chatReplyRenderedSig = '';
         roomState.renderSig = '';
-        renderRoom();
+        var cancelBar = e.target.closest('.room-chat-reply-bar');
+        if (cancelBar) cancelBar.remove(); else renderRoom();
         return;
       }
       var quoteBtn = e.target.closest('[data-room-quote]');
@@ -31223,7 +31315,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var msgEl = e.target.closest && e.target.closest('[data-room-msg]');
       if (!msgEl || e.isPrimary === false || (e.button != null && e.button !== 0)) return;
       if (e.target.closest('.room-chat-quote')) return;
-      var startX = e.clientX, startY = e.clientY, dx = 0, tracking = true, horizontal = false;
+      var startX = e.clientX, startY = e.clientY, dx = 0, tracking = true, horizontal = false, armedHaptic = false, swipeRaf = 0, pendingDx = 0;
       var icon = msgEl.querySelector('.room-chat-swipe-icon');
       msgEl.classList.remove('swipe-back');
       function move(ev) {
@@ -31238,11 +31330,22 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           try { msgEl.setPointerCapture(e.pointerId); } catch (e2) {}
         }
         if (ev.cancelable) ev.preventDefault();
-        var capped = Math.max(-64, Math.min(64, dx * 1.7));
-        msgEl.style.transform = 'translateX(' + capped + 'px)';
-        if (icon) icon.style.opacity = String(Math.min(1, Math.abs(dx) / 8));
+        pendingDx = dx;
+        if (!armedHaptic && Math.abs(dx) >= 8) {
+          armedHaptic = true;
+          try { if (window.Telegram && Telegram.WebApp && Telegram.WebApp.HapticFeedback) Telegram.WebApp.HapticFeedback.impactOccurred('light'); } catch (eH) {}
+        }
+        if (!swipeRaf) swipeRaf = requestAnimationFrame(function () {
+          swipeRaf = 0;
+          // Rubber-band past the cap so the drag feels elastic, not stuck.
+          var raw = pendingDx * 1.7;
+          var capped = Math.sign(raw) * (Math.abs(raw) <= 56 ? Math.abs(raw) : 56 + (Math.abs(raw) - 56) * 0.28);
+          msgEl.style.transform = 'translate3d(' + capped + 'px,0,0)';
+          if (icon) icon.style.opacity = String(Math.min(1, Math.abs(pendingDx) / 8));
+        });
       }
       function reset() {
+        if (swipeRaf) { cancelAnimationFrame(swipeRaf); swipeRaf = 0; }
         msgEl.classList.remove('swiping');
         msgEl.classList.add('swipe-back');
         msgEl.style.transform = '';
@@ -31257,7 +31360,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var rid = Number(msgEl.getAttribute('data-room-msg')) || 0;
         var target = (roomState.data.room.chat || []).find(function (c) { return Number(c.id) === rid; });
         if (!target || rid <= 0) return;
-        try { if (window.Telegram && Telegram.WebApp && Telegram.WebApp.HapticFeedback) Telegram.WebApp.HapticFeedback.impactOccurred('light'); } catch (e3) {}
+        if (!armedHaptic) { try { if (window.Telegram && Telegram.WebApp && Telegram.WebApp.HapticFeedback) Telegram.WebApp.HapticFeedback.impactOccurred('light'); } catch (e3) {} }
         roomState.chatReply = { id: rid, name: target.name, text: String(target.text || '').slice(0, 160) };
         roomState.renderSig = '';
         renderRoom();
