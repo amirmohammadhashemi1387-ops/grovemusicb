@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v261"';
+    const shellEtag = '"grove-shell-20261230v262"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11056,6 +11056,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-view.room-chat-open .room-body{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;padding-bottom:0}
     .room-chat-page{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;min-height:0}
     .room-chat{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:6px 2px 10px;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+    .room-view.room-chat-open{height:var(--grove-vvh,100dvh);max-height:var(--grove-vvh,100dvh)}
     .room-chat-composer{position:static;flex:none;left:auto;right:auto;bottom:auto;width:100%;max-width:100%;margin:6px 0 calc(var(--safe-bottom) + 8px);box-sizing:border-box}
     .lyrics-line-sub.sub-enter{animation:lyricSubReveal .5s cubic-bezier(.22,1,.36,1)}
 
@@ -12356,7 +12357,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v261';
+      var base = '/app/app.js?v=20261230v262';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13608,9 +13609,40 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       // layout viewport; when Telegram resizes the WebView kb stays 0
       // and fixed positioning already sits above it.
       try {
-        var vvH = vv && vv.height ? vv.height : (window.innerHeight || 0);
-        var kb = Math.max(0, Math.round((window.innerHeight || vvH) - vvH - ((vv && vv.offsetTop) || 0)));
+        // v262 reliable keyboard inset. Some Telegram WebViews overlay
+        // the keyboard WITHOUT resizing visualViewport or innerHeight,
+        // so kb measured 0 and messages/composer stayed under it.
+        // Signals, strongest first: TG.viewportHeight (visible area),
+        // visualViewport.height, innerHeight. Baseline = stable height
+        // while the chat input is not focused. If the input is focused
+        // for >350ms and nothing shrank, the keyboard is overlaying:
+        // apply a fallback inset (~40% of height, clamped) so the chat
+        // column shrinks above it; cleared on blur.
+        var tgH = (typeof TG !== 'undefined' && TG && TG.viewportHeight) || 0;
+        var tgStable = (typeof TG !== 'undefined' && TG && TG.viewportStableHeight) || 0;
+        var vvRaw = vv && vv.height ? vv.height : 0;
+        var innerH = window.innerHeight || 0;
+        var visCandidates = [vvRaw, tgH, innerH].filter(function (x) { return x > 200; });
+        var vvH = visCandidates.length ? Math.min.apply(null, visCandidates) : 0;
+        var chatFocused = !!(document.activeElement && document.activeElement.id === 'roomChatInput');
+        if (!chatFocused && vvH) window.__groveStableH = Math.max(tgStable || 0, vvH);
+        var baseline = Math.max(window.__groveStableH || 0, tgStable || 0, vvH || 0);
+        var kb = baseline && vvH ? Math.max(0, Math.round(baseline - vvH)) : 0;
         if (kb < 24) kb = 0;
+        if (chatFocused) {
+          if (!window.__groveKbFocusAt) window.__groveKbFocusAt = Date.now();
+          if (kb === 0) {
+            if (Date.now() - window.__groveKbFocusAt > 350) {
+              kb = Math.round(Math.max(260, Math.min(380, baseline * 0.40)));
+              vvH = Math.max(240, baseline - kb);
+            } else if (!window.__groveKbTimer) {
+              window.__groveKbTimer = setTimeout(function () { window.__groveKbTimer = null; syncVisualViewportVars(); }, 400);
+            }
+          }
+        } else {
+          window.__groveKbFocusAt = 0;
+          if (window.__groveKbTimer) { clearTimeout(window.__groveKbTimer); window.__groveKbTimer = null; }
+        }
         var prevKb = Number(document.documentElement.style.getPropertyValue('--grove-kb').replace('px','')) || 0;
         document.documentElement.style.setProperty('--grove-kb', kb + 'px');
         if (vvH) document.documentElement.style.setProperty('--grove-vvh', Math.floor(vvH) + 'px');
@@ -13661,6 +13693,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   setTimeout(handleTgViewportOrFullscreen, 220);
   setTimeout(reanchorFixedChrome, 600);
   window.addEventListener('resize', reanchorFixedChrome, { passive: true });
+  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbFocusAt = Date.now(); reanchorFixedChrome(); setTimeout(reanchorFixedChrome, 450); } }, true);
+  document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'roomChatInput') setTimeout(reanchorFixedChrome, 60); }, true);
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', reanchorFixedChrome, { passive: true });
     window.visualViewport.addEventListener('scroll', reanchorFixedChrome, { passive: true });
@@ -31197,8 +31231,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         dx = ev.clientX - startX;
         var dy = ev.clientY - startY;
         if (!horizontal) {
-          if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx) * 1.6) { tracking = false; cleanup(); reset(); return; }
-          if (Math.abs(dx) < 3 || Math.abs(dx) <= Math.abs(dy) * 0.8) return;
+          if (Math.abs(dy) > 18 && Math.abs(dy) > Math.abs(dx) * 2) { tracking = false; cleanup(); reset(); return; }
+          if (Math.abs(dx) < 2 || Math.abs(dx) <= Math.abs(dy) * 0.6) return;
           horizontal = true;
           msgEl.classList.add('swiping');
           try { msgEl.setPointerCapture(e.pointerId); } catch (e2) {}
@@ -31206,7 +31240,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (ev.cancelable) ev.preventDefault();
         var capped = Math.max(-64, Math.min(64, dx * 1.7));
         msgEl.style.transform = 'translateX(' + capped + 'px)';
-        if (icon) icon.style.opacity = String(Math.min(1, Math.abs(dx) / 14));
+        if (icon) icon.style.opacity = String(Math.min(1, Math.abs(dx) / 8));
       }
       function reset() {
         msgEl.classList.remove('swiping');
@@ -31217,7 +31251,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       function end(ev) {
         if (ev.pointerId !== e.pointerId) return;
         cleanup();
-        var armed = horizontal && Math.abs(dx) >= (ev.type === 'pointercancel' ? 20 : 14);
+        var armed = horizontal && Math.abs(dx) >= (ev.type === 'pointercancel' ? 12 : 8);
         reset();
         if (!armed || !roomState.data || !roomState.data.room) return;
         var rid = Number(msgEl.getAttribute('data-room-msg')) || 0;
