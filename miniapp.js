@@ -1647,7 +1647,7 @@ function seededUnitHash(str) {
   return ((h >>> 0) % 10000) / 10000;
 }
 
-export function computeDailyMixPlan(tracks, events = [], favIds = [], seedKey = 'default', nowSec = Math.floor(Date.now() / 1000)) {
+export function computeDailyMixPlan(tracks, events = [], favIds = [], seedKey = 'default', nowSec = Math.floor(Date.now() / 1000), options = {}) {
   const catalog = Array.isArray(tracks) ? tracks.filter((t) => t && Number(t.id) > 0) : [];
   if (catalog.length === 0) {
     return {
@@ -1755,7 +1755,7 @@ export function computeDailyMixPlan(tracks, events = [], favIds = [], seedKey = 
     const isFav = favSet.has(sid);
     const isRecent = recentlyPlayedIds.has(sid);
     const freshness = ((Number(s.created_at) || 0) - minCreated) / spanCreated;
-    const jitter = seededUnitHash(`${seedKey}:${sid}`) * 1.15;
+    const jitter = seededUnitHash(`${seedKey}:${sid}`) * (coldStart ? 4.5 : 1.15);
 
     const totalScore =
       gw * 1.65 +
@@ -1781,7 +1781,7 @@ export function computeDailyMixPlan(tracks, events = [], favIds = [], seedKey = 
     };
   });
 
-  const targetCount = Math.min(20, catalog.length);
+  const targetCount = Math.min(Math.max(1, Number(options && options.limit) || 20), catalog.length);
   const picked = [];
   const pickedIds = new Set();
 
@@ -1802,8 +1802,8 @@ export function computeDailyMixPlan(tracks, events = [], favIds = [], seedKey = 
     // Cold-start balanced 40/25/20/15 across newest, popular genres, and discovery
     const qNew = Math.round(targetCount * 0.2);
     const remaining = targetCount - qNew;
-    const newestFirst = scored.slice().sort((a, b) => (Number(b.song.created_at) || 0) - (Number(a.song.created_at) || 0) || b.sid - a.sid);
-    pickFromPool(newestFirst, qNew, () => 0);
+    const freshPool = scored.slice().sort((a, b) => (Number(b.song.created_at) || 0) - (Number(a.song.created_at) || 0) || b.sid - a.sid).slice(0, 60);
+    pickFromPool(freshPool, qNew, (a, b) => (b.freshness * 2 + seededUnitHash(`${seedKey}:fresh:${b.sid}`) * 3) - (a.freshness * 2 + seededUnitHash(`${seedKey}:fresh:${a.sid}`) * 3));
     // Pick evenly across genre tabs for remaining
     let round = 0;
     while (picked.length < targetCount && round < targetCount * 2) {
@@ -4108,7 +4108,7 @@ export async function handleMiniApp(req, env, ctx) {
       headers: {
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, x-gm-uid, x-gm-sig, x-gm-guest, x-telegram-init-data',
+        'Access-Control-Allow-Headers': 'Content-Type, x-gm-uid, x-gm-sig, x-gm-guest, x-telegram-init-data, x-gm-local-favorites, x-gm-local-history',
       },
     });
   }
@@ -4145,7 +4145,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v217"';
+    const shellEtag = '"grove-shell-20261230v218"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -4352,22 +4352,36 @@ export async function handleMiniApp(req, env, ctx) {
 
   if (p === '/api/app/home' && req.method === 'GET') {
     try {
-      const viewerId = await resolveAuthenticatedUserId(req, null, url, env);
+      // Today's picks are per viewer: authenticated uid, or the verified
+      // guest session for anonymous visitors. Local favorites/history ids
+      // arrive in headers (never the URL) and are used only for this
+      // response; they are not stored by this endpoint.
+      const access = await resolveSessionAccess(req, null, url, env, { skipMembership: true });
+      const viewerId = access.authId || '';
+      const identityKey = String(access.sessionKey || viewerId || 'guest:unknown');
+      const parseIdHeader = (name, max) => Array.from(new Set(String(req.headers.get(name) || '')
+        .split(',').map((x) => parseInt(x, 10)).filter((x) => x > 0))).slice(0, max);
+      const localFavIds = parseIdHeader('x-gm-local-favorites', 100);
+      const localHistoryIds = parseIdHeader('x-gm-local-history', 50);
+      const signalKey = localFavIds.join('.') + '|' + localHistoryIds.join('.');
       const homeCache = (typeof caches !== 'undefined' && caches && caches.default) ? caches.default : null;
-      let viewerHash = 'guest';
-      if (viewerId) {
-        let hh = 5381; const vs = String(viewerId);
+      let identityHash = '';
+      try {
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identityKey + '|' + signalKey));
+        identityHash = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+      } catch (eHash) {
+        let hh = 5381; const vs = identityKey + '|' + signalKey;
         for (let i = 0; i < vs.length; i++) hh = ((hh * 33) ^ vs.charCodeAt(i)) >>> 0;
-        viewerHash = 'u' + hh.toString(36);
+        identityHash = 'h' + hh.toString(36);
       }
-      const homeCacheKey = 'https://grove-home-cache.internal/' + viewerHash + '/' + getTehranDayKey();
+      const homeCacheKey = 'https://grove-home-cache.internal/v2/' + identityHash + '/' + getTehranDayKey();
       if (homeCache) {
         try { const hit = await homeCache.match(homeCacheKey); if (hit) return hit; } catch (eHit) {}
       }
       const vis = songVisibilityWhere('', viewerId);
       const cols = 'rowid AS id, title, artist, album, genre, channel_msg_id, artwork_url, source, created_at';
       const nowSec = Math.floor(Date.now() / 1000);
-      const [newestRes, trendRes, favRes] = await Promise.all([
+      const [newestRes, trendRes, favRes, catalogRes, evRes, favIdsRes] = await Promise.all([
         env.MY_DB.prepare('SELECT ' + cols + ' FROM songs WHERE file_id IS NOT NULL AND channel_msg_id > 0 ORDER BY created_at DESC, rowid DESC LIMIT 12').all(),
         env.MY_DB.prepare(
           'SELECT s.rowid AS id, s.title, s.artist, s.album, s.genre, s.channel_msg_id, s.artwork_url, s.source, s.created_at, ' +
@@ -4382,29 +4396,51 @@ export async function handleMiniApp(req, env, ctx) {
           'WHERE s.file_id IS NOT NULL AND s.channel_msg_id > 0 GROUP BY s.rowid ' +
           'ORDER BY fav_count DESC, s.created_at DESC, s.rowid DESC LIMIT 12'
         ).all().catch(() => ({ results: [] })),
+        env.MY_DB.prepare('SELECT ' + cols + ' FROM songs WHERE file_id IS NOT NULL AND ' + vis.sql + ' ORDER BY created_at DESC, rowid DESC LIMIT 600').bind(...vis.params).all(),
+        env.MY_DB.prepare('SELECT song_id, event_type, played_seconds, created_at FROM listening_events WHERE user_id=? ORDER BY created_at DESC LIMIT 400').bind(identityKey).all().catch(() => ({ results: [] })),
+        env.MY_DB.prepare('SELECT song_id FROM user_favorites WHERE user_id=? LIMIT 1000').bind(identityKey).all().catch(() => ({ results: [] })),
       ]);
       const newest = stripSongRows((newestRes && newestRes.results) || []);
       const cleanAgg = (rows) => stripSongRows(rows || []).map((r) => { const o = Object.assign({}, r); delete o.trend_score; delete o.last_event_at; delete o.fav_count; return o; });
       const trending = mergeUniqueSongs([cleanAgg(trendRes && trendRes.results), cleanAgg(favRes && favRes.results), newest], 12);
-      let today = [];
-      if (viewerId) {
-        const [catalogRes, evRes, favIdsRes] = await Promise.all([
-          env.MY_DB.prepare('SELECT ' + cols + ' FROM songs WHERE file_id IS NOT NULL AND ' + vis.sql + ' ORDER BY created_at DESC, rowid DESC LIMIT 600').bind(...vis.params).all(),
-          env.MY_DB.prepare('SELECT song_id, event_type, played_seconds, created_at FROM listening_events WHERE user_id=? ORDER BY created_at DESC LIMIT 400').bind(String(viewerId)).all().catch(() => ({ results: [] })),
-          env.MY_DB.prepare('SELECT song_id FROM user_favorites WHERE user_id=? LIMIT 1000').bind(String(viewerId)).all().catch(() => ({ results: [] })),
-        ]);
-        const plan = computeDailyMixPlan((catalogRes && catalogRes.results) || [], (evRes && evRes.results) || [],
-          ((favIdsRes && favIdsRes.results) || []).map((r) => Number(r.song_id)), String(viewerId) + ':' + getTehranDayKey(), nowSec);
-        today = mergeUniqueSongs([stripSongRows(plan.songs || []), trending, newest], 12);
-      } else {
-        today = deterministicDailyPicks(trending, newest, getTehranDayKey(), 12);
-      }
-      const homeRes = jsonPrivateCached({ ok: true, newest, trending, today, guestPreviewLimit: GUEST_DAILY_PREVIEW_LIMIT });
+      const catalog = (catalogRes && catalogRes.results) || [];
+      const visibleIds = new Set(catalog.map((r) => Number(r.id)));
+      const favIds = Array.from(new Set([
+        ...(((favIdsRes && favIdsRes.results) || []).map((r) => Number(r.song_id))),
+        ...localFavIds,
+      ].filter((id) => visibleIds.has(id))));
+      const localEvents = localHistoryIds.filter((id) => visibleIds.has(id)).map((id, idx) => ({
+        song_id: id,
+        event_type: idx < 12 ? 'meaningful_listen' : 'play_start',
+        played_seconds: 45,
+        created_at: nowSec - idx * 3600,
+      }));
+      const events = [...localEvents, ...((evRes && evRes.results) || [])];
+      const plan = computeDailyMixPlan(catalog, events, favIds,
+        identityKey + ':' + getTehranDayKey(), nowSec, { limit: 12 });
+      const today = mergeUniqueSongs([stripSongRows(plan.songs || []), trending, newest], 12);
+      const payload = {
+        ok: true, newest, trending, today,
+        personalized: true,
+        coldStart: Boolean(plan.breakdown && plan.breakdown.coldStart),
+        guestPreviewLimit: GUEST_DAILY_PREVIEW_LIMIT,
+        guestToken: access.guestToken || '',
+      };
+      const homeHeaders = {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'private, max-age=30, stale-while-revalidate=120',
+        'Vary': 'x-gm-uid, x-gm-sig, x-gm-guest, x-telegram-init-data, x-gm-local-favorites, x-gm-local-history',
+      };
+      const homeRes = new Response(JSON.stringify(payload), { status: 200, headers: homeHeaders });
       if (homeCache && ctx && ctx.waitUntil) {
         try {
-          const cacheCopy = new Response(homeRes.clone().body, {
+          // Server cache is keyed by a SHA-256 of identity+signals and kept
+          // only 60s, so new listening/favorites show up quickly and one
+          // viewer's picks can never be served to another.
+          const cacheCopy = new Response(JSON.stringify(payload), {
             status: 200,
-            headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=300' }
+            headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=60' }
           });
           ctx.waitUntil(homeCache.put(homeCacheKey, cacheCopy).catch(() => {}));
         } catch (ePut) {}
@@ -4415,7 +4451,6 @@ export async function handleMiniApp(req, env, ctx) {
       return json({ ok: false, newest: [], trending: [], today: [], error: 'HOME_QUERY_FAILED' }, 500);
     }
   }
-
 
   if (p === '/api/app/similar' && req.method === 'GET') {
     try {
@@ -11823,7 +11858,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v217';
+      var base = '/app/app.js?v=20261230v218';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -22954,6 +22989,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     updateFavoriteButtonsForSong(state.currentSong);
     renderFavoritesTab();
     if (state.openPlaylistId) renderPlaylistDetail();
+    if (typeof schedulePersonalHomeRefresh === 'function') schedulePersonalHomeRefresh();
   }
   (function bindPlayerFavButton() {
     var favBtn = document.getElementById('playerFavToggle');
@@ -26113,24 +26149,52 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       });
     });
   }
+  var homePersonalRefreshTimer = 0;
+  function schedulePersonalHomeRefresh() {
+    if (!state.homeSections) return;
+    clearTimeout(homePersonalRefreshTimer);
+    homePersonalRefreshTimer = setTimeout(function () { fetchHomeSections(true); }, 1600);
+  }
   async function fetchHomeSections(forceNetwork) {
     if (state.homeSectionsLoading) return;
     state.homeSectionsLoading = true;
     try {
-      var cacheKey = 'home_sections_v1:' + String(currentUserId || 'guest');
-      var data = !forceNetwork ? await smartCacheReadJson(cacheKey, 0) : null;
+      currentUserId = resolveClientUserId();
+      var localFavIds = (Array.isArray(state.favorites) ? state.favorites : [])
+        .map(function (x) { return Number(x && x.id) || 0; }).filter(Boolean).slice(0, 100);
+      var localHistoryIds = [];
+      try {
+        localHistoryIds = loadListeningHistory()
+          .map(function (e) { return Number(e && e.song && e.song.id) || 0; }).filter(Boolean).slice(0, 50);
+      } catch (eHist) {}
+      var signalText = localFavIds.join('.') + '|' + localHistoryIds.join('.');
+      var signalHash = 5381;
+      for (var si = 0; si < signalText.length; si++) signalHash = ((signalHash * 33) ^ signalText.charCodeAt(si)) >>> 0;
+      var identityPart = (currentUserId && currentUserId !== 'guest')
+        ? 'u:' + currentUserId
+        : 'g:' + String(currentGuestToken || 'anon').slice(-24);
+      var dayPart = new Date(Date.now() + 12600000).toISOString().slice(0, 10);
+      var cacheKey = 'home_sections_v2:' + identityPart + ':' + dayPart + ':' + signalHash.toString(36);
+      var data = !forceNetwork ? await smartCacheReadJson(cacheKey, 6 * 60 * 60 * 1000) : null;
       if (data && data.ok) { state.homeSections = data; renderHomeSections(); }
-      // Stale-while-revalidate: cached rows paint first, network refreshes behind them.
+      // Stale-while-revalidate: this viewer's cached rows paint first,
+      // network refreshes behind them. Cache is scoped to identity+signals,
+      // so switching accounts never shows the previous viewer's picks.
       var fresh = null;
       for (var attempt = 0; attempt < 2 && !fresh; attempt++) {
         try {
-          var res = await fetch('/api/app/home', { headers: buildAuthHeaders() });
+          var headers = buildAuthHeaders({
+            'x-gm-local-favorites': localFavIds.join(','),
+            'x-gm-local-history': localHistoryIds.join(',')
+          });
+          var res = await fetch('/api/app/home', { headers: headers });
           var parsed = await res.json().catch(function () { return null; });
           if (res.ok && parsed && parsed.ok) fresh = parsed;
         } catch (eFetch) {}
         if (!fresh && attempt === 0) await new Promise(function (r) { setTimeout(r, 800); });
       }
       if (fresh) {
+        if (fresh.guestToken) saveGuestToken(fresh.guestToken);
         state.homeSections = fresh;
         smartCacheWriteJson(cacheKey, fresh);
         renderHomeSections();
@@ -26140,6 +26204,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
     } catch (e) {} finally { state.homeSectionsLoading = false; }
   }
+
   function ensureLyricsForCurrentSong() {
     var song = state.currentSong;
     if (!song) return;
@@ -26175,6 +26240,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       source: song.source || '', created_at: song.created_at || 0 };
     list.unshift({ song: clean, at: Date.now(), position: prevEntry ? (Number(prevEntry.position) || 0) : 0 });
     saveListeningHistory(list);
+    if (typeof schedulePersonalHomeRefresh === 'function') schedulePersonalHomeRefresh();
     /* v159: no instant re-render — the Continue-listening row keeps its
        session order and picks up the new order on refresh/reopen. */
   }
