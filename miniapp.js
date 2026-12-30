@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v295"';
+    const shellEtag = '"grove-shell-20261231v296"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12554,7 +12554,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v295';
+      var base = '/app/app.js?v=20261231v296';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13769,6 +13769,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var foc = !!(document.activeElement && document.activeElement.id === 'roomChatInput');
       var recent = foc || (window.__groveKbBlurAt && now - window.__groveKbBlurAt < 1600) || now < D.armedUntil;
       if (!recent && ev === 'sync') return;
+      if (ev === 'sync' && D.lastSync && now - D.lastSync < 90) return; if (ev === 'sync') D.lastSync = now;
       var vv = window.visualViewport;
       var comp = document.querySelector('.room-chat-composer');
       var room = document.querySelector('.room-view.room-chat-open.open');
@@ -13972,7 +13973,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // emphasized-decelerate had already moved 132px (52%) by the
         // first rendered frame at +140ms and 80% by +172ms, far ahead
         // of the keyboard -- the visible detachment/ghost.
-        if (chatFocused && !wasKbFocused && !kbJustClosed) startKbAnim(kb > 24 ? kb : estKb, 320, 80);
+        if (chatFocused && !wasKbFocused && !kbJustClosed) startKbAnim(kb > 24 ? kb : estKb, 240, 20);
         else if (!chatFocused && wasKbFocused) {
           window.__groveKbBlurAt = nowKbAnim;
           // Blur while the WebView is still natively shrunk: a pad
@@ -13984,7 +13985,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           if (layoutShrink > 24) { window.__groveKbAnim = null; }
           else startKbAnim(0, 250, 0);
         }
-        else if (chatFocused && !window.__groveKbAnim && curTotal === 0 && !kbJustClosed) startKbAnim(estKb, 320, 80);
+        else if (chatFocused && !window.__groveKbAnim && curTotal === 0 && !kbJustClosed) startKbAnim(estKb, 240, 20);
         if (window.__groveKbAnim) {
           var a = window.__groveKbAnim;
           var pr = (nowKbAnim - a.start - a.delay) / a.dur;
