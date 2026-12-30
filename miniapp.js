@@ -4389,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v251"';
+    const shellEtag = '"grove-shell-20261230v252"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -8495,7 +8495,7 @@ export function buildMiniAppHTML() {
     .mini-vinyl img { width: 16px; height: 16px; border-radius: 50%; object-fit: cover; border: 1px solid #000; -webkit-user-drag: none; user-select: none; }
     .mini-info { flex: 1; min-width: 0; display: flex; flex-direction: column; pointer-events: none; }
     .mini-title { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .mini-artist { font-size: 11px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: auto; width: fit-content; max-width: 100%; }
+    .mini-artist { font-size: 11px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; max-width: 100%; }
     .mini-controls { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
     .mini-btn { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer; border-radius: var(--radius-full); touch-action: manipulation; transition: transform 0.12s, background 0.15s; }
     .mini-btn:active { transform: scale(0.9); background: rgba(255, 255, 255, 0.1); }
@@ -11792,7 +11792,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
       <div id="actionPlayNext" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg></span><span data-i18n="playNext">Play Next</span></div>
       <div id="actionAddToQueue" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h10M3 18h6"/><path d="M18 14v6M15 17h6"/></svg></span><span data-i18n="addToQueueAction">Add to Queue</span></div>
       <div id="actionToggleFav" class="sheet-menu-item"><span id="sheetFavIcon" class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21.2l7.8-7.8 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg></span><span id="sheetFavLabel">Add to Favorites</span></div>
-      <div id="actionViewArtist" class="sheet-menu-item"><span class="sheet-menu-icon">🎤</span><span data-i18n="viewArtist">View artist</span></div>
+      <div id="actionViewArtist" class="sheet-menu-item" style="display:none"><span class="sheet-menu-icon">🎤</span><span data-i18n="viewArtist">View artist</span></div>
       <div id="actionAddToPlaylist" class="sheet-menu-item"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span><span data-i18n="addToPlaylist">Add to Playlist...</span></div>
       <div id="actionSaveToMusic" class="sheet-menu-item" role="button" tabindex="0"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span><span data-i18n="saveToMusic">Save to Music</span></div>
       <div id="actionRemoveFromPlaylist" class="sheet-menu-item danger" style="display:none;"><span class="sheet-menu-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></span><span data-i18n="removeFromPlaylist">Remove from Playlist</span></div>
@@ -12297,7 +12297,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v251';
+      var base = '/app/app.js?v=20261230v252';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -17733,11 +17733,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (e.target.closest('.song-dots-btn')) {
         e.stopPropagation();
         openSongActionsSheet(song, opts.playlistId || null);
-        return;
-      }
-      if (!state.selectMode && e.target.closest('.song-artist') && song.artist) {
-        e.stopPropagation();
-        if (typeof openArtistView === 'function') openArtistView(song.artist);
         return;
       }
       if (state.selectMode) {
@@ -26983,11 +26978,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   if (actionRadioEl) actionRadioEl.addEventListener('click', function () {
     var target = state.sheetTargetSong; closeSheet('dwSheet'); if (target) startRadio(target);
   });
-  var actionArtistEl = document.getElementById('actionViewArtist');
-  if (actionArtistEl) actionArtistEl.addEventListener('click', function () {
-    var target = state.sheetTargetSong; closeSheet('dwSheet');
-    if (target && target.artist) openArtistView(target.artist);
-  });
 
   /* Sleep timer */
   var sleepEndsAt = 0, sleepEndOfTrack = false, sleepTickTimer = 0;
@@ -27380,16 +27370,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     e.stopPropagation();
     if (state.currentSong && state.currentSong.artist) openArtistView(state.currentSong.artist);
   });
-  var playerTitleEl = document.getElementById('playerTitle');
-  if (playerTitleEl) playerTitleEl.addEventListener('click', function (e) {
-    e.stopPropagation();
-    if (state.currentSong && state.currentSong.artist) openArtistView(state.currentSong.artist);
-  });
-  var miniArtistEl = document.getElementById('miniArtist');
-  if (miniArtistEl) miniArtistEl.addEventListener('click', function (e) {
-    e.stopPropagation();
-    if (state.currentSong && state.currentSong.artist) openArtistView(state.currentSong.artist);
-  });
+  // v252: artist/library opens ONLY from the artist name in the full
+  // player — never from the mini player artist/bar.
 
   /* Personal stats + clear actions */
   function genreTabLabel(key) {
