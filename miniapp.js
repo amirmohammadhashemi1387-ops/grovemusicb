@@ -4353,7 +4353,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v232"';
+    const shellEtag = '"grove-shell-20261230v233"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12204,7 +12204,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v232';
+      var base = '/app/app.js?v=20261230v233';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -29030,7 +29030,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     progressRaf: 0, progressPos: null, progressQueueId: 0, progressLastFrame: 0, scrubRatio: null, scrubFrame: 0,
     scrubPointerId: null, scrubRect: null, scrubOffset: 0, scrubQueueId: 0, pendingSeek: null, deferredRoomData: null, scrubReturn: false,
     preloadQueueId: 0, preloadUrl: '', preloadAudio: null, needsResume: false,
-    chatReply: null, replaceQueueId: 0, appliedStateAt: 0, pollInFlight: false, clockRtt: 0, chatBaseSig: '', chatKeyboardOpen: false, chatFocusIntentUntil: 0,
+    chatReply: null, chatReplyRenderedSig: '', replaceQueueId: 0, appliedStateAt: 0, pollInFlight: false, clockRtt: 0, chatBaseSig: '', chatKeyboardOpen: false, chatFocusIntentUntil: 0,
     listenCountedQueueId: 0, tabsSig: '', tintKey: '', tintCols: null, loadedSongId: 0
   };
   window.__groveRoomActive = false;
@@ -29792,6 +29792,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     pages.push({ id: 'people', label: t('roomTabPeople'), count: room.presentCount ? String(room.presentCount) : '', badge: (room.isHost && room.joinRequests) ? room.joinRequests.length : 0 });
     return pages;
   }
+  function roomChatMsgSig(c) {
+    return [c.id, c.isMe ? 1 : 0, c.isAdmin ? 1 : 0, c.name || '', c.text || '', c.replyToId || 0, c.replyName || '', c.replyText || ''].join('\u0001');
+  }
+  function roomChatMsgHtml(c) {
+    return '<div class="room-chat-msg' + (c.isMe ? ' me' : '') + '" id="roomChatMsg-' + c.id + '" data-room-msg="' + c.id + '" data-chat-sig="' + escapeHtmlLocal(roomChatMsgSig(c)) + '"><span class="room-chat-swipe-icon" aria-hidden="true">↩</span>' +
+      '<div class="room-chat-name">' + escapeHtmlLocal(c.name) + (c.isAdmin ? ' ' + roomIcon('star') : '') + '</div>' +
+      (c.replyToId ? '<button type="button" class="room-chat-quote" data-room-quote="' + c.replyToId + '">' +
+        '<span class="room-chat-quote-name">' + escapeHtmlLocal(c.replyName || '') + '</span>' +
+        '<span class="room-chat-quote-text">' + escapeHtmlLocal(c.replyText || '') + '</span></button>' : '') +
+      escapeHtmlLocal(c.text) + '</div>';
+  }
   function renderRoom() {
     var data = roomState.data;
     var body = roomEl('roomBody');
@@ -29802,9 +29813,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
     var room = data.room;
     var titleEl = roomEl('roomTitle');
-    if (titleEl) titleEl.textContent = room.name || t('roomTitle');
+    var roomTitleText = room.name || t('roomTitle');
+    if (titleEl && titleEl.textContent !== roomTitleText) titleEl.textContent = roomTitleText;
     var subEl = roomEl('roomSubtitle');
-    if (subEl) subEl.textContent = room.presentCount + ' ' + t('roomPresent') + (room.locked ? ' · 🔒' : '');
+    var roomSubText = room.presentCount + ' ' + t('roomPresent') + (room.locked ? ' · 🔒' : '');
+    if (subEl && subEl.textContent !== roomSubText) subEl.textContent = roomSubText;
     // Chat page exists only while chat is enabled.
     if (!room.chatEnabled && roomState.page === 'chat') roomState.page = 'player';
     if (['player', 'queue', 'chat', 'people'].indexOf(roomState.page) < 0) roomState.page = 'player';
@@ -29813,8 +29826,32 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var tabsEl = roomEl('roomTabs');
     var tabsSig = pages.map(function (pg) { return pg.id + ':' + (pg.badge || 0) + ':' + pg.count; }).join(',') + '|' + page;
     if (tabsEl && tabsSig !== roomState.tabsSig) {
+      var sameTabs = tabsEl.children.length === pages.length && pages.every(function (pg, i) {
+        return tabsEl.children[i].getAttribute('data-room-page') === pg.id;
+      });
       roomState.tabsSig = tabsSig;
-      tabsEl.innerHTML = pages.map(function (pg) {
+      if (sameTabs) {
+        // Update tab buttons in place: replacing them on every poll made
+        // the chat/tab buttons visibly refresh and jump.
+        pages.forEach(function (pg, i) {
+          var btn = tabsEl.children[i];
+          btn.className = 'room-tab' + (pg.id === page ? ' active' : '');
+          btn.setAttribute('aria-selected', pg.id === page ? 'true' : 'false');
+          var label = btn.querySelector('span');
+          if (label && label.textContent !== pg.label) label.textContent = pg.label;
+          var extra = btn.querySelector('.room-tab-badge,.room-tab-count');
+          var extraClass = pg.badge ? 'room-tab-badge' : (pg.count ? 'room-tab-count' : '');
+          var extraText = pg.badge ? String(pg.badge > 99 ? '99+' : pg.badge) : String(pg.count || '');
+          if (!extraClass) { if (extra) extra.remove(); }
+          else if (!extra) {
+            extra = document.createElement('span');
+            extra.className = extraClass; extra.textContent = extraText; btn.appendChild(extra);
+          } else {
+            if (extra.className !== extraClass) extra.className = extraClass;
+            if (extra.textContent !== extraText) extra.textContent = extraText;
+          }
+        });
+      } else tabsEl.innerHTML = pages.map(function (pg) {
         return '<button type="button" role="tab" aria-selected="' + (pg.id === page ? 'true' : 'false') +
           '" class="room-tab' + (pg.id === page ? ' active' : '') + '" data-room-page="' + pg.id + '">' +
           '<span>' + escapeHtmlLocal(pg.label) + '</span>' +
@@ -29851,31 +29888,72 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     ].join('|');
     var skipBody = (roomState.scrubbing || renderSig === roomState.renderSig) && body.children.length > 0;
     if (!roomState.scrubbing) roomState.renderSig = renderSig;
-    // Chat-only update: a new message must never rebuild the composer.
-    // Replacing the input node and restoring focus reopened the keyboard
-    // for members who had deliberately closed it (activeElement can stay
-    // on the input after Android dismisses the keyboard). Update only
-    // the message list; the existing input node/focus/keyboard state is
-    // left exactly as the user left it.
-    var chatBaseSig = renderSig.replace(/\|[^|]*$/, '');
-    if (page === 'chat' && !skipBody && roomState.chatBaseSig === chatBaseSig) {
+    // Chat page stability: once the chat DOM exists, polls must never
+    // rebuild it just because playback/members/queue changed. Existing
+    // message nodes and the composer/send button stay exactly in place;
+    // only genuinely new/changed/removed messages are touched.
+    var chatBaseSig = 'chat|' + (room.chatEnabled ? '1' : '0');
+    if (page === 'chat') {
       var existingChatList = roomEl('roomChatList');
       var existingChatInput = roomEl('roomChatInput');
-      if (existingChatList && existingChatInput) {
+      var existingComposer = body.querySelector('.room-chat-composer');
+      if (existingChatList && existingChatInput && existingComposer) {
         var wasNearBottom = existingChatList.scrollHeight - existingChatList.scrollTop - existingChatList.clientHeight < 90;
         var prevScroll = existingChatList.scrollTop;
-        var maxSeen = (room.chat || []).reduce(function (m, c) { return Math.max(m, Number(c.id) || 0); }, 0);
+        var chats = room.chat || [];
+        var maxSeen = chats.reduce(function (m, c) { return Math.max(m, Number(c.id) || 0); }, 0);
         if (maxSeen > (Number(roomState.chatSeenId) || 0)) roomState.chatSeenId = maxSeen;
-        existingChatList.innerHTML = (room.chat || []).length ? (room.chat || []).map(function (c) {
-          return '<div class="room-chat-msg' + (c.isMe ? ' me' : '') + '" id="roomChatMsg-' + c.id + '" data-room-msg="' + c.id + '"><span class="room-chat-swipe-icon" aria-hidden="true">↩</span>' +
-            '<div class="room-chat-name">' + escapeHtmlLocal(c.name) + (c.isAdmin ? ' ' + roomIcon('star') : '') + '</div>' +
-            (c.replyToId ? '<button type="button" class="room-chat-quote" data-room-quote="' + c.replyToId + '">' +
-              '<span class="room-chat-quote-name">' + escapeHtmlLocal(c.replyName || '') + '</span>' +
-              '<span class="room-chat-quote-text">' + escapeHtmlLocal(c.replyText || '') + '</span></button>' : '') +
-            escapeHtmlLocal(c.text) +
-            '</div>';
-        }).join('') : '<div class="room-empty">' + escapeHtmlLocal(t('roomChatEmpty')) + '</div>';
-        existingChatList.scrollTop = wasNearBottom ? existingChatList.scrollHeight : prevScroll;
+        var desired = {};
+        chats.forEach(function (c) { desired[String(c.id)] = c; });
+        Array.prototype.slice.call(existingChatList.children).forEach(function (node) {
+          var mid = node.getAttribute && node.getAttribute('data-room-msg');
+          if (!mid || !desired[mid]) node.remove();
+        });
+        if (!chats.length) {
+          if (!existingChatList.querySelector('.room-empty')) {
+            existingChatList.innerHTML = '<div class="room-empty">' + escapeHtmlLocal(t('roomChatEmpty')) + '</div>';
+          }
+        } else {
+          chats.forEach(function (c, idx) {
+            var node = roomEl('roomChatMsg-' + c.id);
+            var sig = roomChatMsgSig(c);
+            if (node && node.getAttribute('data-chat-sig') !== sig) {
+              var holder = document.createElement('div');
+              holder.innerHTML = roomChatMsgHtml(c);
+              node.replaceWith(holder.firstChild);
+              node = holder.firstChild;
+            }
+            if (!node) {
+              var anchor = null;
+              for (var j = idx + 1; j < chats.length; j++) {
+                anchor = roomEl('roomChatMsg-' + chats[j].id);
+                if (anchor) break;
+              }
+              if (anchor) anchor.insertAdjacentHTML('beforebegin', roomChatMsgHtml(c));
+              else existingChatList.insertAdjacentHTML('beforeend', roomChatMsgHtml(c));
+            }
+          });
+        }
+        // Reply bar only when the reply target actually changes.
+        var replySig = roomState.chatReply ? [roomState.chatReply.id, roomState.chatReply.name, roomState.chatReply.text].join('\u0001') : '';
+        if (replySig !== roomState.chatReplyRenderedSig) {
+          roomState.chatReplyRenderedSig = replySig;
+          var oldBar = existingComposer.querySelector('.room-chat-reply-bar');
+          if (oldBar) oldBar.remove();
+          if (roomState.chatReply) {
+            existingComposer.insertAdjacentHTML('afterbegin',
+              '<div class="room-chat-reply-bar"><span class="grow">↩ ' +
+              escapeHtmlLocal(t('roomReplyingTo', { name: roomState.chatReply.name })) + ': ' +
+              escapeHtmlLocal(roomState.chatReply.text) + '</span>' +
+              '<button type="button" class="room-chat-reply-cancel" id="roomChatReplyCancel">' +
+              escapeHtmlLocal(t('roomCancelReply')) + '</button></div>');
+          }
+        }
+        if (wasNearBottom) existingChatList.scrollTop = existingChatList.scrollHeight;
+        else if (existingChatList.scrollTop !== prevScroll) existingChatList.scrollTop = prevScroll;
+        var stablePickBox = roomEl('roomPickBox');
+        if (stablePickBox) stablePickBox.style.display = 'none';
+        roomState.chatBaseSig = chatBaseSig;
         return;
       }
     }
@@ -30022,15 +30100,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (maxChatId > (Number(roomState.chatSeenId) || 0)) roomState.chatSeenId = maxChatId;
       html += '<div class="room-page room-chat-page">';
       html += '<div class="room-chat" id="roomChatList">' +
-        ((room.chat || []).length ? (room.chat || []).map(function (c) {
-          return '<div class="room-chat-msg' + (c.isMe ? ' me' : '') + '" id="roomChatMsg-' + c.id + '" data-room-msg="' + c.id + '"><span class="room-chat-swipe-icon" aria-hidden="true">↩</span>' +
-            '<div class="room-chat-name">' + escapeHtmlLocal(c.name) + (c.isAdmin ? ' ' + roomIcon('star') : '') + '</div>' +
-            (c.replyToId ? '<button type="button" class="room-chat-quote" data-room-quote="' + c.replyToId + '">' +
-              '<span class="room-chat-quote-name">' + escapeHtmlLocal(c.replyName || '') + '</span>' +
-              '<span class="room-chat-quote-text">' + escapeHtmlLocal(c.replyText || '') + '</span></button>' : '') +
-            escapeHtmlLocal(c.text) +
-            '</div>';
-        }).join('') : '<div class="room-empty">' + escapeHtmlLocal(t('roomChatEmpty')) + '</div>') +
+        ((room.chat || []).length ? (room.chat || []).map(roomChatMsgHtml).join('')
+          : '<div class="room-empty">' + escapeHtmlLocal(t('roomChatEmpty')) + '</div>') +
         '</div>';
       html += '<div class="room-chat-composer">';
       if (roomState.chatReply) {
@@ -30120,6 +30191,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (ci) { ci.focus({ preventScroll: true }); ci.setSelectionRange(ci.value.length, ci.value.length); }
       }
     }
+    roomState.chatReplyRenderedSig = roomState.chatReply ? [roomState.chatReply.id, roomState.chatReply.name, roomState.chatReply.text].join('\u0001') : '';
     if (page === 'player') roomApplyCoverTint(current, cover);
     // Pick area lives on the Queue page only.
     var pickBox = roomEl('roomPickBox');
