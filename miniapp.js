@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v310"';
+    const shellEtag = '"grove-shell-20261231v311"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -12605,7 +12605,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v310';
+      var base = '/app/app.js?v=20261231v311';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -14007,8 +14007,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // back gesture, blur otherwise) and falls 200ms (unsync IME
         // duration); with the frozen room the native expand no
         // longer snaps it (see expand guard above).
-        var kbOpenDelay = 90;
-        var kbOpenDur = 240;
+        var kbOpenDelay = 40;
+        var kbOpenDur = 260;
         var kbStableShrunk = !!(tgStable > 300 && baseline - tgStable > 100);
         var kbEasedNow = function (a) {
           var pr2 = (nowKbAnim - a.start - a.delay) / a.dur;
@@ -14018,12 +14018,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           for (var bi2 = 0; bi2 < 12; bi2++) { tt2 = (lo2 + hi2) / 2; var bx2 = 3 * (1 - tt2) * (1 - tt2) * tt2 * 0.2 + tt2 * tt2 * tt2; if (bx2 < pr2) lo2 = tt2; else hi2 = tt2; }
           return a.from + (a.to - a.from) * (3 * (1 - tt2) * tt2 * tt2 + tt2 * tt2 * tt2);
         };
-        if (window.__groveKbExpandFall) { window.__groveKbExpandFall = false; startKbAnim(0, 200, 0); }
-        if (false && curTotal > 24 && tgStable >= baseline - 2 && layoutShrink > 24 && !(window.__groveKbAnim && window.__groveKbAnim.to === 0) && (chatFocused || wasKbFocused) && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 500)) {
+        if (window.__groveKbExpandFall) { window.__groveKbExpandFall = false; if (!(window.__groveKbAnim && window.__groveKbAnim.to === 0)) startKbAnim(0, 130, 0); }
+        if (curTotal > 24 && tgStable >= baseline - 2 && layoutShrink > 24 && !(window.__groveKbAnim && window.__groveKbAnim.to === 0) && (chatFocused || wasKbFocused) && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 500)) {
           if (window.__groveKbAnim) { curTotal = kbEasedNow(window.__groveKbAnim); window.__groveKbTotal = curTotal; }
           window.__groveKbClosedAt = nowKbAnim;
           window.__groveKbBlurAt = nowKbAnim;
-          startKbAnim(0, 200, 0);
+          startKbAnim(0, 170, 60);
         }
         if (chatFocused && !wasKbFocused && !kbJustClosed && !window.__groveKbAnim) startKbAnim(kb > 24 ? kb : estKb, kbOpenDur, kbOpenDelay);
         else if (!chatFocused && wasKbFocused && !(window.__groveKbAnim && window.__groveKbAnim.to === 0)) {
@@ -30880,7 +30880,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           }
         }
         if (roomState.chatJustOpened || hasNewMessage) {
-          roomScrollChatToNewest(existingChatList, hasNewMessage && !roomState.chatJustOpened);
+          roomScrollChatToNewest(existingChatList, false);
           roomState.chatJustOpened = false;
         } else if (wasNearBottom) existingChatList.scrollTop = existingChatList.scrollHeight;
         else if (existingChatList.scrollTop !== prevScroll) existingChatList.scrollTop = prevScroll;
@@ -31675,7 +31675,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       roomState.renderSig = '';
       renderRoom();
       var ci = roomEl('roomChatInput');
-      if (ci && (roomState.chatKeyboardOpen || Date.now() < (roomState.chatFocusIntentUntil || 0))) ci.focus({ preventScroll: true });
+      if (ci && document.activeElement !== ci && (roomState.chatKeyboardOpen || Date.now() < (roomState.chatFocusIntentUntil || 0))) ci.focus({ preventScroll: true });
     }
     roomApi('chat', { roomId: roomState.roomId, text: text, replyToId: reply ? reply.id : 0 }).then(function (data) {
       if (data && data.ok && data.room) {
@@ -31856,6 +31856,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // (felt like ~3s unresponsive). Cancel instantly, remove the bar
     // directly, keep composer focus; the later click is a no-op.
     if (body) body.addEventListener('pointerdown', function (e) {
+      var sendBtn = e.target.closest && e.target.closest('#roomChatSend');
+      if (sendBtn) {
+        // v311: send on touch-down and keep input focus. Click-only
+        // send blurred the input (keyboard closed, bar fell), then
+        // refocus reopened it (bar rose back); the moving bar could
+        // also make the click miss entirely (message not sending).
+        e.preventDefault(); e.stopPropagation();
+        roomState.chatSendPointerAt = Date.now();
+        roomSendChat();
+        return;
+      }
       var cancelBtn = e.target.closest && e.target.closest('#roomChatReplyCancel');
       if (!cancelBtn) return;
       e.preventDefault(); e.stopPropagation();
@@ -31953,7 +31964,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         roomControl('chat_toggle', { enabled: chatToggle.getAttribute('data-room-chat-toggle') === '1' });
         return;
       }
-      if (e.target.closest('#roomChatSend')) { roomSendChat(); return; }
+      if (e.target.closest('#roomChatSend')) { if (Date.now() - (roomState.chatSendPointerAt || 0) > 700) roomSendChat(); return; }
       var actBtn = e.target.closest('[data-room-act]');
       if (actBtn) {
         var act = actBtn.getAttribute('data-room-act');
