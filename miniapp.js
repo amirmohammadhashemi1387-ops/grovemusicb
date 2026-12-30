@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v286"';
+    const shellEtag = '"grove-shell-20261230v287"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11293,6 +11293,11 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .lyrics-view.lyrics-style-classic button.lyrics-line.active .lyrics-line-sub{color:color-mix(in srgb,var(--lyr-active,var(--fp-c2,var(--accent))) 85%,rgba(255,255,255,.88));opacity:1;font-weight:750}
     .lyrics-bottom-bar .wavy-thumb{box-shadow:0 2px 8px rgba(0,0,0,.4)}
 
+    /* v287 smooth scrollbar: no pull-refresh/overscroll bounce, no scroll
+       anchoring jumps when list content swaps, scrubber owns its touches */
+    html,body{overscroll-behavior-y:none;overflow-anchor:none}
+    #songList,.pl-detail-scroll,.queue-scroll-area{overflow-anchor:none}
+    .fast-scrubber{touch-action:none!important}
   </style>
 </head>
 <body>
@@ -12549,7 +12554,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v286';
+      var base = '/app/app.js?v=20261230v287';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -17148,7 +17153,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var maxIdx = Math.max(0, total - 1);
       // True scrollbar: pointer ratio maps proportionally to the whole list.
       desiredFloatIdx = currentPtrRatio * maxIdx;
-      var alpha = 1 - Math.exp(-22 * dtSec);
+      var alpha = 1 - Math.exp(-15 * dtSec);
       displayFloatIdx += (desiredFloatIdx - displayFloatIdx) * alpha;
       if (Math.abs(desiredFloatIdx - displayFloatIdx) < 0.02 ||
           currentPtrRatio <= 0 || currentPtrRatio >= 1) {
@@ -17159,7 +17164,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           displayFloatIdx = desiredFloatIdx;
         }
       }
-      var vAlpha = 1 - Math.exp(-30 * dtSec);
+      var vAlpha = 1 - Math.exp(-22 * dtSec);
       var nextVisual = visualThumbRatio + (currentPtrRatio - visualThumbRatio) * vAlpha;
       if (Math.abs(currentPtrRatio - nextVisual) < 0.0015) nextVisual = currentPtrRatio;
       setThumbRatio(nextVisual);
@@ -17193,9 +17198,36 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var total = Math.max(1, getTotalCount());
       var maxIdx = Math.max(0, total - 1);
       if (commit) {
-        // Commit the exact pointer position, not the interpolated display
-        // value, so track ends always reach first/last item.
-        displayFloatIdx = currentPtrRatio * maxIdx;
+        // v287: glide the remaining distance, then commit the exact
+        // pointer position so track ends reach first/last item without
+        // a sudden snap/refresh on release.
+        var targetFloat = currentPtrRatio * maxIdx;
+        if (Math.abs(targetFloat - displayFloatIdx) > 0.5) {
+          state.scrubbingActive = true;
+          var glideLast = performance.now();
+          var glideStep = function (ts) {
+            if (dragging) { settleRafId = 0; return; }
+            var dt = Math.min(0.05, Math.max(0.004, (ts - glideLast) / 1000));
+            glideLast = ts;
+            var a = 1 - Math.exp(-15 * dt);
+            displayFloatIdx += (targetFloat - displayFloatIdx) * a;
+            if (Math.abs(targetFloat - displayFloatIdx) < 0.05) {
+              displayFloatIdx = targetFloat;
+              setThumbRatio(currentPtrRatio);
+              cfg.onScrub(displayFloatIdx, true, total);
+              state.scrubbingActive = false;
+              settleRafId = 0;
+              refresh();
+              return;
+            }
+            setThumbRatio(maxIdx > 0 ? displayFloatIdx / maxIdx : currentPtrRatio);
+            cfg.onScrub(displayFloatIdx, false, total);
+            settleRafId = requestAnimationFrame(glideStep);
+          };
+          settleRafId = requestAnimationFrame(glideStep);
+          return;
+        }
+        displayFloatIdx = targetFloat;
         setThumbRatio(currentPtrRatio);
         cfg.onScrub(displayFloatIdx, true, total);
       }
@@ -17260,12 +17292,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var total = Math.max(1, getTotalCount());
       var maxIdx = Math.max(0, total - 1);
       updatePointerCoords(e.clientY);
-      // Tap/drag to absolute position on the track.
-      displayFloatIdx = desiredFloatIdx = currentPtrRatio * maxIdx;
-      setThumbRatio(currentPtrRatio);
+      // v287: start from where the list actually is and glide to the
+      // pointer; teleporting on touch made the page jump/refresh.
+      var startFloat = (typeof cfg.getCurrentFloatIndex === 'function')
+        ? Number(cfg.getCurrentFloatIndex()) : readGlobalRatio() * maxIdx;
+      if (!isFinite(startFloat)) startFloat = readGlobalRatio() * maxIdx;
+      displayFloatIdx = desiredFloatIdx = Math.max(0, Math.min(maxIdx, startFloat));
+      setThumbRatio(maxIdx > 0 ? displayFloatIdx / maxIdx : currentPtrRatio);
       lastFrameAt = performance.now();
-      var initInfo = cfg.onScrub(displayFloatIdx, false, total);
-      if (initInfo && initInfo.label) syncBubbleToThumb(initInfo.label);
       rafId = requestAnimationFrame(runDragFrame);
     });
     var se = typeof cfg.getScrollEl === 'function' ? cfg.getScrollEl() : null;
@@ -17378,6 +17412,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var lastScrubJumpAt = 0;
   var lastScrubWindowTarget = -1;
   var activeScrubFloatIdx = 0;
+  var lastScrubDesiredFloat = -1;
+  var lastScrubMoveAt = 0;
   var pendingScrubJump = null;
   var libFetchAbortCtrl = null;
   var libFetchSeq = 0;
@@ -17441,6 +17477,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }
 
     if (!outOfLoaded && !nearTopEdge && !nearBotEdge) return;
+    // v287: while the thumb is still moving, do not swap the list under
+    // the finger (that read as a sudden page refresh). The drag loop
+    // keeps calling this every frame, so once the pointer settles for
+    // ~320ms the fetch below proceeds; release commits immediately.
+    var moveNow = performance.now();
+    if (Math.abs(floatIdx - lastScrubDesiredFloat) > 0.5) {
+      lastScrubDesiredFloat = floatIdx;
+      lastScrubMoveAt = moveNow;
+    }
+    if (moveNow - lastScrubMoveAt < 320) return;
     var winStart = targetOffset <= 18 ? 0 : Math.max(0, targetOffset - 18);
     var now = performance.now();
     if (state.loading) {
