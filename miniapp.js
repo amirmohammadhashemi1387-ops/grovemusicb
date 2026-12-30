@@ -4353,7 +4353,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v229"';
+    const shellEtag = '"grove-shell-20261230v230"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -9245,7 +9245,6 @@ export function buildMiniAppHTML() {
     .room-chat-quote{display:block;width:100%;text-align:start;margin:2px 0 6px;padding:6px 9px;border-radius:10px;border:0;border-inline-start:3px solid var(--primary);background:rgba(255,255,255,.08);color:var(--text);cursor:pointer;font-size:12px;line-height:1.45}
     .room-chat-quote-name{font-weight:800;color:#7dd3fc}
     .room-chat-quote-text{display:block;opacity:.82;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .room-chat-reply-btn{margin-top:5px;padding:3px 9px;border-radius:999px;border:1px solid var(--border-light);background:rgba(255,255,255,.07);color:var(--text-muted);font-size:11px;font-weight:800;cursor:pointer}
     .room-chat-msg.flash{outline:2px solid var(--primary);outline-offset:2px}
     .room-chat-reply-bar{display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:8px 11px;border-radius:14px;background:color-mix(in srgb,var(--primary) 18%,transparent);border:1px solid color-mix(in srgb,var(--primary) 45%,transparent);font-size:12.5px;color:var(--text)}
     .room-chat-reply-bar .grow{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -10935,6 +10934,18 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     /* v229 room fit: html/body never wider than the visible viewport. */
     html,body{max-width:100%;overflow-x:clip}
 
+    /* v230 chat composer pinned to the bottom of the screen (it used to
+       float above the bottom when the chat had few messages), and reply
+       is a swipe gesture on the message instead of a button. */
+    .room-chat-page{padding-bottom:calc(var(--safe-bottom) + 96px)}
+    .room-chat-composer{position:fixed;left:14px;right:14px;bottom:calc(var(--safe-bottom) + 8px);z-index:20;max-width:532px;margin:0 auto}
+    .room-chat-composer .room-chat-row{position:static}
+    .room-chat-msg{touch-action:pan-y;user-select:none;-webkit-user-select:none;will-change:transform}
+    .room-chat-msg.swiping{transition:none}
+    .room-chat-msg.swipe-back{transition:transform .22s cubic-bezier(.22,1,.36,1)}
+    .room-chat-swipe-icon{position:absolute;top:50%;inset-inline-start:-38px;width:30px;height:30px;margin-top:-15px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--primary) 34%,transparent);color:var(--text);font-size:15px;font-weight:900;opacity:0;pointer-events:none}
+    .room-chat-msg.me .room-chat-swipe-icon{inset-inline-start:auto;inset-inline-end:-38px}
+
   </style>
 </head>
 <body>
@@ -12190,7 +12201,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v229';
+      var base = '/app/app.js?v=20261230v230';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -29853,14 +29864,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var maxSeen = (room.chat || []).reduce(function (m, c) { return Math.max(m, Number(c.id) || 0); }, 0);
         if (maxSeen > (Number(roomState.chatSeenId) || 0)) roomState.chatSeenId = maxSeen;
         existingChatList.innerHTML = (room.chat || []).length ? (room.chat || []).map(function (c) {
-          return '<div class="room-chat-msg' + (c.isMe ? ' me' : '') + '" id="roomChatMsg-' + c.id + '">' +
+          return '<div class="room-chat-msg' + (c.isMe ? ' me' : '') + '" id="roomChatMsg-' + c.id + '" data-room-msg="' + c.id + '"><span class="room-chat-swipe-icon" aria-hidden="true">↩</span>' +
             '<div class="room-chat-name">' + escapeHtmlLocal(c.name) + (c.isAdmin ? ' ' + roomIcon('star') : '') + '</div>' +
             (c.replyToId ? '<button type="button" class="room-chat-quote" data-room-quote="' + c.replyToId + '">' +
               '<span class="room-chat-quote-name">' + escapeHtmlLocal(c.replyName || '') + '</span>' +
               '<span class="room-chat-quote-text">' + escapeHtmlLocal(c.replyText || '') + '</span></button>' : '') +
             escapeHtmlLocal(c.text) +
-            (Number(c.id) > 0 ? '<div><button type="button" class="room-chat-reply-btn" data-room-reply="' + c.id + '">↩ ' +
-              escapeHtmlLocal(t('roomChatReply')) + '</button></div>' : '') +
             '</div>';
         }).join('') : '<div class="room-empty">' + escapeHtmlLocal(t('roomChatEmpty')) + '</div>';
         existingChatList.scrollTop = wasNearBottom ? existingChatList.scrollHeight : prevScroll;
@@ -30011,17 +30020,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       html += '<div class="room-page room-chat-page">';
       html += '<div class="room-chat" id="roomChatList">' +
         ((room.chat || []).length ? (room.chat || []).map(function (c) {
-          return '<div class="room-chat-msg' + (c.isMe ? ' me' : '') + '" id="roomChatMsg-' + c.id + '">' +
+          return '<div class="room-chat-msg' + (c.isMe ? ' me' : '') + '" id="roomChatMsg-' + c.id + '" data-room-msg="' + c.id + '"><span class="room-chat-swipe-icon" aria-hidden="true">↩</span>' +
             '<div class="room-chat-name">' + escapeHtmlLocal(c.name) + (c.isAdmin ? ' ' + roomIcon('star') : '') + '</div>' +
             (c.replyToId ? '<button type="button" class="room-chat-quote" data-room-quote="' + c.replyToId + '">' +
               '<span class="room-chat-quote-name">' + escapeHtmlLocal(c.replyName || '') + '</span>' +
               '<span class="room-chat-quote-text">' + escapeHtmlLocal(c.replyText || '') + '</span></button>' : '') +
             escapeHtmlLocal(c.text) +
-            (Number(c.id) > 0 ? '<div><button type="button" class="room-chat-reply-btn" data-room-reply="' + c.id + '">↩ ' +
-              escapeHtmlLocal(t('roomChatReply')) + '</button></div>' : '') +
             '</div>';
         }).join('') : '<div class="room-empty">' + escapeHtmlLocal(t('roomChatEmpty')) + '</div>') +
         '</div>';
+      html += '<div class="room-chat-composer">';
       if (roomState.chatReply) {
         html += '<div class="room-chat-reply-bar"><span class="grow">↩ ' +
           escapeHtmlLocal(t('roomReplyingTo', { name: roomState.chatReply.name })) + ': ' +
@@ -30032,7 +30040,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       html += '<div class="room-chat-row"><input class="room-chat-input" id="roomChatInput" maxlength="500" placeholder="' +
         escapeHtmlLocal(t('roomChatPh')) + '" value="' + escapeHtmlLocal(roomState.chatDraft || '') + '">' +
         '<button type="button" class="room-chat-send" id="roomChatSend">' + escapeHtmlLocal(t('roomChatSend')) + '</button></div>';
-      html += '</div>';
+      html += '</div></div>';
     } else {
       // People + settings
       html += '<div class="room-page">';
@@ -30729,19 +30737,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         roomControl('remove', { queueId: parseInt(removeBtn.getAttribute('data-room-remove'), 10) || 0 });
         return;
       }
-      var replyBtn = e.target.closest('[data-room-reply]');
-      if (replyBtn && roomState.data && roomState.data.room) {
-        var rid = Number(replyBtn.getAttribute('data-room-reply')) || 0;
-        var target = (roomState.data.room.chat || []).find(function (c) { return Number(c.id) === rid; });
-        if (target) {
-          roomState.chatReply = { id: rid, name: target.name, text: String(target.text || '').slice(0, 160) };
-          roomState.renderSig = '';
-          renderRoom();
-          var rci = roomEl('roomChatInput');
-          if (rci) rci.focus();
-        }
-        return;
-      }
       if (e.target.closest('#roomChatReplyCancel')) {
         roomState.chatReply = null;
         roomState.renderSig = '';
@@ -30773,6 +30768,63 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         } else roomControl(act);
         return;
       }
+    });
+    // Swipe a chat message sideways to reply (no reply button). Vertical
+    // movement stays a scroll (touch-action:pan-y); a horizontal drag past
+    // the threshold arms the reply and focuses the composer.
+    if (body) body.addEventListener('pointerdown', function (e) {
+      var msgEl = e.target.closest && e.target.closest('[data-room-msg]');
+      if (!msgEl || e.isPrimary === false || (e.button != null && e.button !== 0)) return;
+      if (e.target.closest('.room-chat-quote')) return;
+      var startX = e.clientX, startY = e.clientY, dx = 0, tracking = true, horizontal = false;
+      var icon = msgEl.querySelector('.room-chat-swipe-icon');
+      msgEl.classList.remove('swipe-back');
+      function move(ev) {
+        if (!tracking || ev.pointerId !== e.pointerId) return;
+        dx = ev.clientX - startX;
+        var dy = ev.clientY - startY;
+        if (!horizontal) {
+          if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { tracking = false; reset(); return; }
+          if (Math.abs(dx) < 10) return;
+          horizontal = true;
+          msgEl.classList.add('swiping');
+          try { msgEl.setPointerCapture(e.pointerId); } catch (e2) {}
+        }
+        var capped = Math.max(-72, Math.min(72, dx));
+        msgEl.style.transform = 'translateX(' + capped + 'px)';
+        if (icon) icon.style.opacity = String(Math.min(1, Math.abs(dx) / 56));
+      }
+      function reset() {
+        msgEl.classList.remove('swiping');
+        msgEl.classList.add('swipe-back');
+        msgEl.style.transform = '';
+        if (icon) icon.style.opacity = '0';
+      }
+      function end(ev) {
+        if (ev.pointerId !== e.pointerId) return;
+        cleanup();
+        var armed = horizontal && Math.abs(dx) >= 56;
+        reset();
+        if (!armed || !roomState.data || !roomState.data.room) return;
+        var rid = Number(msgEl.getAttribute('data-room-msg')) || 0;
+        var target = (roomState.data.room.chat || []).find(function (c) { return Number(c.id) === rid; });
+        if (!target || rid <= 0) return;
+        try { if (window.Telegram && Telegram.WebApp && Telegram.WebApp.HapticFeedback) Telegram.WebApp.HapticFeedback.impactOccurred('light'); } catch (e3) {}
+        roomState.chatReply = { id: rid, name: target.name, text: String(target.text || '').slice(0, 160) };
+        roomState.renderSig = '';
+        renderRoom();
+        var rci = roomEl('roomChatInput');
+        if (rci) rci.focus();
+      }
+      function cleanup() {
+        tracking = false;
+        msgEl.removeEventListener('pointermove', move);
+        msgEl.removeEventListener('pointerup', end);
+        msgEl.removeEventListener('pointercancel', end);
+      }
+      msgEl.addEventListener('pointermove', move);
+      msgEl.addEventListener('pointerup', end);
+      msgEl.addEventListener('pointercancel', end);
     });
     // Drag-to-seek on the progress bar (host only): big hit area, live
     // preview bubble, seek fires on release.
