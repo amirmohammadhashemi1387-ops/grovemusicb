@@ -4082,7 +4082,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v210"';
+    const shellEtag = '"grove-shell-20261230v211"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -8764,6 +8764,23 @@ export function buildMiniAppHTML() {
     .room-player-dock{overflow:visible}
     .room-player-dock .room-progress{overflow:visible;z-index:20}
     .room-seek-bubble{bottom:30px;z-index:30;left:clamp(34px,calc(var(--room-pct) * 100%),calc(100% - 34px))}
+    .room-player-dock{display:grid;grid-template-columns:52px minmax(0,1fr) 52px;grid-template-rows:24px 42px;align-items:center;column-gap:6px;row-gap:0;margin-top:6px;padding:4px 12px 7px;border-radius:20px 20px 0 0}
+    .room-player-dock .room-progress{grid-column:1/-1;grid-row:1;height:24px;user-select:none;-webkit-user-select:none}
+    .room-player-dock .room-times{display:contents}
+    .room-player-dock .room-times span:first-child{grid-column:1;grid-row:2;justify-self:start}
+    .room-player-dock .room-times span:last-child{grid-column:3;grid-row:2;justify-self:end}
+    .room-player-dock .room-times span{align-self:center;font-size:11px;line-height:1;font-variant-numeric:tabular-nums}
+    .room-player-dock .room-seek-hint{display:none}
+    .room-player-dock .room-status{grid-column:1/-1;grid-row:3;justify-self:center;margin-top:2px}
+    .room-player-dock .room-play-controls{grid-column:2;grid-row:2;display:flex;align-items:center;justify-content:center;gap:10px;padding:0;margin:0}
+    .room-player-dock .room-play-btn,.room-player-dock .room-skip-btn{flex:none;display:grid;place-items:center;padding:0;margin:0;line-height:0;border:0;box-shadow:none;outline:none;-webkit-tap-highlight-color:transparent}
+    .room-player-dock .room-play-btn{width:42px;height:42px;max-width:42px;background:color-mix(in srgb,var(--fp-c1) 78%,#111827)}
+    .room-player-dock .room-skip-btn{width:36px;height:36px;max-width:36px;background:rgba(255,255,255,.08)}
+    .room-player-dock .room-play-btn .room-icon,.room-player-dock .room-skip-btn .room-icon{display:block;width:20px;height:20px;margin:0;padding:0;line-height:0}
+    .room-player-dock .room-play-btn .room-icon svg,.room-player-dock .room-skip-btn .room-icon svg{display:block;width:100%;height:100%}
+    .room-player-dock .room-skip-btn .room-icon{width:18px;height:18px}
+    .room-progress.scrubbing .room-progress-thumb{transform:translate(-50%,-50%) scale(1.14)}
+    @media (max-width:380px){.room-player-dock{grid-template-columns:46px minmax(0,1fr) 46px;padding:3px 10px 6px}}
     .room-pick-cta{margin-bottom:calc(var(--safe-bottom) + 10px)}
     @media (max-width:380px){.room-player-dock{margin-top:7px;padding:6px 12px 8px}.room-header-btn{padding:6px 8px}.room-share-btn{max-width:92px;white-space:normal;line-height:1.15}}
     .room-hero-chips{display:inline-flex;gap:6px;min-width:0}
@@ -11667,7 +11684,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v210';
+      var base = '/app/app.js?v=20261230v211';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -28257,6 +28274,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     pickQuery: null, pickOffset: 0, pickTotal: 0, pickLoading: false, pickDone: false, pickSeq: 0, pickIds: {},
     fadeTimer: 0, fadeToken: 0, resumeTimer: 0, pendingToggle: null,
     progressRaf: 0, progressPos: null, progressQueueId: 0, progressLastFrame: 0, scrubRatio: null, scrubFrame: 0,
+    scrubPointerId: null, scrubRect: null, scrubOffset: 0, scrubQueueId: 0, pendingSeek: null, deferredRoomData: null, scrubReturn: false,
     preloadQueueId: 0, preloadUrl: '', preloadAudio: null, needsResume: false
   };
   window.__groveRoomActive = false;
@@ -28278,7 +28296,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     var paths = {
       play: '<path d="M8 5v14l11-7z" fill="currentColor"/>',
       pause: '<rect x="6" y="5" width="4" height="14" rx="1.4" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1.4" fill="currentColor"/>',
-      skip: '<path d="M6 6l8 6-8 6z" fill="currentColor"/><rect x="16" y="6" width="2.6" height="12" rx="1.2" fill="currentColor"/>',
+      skip: '<path d="M6 6l8 6-8 6z" fill="currentColor"/><rect x="15.4" y="6" width="2.6" height="12" rx="1.2" fill="currentColor"/>',
       music: '<path d="M9 18V6l10-2v11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.5" fill="currentColor"/><circle cx="16.5" cy="15" r="2.5" fill="currentColor"/>',
       disc: '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/>',
       clock: '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
@@ -28536,6 +28554,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (roomState.scrubbing && roomState.scrubRatio != null) {
           roomState.progressPos = roomState.scrubRatio * dur;
           paintRoomProgress(roomState.progressPos, dur);
+        } else if (roomState.pendingSeek && roomState.pendingSeek.queueId === current.queueId && Date.now() < roomState.pendingSeek.until) {
+          var pdt = roomState.progressLastFrame ? Math.min(0.1, Math.max(0, (now - roomState.progressLastFrame) / 1000)) : 0;
+          if (roomState.progressPos == null) roomState.progressPos = roomState.pendingSeek.position;
+          else if (room.playbackState === 'playing' && roomServerNow() >= roomState.pendingSeek.startAt) roomState.progressPos += pdt;
+          roomState.progressPos = Math.max(0, Math.min(dur, roomState.progressPos));
+          paintRoomProgress(roomState.progressPos, dur);
+        } else if (roomState.scrubReturn && roomState.progressPos != null) {
+          var returnTarget = Math.max(0, Math.min(dur, roomExpectedPosition(room)));
+          roomState.progressPos += (returnTarget - roomState.progressPos) * 0.28;
+          if (Math.abs(returnTarget - roomState.progressPos) < 0.03) { roomState.progressPos = returnTarget; roomState.scrubReturn = false; }
+          paintRoomProgress(roomState.progressPos, dur);
         } else {
           var target = Math.max(0, Math.min(dur, roomExpectedPosition(room)));
           var dt = roomState.progressLastFrame ? Math.min(0.1, Math.max(0, (now - roomState.progressLastFrame) / 1000)) : 0;
@@ -28627,6 +28656,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     roomState.data = null; roomState.roomId = ''; roomState.token = ''; roomState.shareUrl = '';
     roomState.renderSig = ''; roomState.page = 'player'; roomState.chatSeenId = 0; roomState.chatDraft = '';
     roomState.loadedQueueId = 0; roomState.loadingQueueId = 0; roomState.capBlockedQueueId = 0;
+    roomState.scrubbing = false; roomState.scrubRatio = null; roomState.scrubPointerId = null; roomState.scrubRect = null; roomState.pendingSeek = null; roomState.deferredRoomData = null; roomState.scrubReturn = false;
     roomState.preloadQueueId = 0; roomState.preloadUrl = ''; roomState.needsResume = false;
     try { if (roomState.preloadAudio) { roomState.preloadAudio.pause(); roomState.preloadAudio.removeAttribute('src'); roomState.preloadAudio.load(); } } catch (ePre) {}
     try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'none'; } catch (eMs) {}
@@ -28691,6 +28721,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       return;
     }
     if (pending && incomingVersion > (roomState.appliedVersion || 0)) roomState.pendingToggle = null;
+    if (roomState.scrubbing) {
+      // Freeze poll/render/audio sync for the whole drag. Replacing the
+      // progress element mid-drag drops pointer capture and snaps the thumb
+      // back to the pre-drag server position.
+      roomState.deferredRoomData = data;
+      return;
+    }
+    var pendingSeek = roomState.pendingSeek;
+    if (pendingSeek && Date.now() < pendingSeek.until && data.room.current &&
+        data.room.current.queueId === pendingSeek.queueId && incomingVersion <= (roomState.appliedVersion || 0) &&
+        Math.abs(roomExpectedPosition(data.room) - pendingSeek.position) > 1.5) {
+      scheduleRoomPoll(700);
+      return;
+    }
+    if (pendingSeek && (incomingVersion > (roomState.appliedVersion || 0) || Date.now() >= pendingSeek.until)) roomState.pendingSeek = null;
     if (incomingVersion) roomState.appliedVersion = Math.max(roomState.appliedVersion || 0, incomingVersion);
     roomState.data = data;
     if (data.token) {
@@ -29001,8 +29046,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       room.chatEnabled ? 'chat1' : 'chat0',
       (room.chat || []).map(function (c) { return c.id; }).join(',')
     ].join('|');
-    var skipBody = renderSig === roomState.renderSig && body.children.length > 0;
-    roomState.renderSig = renderSig;
+    var skipBody = (roomState.scrubbing || renderSig === roomState.renderSig) && body.children.length > 0;
+    if (!roomState.scrubbing) roomState.renderSig = renderSig;
     var html = '';
 
     if (page === 'player') {
@@ -29556,54 +29601,100 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
     // Drag-to-seek on the progress bar (host only): big hit area, live
     // preview bubble, seek fires on release.
-    function roomSeekRatio(progress, clientX) {
-      var rect = progress.getBoundingClientRect();
-      return Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    function roomSeekRatio(clientX) {
+      var rect = roomState.scrubRect;
+      if (!rect) return 0;
+      return Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width) + (roomState.scrubOffset || 0)));
     }
     function roomSeekPreview(progress, ratio) {
       var room = roomState.data && roomState.data.room;
       if (!room || !room.current) return;
       var dur = Number(room.current.duration) || (Number.isFinite(audio.duration) ? audio.duration : 0);
       roomState.scrubRatio = ratio;
+      roomState.progressPos = ratio * dur;
       paintRoomProgress(ratio * dur, dur);
       var bubble = progress.querySelector('.room-seek-bubble');
       if (bubble) bubble.textContent = roomFmtTime(ratio * dur) + (dur ? ' / ' + roomFmtTime(dur) : '');
     }
     if (body) body.addEventListener('pointerdown', function (e) {
       var progress = e.target.closest('#roomProgress');
-      if (!progress || !roomState.data || !roomState.data.room.isHost || !roomState.data.room.current) return;
-      var dur = Number(roomState.data.room.current.duration) || (Number.isFinite(audio.duration) ? audio.duration : 0);
+      if (!progress || roomState.scrubbing || e.isPrimary === false || (e.button != null && e.button !== 0)) return;
+      if (!roomState.data || !roomState.data.room.isHost || !roomState.data.room.current) return;
+      var room = roomState.data.room;
+      var dur = Number(room.current.duration) || (Number.isFinite(audio.duration) ? audio.duration : 0);
       if (!(dur > 0)) return;
       e.preventDefault();
+      var rect = progress.getBoundingClientRect();
+      roomState.scrubRect = { left: rect.left, width: Math.max(1, rect.width) };
+      roomState.scrubPointerId = e.pointerId;
+      roomState.scrubQueueId = room.current.queueId;
+      roomState.scrubReturn = false;
+      roomState.pendingSeek = null;
+      // Grabbing the thumb itself must not jump: keep the finger-to-thumb
+      // offset. Tapping elsewhere on the track previews that point.
+      var pointerRatio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+      var currentRatio = Math.max(0, Math.min(1, ((roomState.progressPos != null ? roomState.progressPos : roomExpectedPosition(room)) / dur)));
+      roomState.scrubOffset = Math.abs(pointerRatio - currentRatio) <= Math.max(0.035, 30 / Math.max(1, rect.width))
+        ? currentRatio - pointerRatio : 0;
       roomState.scrubbing = true;
       progress.classList.add('scrubbing');
       try { progress.setPointerCapture(e.pointerId); } catch (e2) {}
-      roomSeekPreview(progress, roomSeekRatio(progress, e.clientX));
-      var move = function (ev) {
-        roomState.scrubRatio = roomSeekRatio(progress, ev.clientX);
-        if (!roomState.scrubFrame) {
-          roomState.scrubFrame = requestAnimationFrame(function () {
-            roomState.scrubFrame = 0;
-            if (roomState.scrubbing) roomSeekPreview(progress, roomState.scrubRatio);
-          });
-        }
-      };
-      var up = function (ev) {
+      roomSeekPreview(progress, roomSeekRatio(e.clientX));
+      var finished = false;
+      var cleanup = function () {
         progress.removeEventListener('pointermove', move);
         progress.removeEventListener('pointerup', up);
-        progress.removeEventListener('pointercancel', up);
-        if (roomState.scrubFrame) { cancelAnimationFrame(roomState.scrubFrame); roomState.scrubFrame = 0; }
+        progress.removeEventListener('pointercancel', cancel);
+        progress.removeEventListener('lostpointercapture', cancel);
+        try { if (progress.hasPointerCapture && progress.hasPointerCapture(e.pointerId)) progress.releasePointerCapture(e.pointerId); } catch (e3) {}
         progress.classList.remove('scrubbing');
         roomState.scrubbing = false;
-        if (ev.type === 'pointercancel') { roomState.scrubRatio = null; roomState.progressPos = null; return; }
-        var ratio = roomSeekRatio(progress, ev.clientX);
-        roomState.scrubRatio = null;
-        roomState.progressPos = ratio * dur;
-        roomControl('seek', { position: Math.round(ratio * dur) });
+        roomState.scrubPointerId = null;
+        roomState.scrubRect = null;
+        roomState.scrubOffset = 0;
       };
-      progress.addEventListener('pointermove', move);
+      var move = function (ev) {
+        if (finished || ev.pointerId !== roomState.scrubPointerId) return;
+        ev.preventDefault();
+        var events = ev.getCoalescedEvents ? ev.getCoalescedEvents() : null;
+        var last = events && events.length ? events[events.length - 1] : ev;
+        // Paint synchronously from the cached rect: no rAF lag, no layout
+        // re-read, thumb stays exactly under the finger.
+        roomSeekPreview(progress, roomSeekRatio(last.clientX));
+      };
+      var cancel = function (ev) {
+        if (finished || (ev && ev.pointerId != null && ev.pointerId !== roomState.scrubPointerId)) return;
+        finished = true;
+        var deferred = roomState.deferredRoomData;
+        roomState.deferredRoomData = null;
+        roomState.scrubRatio = null;
+        roomState.scrubReturn = true;
+        cleanup();
+        if (deferred) applyRoomData(deferred);
+        roomState.renderSig = '';
+        renderRoom();
+      };
+      var up = function (ev) {
+        if (finished || ev.pointerId !== roomState.scrubPointerId) return;
+        finished = true;
+        // Commit the last previewed ratio once. Pointer-up coordinates can
+        // differ (or be 0 in some WebViews) and must not snap the thumb.
+        var ratio = roomState.scrubRatio != null ? roomState.scrubRatio : roomSeekRatio(ev.clientX);
+        var position = Math.round(ratio * dur * 1000) / 1000;
+        roomState.deferredRoomData = null;
+        roomState.scrubRatio = null;
+        roomState.progressPos = position;
+        roomState.pendingSeek = {
+          queueId: roomState.scrubQueueId, position: position,
+          startAt: roomServerNow() + 400, until: Date.now() + 6000
+        };
+        cleanup();
+        roomControl('seek', { position: position });
+      };
+      progress.addEventListener('pointermove', move, { passive: false });
       progress.addEventListener('pointerup', up);
-      progress.addEventListener('pointercancel', up);
+      progress.addEventListener('pointercancel', cancel);
+      progress.addEventListener('lostpointercapture', cancel);
     });
     var passBtn = roomEl('roomPassBtn');
     if (passBtn) passBtn.addEventListener('click', function () { roomControl('pass'); });
