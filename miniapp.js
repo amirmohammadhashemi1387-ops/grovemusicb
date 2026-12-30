@@ -4165,8 +4165,8 @@ async function handleRoomApi(req, env, url, action) {
       return json(await roomStatePayload(env, room, userId, body.reactionCursor));
     }
     if (act === 'chat_toggle') {
-      // Owner or room admin toggles member chat.
-      if (!isHost && !roomIsAdminMember(room, memberRow)) {
+      // Owner only: room admins cannot enable/disable member chat.
+      if (!isHost) {
         return json({ ok: false, error: 'HOST_ONLY' }, 403);
       }
       room.chat_enabled = body.enabled ? 1 : 0;
@@ -4353,7 +4353,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v233"';
+    const shellEtag = '"grove-shell-20261230v234"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12204,7 +12204,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v233';
+      var base = '/app/app.js?v=20261230v234';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -29375,6 +29375,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     view.classList.add('open');
     view.setAttribute('aria-hidden', 'false');
     roomState.viewOpen = true;
+    if (roomState.page === 'chat') roomState.chatJustOpened = true;
     renderRoom();
     ensureRoomProgressLoop();
   }
@@ -29792,6 +29793,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     pages.push({ id: 'people', label: t('roomTabPeople'), count: room.presentCount ? String(room.presentCount) : '', badge: (room.isHost && room.joinRequests) ? room.joinRequests.length : 0 });
     return pages;
   }
+  function roomScrollChatToNewest(list, smooth) {
+    if (!list) return;
+    var go = function () {
+      try { list.scrollTo({ top: list.scrollHeight, behavior: smooth ? 'smooth' : 'auto' }); }
+      catch (e) { list.scrollTop = list.scrollHeight; }
+    };
+    go();
+    requestAnimationFrame(go);
+    setTimeout(go, 60);
+  }
   function roomChatMsgSig(c) {
     return [c.id, c.isMe ? 1 : 0, c.isAdmin ? 1 : 0, c.name || '', c.text || '', c.replyToId || 0, c.replyName || '', c.replyText || ''].join('\u0001');
   }
@@ -29905,6 +29916,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (maxSeen > (Number(roomState.chatSeenId) || 0)) roomState.chatSeenId = maxSeen;
         var desired = {};
         chats.forEach(function (c) { desired[String(c.id)] = c; });
+        var hasNewMessage = chats.some(function (c) { return !roomEl('roomChatMsg-' + c.id); });
         Array.prototype.slice.call(existingChatList.children).forEach(function (node) {
           var mid = node.getAttribute && node.getAttribute('data-room-msg');
           if (!mid || !desired[mid]) node.remove();
@@ -29949,7 +29961,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
               escapeHtmlLocal(t('roomCancelReply')) + '</button></div>');
           }
         }
-        if (wasNearBottom) existingChatList.scrollTop = existingChatList.scrollHeight;
+        if (roomState.chatJustOpened || hasNewMessage) {
+          roomScrollChatToNewest(existingChatList, hasNewMessage && !roomState.chatJustOpened);
+          roomState.chatJustOpened = false;
+        } else if (wasNearBottom) existingChatList.scrollTop = existingChatList.scrollHeight;
         else if (existingChatList.scrollTop !== prevScroll) existingChatList.scrollTop = prevScroll;
         var stablePickBox = roomEl('roomPickBox');
         if (stablePickBox) stablePickBox.style.display = 'none';
@@ -30053,7 +30068,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             escapeHtmlLocal(t('roomChat')) +
             (unreadChat ? '<span class="room-tab-badge">' + (unreadChat > 99 ? '99+' : unreadChat) + '</span>' : '') +
             '</button>'
-          : ((room.isHost || room.isAdmin)
+          : (room.isHost
             ? '<button type="button" class="room-shortcut" data-room-chat-toggle="1">' + roomIcon('chat') + ' ' +
               escapeHtmlLocal(t('roomChatEnable')) + '</button>' : '')) +
         (room.isHost
@@ -30158,7 +30173,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         '<div class="room-setting-meta"><div class="room-setting-name">💬 ' + escapeHtmlLocal(t('roomChatSetting')) + '</div>' +
         '<div class="room-setting-sub">' + escapeHtmlLocal(room.chatEnabled ? t('roomChatOnBtn') : t('roomChatOffBtn')) +
         ' · ' + escapeHtmlLocal(t('roomChatSettingSub')) + '</div></div>' +
-        ((room.isHost || room.isAdmin)
+        (room.isHost
           ? '<button type="button" role="switch" aria-checked="' + (room.chatEnabled ? 'true' : 'false') +
             '" aria-label="' + escapeHtmlLocal(t('roomChatSetting')) + '" class="room-switch' + (room.chatEnabled ? ' on' : '') +
             '" data-room-chat-toggle="' + (room.chatEnabled ? '0' : '1') + '"></button>'
@@ -30182,8 +30197,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       body.innerHTML = html;
       var chatList = roomEl('roomChatList');
       if (chatList) {
-        chatList.scrollTop = (prevChatNearBottom || roomState.chatJustOpened)
-          ? chatList.scrollHeight : prevChatScroll;
+        if (prevChatNearBottom || roomState.chatJustOpened) roomScrollChatToNewest(chatList, false);
+        else chatList.scrollTop = prevChatScroll;
       }
       roomState.chatJustOpened = false;
       if (chatWasFocused && (roomState.chatKeyboardOpen || Date.now() < (roomState.chatFocusIntentUntil || 0))) {
@@ -30727,7 +30742,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var pageBtn = e.target.closest('[data-room-page]');
       if (!pageBtn) return;
       var target = pageBtn.getAttribute('data-room-page');
-      if (target === 'chat') roomState.chatJustOpened = true;
+      if (target === 'chat') {
+        roomState.chatJustOpened = true;
+        if (roomState.page === 'chat') { renderRoom(); return; }
+      }
       if (roomState.page !== target) {
         roomState.page = target;
         roomState.renderSig = '';
