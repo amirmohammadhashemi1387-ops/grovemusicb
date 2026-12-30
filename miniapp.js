@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v273"';
+    const shellEtag = '"grove-shell-20261230v274"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11163,6 +11163,18 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-chat-msg{box-sizing:border-box;word-break:normal;overflow-wrap:break-word;contain:layout style}
     .room-chat-quote{width:100%;min-width:0;box-sizing:border-box}
     .room-chat-name{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+    /* v274 external review (Blaze Claude + Utim DeepSeek, sanitized
+       chat code only): both flagged contain:inline-size on the room,
+       JS width pinning + zoom, bubble contain/min-width floor, and
+       15px input (WebView auto-zoom on focus) as the fighting
+       mechanisms behind narrow-column/squashed bubbles. Chat now
+       bypasses width pinning/zoom entirely (100dvw), containment is
+       removed, bubble floor dropped, input 16px. Keyboard inset
+       logic (v267, user-confirmed) untouched. */
+    .room-view{contain:none}
+    .room-view.room-chat-open{width:100dvw!important;max-width:100dvw!important;zoom:1}
+    .room-chat-msg{contain:none;min-width:0}
+    .room-chat-input{font-size:16px}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
        no nested backdrop-filters on buttons/top bar/active line, lighter
@@ -12461,7 +12473,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v273';
+      var base = '/app/app.js?v=20261230v274';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13700,6 +13712,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         ['roomView', 'roomJoinGate', 'roomMyGate', 'roomNameGate'].forEach(function (id) {
           var el = document.getElementById(id);
           if (!el) return;
+          // v274: chat owns its width via 100dvw CSS; a stale pin/zoom
+          // from invite-link auto-fit must not squeeze bubbles.
+          if (id === 'roomView' && el.classList.contains('room-chat-open')) {
+            el.style.zoom = '';
+            el.style.removeProperty('width');
+            el.style.removeProperty('max-width');
+            el.classList.toggle('room-narrow', w < 440);
+            return;
+          }
           el.style.setProperty('left', '0px', 'important');
           el.style.setProperty('right', 'auto', 'important');
           el.style.setProperty('width', px, 'important');
