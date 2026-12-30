@@ -7770,7 +7770,7 @@ export async function handleBotRequest(req, env, ctx = null) {
         await handleTextCommand(m, origin, env, ctx);
       }
     } else if (update.inline_query) {
-      await searchChoice.handleInlineQuery(update.inline_query, origin, env);
+      await searchChoice.handleInlineQuery(update.inline_query, origin, env, ctx);
     } else if (update.chosen_inline_result) {
       await searchChoice.handleChosenInlineResult(update.chosen_inline_result, origin, env, ctx);
     } else if (update.callback_query) {
