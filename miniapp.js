@@ -4391,7 +4391,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v274"';
+    const shellEtag = '"grove-shell-20261230v275"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -11176,6 +11176,32 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-chat-msg{contain:none;min-width:0}
     .room-chat-input{font-size:16px}
 
+    /* v275 chat rebuild, simplest Telegram WebView pattern. All the
+       layered mechanisms (JS width pin, auto-fit zoom, contain,
+       dvh/vvh heights, kb padding on a dvh box, flex-column bubble
+       sizing, enter transforms) fought each other during the native
+       keyboard resize and squashed bubbles into a narrow column.
+       Now: fixed inset:0 room (the WebView resize itself moves the
+       bottom edge 1:1 with the keyboard), header/tabs fixed height,
+       ONE block-layout message scroller (bubbles are plain blocks,
+       width:max-content capped at 82% — no flex cross-axis sizing),
+       composer a normal block at the column bottom. The only JS
+       keyboard input left is --grove-kb-pad: padding for overlay
+       keyboards that do not resize the WebView at all. */
+    .room-view.room-chat-open{position:fixed;top:0;left:0;right:0;bottom:0;width:auto!important;max-width:none!important;height:auto;max-height:none;zoom:1;contain:none;overflow:hidden;padding-top:var(--safe-top);padding-bottom:var(--grove-kb-pad,0px);background:var(--bg,#0e0a18);box-shadow:none;transition:padding-bottom .25s cubic-bezier(.22,1,.36,1)}
+    .room-view.room-chat-open .room-header,.room-view.room-chat-open .room-tabs{flex:none}
+    .room-view.room-chat-open .room-body{flex:1 1 auto;min-height:0;width:100%;max-width:560px;margin-inline:auto;display:flex;flex-direction:column;padding:0 12px}
+    .room-chat-page{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;animation:none;overflow:visible}
+    .room-chat{flex:1 1 auto;min-height:0;display:block;overflow-y:auto;overflow-x:hidden;padding:6px 2px 10px;contain:none;scroll-behavior:auto}
+    .room-chat-msg{display:block;width:max-content;max-width:82%;min-width:0;margin:0 auto 3px 0;flex:none;transform:none;contain:none;animation:none}
+    .room-chat-msg.me{margin:0 0 3px auto}
+    .room-chat-msg.msg-enter{animation:roomMsgEnter275 .2s ease both}
+    @keyframes roomMsgEnter275{from{opacity:0}to{opacity:1}}
+    .room-chat-composer{display:block;position:static;flex:none;width:auto;max-width:none;margin:6px 0 calc(var(--safe-bottom) + 8px);transform:none}
+    .room-chat-reply-bar{animation:none}
+    .room-chat-input{font-size:16px}
+    @media (prefers-reduced-motion:reduce){.room-view.room-chat-open{transition:none}.room-chat-msg.msg-enter{animation:none}}
+
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
        no nested backdrop-filters on buttons/top bar/active line, lighter
        cover blur, compositor-only line transitions (no shadow/background
@@ -12473,7 +12499,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v274';
+      var base = '/app/app.js?v=20261230v275';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13689,20 +13715,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       } catch (eScreen) {}
       candidates = candidates.filter(function (x) { return x && x > 0; });
       var w = candidates.length ? Math.min.apply(null, candidates) : 0;
-      // v273: keyboard open/close must never change room width. Some
-      // WebViews transiently report a narrower body/visual width during
-      // that resize, which re-pinned the room and squeezed chat bubbles
-      // into a narrow column. Freeze the settled width while chat is
-      // open (orientation-sized changes still pass through).
-      try {
-        var rvFreeze = document.getElementById('roomView');
-        var prevPinW = rvFreeze ? parseFloat(rvFreeze.style.width) : 0;
-        if (rvFreeze && rvFreeze.classList.contains('open') && rvFreeze.classList.contains('room-chat-open') &&
-            prevPinW >= 280 && w > 0 && Math.abs(w - prevPinW) < 90) {
-          w = prevPinW;
-          rvFreeze.style.zoom = '';
-        }
-      } catch (eFreeze) {}
       if (w > 0) {
         var px = Math.floor(w) + 'px';
         document.documentElement.style.setProperty('--grove-vvw', px);
@@ -13715,9 +13727,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           // v274: chat owns its width via 100dvw CSS; a stale pin/zoom
           // from invite-link auto-fit must not squeeze bubbles.
           if (id === 'roomView' && el.classList.contains('room-chat-open')) {
+            // v275: chat is plain fixed inset:0; no pin/zoom at all.
             el.style.zoom = '';
             el.style.removeProperty('width');
             el.style.removeProperty('max-width');
+            el.style.removeProperty('left');
+            el.style.removeProperty('right');
             el.classList.toggle('room-narrow', w < 440);
             return;
           }
@@ -13791,15 +13806,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // (overlay keyboard, incl. the fallback estimate) needs pad.
         var layoutShrink = baseline ? Math.max(0, baseline - (innerH || baseline)) : 0;
         var kbPad = Math.max(0, Math.min(kb, kb - layoutShrink));
-        // v273: once the chat input loses focus the keyboard is closing.
-        // TG.viewportHeight/visualViewport can stay stale-small for a few
-        // hundred ms after blur; trusting them kept kb-pad applied, so
-        // the composer hung mid-screen then jumped. Clear pad at once
-        // and let native 100dvh expansion carry the column down 1:1.
-        if (!chatFocused && window.__groveKbWasFocused) {
-          window.__groveKbClosingUntil = Date.now() + 700;
-        }
-        if (!chatFocused && Date.now() < (window.__groveKbClosingUntil || 0)) {
+        // v275 exact close fix: overlay pad exists ONLY while the chat
+        // input is focused. After blur the keyboard is closing/closed,
+        // so pad is unconditionally 0 — TG.viewportHeight/visualViewport
+        // can stay stale-small long after close, and the old 700ms
+        // closing window let a late resize event re-apply the pad with
+        // no further event to clear it: composer stuck mid-screen with
+        // a huge empty area below and messages never returning to the
+        // bottom. Native inset:0 expansion carries the column down.
+        if (!chatFocused) {
           kb = 0; kbPad = 0; kbFallback = false;
           if (baseline) vvH = baseline;
         }
@@ -13844,17 +13859,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // resize. Exponential JS easing (v263-v270) lagged behind the
         // WebView's own dvh animation, causing squash/overlap/ghosting
         // on open and close. Only overlay-fallback gets CSS transition.
+        // v275: apply pad synchronously; native-resize keyboards keep
+        // pad at 0 (inset:0 follows them 1:1), overlay pad animates
+        // via the CSS padding-bottom transition on the room.
         window.__groveKbGoal = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
-        if (window.__groveKbAnim) { cancelAnimationFrame(window.__groveKbAnim); window.__groveKbAnim = 0; }
         window.__groveKbCur = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
-        if (chatView0) {
-          var animatePad = !reduceMotion && (kbFallback || (window.__groveKbWasFallback && targetKbPad === 0 && prevKbPad > 0));
-          chatView0.classList.toggle('kb-anim', !!animatePad);
-          if (window.__groveKbAnimOff) { clearTimeout(window.__groveKbAnimOff); window.__groveKbAnimOff = null; }
-          if (animatePad && targetKbPad === 0) {
-            window.__groveKbAnimOff = setTimeout(function () { var rv2 = document.getElementById('roomView'); if (rv2) rv2.classList.remove('kb-anim'); }, 320);
-          }
-        }
         window.__groveKbWasFallback = !!kbFallback;
         applyKbFrame(targetKb, targetVvh, targetKbPad);
       } catch (eKb) {}
@@ -13897,7 +13906,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   setTimeout(reanchorFixedChrome, 600);
   window.addEventListener('resize', reanchorFixedChrome, { passive: true });
   document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { window.__groveKbFocusAt = Date.now(); syncVisualViewportVars(); setTimeout(syncVisualViewportVars, 450); } }, true);
-  document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'roomChatInput') { syncVisualViewportVars(); setTimeout(syncVisualViewportVars, 60); } }, true);
+  document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'roomChatInput') { syncVisualViewportVars(); setTimeout(syncVisualViewportVars, 60); setTimeout(syncVisualViewportVars, 350); setTimeout(function () { syncVisualViewportVars(); try { var cl = document.getElementById('roomChatList'); if (cl && window.__groveKbPinChat !== false) cl.scrollTop = cl.scrollHeight; window.__groveKbPinChat = undefined; } catch (ePin) {} }, 800); } }, true);
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', syncVisualViewportVars, { passive: true });
     window.visualViewport.addEventListener('scroll', reanchorFixedChrome, { passive: true });
