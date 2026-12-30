@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v297"';
+    const shellEtag = '"grove-shell-20261231v298"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -11253,6 +11253,16 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-view.room-chat-open.kb-open{transition:none}
     .room-chat-composer{position:relative;z-index:2}
     .room-chat-row{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--surface,#1e1a30)}
+    /* v298 COMPOSITOR TRANSFORM (from v297 diag log): animating
+       padding-bottom relaid out the whole room flex column every
+       frame; rendered frames were 90-190ms apart, so the composer
+       jumped 0->204px in one frame and visibly detached from the
+       keyboard. Now room padding is always 0 and JS translates the
+       whole chat page (messages+composer together, like Telegram)
+       with translate3d -- compositor-only, no layout, no squash,
+       no scroll pinning during motion. */
+    .room-view.room-chat-open{padding-bottom:0}
+    .room-chat-page{will-change:transform;backface-visibility:hidden}
     @media (prefers-reduced-motion:reduce){.room-view.room-chat-open{transition:none}.room-chat-msg.msg-enter{animation:none}}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -12557,7 +12567,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v297';
+      var base = '/app/app.js?v=20261231v298';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13774,8 +13784,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (!recent && ev === 'sync') return;
       if (ev === 'sync' && D.lastSync && now - D.lastSync < 90) return; if (ev === 'sync') D.lastSync = now;
       var vv = window.visualViewport;
-      var comp = document.querySelector('.room-chat-composer');
-      var room = document.querySelector('.room-view.room-chat-open.open');
+      // v298: rect reads after a transform write force a style/layout
+      // flush; during the animation skip them (tot/pad still logged)
+      // so diagnostics never jank the motion they measure.
+      var skipRect = ev === 'sync' && !!window.__groveKbAnim;
+      var comp = skipRect ? null : document.querySelector('.room-chat-composer');
+      var room = skipRect ? null : document.querySelector('.room-view.room-chat-open.open');
       var cr = comp ? comp.getBoundingClientRect() : null;
       var rr = room ? room.getBoundingClientRect() : null;
       var r1 = function (x) { return Math.round((Number(x) || 0) * 10) / 10; };
@@ -13805,7 +13819,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function kbDiagText() {
     var D = window.__groveKbDiag;
     var head = {
-      app: 'grove-kb-diag v297', at: new Date().toISOString(),
+      app: 'grove-kb-diag v298', at: new Date().toISOString(),
       ua: navigator.userAgent || '',
       platform: (typeof TG !== 'undefined' && TG && TG.platform) || '',
       tgVersion: (typeof TG !== 'undefined' && TG && TG.version) || '',
@@ -13914,7 +13928,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var nowKbAnim = Date.now();
         var layoutShrink = baseline ? Math.max(0, baseline - (innerH || baseline)) : 0;
         var rootEl = document.documentElement;
-        var prevKbPad = Number(rootEl.style.getPropertyValue('--grove-kb-pad').replace('px','')) || 0;
+        var prevKbPad = window.__groveKbPadCur || 0;
         var prevVvh = Number(rootEl.style.getPropertyValue('--grove-vvh').replace('px','')) || 0;
         if (prevKbPad === 0) { try { var compEl = document.querySelector('.room-chat-composer'); if (compEl) window.__groveSafeBottomPx = Math.max(0, (parseFloat(getComputedStyle(compEl).marginBottom) || 8) - 8); } catch (eSafe) {} }
         // v293 ROOT FIX (external review agreed): ONE mechanism only.
@@ -14016,25 +14030,24 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var targetVvh = baseline ? Math.max(240, Math.round(baseline - curTotal)) : prevVvh;
         var chatView0 = document.querySelector('.room-view.room-chat-open.open');
         var applyKbFrame = function (kbNow, vvhNow, kbPadNow) {
-          rootEl.style.setProperty('--grove-kb', kbNow.toFixed(2) + 'px');
-          rootEl.style.setProperty('--grove-kb-pad', (kbPadNow || 0).toFixed(2) + 'px');
-          if (vvhNow) rootEl.style.setProperty('--grove-vvh', vvhNow.toFixed(2) + 'px');
-          if (chatView0) {
+          // v298: compositor-only. One transform write on the chat
+          // page; no root CSS vars (whole-tree style recalc), no
+          // padding (room relayout), no scrollTop pinning (forced
+          // layout) while the keyboard moves. Messages and composer
+          // translate together exactly like Telegram.
+          window.__groveKbPadCur = kbPadNow || 0;
+          var page0 = chatView0 ? chatView0.querySelector('.room-chat-page') : null;
+          if (page0) page0.style.transform = kbPadNow > 0.05 ? 'translate3d(0,' + (-kbPadNow).toFixed(2) + 'px,0)' : '';
+          if (chatView0 && kbNow === 0) {
             var cl0 = document.getElementById('roomChatList');
             var inp0 = document.getElementById('roomChatInput');
-            // Keep newest pinned only while keyboard is up / input focused;
-            // never yank a user who scrolled up to read history.
-            if (cl0 && (kbNow > 0 || (inp0 && document.activeElement === inp0))) {
-              // v270 pin latch: decide once, when the keyboard starts
-              // moving, whether the user was at the newest message.
-              // Forcing scrollTop every frame while kb>0 yanked history
-              // readers and made bubbles overlap during the animation.
-              if (window.__groveKbPinChat === undefined) {
-                window.__groveKbPinChat = cl0.scrollHeight - cl0.scrollTop - cl0.clientHeight < 140;
-              }
-              if (window.__groveKbPinChat && (kbNow === 0 || !window.__groveKbPinAt || Date.now() - window.__groveKbPinAt > 120)) { window.__groveKbPinAt = Date.now(); cl0.scrollTop = cl0.scrollHeight; }
-              if (kbNow === 0 && !(inp0 && document.activeElement === inp0)) window.__groveKbPinChat = undefined;
+            if (cl0 && !(inp0 && document.activeElement === inp0) && window.__groveKbPinChat) {
+              cl0.scrollTop = cl0.scrollHeight;
             }
+            if (!(inp0 && document.activeElement === inp0)) window.__groveKbPinChat = undefined;
+          } else if (chatView0 && window.__groveKbPinChat === undefined) {
+            var cl1 = document.getElementById('roomChatList');
+            if (cl1) window.__groveKbPinChat = cl1.scrollHeight - cl1.scrollTop - cl1.clientHeight < 140;
           }
         };
         window.__groveKbGoal = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
