@@ -4389,7 +4389,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261230v243"';
+    const shellEtag = '"grove-shell-20261230v244"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-cache',
@@ -12275,7 +12275,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261230v243';
+      var base = '/app/app.js?v=20261230v244';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -20166,6 +20166,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
 
   document.getElementById('ctrlPlay').addEventListener('click', togglePlayPause);
   document.getElementById('miniPlayBtn').addEventListener('click', function (e) { e.stopPropagation(); togglePlayPause(); });
+  // Ghost-click guard: tapping pause/prev/next can shift layout (mini
+  // player, full player), and the synthesized click/pointerup then lands
+  // on whatever moved underneath (artist name, library nav, collection).
+  // Stamp control taps; navigation openers ignore the next 500ms.
+  window.__groveControlTapAt = 0;
+  document.addEventListener('pointerdown', function (e) {
+    if (e.target && e.target.closest && e.target.closest('#miniPlayer button, .player-controls button, .lyrics-controls button, #ctrlPlay, #ctrlPrev, #ctrlNext, #lyrPlayBtn, #lyrPrevBtn, #lyrNextBtn')) {
+      window.__groveControlTapAt = Date.now();
+    }
+  }, true);
+  function groveGhostNav() { return Date.now() - (window.__groveControlTapAt || 0) < 500; }
   document.getElementById('lyrPlayBtn').addEventListener('click', togglePlayPause);
   document.getElementById('ctrlNext').addEventListener('click', playNextSong);
   document.getElementById('lyrNextBtn').addEventListener('click', playNextSong);
@@ -25121,6 +25132,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
 
   function openPlaylistDetail(plId) {
+    if (typeof groveGhostNav === 'function' && groveGhostNav()) return;
     if (playlistDetailCloseTimer) { clearTimeout(playlistDetailCloseTimer); playlistDetailCloseTimer = 0; }
     state.openPlaylistId = plId;
     var plObj = findAnyPlaylistById(plId);
@@ -27221,6 +27233,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   /* Artist view */
   var artistSongsCache = [], artistReturnScrollY = 0;
   async function openArtistView(name) {
+    if (typeof groveGhostNav === 'function' && groveGhostNav()) return;
     var artist = String(name || '').trim();
     if (!artist) return;
     var view = document.getElementById('artistView');
@@ -28764,6 +28777,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   document.querySelectorAll('.nav-item').forEach(function (nav) {
     var lastPointerActivation = 0;
     nav.addEventListener('pointerup', function (e) {
+      if (typeof groveGhostNav === 'function' && groveGhostNav()) return;
       if (e.isPrimary === false || (e.pointerType === 'mouse' && e.button !== 0)) return;
       lastPointerActivation = Date.now();
       switchTab(nav.getAttribute('data-tab'));
