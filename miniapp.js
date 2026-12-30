@@ -4412,7 +4412,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v298"';
+    const shellEtag = '"grove-shell-20261231v299"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -12567,7 +12567,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v298';
+      var base = '/app/app.js?v=20261231v299';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13787,7 +13787,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       // v298: rect reads after a transform write force a style/layout
       // flush; during the animation skip them (tot/pad still logged)
       // so diagnostics never jank the motion they measure.
-      var skipRect = ev === 'sync' && !!window.__groveKbAnim;
+      var skipRect = ev === 'sync' && !!(window.__groveKbAnim || window.__groveKbWaapi);
       var comp = skipRect ? null : document.querySelector('.room-chat-composer');
       var room = skipRect ? null : document.querySelector('.room-view.room-chat-open.open');
       var cr = comp ? comp.getBoundingClientRect() : null;
@@ -13819,7 +13819,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function kbDiagText() {
     var D = window.__groveKbDiag;
     var head = {
-      app: 'grove-kb-diag v298', at: new Date().toISOString(),
+      app: 'grove-kb-diag v299', at: new Date().toISOString(),
       ua: navigator.userAgent || '',
       platform: (typeof TG !== 'undefined' && TG && TG.platform) || '',
       tgVersion: (typeof TG !== 'undefined' && TG && TG.version) || '',
@@ -13954,6 +13954,62 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (chatFocused && !window.__groveKbFocusAt) window.__groveKbFocusAt = nowKbAnim;
         if (!chatFocused) window.__groveKbFocusAt = 0;
         var curTotal = window.__groveKbTotal || 0;
+        // v299 WAAPI COMPOSITOR ANIMATION (from the v298 diag log):
+        // v298 moved the transform write to JS rAF, but rendered
+        // frames on Lyc's phone are still 90-190ms apart during IME
+        // travel (main thread / WebView vsync starvation), so the
+        // composer jumped 0->165px in one frame and detached from
+        // the keyboard. A WAAPI transform animation on the
+        // will-change:transform chat page runs on the Chromium
+        // compositor thread, interpolating every vsync regardless
+        // of main-thread frame sparsity. The logical anim below
+        // still owns curTotal/diag; WAAPI only drives the visual
+        // transform. If WAAPI is unavailable, the old rAF write in
+        // applyKbFrame remains as fallback.
+        var kbPageEl = function () { var cv = document.querySelector('.room-view.room-chat-open.open'); return cv ? cv.querySelector('.room-chat-page') : null; };
+        var kbPadRaw = function (total) { return total - layoutShrink - (window.__groveSafeBottomPx || 0); };
+        var kbTransformFor = function (pad) { return Math.abs(pad) > 0.05 ? 'translate3d(0,' + (-pad).toFixed(2) + 'px,0)' : ''; };
+        var cancelKbWaapi = function (commitPad) {
+          var w = window.__groveKbWaapi;
+          if (w && w.anim) { try { w.anim.onfinish = null; w.anim.cancel(); } catch (eCw) {} }
+          window.__groveKbWaapi = null;
+          if (commitPad != null) {
+            var p = kbPageEl();
+            if (p) p.style.transform = kbTransformFor(commitPad);
+            window.__groveKbPadVisual = commitPad;
+          }
+        };
+        var startKbWaapi = function (fromTotal, toTotal, dur, delay, elapsed) {
+          var page = kbPageEl();
+          if (!page || typeof page.animate !== 'function') { cancelKbWaapi(null); return false; }
+          var fromPad = kbPadRaw(fromTotal);
+          if (!elapsed && fromPad < 0) fromPad = 0;
+          var toPad = toTotal <= 0 ? 0 : Math.max(0, kbPadRaw(toTotal));
+          var old = window.__groveKbWaapi;
+          var anim;
+          try {
+            anim = page.animate([
+              { transform: kbTransformFor(fromPad) || 'translate3d(0,0,0)' },
+              { transform: kbTransformFor(toPad) || 'translate3d(0,0,0)' }
+            ], { duration: dur, delay: delay || 0, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'both' });
+          } catch (eWa) { cancelKbWaapi(null); return false; }
+          // Phase-preserved retarget (native resize mid-flight):
+          // same curve, same clock, keyframes recomputed against
+          // the new shrink so absolute composer position is
+          // continuous -- no jump when the WebView resizes.
+          if (elapsed > 0) { try { anim.currentTime = elapsed; } catch (eCt) {} }
+          var w = { anim: anim, page: page, shrink: layoutShrink, toPad: toPad };
+          window.__groveKbWaapi = w;
+          if (old && old.anim && old.anim !== anim) { try { old.anim.onfinish = null; old.anim.cancel(); } catch (eOw) {} }
+          anim.onfinish = function () {
+            if (window.__groveKbWaapi !== w) return;
+            window.__groveKbWaapi = null;
+            try { page.style.transform = kbTransformFor(toPad); } catch (eFin) {}
+            window.__groveKbPadVisual = toPad;
+            try { anim.cancel(); } catch (eCan) {}
+          };
+          return true;
+        };
         // v295 (from the v294 diag log on Lyc's phone, Telegram Android
         // 13.1.1): NO frame-by-frame keyboard signal exists. Open:
         // focus t+0, first rAF frame t+140, TG stable shrink t+386,
@@ -13972,6 +14028,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         window.__groveKbPrevShrink = layoutShrink;
         if (prevShrink > 24 && layoutShrink < 24 && curTotal > 0) {
           window.__groveKbAnim = null;
+          cancelKbWaapi(0);
           window.__groveKbTotal = 0;
           curTotal = 0;
           window.__groveKbClosedAt = nowKbAnim;
@@ -13981,8 +14038,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var reduceMotion = false;
         try { reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (eRm) {}
         var startKbAnim = function (to, dur, delay) {
-          if (reduceMotion || Math.abs(to - curTotal) < 2) { window.__groveKbAnim = null; window.__groveKbTotal = to; curTotal = to; return; }
+          if (reduceMotion || Math.abs(to - curTotal) < 2) { window.__groveKbAnim = null; window.__groveKbTotal = to; curTotal = to; cancelKbWaapi(to <= 0 ? 0 : Math.max(0, kbPadRaw(to))); return; }
           window.__groveKbAnim = { start: nowKbAnim, from: curTotal, to: to, dur: dur, delay: delay || 0 };
+          startKbWaapi(curTotal, to, dur, delay || 0, 0);
         };
         // v295 open timing from the log: the IME itself starts moving
         // ~80ms after focus and TG reports stable at +386ms, so rise
@@ -13999,7 +14057,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           // hang-then-fall after expand. Hold tot until the native
           // expand snaps it to 0 above. Overlay keyboards (no shrink)
           // keep the visible 250ms fall.
-          if (layoutShrink > 24) { window.__groveKbAnim = null; }
+          if (layoutShrink > 24) { window.__groveKbAnim = null; cancelKbWaapi(Math.max(0, kbPadRaw(curTotal))); }
           else startKbAnim(0, 250, 0);
         }
         else if (chatFocused && !window.__groveKbAnim && curTotal === 0 && !kbJustClosed) startKbAnim(estKb, 240, 20);
@@ -14024,6 +14082,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         } else if (!chatFocused && curTotal !== 0 && !window.__groveKbAnim) {
           curTotal = 0; window.__groveKbTotal = 0;
         }
+        // v299: native WebView resize landed mid-animation (shrink
+        // jumped while WAAPI is running). Retarget phase-preserved
+        // against the new shrink so the composer's absolute
+        // position follows the same curve with no jump; the old
+        // code let applyKbFrame snap pad to ~0 in that frame,
+        // which was the visible detachment on early resizes
+        // (v298 log: resize at +158ms, composer jumped ~80px).
+        if (window.__groveKbWaapi && Math.abs(layoutShrink - window.__groveKbWaapi.shrink) > 24) {
+          var wa = window.__groveKbAnim;
+          if (wa && nowKbAnim - wa.start < wa.delay + wa.dur) {
+            startKbWaapi(wa.from, wa.to, wa.dur, wa.delay, nowKbAnim - wa.start);
+          } else {
+            cancelKbWaapi(curTotal <= 0 ? 0 : Math.max(0, kbPadRaw(curTotal)));
+          }
+        }
         var targetKb = Math.round(curTotal);
         var targetKbPad = Math.max(0, curTotal - layoutShrink - (window.__groveSafeBottomPx || 0));
         if (curTotal === 0) targetKbPad = 0;
@@ -14037,7 +14110,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           // translate together exactly like Telegram.
           window.__groveKbPadCur = kbPadNow || 0;
           var page0 = chatView0 ? chatView0.querySelector('.room-chat-page') : null;
-          if (page0) page0.style.transform = kbPadNow > 0.05 ? 'translate3d(0,' + (-kbPadNow).toFixed(2) + 'px,0)' : '';
+          // v299: while WAAPI drives the transform on the
+          // compositor, JS must not write inline transform (sparse
+          // main-thread frames would reintroduce the jumps). Only
+          // write when no WAAPI is running, or the page element
+          // was re-rendered under a running animation.
+          if (window.__groveKbWaapi && window.__groveKbWaapi.page !== page0) cancelKbWaapi(null);
+          if (page0 && !window.__groveKbWaapi) {
+            page0.style.transform = kbPadNow > 0.05 ? 'translate3d(0,' + (-kbPadNow).toFixed(2) + 'px,0)' : '';
+            window.__groveKbPadVisual = kbPadNow || 0;
+          }
           if (chatView0 && kbNow === 0) {
             var cl0 = document.getElementById('roomChatList');
             var inp0 = document.getElementById('roomChatInput');
@@ -14054,7 +14136,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         window.__groveKbCur = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
         if (chatView0) { chatView0.classList.remove('kb-anim'); chatView0.classList.toggle('kb-open', targetKbPad > 0); }
         applyKbFrame(targetKb, targetVvh, targetKbPad);
-        kbDiagLog(window.__groveKbDiagEv || 'sync', { base: baseline, kb: kb, tot: curTotal, pad: targetKbPad, shrink: layoutShrink, est: estKb, safeB: window.__groveSafeBottomPx || 0 }); window.__groveKbDiagEv = '';
+        kbDiagLog(window.__groveKbDiagEv || 'sync', { base: baseline, kb: kb, tot: curTotal, pad: targetKbPad, shrink: layoutShrink, est: estKb, safeB: window.__groveSafeBottomPx || 0, wa: window.__groveKbWaapi ? 1 : 0 }); window.__groveKbDiagEv = '';
         if (window.__groveKbAnim && !window.__groveKbAnimRaf) { window.__groveKbAnimRaf = true; requestAnimationFrame(function () { window.__groveKbAnimRaf = false; syncVisualViewportVars(); }); }
       } catch (eKb) {}
       if (window.scrollX) window.scrollTo(0, window.scrollY || 0);

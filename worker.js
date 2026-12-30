@@ -1049,7 +1049,7 @@ async function signMiniAppUid(uid, botToken) {
 async function buildMiniAppUrl(origin, lang, userId, env, songId = null, tab = null, extraParams = null) {
   const safeLang = ['fa', 'en', 'ru', 'ar'].includes(String(lang || '')) ? lang : 'fa';
   const configuredOrigin = env && (env.APP_URL || env.WORKER_URL) ? String(env.APP_URL || env.WORKER_URL).replace(/\/+$/, '') : '';
-  let url = (configuredOrigin || origin) + '/app?v=20261231v298&lang=' + encodeURIComponent(safeLang);
+  let url = (configuredOrigin || origin) + '/app?v=20261231v299&lang=' + encodeURIComponent(safeLang);
   const cleanUid = userId != null ? String(userId).trim() : '';
   if (cleanUid && cleanUid !== 'guest') {
     url += '&uid=' + encodeURIComponent(cleanUid);
