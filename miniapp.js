@@ -4439,7 +4439,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v324"';
+    const shellEtag = '"grove-shell-20261231v325"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -9365,10 +9365,20 @@ export function buildMiniAppHTML() {
     .room-chat-quote{display:block;width:100%;text-align:start;margin:2px 0 6px;padding:6px 9px;border-radius:10px;border:0;border-inline-start:3px solid var(--primary);background:rgba(255,255,255,.08);color:var(--text);cursor:pointer;font-size:12px;line-height:1.45}
     .room-chat-quote-name{font-weight:800;color:#7dd3fc}
     .room-chat-quote-text{display:block;opacity:.82;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .room-chat-msg.flash{outline:2px solid var(--primary);outline-offset:2px;box-shadow:0 0 0 6px color-mix(in srgb,var(--primary) 28%,transparent),0 4px 18px color-mix(in srgb,var(--primary) 45%,transparent);animation:roomChatFlash 2.2s ease both}
-    @keyframes roomChatFlash{0%,60%{background:color-mix(in srgb,var(--primary) 62%,#1b1630)}100%{background:var(--surface,#1e1a30)}}
+    /* v325: highlight must be BRIGHT (near-white), not a dark tint. The old
+       peak mixed the primary into a dark surface, so both own and other
+       bubbles looked darker. Peak is now 84% white for both, held to 72%,
+       with dark text while bright so it stays readable. */
+    .room-chat-msg.flash{outline:3px solid #fff;outline-offset:2px;box-shadow:0 0 0 7px color-mix(in srgb,var(--primary) 55%,transparent),0 0 30px 8px color-mix(in srgb,var(--primary) 70%,transparent);animation:roomChatFlash 2.2s ease both}
+    @keyframes roomChatFlash{0%,72%{background:color-mix(in srgb,#fff 84%,var(--primary));color:#101828}100%{background:var(--surface,#1e1a30);color:var(--text)}}
     .room-chat-msg.me.flash{animation-name:roomChatFlashMe}
-    @keyframes roomChatFlashMe{0%,60%{background:color-mix(in srgb,#fff 48%,var(--primary))}100%{background:color-mix(in srgb,var(--primary) 72%,#123)}}
+    @keyframes roomChatFlashMe{0%,72%{background:color-mix(in srgb,#fff 84%,var(--primary));color:#101828}100%{background:color-mix(in srgb,var(--primary) 72%,#123);color:#fff}}
+    .room-chat-msg.flash .room-chat-name,.room-chat-msg.flash .room-chat-quote-name{animation:roomChatFlashName 2.2s ease both}
+    @keyframes roomChatFlashName{0%,72%{color:#1e40af}100%{color:#7dd3fc}}
+    .room-chat-msg.me.flash .room-chat-name,.room-chat-msg.me.flash .room-chat-quote-name{animation-name:roomChatFlashNameMe}
+    @keyframes roomChatFlashNameMe{0%,72%{color:#1e40af}100%{color:#fff}}
+    .room-chat-msg.flash .room-chat-quote{animation:roomChatFlashQuote 2.2s ease both}
+    @keyframes roomChatFlashQuote{0%,72%{background:rgba(255,255,255,.65);color:#101828}100%{background:rgba(255,255,255,.08);color:var(--text)}}
     .room-chat-reply-bar{display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:8px 11px;border-radius:14px;background:color-mix(in srgb,var(--primary) 18%,transparent);border:1px solid color-mix(in srgb,var(--primary) 45%,transparent);font-size:12.5px;color:var(--text)}
     .room-chat-reply-bar .grow{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .room-chat-reply-cancel{flex:none;border:0;background:rgba(255,255,255,.10);color:var(--text);border-radius:999px;padding:4px 10px;font-weight:800;cursor:pointer}
@@ -12641,7 +12651,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v324';
+      var base = '/app/app.js?v=20261231v325';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
