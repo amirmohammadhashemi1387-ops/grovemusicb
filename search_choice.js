@@ -2975,7 +2975,7 @@ export function createSearchChoice(deps) {
       catch (e) { appUrl = ''; }
     }
     if (!appUrl && env && env.APP_URL) {
-      appUrl = String(env.APP_URL).replace(/\/+$/, '') + '/app?v=20261231v322&lang='
+      appUrl = String(env.APP_URL).replace(/\/+$/, '') + '/app?v=20261231v323&lang='
         + encodeURIComponent(lang) + (songId ? '&song=' + songId : '');
     }
     return appUrl;
