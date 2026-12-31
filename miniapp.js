@@ -4439,7 +4439,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v330"';
+    const shellEtag = '"grove-shell-20261231v331"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -9369,18 +9369,14 @@ export function buildMiniAppHTML() {
        enlarge: no outline, no spread/glow shadow, no transform or size
        change. A bright full-row background sits BEHIND the unchanged
        bubble, holds briefly, then everything fades back to normal. */
-    .room-chat-msg.flash{outline:none;box-shadow:0 1px 2px rgba(0,0,0,.28);transform:none;animation:roomChatFlash 2.6s ease both}
-    .room-chat-msg.flash::before{content:"";position:absolute;z-index:-1;top:-4px;bottom:-4px;left:50%;width:100vw;transform:translateX(-50%);pointer-events:none;background:linear-gradient(90deg,transparent,color-mix(in srgb,#fff 42%,var(--primary)) 18%,color-mix(in srgb,#fff 58%,var(--primary)) 50%,color-mix(in srgb,#fff 42%,var(--primary)) 82%,transparent);animation:roomChatFlashBackdrop 2.6s ease both}
-    @keyframes roomChatFlashBackdrop{0%,65%{opacity:.92}100%{opacity:0}}
-    @keyframes roomChatFlash{0%,65%{background:color-mix(in srgb,#fff 84%,var(--primary));color:#101828}100%{background:var(--surface,#1e1a30);color:var(--text)}}
+    /* v331 cleaner highlight: one soft bright row + bright bubble, no gradient. */
+    .room-chat-msg.flash{outline:none;box-shadow:0 1px 2px rgba(0,0,0,.28);transform:none;animation:roomChatFlash 2s ease both}
+    .room-chat-msg.flash::before{content:"";position:absolute;z-index:-1;top:-4px;bottom:-4px;left:50%;width:100vw;transform:translateX(-50%);pointer-events:none;background:color-mix(in srgb,#fff 34%,var(--primary));animation:roomChatFlashBackdrop 2s ease both}
+    @keyframes roomChatFlashBackdrop{0%,55%{opacity:.5}100%{opacity:0}}
+    @keyframes roomChatFlash{0%,55%{background:color-mix(in srgb,#fff 68%,var(--primary));color:#101828}100%{background:var(--surface,#1e1a30);color:var(--text)}}
     .room-chat-msg.me.flash{animation-name:roomChatFlashMe}
-    @keyframes roomChatFlashMe{0%,65%{background:color-mix(in srgb,#fff 84%,var(--primary));color:#101828}100%{background:color-mix(in srgb,var(--primary) 72%,#123);color:#fff}}
-    .room-chat-msg.flash .room-chat-name,.room-chat-msg.flash .room-chat-quote-name{animation:roomChatFlashName 2.6s ease both}
-    @keyframes roomChatFlashName{0%,65%{color:#1e40af}100%{color:#7dd3fc}}
-    .room-chat-msg.me.flash .room-chat-name,.room-chat-msg.me.flash .room-chat-quote-name{animation-name:roomChatFlashNameMe}
-    @keyframes roomChatFlashNameMe{0%,65%{color:#1e40af}100%{color:#fff}}
-    .room-chat-msg.flash .room-chat-quote{animation:roomChatFlashQuote 2.6s ease both}
-    @keyframes roomChatFlashQuote{0%,65%{background:rgba(255,255,255,.65);color:#101828}100%{background:rgba(255,255,255,.08);color:var(--text)}}
+    @keyframes roomChatFlashMe{0%,55%{background:color-mix(in srgb,#fff 68%,var(--primary));color:#101828}100%{background:color-mix(in srgb,var(--primary) 72%,#123);color:#fff}}
+    .room-chat-msg.flash .room-chat-quote{background:rgba(0,0,0,.10);color:#101828}
     .room-chat-reply-bar{display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:8px 11px;border-radius:14px;background:color-mix(in srgb,var(--primary) 18%,transparent);border:1px solid color-mix(in srgb,var(--primary) 45%,transparent);font-size:12.5px;color:var(--text)}
     .room-chat-reply-bar .grow{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .room-chat-reply-cancel{flex:none;border:0;background:rgba(255,255,255,.10);color:var(--text);border-radius:999px;padding:4px 10px;font-weight:800;cursor:pointer}
@@ -11443,6 +11439,11 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-kbd-langpick button.active{background:color-mix(in srgb,var(--primary) 32%,rgba(255,255,255,.08))}
     .room-kbd-langpick .kbd-lang-code{font-size:12px;font-weight:800;opacity:.6;min-width:30px}
     .room-kbd-langpick .kbd-lang-check{margin-left:auto;color:var(--primary);font-size:18px}
+    /* v331 clean reply animation: no bounce, icon follows the drag. */
+    .room-chat-msg.swipe-back{transition:transform .22s cubic-bezier(.22,1,.36,1)}
+    .room-chat-swipe-icon{transition:none}
+    .room-chat-reply-bar{animation:roomReplyEnter270 .18s cubic-bezier(.22,1,.36,1) both}
+    .room-view button,.room-my-gate button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
   </style>
 </head>
 <body>
@@ -12699,7 +12700,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v330';
+      var base = '/app/app.js?v=20261231v331';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -30019,17 +30020,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     // Invite-link launches may still be in Telegram's compact sheet when the
     // room opens; expand and re-pin to the visual viewport, then again after
     // Telegram settles the new size.
+    view.classList.add('open');
+    view.setAttribute('aria-hidden', 'false');
+    roomState.viewOpen = true;
+    if (roomState.page === 'chat') roomState.chatJustOpened = true;
+    renderRoom();
     try { if (TG && TG.expand) TG.expand(); } catch (eExp) {}
     try { if (window.__groveSyncVisualViewport) window.__groveSyncVisualViewport(); } catch (eSync) {}
     setTimeout(function () { try { if (window.__groveSyncVisualViewport) window.__groveSyncVisualViewport(); } catch (eS2) {} }, 120);
     setTimeout(function () { try { if (window.__groveSyncVisualViewport) window.__groveSyncVisualViewport(); } catch (eS3) {} }, 450);
     setTimeout(function () { try { if (TG && TG.expand) TG.expand(); if (window.__groveSyncVisualViewport) window.__groveSyncVisualViewport(); } catch (eS4) {} }, 1000);
     setTimeout(function () { try { if (window.__groveSyncVisualViewport) window.__groveSyncVisualViewport(); } catch (eS5) {} }, 2000);
-    view.classList.add('open');
-    view.setAttribute('aria-hidden', 'false');
-    roomState.viewOpen = true;
-    if (roomState.page === 'chat') roomState.chatJustOpened = true;
-    renderRoom();
     ensureRoomProgressLoop();
   }
   function closeRoomView() {
@@ -30607,13 +30608,13 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       node.classList.remove('flash');
       void node.offsetWidth; // restart the highlight even on repeat taps
       node.classList.add('flash');
-      roomState.chatFlashUntil = Date.now() + 2800;
+      roomState.chatFlashUntil = Date.now() + 2200;
       clearTimeout(roomState.chatFlashTimer);
       roomState.chatFlashTimer = setTimeout(function () {
         var currentNode = roomEl('roomChatMsg-' + id) || node;
         currentNode.classList.remove('flash');
         if (roomState.chatFlashId === (Number(id) || 0)) roomState.chatFlashId = 0;
-      }, 2700);
+      }, 2100);
     };
     if (reduceMotion || Math.abs(targetTop - startTop) < 24) { applyFlash(); return true; }
     var startedAt = Date.now();
@@ -31761,6 +31762,29 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function roomKbdInsert(text) {
     var input = roomEl('roomChatInput');
     if (!input || !text) return;
+    /* v331 auto-space: double-tap space -> ". ", space after
+       punctuation before the next word, ZWNJ after می/نمی. */
+    var caret0 = input.selectionStart == null ? input.value.length : input.selectionStart;
+    var before0 = input.value.slice(0, caret0);
+    if (text === ' ') {
+      var nowSp = Date.now();
+      if (nowSp - (roomState.kbdLastSpaceAt || 0) < 400 && /[\p{L}\p{N}] $/u.test(before0)) {
+        input.value = before0.slice(0, -1) + '. ' + input.value.slice(caret0);
+        try { input.setSelectionRange(caret0 + 1, caret0 + 1); } catch (eSp) {}
+        roomState.chatDraft = input.value;
+        roomState.kbdLastSpaceAt = 0;
+        return;
+      }
+      roomState.kbdLastSpaceAt = nowSp;
+      if (/(^|\s)(می|نمی)$/.test(before0)) text = '\u200c';
+    } else {
+      roomState.kbdLastSpaceAt = 0;
+      if (Array.from(String(text)).length === 1 && /\p{L}/u.test(text) &&
+          /[.!?؟،,؛]$/.test(before0) &&
+          !(before0.endsWith('.') && /[a-z]/.test(text))) {
+        text = ' ' + text;
+      }
+    }
     var start = input.selectionStart == null ? input.value.length : input.selectionStart;
     var end = input.selectionEnd == null ? start : input.selectionEnd;
     var room = 500 - (input.value.length - (end - start));
@@ -31928,9 +31952,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   function initRoomUi() {
     var createBtn = roomEl('roomCreateBtn');
-    if (createBtn) createBtn.addEventListener('click', function () { createRoomFlow(true); });
+    if (createBtn) createBtn.addEventListener('pointerdown', function () {
+      roomState.homePointerAt = Date.now(); createRoomFlow(true);
+    });
+    if (createBtn) createBtn.addEventListener('click', function () {
+      if (Date.now() - (roomState.homePointerAt || 0) < 700) return;
+      createRoomFlow(true);
+    });
     var myBtn = roomEl('roomMyBtn');
-    if (myBtn) myBtn.addEventListener('click', function () { openMyRooms(); });
+    if (myBtn) myBtn.addEventListener('pointerdown', function () {
+      roomState.homePointerAt = Date.now(); openMyRooms();
+    });
+    if (myBtn) myBtn.addEventListener('click', function () {
+      if (Date.now() - (roomState.homePointerAt || 0) < 700) return;
+      openMyRooms();
+    });
     var myClose = roomEl('roomMyCloseBtn');
     if (myClose) myClose.addEventListener('click', closeMyRooms);
     var myGate = roomEl('roomMyGate');
@@ -31955,7 +31991,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         return;
       }
       var enterBtn = e.target.closest('[data-my-room-enter]');
-      if (enterBtn) enterMyRoom(enterBtn.getAttribute('data-my-room-enter'));
+      if (enterBtn) {
+        if (Date.now() - (roomState.enterPointerAt || 0) < 700) return;
+        enterMyRoom(enterBtn.getAttribute('data-my-room-enter'));
+      }
+    });
+    if (myGate) myGate.addEventListener('pointerdown', function (e) {
+      var enterBtn2 = e.target.closest('[data-my-room-enter]');
+      if (!enterBtn2) return;
+      roomState.enterPointerAt = Date.now();
+      enterMyRoom(enterBtn2.getAttribute('data-my-room-enter'));
     });
     var nameSubmit = roomEl('roomNameSubmitBtn');
     if (nameSubmit) nameSubmit.addEventListener('click', submitRoomName);
@@ -32024,7 +32069,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       roomState.requestToken = ''; roomState.requestPending = false;
     });
     var roomViewEl = roomEl('roomView');
-    if (roomViewEl) roomViewEl.addEventListener('click', function (e) {
+    var roomPageSwitch = function (e) {
       var pageBtn = e.target.closest('[data-room-page]');
       if (!pageBtn) return;
       var target = pageBtn.getAttribute('data-room-page');
@@ -32040,6 +32085,16 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (rv) rv.scrollTop = 0;
         renderRoom();
       }
+    };
+    // v331: tabs/enter react on touch-down, not click (no tap delay).
+    if (roomViewEl) roomViewEl.addEventListener('pointerdown', function (e) {
+      if (!e.target.closest('[data-room-page]')) return;
+      roomState.tabPointerAt = Date.now();
+      roomPageSwitch(e);
+    });
+    if (roomViewEl) roomViewEl.addEventListener('click', function (e) {
+      if (Date.now() - (roomState.tabPointerAt || 0) < 700) return;
+      roomPageSwitch(e);
     });
     var body = roomEl('roomBody');
     if (body) body.addEventListener('input', function (e) {
@@ -32347,11 +32402,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
         if (!swipeRaf) swipeRaf = requestAnimationFrame(function () {
           swipeRaf = 0;
-          // Rubber-band past the cap so the drag feels elastic, not stuck.
-          var raw = pendingDx * 1.7;
-          var capped = Math.sign(raw) * (Math.abs(raw) <= 96 ? Math.abs(raw) : 96 + (Math.abs(raw) - 96) * 0.32);
+          // Clean 1:1 follow with a soft cap; icon fades/scales with drag.
+          var raw = pendingDx;
+          var capped = Math.sign(raw) * (Math.abs(raw) <= 72 ? Math.abs(raw) : 72 + (Math.abs(raw) - 72) * 0.25);
           msgEl.style.transform = 'translate3d(' + capped + 'px,0,0)';
-          if (icon) icon.style.opacity = String(Math.min(1, Math.abs(pendingDx) / 8));
+          if (icon) {
+            var prog = Math.min(1, Math.abs(pendingDx) / 48);
+            icon.style.opacity = String(prog);
+            icon.style.transform = 'scale(' + (0.7 + 0.3 * prog) + ')';
+          }
         });
       }
       function reset() {
@@ -32359,7 +32418,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         msgEl.classList.remove('swiping');
         msgEl.classList.add('swipe-back');
         msgEl.style.transform = '';
-        if (icon) icon.style.opacity = '0';
+        if (icon) { icon.style.opacity = '0'; icon.style.transform = ''; }
+        setTimeout(function () { msgEl.classList.remove('swipe-back'); }, 240);
       }
       function end(ev) {
         if (ev.pointerId !== e.pointerId) return;
