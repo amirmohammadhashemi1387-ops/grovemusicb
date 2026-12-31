@@ -4439,7 +4439,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v325"';
+    const shellEtag = '"grove-shell-20261231v326"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -12651,7 +12651,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v325';
+      var base = '/app/app.js?v=20261231v326';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13966,12 +13966,15 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // while chat is open (other inputs keep native resize), detect
         // whether it took effect, and fall back to hold+FLIP on expand
         // when the platform still resizes.
+        // v325 (Kimi K3 independent review): never toggle
+        // overlaysContent. Telegram's container resizes the WebView as
+        // a plain view (geometrychange never fires), so the API is
+        // ignored here; toggling it per chat-open only risks the next
+        // keyboard session behaving differently from the last. Force
+        // it off once if a previous version left it on, then leave it.
         try {
           var vkObj = navigator.virtualKeyboard;
-          if (vkObj && 'overlaysContent' in vkObj && /Android/i.test(navigator.userAgent || '')) {
-            var wantOverlay = !!chatViewEarly;
-            if (vkObj.overlaysContent !== wantOverlay) vkObj.overlaysContent = wantOverlay;
-          }
+          if (vkObj && 'overlaysContent' in vkObj && vkObj.overlaysContent) vkObj.overlaysContent = false;
         } catch (eVkMode) {}
         if (chatFocused && layoutShrink > 24) { window.__groveKbOverlay = false; try { localStorage.setItem('groveKbOverlay', '0'); } catch (eOv0) {} }
         else if (chatFocused && layoutShrink < 24 && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt > 650 && (window.__groveKbTotal || 0) > 24) { window.__groveKbOverlay = true; try { localStorage.setItem('groveKbOverlay', '1'); } catch (eOv1) {} }
@@ -14215,18 +14218,25 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var kbOpenDur = 220;
         var kbStableShrunk = !!(tgStable > 300 && (window.__groveTgStableFull || 0) - tgStable > 100);
         var kbEasedNow = function (a) { return kbAnimPos(a, nowKbAnim); };
-        if (window.__groveKbExpandFall) { window.__groveKbExpandFall = false; if (!(window.__groveKbAnim && window.__groveKbAnim.to === 0)) startKbAnim(0, 200, 0); }
+        if (window.__groveKbExpandFall) { window.__groveKbExpandFall = false; window.__groveKbHold = false; startKbAnim(0, 0, 0); } // v325: expand = keyboard already gone; snap, never FLIP-fall after it
         // v323: in resize mode (layoutShrink>24) tgStable-full must NOT
         // start the fall: surface still ends at shrunken height, fall
         // would clip/hang. Hold lift; expand triggers the FLIP fall.
         // In overlay mode surface is full, fall rides keyboard down.
         if (tgStable > 300 && (window.__groveTgStableFull || 0) - tgStable > 100) window.__groveKbStableWasShrunk = true;
-        if (curTotal > 24 && layoutShrink < 24 && tgStable > 300 && (window.__groveTgStableFull || 0) > 300 && tgStable >= (window.__groveTgStableFull || 0) - 2 && (prevShrink > 24 || window.__groveKbStableWasShrunk) && !(window.__groveKbAnim && window.__groveKbAnim.to === 0) && (chatFocused || wasKbFocused) && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 500)) {
+        if (curTotal > 24 && tgStable > 300 && (window.__groveTgStableFull || 0) > 300 && tgStable >= (window.__groveTgStableFull || 0) - 2 && (prevShrink > 24 || window.__groveKbStableWasShrunk) && !(window.__groveKbAnim && window.__groveKbAnim.to === 0) && (chatFocused || wasKbFocused) && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 500)) {
           window.__groveKbStableWasShrunk = false;
           if (window.__groveKbAnim) { curTotal = kbEasedNow(window.__groveKbAnim); window.__groveKbTotal = curTotal; }
           window.__groveKbClosedAt = nowKbAnim;
           window.__groveKbBlurAt = nowKbAnim;
-          startKbAnim(0, 200, 0);
+          window.__groveKbHold = false;
+          // v325 (Kimi K3): TG stable-full is the earliest reliable
+          // close signal, ~100ms BEFORE native expand. Snap lift to 0
+          // now: composer parks at frozen-room bottom, hidden behind
+          // the retreating keyboard / clipped viewport, and expand
+          // reveals it already at the bottom. Animating down here
+          // (or holding for expand) is the hang-then-drop Lyc sees.
+          startKbAnim(0, 0, 0);
         }
         // v323 (Lycoris): open target is always the settled cached height
         // unless measured kb is already near it. A sync mid-resize with
@@ -14248,9 +14258,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           // room the fall is visible, so start it on blur itself and
           // ride the IME down; the later expand must not restart it.
           if (layoutShrink > 24) {
-            // v323 resize mode: hold lift until native expand, then the
-            // expand-fall FLIPs composer down smoothly on full surface.
-            window.__groveKbHold = true;
+            // v325 resize mode: snap lift to 0 on blur (see tgStable
+            // close above). Holding for the late expand left the
+            // composer hanging mid-screen after the keyboard left.
+            window.__groveKbHold = false;
+            window.__groveKbClosedAt = nowKbAnim;
+            startKbAnim(0, 0, 0);
           } else {
             window.__groveKbHold = false;
             startKbAnim(0, 200, 0);
@@ -14341,7 +14354,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // and a keyboard is measured/expected, even if curTotal
         // wrongly sits at 0 -- otherwise no sync ever runs to lift
         // the composer out from behind the keyboard.
-        if (window.__groveKbHold && !chatFocused && layoutShrink < 24 && curTotal > 0 && !window.__groveKbAnim && window.__groveKbBlurAt && nowKbAnim - window.__groveKbBlurAt > 1500) { window.__groveKbHold = false; startKbAnim(0, 200, 0); }
+        if (window.__groveKbHold && !chatFocused && layoutShrink < 24 && curTotal > 0 && !window.__groveKbAnim && window.__groveKbBlurAt && nowKbAnim - window.__groveKbBlurAt > 1500) { window.__groveKbHold = false; startKbAnim(0, 0, 0); }
         if ((curTotal > 0 || window.__groveKbAnim || window.__groveKbHold || (chatFocused && (kb > 24 || (window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt < 2000)))) && chatView0) {
           if (!window.__groveKbWatch) window.__groveKbWatch = setInterval(function () { syncVisualViewportVars(); }, 60);
         } else if (window.__groveKbWatch) { clearInterval(window.__groveKbWatch); window.__groveKbWatch = null; }
