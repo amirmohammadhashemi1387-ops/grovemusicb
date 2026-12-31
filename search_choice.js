@@ -2860,7 +2860,7 @@ export function createSearchChoice(deps) {
       catch (e) { appUrl = ''; }
     }
     if (!appUrl && env && env.APP_URL) {
-      appUrl = String(env.APP_URL).replace(/\/+$/, '') + '/app?v=20261231v319&lang='
+      appUrl = String(env.APP_URL).replace(/\/+$/, '') + '/app?v=20261231v320&lang='
         + encodeURIComponent(lang) + (songId ? '&song=' + songId : '');
     }
     return appUrl;

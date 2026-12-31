@@ -4439,7 +4439,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v319"';
+    const shellEtag = '"grove-shell-20261231v320"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -12641,7 +12641,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v319';
+      var base = '/app/app.js?v=20261231v320';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13902,8 +13902,20 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // a stable unfocused height is known, so a cold start with the
         // keyboard already open falls back to the old pad remainder.
         var chatViewEarly = document.querySelector('.room-view.room-chat-open.open');
-        var frozenH = window.__groveStableH || 0;
-        var kbFrozen = !!(chatViewEarly && frozenH > 300 && frozenH >= vvH - 2 && (chatFocused || (window.__groveKbTotal||0)>0 || window.__groveKbAnim || window.__groveKbHold));
+        // v320 (video 2026-12-31): latch the frozen height for the whole
+        // keyboard session. A transient sync where chatViewEarly/vvH/
+        // focus momentarily disagreed un-froze the room mid-flight,
+        // kbPadRaw then subtracted the native shrink, the transform
+        // went to 0 against the still-frozen height and the composer
+        // vanished behind the keyboard until the settle sync popped
+        // it back up. Once frozen, stay frozen until fully closed.
+        var kbActive = !!(chatFocused || (window.__groveKbTotal||0)>0 || window.__groveKbAnim || window.__groveKbHold);
+        if (!kbActive) window.__groveKbFrozenH = 0;
+        var kbLatchH = window.__groveKbFrozenH || 0;
+        var frozenH = (kbLatchH && kbActive) ? kbLatchH : (window.__groveStableH || 0);
+        var kbFrozen = !!(chatViewEarly && frozenH > 300 && ((kbLatchH && kbActive) || frozenH >= vvH - 2) && kbActive);
+        if (kbFrozen) window.__groveKbFrozenH = frozenH;
+        var kbPadFrozen = kbFrozen || !!(kbLatchH && kbActive);
         if (chatViewEarly) {
           chatViewEarly.classList.toggle('kb-frozen', kbFrozen);
           var wantH = kbFrozen ? Math.round(frozenH) + 'px' : '';
@@ -13949,12 +13961,24 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // transform. If WAAPI is unavailable, the old rAF write in
         // applyKbFrame remains as fallback.
         var kbPageEl = function () { var cv = document.querySelector('.room-view.room-chat-open.open'); return cv ? cv.querySelector('.room-chat-page') : null; };
-        var kbPadRaw = function (total) { return total <= 0 ? 0 : total - (kbFrozen ? 0 : layoutShrink) - (window.__groveSafeBottomPx || 0) + 5; };
+        var kbPadRaw = function (total) { return total <= 0 ? 0 : total - (kbPadFrozen ? 0 : layoutShrink) - (window.__groveSafeBottomPx || 0) + 5; };
         var kbTransformFor = function (pad) { return Math.abs(pad) > 0.05 ? 'translate3d(0,' + (-pad).toFixed(2) + 'px,0)' : ''; };
         var cancelKbWaapi = function (commitPad) {
           var w = window.__groveKbWaapi;
           if (w && w.anim) { try { w.anim.onfinish = null; w.anim.cancel(); } catch (eCw) {} }
           window.__groveKbWaapi = null;
+          // v320: NEVER cancel without committing the current visual
+          // pad. WAAPI fill:'both' was the only thing holding the
+          // transform; cancelling bare (page mismatch / animate
+          // failure) snapped inline transform to '' and the composer
+          // dropped behind the keyboard (video vanish 1.33-1.57s).
+          if (commitPad == null) {
+            var la = window.__groveKbAnim;
+            if (la && typeof kbCurveY === 'function') {
+              var lTot = la.from + (la.to - la.from) * kbCurveY((Date.now() - la.start - la.delay) / la.dur, la.s0 || 0);
+              commitPad = lTot <= 0 ? 0 : Math.max(0, kbPadRaw(lTot));
+            } else commitPad = window.__groveKbPadVisual || 0;
+          }
           if (commitPad != null) {
             var p = kbPageEl();
             if (p) p.style.transform = kbTransformFor(commitPad);
@@ -14122,16 +14146,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // v316: 30+285ms with the blended curve -- same arrival as
         // v314, but movement starts earlier and gentler, peak
         // velocity ~23% lower, landing softer: glued, not racing.
-        var kbOpenDelay = 80;
-        var kbOpenDur = 340;
+        // v320 measured from Lyc's 2026-12-31 video: IME surface starts
+        // ~170ms after focus and finishes ~370ms after focus; the old
+        // 80+340 rose well before the keyboard appeared.
+        var kbOpenDelay = 160;
+        var kbOpenDur = 220;
         var kbStableShrunk = !!(tgStable > 300 && baseline - tgStable > 100);
         var kbEasedNow = function (a) { return kbAnimPos(a, nowKbAnim); };
-        if (window.__groveKbExpandFall) { window.__groveKbExpandFall = false; if (!(window.__groveKbAnim && window.__groveKbAnim.to === 0)) startKbAnim(0, 240, 0); }
-        if (curTotal > 24 && tgStable >= baseline - 2 && layoutShrink > 24 && !(window.__groveKbAnim && window.__groveKbAnim.to === 0) && (chatFocused || wasKbFocused) && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 500)) {
+        if (window.__groveKbExpandFall) { window.__groveKbExpandFall = false; if (!(window.__groveKbAnim && window.__groveKbAnim.to === 0)) startKbAnim(0, 200, 0); }
+        if (curTotal > 24 && tgStable >= baseline - 2 && (layoutShrink > 24 || prevShrink > 24) && !(window.__groveKbAnim && window.__groveKbAnim.to === 0) && (chatFocused || wasKbFocused) && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 500)) {
           if (window.__groveKbAnim) { curTotal = kbEasedNow(window.__groveKbAnim); window.__groveKbTotal = curTotal; }
           window.__groveKbClosedAt = nowKbAnim;
           window.__groveKbBlurAt = nowKbAnim;
-          startKbAnim(0, 250, 0);
+          startKbAnim(0, 200, 0);
         }
         if (chatFocused && !wasKbFocused && !kbJustClosed && !window.__groveKbAnim) startKbAnim(kb > 24 ? kb : estKb, kbOpenDur, kbOpenDelay);
         else if (!chatFocused && wasKbFocused && !(window.__groveKbAnim && window.__groveKbAnim.to === 0)) {
@@ -14148,9 +14175,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           // room the fall is visible, so start it on blur itself and
           // ride the IME down; the later expand must not restart it.
           window.__groveKbHold = false;
-          startKbAnim(0, 250, 0);
+          startKbAnim(0, 200, 0);
         }
-        else if (chatFocused && !window.__groveKbAnim && curTotal === 0 && !kbJustClosed) startKbAnim(estKb, kbOpenDur, kbOpenDelay);
+        else if (chatFocused && !window.__groveKbAnim && curTotal === 0 && !kbJustClosed && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt < 1500) startKbAnim(estKb, kbOpenDur, kbOpenDelay);
         if (window.__groveKbAnim) {
           var a = window.__groveKbAnim;
           curTotal = kbAnimPos(a, nowKbAnim);
@@ -14169,7 +14196,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // code let applyKbFrame snap pad to ~0 in that frame,
         // which was the visible detachment on early resizes
         // (v298 log: resize at +158ms, composer jumped ~80px).
-        if (!kbFrozen && window.__groveKbWaapi && Math.abs(layoutShrink - window.__groveKbWaapi.shrink) > 24) {
+        if (!kbPadFrozen && chatViewEarly && window.__groveKbWaapi && Math.abs(layoutShrink - window.__groveKbWaapi.shrink) > 24) {
           var wa = window.__groveKbAnim;
           if (wa && nowKbAnim - wa.start < wa.delay + wa.dur) {
             startKbWaapi(wa.from, wa.to, wa.dur, wa.delay, nowKbAnim - wa.start, wa.s0 || 0);
@@ -14195,7 +14222,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           // main-thread frames would reintroduce the jumps). Only
           // write when no WAAPI is running, or the page element
           // was re-rendered under a running animation.
-          if (window.__groveKbWaapi && window.__groveKbWaapi.page !== page0) cancelKbWaapi(null);
+          if (window.__groveKbWaapi && window.__groveKbWaapi.page !== page0) {
+            var la2 = window.__groveKbAnim;
+            if (page0 && la2 && nowKbAnim < la2.start + la2.delay + la2.dur) {
+              startKbWaapi(la2.from, la2.to, la2.dur, la2.delay, nowKbAnim - la2.start, la2.s0 || 0);
+            } else cancelKbWaapi(null);
+          }
           if (page0 && !window.__groveKbWaapi) {
             page0.style.transform = kbPadNow > 0.05 ? 'translate3d(0,' + (-kbPadNow).toFixed(2) + 'px,0)' : '';
             window.__groveKbPadVisual = kbPadNow || 0;
@@ -14216,6 +14248,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         window.__groveKbCur = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
         if (chatView0) { chatView0.classList.remove('kb-anim'); chatView0.classList.toggle('kb-open', targetKbPad > 0); chatView0.classList.toggle('kb-moving', !!window.__groveKbAnim); }
         applyKbFrame(targetKb, targetVvh, targetKbPad);
+        if ((curTotal > 0 || window.__groveKbAnim) && chatView0) {
+          if (!window.__groveKbWatch) window.__groveKbWatch = setInterval(function () { syncVisualViewportVars(); }, 60);
+        } else if (window.__groveKbWatch) { clearInterval(window.__groveKbWatch); window.__groveKbWatch = null; }
         if (window.__groveKbAnim && !window.__groveKbAnimTimer) { var kbAnimEnd = window.__groveKbAnim.start + window.__groveKbAnim.delay + window.__groveKbAnim.dur - nowKbAnim; window.__groveKbAnimTimer = setTimeout(function () { window.__groveKbAnimTimer = null; syncVisualViewportVars(); }, Math.max(30, kbAnimEnd + 20)); }
       } catch (eKb) {}
       if (window.scrollX) window.scrollTo(0, window.scrollY || 0);
