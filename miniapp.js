@@ -4439,7 +4439,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v327"';
+    const shellEtag = '"grove-shell-20261231v328"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -11075,9 +11075,9 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        float above the bottom when the chat had few messages), and reply
        is a swipe gesture on the message instead of a button. */
     .room-chat-page{padding-bottom:0}.room-view.room-chat-open{padding-bottom:0}.room-chat{padding-bottom:calc(var(--room-composer-h,60px) + var(--safe-bottom) + 16px)}
-    .room-chat-composer{position:fixed;left:14px;right:14px;bottom:calc(var(--safe-bottom) + 8px + var(--grove-kb,0px));z-index:20;max-width:532px;margin:0 auto;transition:bottom .18s ease}
+    .room-chat-composer{position:fixed;left:14px;right:14px;bottom:calc(var(--safe-bottom) + 8px);z-index:20;max-width:532px;margin:0 auto;transition:bottom .18s ease}
     .room-chat-page{min-height:calc(var(--grove-vvh,100dvh) - 210px)}
-    .room-chat{padding-bottom:calc(var(--room-composer-h,60px) + var(--safe-bottom) + var(--grove-kb,0px) + 16px)}
+    .room-chat{padding-bottom:calc(var(--room-composer-h,60px) + var(--safe-bottom) + 16px)}
     .room-chat-composer .room-chat-row{position:static}
     .room-chat-msg{touch-action:pan-y;user-select:none;-webkit-user-select:none;will-change:transform}
     .room-chat-msg.swiping{transition:none}
@@ -11168,13 +11168,13 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     /* v265 opaque full-height room: chat column shrinks above keyboard
        via bottom padding, but room background always covers full screen
        so home never shows underneath during keyboard move.
-       v267: padding is --grove-kb-pad, NOT the full keyboard height.
+       v267: padding is the old kb pad, NOT the full keyboard height.
        When the WebView itself resizes for the keyboard, 100dvh is
        already the visible height above it, so adding the full kb again
        double-counted the inset and left a keyboard-sized gap above the
        keyboard. kb-pad is only the part of the keyboard the layout
        viewport did not already shrink by (overlay keyboards). */
-    .room-view.room-chat-open{height:100dvh;max-height:100dvh;bottom:0;padding-bottom:var(--grove-kb-pad,0px);background:var(--bg,#0e0a18);box-shadow:0 40dvh 0 40dvh var(--bg,#0e0a18)}
+    .room-view.room-chat-open{height:100dvh;max-height:100dvh;bottom:0;padding-bottom:0;background:var(--bg,#0e0a18);box-shadow:0 40dvh 0 40dvh var(--bg,#0e0a18)}
     /* v269 Telegram-like chat skin only: layout/keyboard untouched. */
     .room-chat{gap:3px;padding-inline:6px}
     .room-chat-msg{max-width:min(82%,calc(100% - 52px));padding:6px 10px 7px;border:0;border-radius:14px;border-end-start-radius:5px;background:var(--surface,#1e1a30);box-shadow:0 1px 2px rgba(0,0,0,.28);font-size:14.5px;line-height:1.42}
@@ -11216,7 +11216,6 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        caught up. Now kb-pad applies synchronously with each resize
        event (1:1 with the keyboard). Only the overlay fallback inset
        (no native resize to follow) animates, via CSS transition. */
-    .room-view.room-chat-open.kb-anim{transition:padding-bottom .28s cubic-bezier(.22,1,.36,1)}
     /* v272 chat bubbles must not collapse into a narrow right-hand
        column while the keyboard resizes the list. The blanket
        .room-view *{min-width:0} (v225) plus overflow-wrap:anywhere let
@@ -11263,9 +11262,9 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        ONE block-layout message scroller (bubbles are plain blocks,
        width:max-content capped at 82% — no flex cross-axis sizing),
        composer a normal block at the column bottom. The only JS
-       keyboard input left is --grove-kb-pad: padding for overlay
+       keyboard input left is the old kb pad: padding for overlay
        keyboards that do not resize the WebView at all. */
-    .room-view.room-chat-open{position:fixed;top:0;left:0;right:0;bottom:0;width:auto!important;max-width:none!important;height:auto;max-height:none;contain:none;overflow:hidden;padding-top:var(--safe-top);padding-bottom:var(--grove-kb-pad,0px);background:var(--bg,#0e0a18);box-shadow:none;transition:none}
+    .room-view.room-chat-open{position:fixed;top:0;left:0;right:0;bottom:0;width:auto!important;max-width:none!important;height:auto;max-height:none;contain:none;overflow:hidden;padding-top:var(--safe-top);padding-bottom:0;background:var(--bg,#0e0a18);box-shadow:none;transition:none}
     .room-view.room-chat-open .room-header,.room-view.room-chat-open .room-tabs{flex:none}
     .room-view.room-chat-open .room-body{flex:1 1 auto;min-height:0;width:100%;max-width:560px;margin-inline:auto;display:flex;flex-direction:column;padding:0 12px}
     .room-chat-page{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;animation:none;overflow:visible}
@@ -11283,16 +11282,15 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        follow) transitions. */
     /* v280 attach tuning: Android keyboard animates ~300ms ease-in-out
        starting ~45ms after focus; match it on open (delay only while
-       kb-open), close follows immediately with no delay. */
+       open), close follows immediately with no delay. */
     /* v285: NO CSS transition on padding-bottom. The rAF sync retargeted
        it every frame from fresh viewport signals, so the composer
        trailed the keyboard and its previous position ghosted over the
-       messages (video). JS now eases --grove-kb-pad deterministically
+       messages (video). JS now eases the old kb pad deterministically
        from the focus/blur edge; layout follows 1:1 each frame.
        Backdrop blur on the moving composer row also left a ghost
        trail in the WebView — removed, row is opaque. */
     .room-view.room-chat-open{transition:none}
-    .room-view.room-chat-open.kb-open{transition:none}
     .room-chat-composer{position:relative;z-index:2}
     .room-chat-row{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--surface,#1e1a30)}
     /* v298 COMPOSITOR TRANSFORM (from v297 diag log): animating
@@ -11314,7 +11312,6 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        TOTAL keyboard inset on the compositor, messages+composer
        together, top sliding under the tabs (body clips), exactly
        like Telegram. Native resize becomes a no-op for layout. */
-    .room-view.room-chat-open.kb-frozen{bottom:auto!important;max-height:none!important}
     .room-view.room-chat-open .room-body{overflow:hidden}
     .room-view.room-chat-open .room-header,.room-view.room-chat-open .room-tabs{position:relative;z-index:3}
     /* v303 chat top: translated messages must never peek above/behind
@@ -11348,7 +11345,6 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        A mask over the scrolling list can force repaint work during IME
        travel; the room body still hard-clips messages under the tabs. */
     .room-view.room-chat-open .room-chat-page{transform:translateZ(0);isolation:isolate}
-    .room-view.room-chat-open.kb-moving .room-chat,.room-view.room-chat-open.kb-open .room-chat{-webkit-mask-image:none;mask-image:none}
     @media (prefers-reduced-motion:reduce){.room-view.room-chat-open{transition:none}.room-chat-msg.msg-enter{animation:none}}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -11397,6 +11393,47 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     html,body{overscroll-behavior-y:none;overflow-anchor:none}
     #songList,.pl-detail-scroll,.queue-scroll-area{overflow-anchor:none}
     .fast-scrubber{touch-action:none!important}
+
+    /* v328 NATIVE LAYOUT + CUSTOM KEYBOARD (Lyc choice): all old
+       keyboard code removed (frozen height, WAAPI transform, guessed
+       IME timing, kb-pad). Chat is a plain flex column pinned to the
+       real viewport (fixed inset:0): header/tabs static, message list
+       flex:1 with its own scroll + overflow-anchor off, composer
+       static at the column bottom. The in-app keyboard is a normal
+       flex child under the composer, so opening/closing it shrinks/
+       grows only the message list -- composer is always attached to
+       the keyboard top, no native IME involved at all. Layout is LTR
+       (English) in all four languages; only key glyphs change. */
+    .room-view.room-chat-open{position:fixed;inset:0;width:auto!important;max-width:none!important;height:auto;max-height:none;overflow:hidden;padding-top:var(--safe-top);padding-bottom:0;background:var(--bg,#0e0a18);box-shadow:none;transition:none;transform:none!important}
+    .room-view.room-chat-open .room-header,.room-view.room-chat-open .room-tabs{position:static;flex:none}
+    .room-view.room-chat-open .room-body{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding-bottom:0}
+    .room-view.room-chat-open .room-chat-page{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;transform:none;will-change:auto;animation:none;overflow:visible}
+    .room-view.room-chat-open .room-chat{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overflow-anchor:none;-webkit-mask-image:none;mask-image:none}
+    .room-view.room-chat-open .room-chat-composer{position:static;flex:none;transform:none;margin:6px 8px calc(var(--safe-bottom) + 8px)}
+    .room-view.room-chat-open.kbd-open .room-chat-composer{margin-bottom:6px}
+    .room-chat-input{caret-color:var(--primary)}
+    /* Custom keyboard: mini-app glass design, Telegram-like keys. */
+    .room-kbd{display:none;flex:none;margin:0 4px calc(var(--safe-bottom) + 4px);padding:6px 4px 4px;border-radius:18px;background:color-mix(in srgb,var(--surface,#1e1a30) 88%,transparent);border:1px solid rgba(255,255,255,.08);box-shadow:0 -6px 24px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.10);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);user-select:none;-webkit-user-select:none;touch-action:none;direction:ltr}
+    .room-kbd.open{display:block;animation:roomKbdIn .22s cubic-bezier(.22,1,.36,1)}
+    @keyframes roomKbdIn{from{opacity:.4;transform:translate3d(0,14px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+    @media (prefers-reduced-motion:reduce){.room-kbd.open{animation:none}}
+    .room-kbd-row{display:flex;gap:5px;margin-bottom:5px;justify-content:center}
+    .room-kbd-row:last-child{margin-bottom:0}
+    .room-kbd-key{flex:1 1 0;min-width:0;height:46px;border:0;border-radius:9px;background:rgba(255,255,255,.10);color:var(--text,#fff);font-size:17px;font-weight:600;display:flex;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent;box-shadow:0 1px 0 rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.10);padding:0;position:relative}
+    .room-kbd-key:active,.room-kbd-key.pressed{background:color-mix(in srgb,var(--primary) 55%,rgba(255,255,255,.14));transform:translateY(1px)}
+    .room-kbd-key.fn{flex:1.45 1 0;background:rgba(255,255,255,.05);font-size:14px;font-weight:700}
+    .room-kbd-key.fn.active{background:color-mix(in srgb,var(--primary) 70%,transparent);color:#fff}
+    .room-kbd-key.space{flex:4.2 1 0;font-size:13px;font-weight:700;letter-spacing:.02em;color:var(--text-dim,rgba(255,255,255,.65))}
+    .room-kbd-key.send-key{background:var(--primary);color:#fff;flex:1.45 1 0}
+    .room-kbd-key.emoji-key{font-size:23px;background:transparent;box-shadow:none;height:44px}
+    .room-kbd-emoji-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:2px;max-height:196px;overflow-y:auto;overscroll-behavior:contain;padding:2px;scrollbar-width:none}
+    .room-kbd-emoji-grid::-webkit-scrollbar{display:none}
+    .room-kbd-cats{display:flex;gap:4px;margin-bottom:5px;justify-content:center}
+    .room-kbd-cat{flex:1 1 0;height:34px;border:0;border-radius:9px;background:transparent;font-size:18px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+    .room-kbd-cat.active{background:rgba(255,255,255,.12)}
+    .room-kbd-alt{position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);display:flex;gap:4px;padding:5px;border-radius:12px;background:var(--surface,#241d3d);border:1px solid rgba(255,255,255,.16);box-shadow:0 10px 28px rgba(0,0,0,.5);z-index:30}
+    .room-kbd-alt button{width:38px;height:42px;border:0;border-radius:8px;background:rgba(255,255,255,.10);color:var(--text,#fff);font-size:17px;font-weight:600;cursor:pointer}
+    .room-kbd-alt button:active{background:var(--primary);color:#fff}
   </style>
 </head>
 <body>
@@ -12653,7 +12690,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v327';
+      var base = '/app/app.js?v=20261231v328';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13801,9 +13838,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var lastSafeBotCss = '';
   function syncTgSafeAreas() {
     try {
-      // v306: freeze safe areas while keyboard moves; a mid-flight
-      // --safe-top change shifts header/tabs and the whole column.
-      if ((document.activeElement && document.activeElement.id === 'roomChatInput') || (window.__groveKbTotal || 0) > 0 || window.__groveKbAnim) return;
       var root = document.documentElement;
       var tgSafeTop = (TG && TG.safeAreaInset && Number(TG.safeAreaInset.top)) || 0;
       var tgContentTop = (TG && TG.contentSafeAreaInset && Number(TG.contentSafeAreaInset.top)) || 0;
@@ -13869,499 +13903,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       var layoutW = document.documentElement.clientWidth || window.innerWidth || 0;
       var rv0 = document.getElementById('roomView');
       if (rv0) rv0.classList.toggle('room-narrow', !!layoutW && layoutW < 440);
-      // v250 keyboard: composer/messages ride above the keyboard and
-      // return when it closes. kb>0 only when the keyboard overlays the
-      // layout viewport; when Telegram resizes the WebView kb stays 0
-      // and fixed positioning already sits above it.
-      try {
-        // v262 reliable keyboard inset. Some Telegram WebViews overlay
-        // the keyboard WITHOUT resizing visualViewport or innerHeight,
-        // so kb measured 0 and messages/composer stayed under it.
-        // Signals, strongest first: TG.viewportHeight (visible area),
-        // visualViewport.height, innerHeight. Baseline = stable height
-        // while the chat input is not focused. If the input is focused
-        // for >350ms and nothing shrank, the keyboard is overlaying:
-        // apply a fallback inset (~40% of height, clamped) so the chat
-        // column shrinks above it; cleared on blur.
-        var tgH = (typeof TG !== 'undefined' && TG && TG.viewportHeight) || 0;
-        var tgStable = (typeof TG !== 'undefined' && TG && TG.viewportStableHeight) || 0;
-        var vvRaw = vv && vv.height ? vv.height : 0;
-        var innerH = window.innerHeight || 0;
-        var visCandidates = [vvRaw, innerH].filter(function (x) { return x > 200; });
-        var vvH = visCandidates.length ? Math.min.apply(null, visCandidates) : 0;
-        var chatFocused = !!(document.activeElement && document.activeElement.id === 'roomChatInput');
-        // v321 ROOT FIX (video 2026-12-31 11:39, frame-measured): TG
-        // viewportStableHeight lives in a different coordinate space
-        // than the WebView layout viewport (it includes area outside
-        // the mini-app box, ~56px on Lyc's phone). Mixing it into the
-        // baseline inflated every keyboard measurement by that amount:
-        // the composer landed attached at t+0.40s, then the settle
-        // correction jumped it ~58px ABOVE the keyboard, and on close
-        // layoutShrink never fell below 24 (56px residue) so the
-        // expand-fall never fired -- composer hung ~200ms after the
-        // keyboard was gone, then dropped in steps. Baseline is now
-        // WebView-only; TG stable is tracked against its OWN full
-        // height for the shrunk/full signals below.
-        // v322 ROOT FIX (video 2026-12-31 11:44): the baseline was
-        // overwritten by any unfocused sync, including the transient
-        // ~691px viewport mid-close (blur lands before the native
-        // expand finishes). The next open then measured shrink
-        // against 691 instead of 735, under-lifted the composer by
-        // ~44px and left its lower half overlapped by the keyboard
-        // (frames 2.70-3.45s), even though the first open was fine.
-        // The stable height is a maximum, like tgStableFull; it only
-        // resets on a real width change (rotation) or a collapsed
-        // mini-app, never on a transient shrunken viewport.
-        if (!chatFocused && vvH > 300) {
-          var kbCollapsed = (typeof TG !== 'undefined' && TG && TG.isExpanded === false);
-          if (kbCollapsed || (window.__groveStableW && Math.abs(layoutW - window.__groveStableW) > 40)) window.__groveStableH = vvH;
-          else window.__groveStableH = Math.max(window.__groveStableH || 0, vvH);
-          window.__groveStableW = layoutW;
-        }
-        if (!chatFocused && tgStable > 300) window.__groveTgStableFull = Math.max(window.__groveTgStableFull || 0, tgStable);
-        var baseline = Math.max(window.__groveStableH || 0, vvH || 0);
-        var kb = baseline && vvH ? Math.max(0, Math.round(baseline - vvH)) : 0;
-        // v288 best practice (visualViewport keyboard tracking): the
-        // keyboard inset is layout height minus the visual viewport's
-        // BOTTOM edge (height + offsetTop), sampled every frame with
-        // no guessed easing, so the composer is glued to the real
-        // keyboard edge exactly like Telegram's own chat.
-        if (baseline && vvRaw && vv && vv.scale <= 1.01) kb = Math.max(kb, Math.round(baseline - vvRaw - (vv.offsetTop || 0)));
-        // v290 alternative: VirtualKeyboard geometrychange reports the
-        // real IME rectangle frame-by-frame in Chromium WebView, unlike
-        // TG.viewportHeight whose refresh rate Telegram itself says is
-        // too low to pin bottom elements (that late jump is why v288
-        // changed nothing on Lyc's phone). Measured vk height wins.
-        var vkH = window.__groveVkH || 0;
-        if (vkH > 24) { kb = Math.max(kb, Math.round(vkH)); window.__groveKbMeasured = true; }
-        if (kb > 24 && chatFocused) window.__groveKbMeasured = true;
-        if (kb < 24) kb = 0;
-        var nowKbAnim = Date.now();
-        var layoutShrink = baseline ? Math.max(0, baseline - (innerH || baseline)) : 0;
-        // v301: frozen-height architecture (see CSS). Only freeze when
-        // a stable unfocused height is known, so a cold start with the
-        // keyboard already open falls back to the old pad remainder.
-        var chatViewEarly = document.querySelector('.room-view.room-chat-open.open');
-        // v320 (video 2026-12-31): latch the frozen height for the whole
-        // keyboard session. A transient sync where chatViewEarly/vvH/
-        // focus momentarily disagreed un-froze the room mid-flight,
-        // kbPadRaw then subtracted the native shrink, the transform
-        // went to 0 against the still-frozen height and the composer
-        // vanished behind the keyboard until the settle sync popped
-        // it back up. Once frozen, stay frozen until fully closed.
-        var kbActive = !!(chatFocused || (window.__groveKbTotal||0)>0 || window.__groveKbAnim || window.__groveKbHold);
-        if (!kbActive) window.__groveKbFrozenH = 0;
-        var kbLatchH = window.__groveKbFrozenH || 0;
-        var frozenH = (kbLatchH && kbActive) ? kbLatchH : (window.__groveStableH || 0);
-        var kbFrozen = !!(chatViewEarly && frozenH > 300 && ((kbLatchH && kbActive) || frozenH >= vvH - 2) && kbActive);
-        if (kbFrozen) window.__groveKbFrozenH = frozenH;
-        var kbPadFrozen = kbFrozen || !!(kbLatchH && kbActive);
-        // v323 ROOT ARCHITECTURE (Lycoris review + external AI consensus,
-        // Blaze/Groq): with resize-mode keyboard the WebView surface ends
-        // at the shrunken height, so on CLOSE the composer physically
-        // cannot paint following the keyboard down -- every fall-before-
-        // expand either clips behind the keyboard or hangs then drops.
-        // The only mode where attachment both ways is paintable is
-        // VirtualKeyboard overlay (surface stays full height, keyboard
-        // floats over it); our lift is focus-driven, so it no longer
-        // needs the shrink signal that v290 lacked. Enable overlay only
-        // while chat is open (other inputs keep native resize), detect
-        // whether it took effect, and fall back to hold+FLIP on expand
-        // when the platform still resizes.
-        // v325 (Kimi K3 independent review): never toggle
-        // overlaysContent. Telegram's container resizes the WebView as
-        // a plain view (geometrychange never fires), so the API is
-        // ignored here; toggling it per chat-open only risks the next
-        // keyboard session behaving differently from the last. Force
-        // it off once if a previous version left it on, then leave it.
-        try {
-          var vkObj = navigator.virtualKeyboard;
-          if (vkObj && 'overlaysContent' in vkObj && vkObj.overlaysContent) vkObj.overlaysContent = false;
-        } catch (eVkMode) {}
-        if (chatFocused && layoutShrink > 24) { window.__groveKbOverlay = false; try { localStorage.setItem('groveKbOverlay', '0'); } catch (eOv0) {} }
-        else if (chatFocused && layoutShrink < 24 && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt > 650 && (window.__groveKbTotal || 0) > 24) { window.__groveKbOverlay = true; try { localStorage.setItem('groveKbOverlay', '1'); } catch (eOv1) {} }
-        else if (window.__groveKbOverlay == null) { try { window.__groveKbOverlay = localStorage.getItem('groveKbOverlay') === '1'; } catch (eOv2) { window.__groveKbOverlay = false; } }
-        if (chatViewEarly) {
-          chatViewEarly.classList.toggle('kb-frozen', kbFrozen);
-          var wantH = kbFrozen ? Math.round(frozenH) + 'px' : '';
-          if (chatViewEarly.style.height !== wantH) chatViewEarly.style.height = wantH;
-        } else if (rv0 && rv0.style.height) { rv0.style.height = ''; rv0.classList.remove('kb-frozen'); }
-        var rootEl = document.documentElement;
-        var prevKbPad = window.__groveKbPadCur || 0;
-        var prevVvh = Number(rootEl.style.getPropertyValue('--grove-vvh').replace('px','')) || 0;
-        if (prevKbPad === 0) { try { var compEl = document.querySelector('.room-chat-composer'); if (compEl) window.__groveSafeBottomPx = Math.max(0, (parseFloat(getComputedStyle(compEl).marginBottom) || 8) - 8); } catch (eSafe) {} }
-        // v293 ROOT FIX (external review agreed): ONE mechanism only.
-        // A single deterministic animation drives the TOTAL keyboard
-        // inset from the focus/blur edge, matching the Android IME
-        // curve. --grove-kb-pad is only the remainder the native
-        // WebView resize has not already provided, recomputed each
-        // frame: pad = total - layoutShrink - safeBottom. Measured
-        // viewport signals NEVER retarget the animation mid-flight
-        // (their late, jumpy arrival is what detached the composer
-        // in v279-v291); they only update the cached height and, once
-        // settled, trigger one short correction if the real height
-        // differs. Composer bottom offset therefore follows exactly
-        // one curve on open and close, attached to the keyboard.
-        var estKb = window.__groveKbH || 0;
-        try { estKb = estKb || Number(localStorage.getItem('groveKbH3')) || 0; } catch (eCk) {} // v321: new key; old groveKbH may hold the inflated height
-        if (!(estKb >= 200 && estKb <= 500)) estKb = Math.round(Math.max(240, Math.min(380, (baseline || 700) * 0.35))); // v321: 0.35*735=257 ~ measured 255; 0.40 overshot first open
-        if (chatFocused && layoutShrink > 24 && kb > 24 && Math.abs(kb - layoutShrink) <= 32) {
-          // v321: cache the native layout shrink (ground truth for a
-          // resize keyboard), never a cross-coordinate measurement.
-          window.__groveKbH = layoutShrink; try { localStorage.setItem('groveKbH3', String(layoutShrink)); } catch (eSk) {}
-        }
-        var wasKbFocused = !!window.__groveKbWasFocused;
-        window.__groveKbWasFocused = chatFocused;
-        if (chatFocused && !window.__groveKbFocusAt) window.__groveKbFocusAt = nowKbAnim;
-        if (!chatFocused) window.__groveKbFocusAt = 0;
-        var curTotal = window.__groveKbTotal || 0;
-        // v299 WAAPI COMPOSITOR ANIMATION (from the v298 diag log):
-        // v298 moved the transform write to JS rAF, but rendered
-        // frames on Lyc's phone are still 90-190ms apart during IME
-        // travel (main thread / WebView vsync starvation), so the
-        // composer jumped 0->165px in one frame and detached from
-        // the keyboard. A WAAPI transform animation on the
-        // will-change:transform chat page runs on the Chromium
-        // compositor thread, interpolating every vsync regardless
-        // of main-thread frame sparsity. The logical anim below
-        // still owns curTotal/diag; WAAPI only drives the visual
-        // transform. If WAAPI is unavailable, the old rAF write in
-        // applyKbFrame remains as fallback.
-        var kbPageEl = function () { var cv = document.querySelector('.room-view.room-chat-open.open'); return cv ? cv.querySelector('.room-chat-page') : null; };
-        var kbPadRaw = function (total) { return total <= 0 ? 0 : total - (kbPadFrozen ? 0 : layoutShrink) - (window.__groveSafeBottomPx || 0) + 5; };
-        var kbTransformFor = function (pad) { return Math.abs(pad) > 0.05 ? 'translate3d(0,' + (-pad).toFixed(2) + 'px,0)' : ''; };
-        var cancelKbWaapi = function (commitPad) {
-          var w = window.__groveKbWaapi;
-          if (w && w.anim) { try { w.anim.onfinish = null; w.anim.cancel(); } catch (eCw) {} }
-          window.__groveKbWaapi = null;
-          // v320: NEVER cancel without committing the current visual
-          // pad. WAAPI fill:'both' was the only thing holding the
-          // transform; cancelling bare (page mismatch / animate
-          // failure) snapped inline transform to '' and the composer
-          // dropped behind the keyboard (video vanish 1.33-1.57s).
-          if (commitPad == null) {
-            var la = window.__groveKbAnim;
-            if (la && typeof kbCurveY === 'function') {
-              var lTot = la.from + (la.to - la.from) * kbCurveY((Date.now() - la.start - la.delay) / la.dur, la.s0 || 0);
-              commitPad = lTot <= 0 ? 0 : Math.max(0, kbPadRaw(lTot));
-            } else commitPad = window.__groveKbPadVisual || 0;
-          }
-          if (commitPad != null) {
-            var p = kbPageEl();
-            if (p) p.style.transform = kbTransformFor(commitPad);
-            window.__groveKbPadVisual = commitPad;
-          }
-        };
-        var startKbWaapi = function (fromTotal, toTotal, dur, delay, elapsed, s0) {
-          var page = kbPageEl();
-          if (!page || typeof page.animate !== 'function') { cancelKbWaapi(null); return false; }
-          var fromPad = kbPadRaw(fromTotal);
-          if (!elapsed && fromPad < 0) fromPad = 0;
-          var toPad = toTotal <= 0 ? 0 : Math.max(0, kbPadRaw(toTotal));
-          var old = window.__groveKbWaapi;
-          var anim;
-          // v316: sampled keyframes of the blended curve (see kbCurveY)
-          // instead of one cubic-bezier. The blend starts gentler and
-          // lands softer than the raw Android curve, and the s0 term
-          // carries the composer's current velocity into a reversal,
-          // so rapid open/close no longer stops dead then restarts.
-          var kbFrames = [];
-          for (var kfi = 0; kfi <= 16; kfi++) {
-            var kpr = kfi / 16;
-            var kTot = fromTotal + (toTotal - fromTotal) * kbCurveY(kpr, s0 || 0);
-            // Linear pad mapping (endpoints exact) so a velocity dip
-            // below zero total still shows as a few px of continued
-            // travel instead of clamping flat.
-            var kPad = fromPad + (kTot - fromTotal) + (toPad - fromPad - (toTotal - fromTotal)) * kpr;
-            if (kPad < -4) kPad = -4;
-            if (kfi === 0) kPad = fromPad;
-            if (kfi === 16) kPad = toPad;
-            kbFrames.push({ transform: kbTransformFor(kPad) || 'translate3d(0,0,0)', offset: kpr });
-          }
-          try {
-            anim = page.animate(kbFrames, { duration: dur, delay: delay || 0, easing: 'linear', fill: 'both' });
-          } catch (eWa) { cancelKbWaapi(null); return false; }
-          // Phase-preserved retarget (native resize mid-flight):
-          // same curve, same clock, keyframes recomputed against
-          // the new shrink so absolute composer position is
-          // continuous -- no jump when the WebView resizes.
-          if (elapsed > 0) { try { anim.currentTime = elapsed; } catch (eCt) {} }
-          var w = { anim: anim, page: page, shrink: layoutShrink, fromTotal: fromTotal, toTotal: toTotal, dur: dur, delay: delay || 0, toPad: toPad };
-          window.__groveKbWaapi = w;
-          if (old && old.anim && old.anim !== anim) { try { old.anim.onfinish = null; old.anim.cancel(); } catch (eOw) {} }
-          anim.onfinish = function () {
-            if (window.__groveKbWaapi !== w) return;
-            window.__groveKbWaapi = null;
-            try { page.style.transform = kbTransformFor(toPad); } catch (eFin) {}
-            window.__groveKbPadVisual = toPad;
-            try { var roomDone = page.closest && page.closest('.room-view'); if (roomDone) roomDone.classList.remove('kb-moving'); } catch (eRoomDone) {}
-            try { anim.cancel(); } catch (eCan) {}
-          };
-          return true;
-        };
-        // v295 (from the v294 diag log on Lyc's phone, Telegram Android
-        // 13.1.1): NO frame-by-frame keyboard signal exists. Open:
-        // focus t+0, first rAF frame t+140, TG stable shrink t+386,
-        // native WebView resize (735->480, one step) t+475. Close via
-        // back gesture: TG stable full-height t+962, native expand
-        // t+1076, focusout t+1079 -- i.e. focusout arrives AFTER the
-        // keyboard is already gone. The old code then compensated the
-        // expand with pad=255 and animated down for 236ms, which is
-        // exactly the composer hanging mid-screen then falling.
-        // Fix: when the native viewport expands back (shrink -> 0)
-        // while tot>0, snap tot=0 in the SAME frame so the composer
-        // rides the viewport bottom instantly; suppress the focused
-        // restart for 700ms because focusout lags the expand by ~3ms
-        // and the input still looks focused in the resize frame.
-        var prevShrink = window.__groveKbPrevShrink || 0;
-        window.__groveKbPrevShrink = layoutShrink;
-        if (prevShrink > 24 && layoutShrink < 24 && curTotal > 0 && !(window.__groveKbAnim && window.__groveKbAnim.to === 0)) {
-          // v310 state machine: fall starts only on real viewport
-          // expand (keyboard actually leaving), never on tgStable/blur.
-          window.__groveKbExpandFall = true;
-          window.__groveKbClosedAt = nowKbAnim;
-          window.__groveKbBlurAt = nowKbAnim;
-          window.__groveKbHold = false;
-          window.__groveKbState = 'closing';
-        }
-        var kbJustClosed = !!(window.__groveKbClosedAt && nowKbAnim - window.__groveKbClosedAt < 700);
-        var reduceMotion = false;
-        try { reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (eRm) {}
-        // v314: sample the in-flight logical curve before every retarget.
-        // curTotal is only refreshed on viewport/focus events, so reversing
-        // or correcting mid-flight used to restart WAAPI from a stale
-        // position and visibly detach/jump. Sampling keeps position
-        // continuous; reversing also scales duration by remaining distance
-        // so the composer does not suddenly slow down or race away.
-        var kbBezierY = function (pr) {
-          if (pr <= 0) return 0;
-          if (pr >= 1) return 1;
-          var lo = 0, hi = 1, tt = pr;
-          for (var bi = 0; bi < 14; bi++) { tt = (lo + hi) / 2; var bx = 3 * (1 - tt) * (1 - tt) * tt * 0.2 + tt * tt * tt; if (bx < pr) lo = tt; else hi = tt; }
-          return 3 * (1 - tt) * tt * tt + tt * tt * tt;
-        };
-        // v316 curve: Android IME bezier softened with smootherstep.
-        // Same arrival time, but lower peak velocity, gentler first
-        // frames (composer no longer races ahead of the keyboard)
-        // and a softer landing. s0 is the normalized initial slope
-        // carried over from the previous animation: on a reversal it
-        // is negative, so the composer keeps travelling a few px in
-        // its old direction and curves back -- velocity stays
-        // continuous instead of stopping dead and restarting.
-        var kbCurveY = function (pr, s0) {
-          if (pr <= 0) return 0;
-          if (pr >= 1) return 1;
-          var smooth = pr * pr * pr * (pr * (pr * 6 - 15) + 10);
-          var y = 0.55 * kbBezierY(pr) + 0.45 * smooth;
-          if (s0) y += s0 * pr * (1 - pr) * (1 - pr);
-          return y;
-        };
-        var kbCurveVel = function (a, at) {
-          if (!a || !a.dur) return 0;
-          var pr = (at - a.start - a.delay) / a.dur;
-          if (pr <= 0 || pr >= 1) return 0;
-          var e = 0.01;
-          var dy = (kbCurveY(Math.min(1, pr + e), a.s0 || 0) - kbCurveY(Math.max(0, pr - e), a.s0 || 0)) / (Math.min(1, pr + e) - Math.max(0, pr - e));
-          return (a.to - a.from) * dy / a.dur;
-        };
-        var kbAnimPos = function (a, at) {
-          if (!a) return curTotal;
-          return a.from + (a.to - a.from) * kbCurveY((at - a.start - a.delay) / a.dur, a.s0 || 0);
-        };
-        var kbSampleCurrent = function () {
-          if (window.__groveKbAnim) { curTotal = kbAnimPos(window.__groveKbAnim, nowKbAnim); window.__groveKbTotal = curTotal; }
-          return curTotal;
-        };
-        var startKbAnim = function (to, dur, delay) {
-          var prevAnim = window.__groveKbAnim;
-          var fromTotal = kbSampleCurrent();
-          if (prevAnim && Math.abs(prevAnim.to - to) < 2 && nowKbAnim < prevAnim.start + prevAnim.delay + prevAnim.dur) return;
-          if (reduceMotion || Math.abs(to - fromTotal) < 2) { window.__groveKbAnim = null; window.__groveKbTotal = to; curTotal = to; cancelKbWaapi(to <= 0 ? 0 : Math.max(0, kbPadRaw(to))); return; }
-          if (prevAnim && (to - fromTotal) * (prevAnim.to - prevAnim.from) < 0) {
-            dur = Math.max(140, Math.min(dur, Math.round(dur * Math.abs(to - fromTotal) / Math.max(1, Math.abs(prevAnim.to - prevAnim.from)))));
-            delay = 0;
-          }
-          // v306: anchor a fresh open animation to the real focus timestamp.
-          // sync can run a frame or more after focusin; starting the
-          // clock at sync time left the composer behind the IME for
-          // that whole lag. WAAPI gets the elapsed offset instead.
-          var origin = (to > 24 && fromTotal < 2 && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt < 200) ? window.__groveKbFocusAt : nowKbAnim;
-          // v316: carry current velocity into the new animation.
-          var kbS0 = 0;
-          if (prevAnim && Math.abs(to - fromTotal) > 2) {
-            kbS0 = kbCurveVel(prevAnim, nowKbAnim) * dur / (to - fromTotal);
-            if (kbS0 > 1.2) kbS0 = 1.2;
-            if (kbS0 < -1.2) kbS0 = -1.2;
-            if (Math.abs(kbS0) < 0.05) kbS0 = 0;
-          }
-          window.__groveKbAnim = { start: origin, from: fromTotal, to: to, dur: dur, delay: delay || 0, s0: kbS0 }; window.__groveKbState = to > 24 ? 'opening' : 'closing';
-          startKbWaapi(fromTotal, to, dur, delay || 0, nowKbAnim - origin, kbS0);
-        };
-        // v306 ROOT FIX: v304 treated TG viewportStable as "IME
-        // settled" and accelerated the composer (learned duration +
-        // 70ms settle-finish + 70ms close fall). Diag logs show the
-        // stable signal arrives 124-329ms after focus and BEFORE the
-        // native resize -- it is not the end of IME travel, so those
-        // accelerations drove the composer ahead of / away from the
-        // keyboard. One platform-synced animation only: Android sync
-        // IME is 285ms PathInterpolator(.2,0,0,1) (InsetsController
-        // ANIMATION_DURATION_SYNC_IME_MS), anchored to focus time.
-        // Close starts on the earliest signal (stable full-height on
-        // back gesture, blur otherwise) and falls 200ms (unsync IME
-        // duration); with the frozen room the native expand no
-        // longer snaps it (see expand guard above).
-        // v316: 30+285ms with the blended curve -- same arrival as
-        // v314, but movement starts earlier and gentler, peak
-        // velocity ~23% lower, landing softer: glued, not racing.
-        // v320 measured from Lyc's 2026-12-31 video: IME surface starts
-        // ~170ms after focus and finishes ~370ms after focus; the old
-        // 80+340 rose well before the keyboard appeared.
-        var kbOpenDelay = 160;
-        var kbOpenDur = 220;
-        var kbStableShrunk = !!(tgStable > 300 && (window.__groveTgStableFull || 0) - tgStable > 100);
-        var kbEasedNow = function (a) { return kbAnimPos(a, nowKbAnim); };
-        if (window.__groveKbExpandFall) { window.__groveKbExpandFall = false; window.__groveKbHold = false; startKbAnim(0, 0, 0); } // v325: expand = keyboard already gone; snap, never FLIP-fall after it
-        // v323: in resize mode (layoutShrink>24) tgStable-full must NOT
-        // start the fall: surface still ends at shrunken height, fall
-        // would clip/hang. Hold lift; expand triggers the FLIP fall.
-        // In overlay mode surface is full, fall rides keyboard down.
-        if (tgStable > 300 && (window.__groveTgStableFull || 0) - tgStable > 100) window.__groveKbStableWasShrunk = true;
-        if (curTotal > 24 && tgStable > 300 && (window.__groveTgStableFull || 0) > 300 && tgStable >= (window.__groveTgStableFull || 0) - 2 && (prevShrink > 24 || window.__groveKbStableWasShrunk) && !(window.__groveKbAnim && window.__groveKbAnim.to === 0) && (chatFocused || wasKbFocused) && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 500)) {
-          window.__groveKbStableWasShrunk = false;
-          if (window.__groveKbAnim) { curTotal = kbEasedNow(window.__groveKbAnim); window.__groveKbTotal = curTotal; }
-          window.__groveKbClosedAt = nowKbAnim;
-          window.__groveKbBlurAt = nowKbAnim;
-          window.__groveKbHold = false;
-          // v325 (Kimi K3): TG stable-full is the earliest reliable
-          // close signal, ~100ms BEFORE native expand. Snap lift to 0
-          // now: composer parks at frozen-room bottom, hidden behind
-          // the retreating keyboard / clipped viewport, and expand
-          // reveals it already at the bottom. Animating down here
-          // (or holding for expand) is the hang-then-drop Lyc sees.
-          startKbAnim(0, 0, 0);
-        }
-        // v323 (Lycoris): open target is always the settled cached height
-        // unless measured kb is already near it. A sync mid-resize with
-        // kb=30..100 used to target that partial height and leave the
-        // composer under the keyboard.
-        var kbOpenTarget = (kb > 24 && kb >= estKb - 24) ? kb : estKb;
-        if (chatFocused && !wasKbFocused && !kbJustClosed && !window.__groveKbAnim) startKbAnim(kbOpenTarget, kbOpenDur, kbOpenDelay);
-        else if (!chatFocused && wasKbFocused && !(window.__groveKbAnim && window.__groveKbAnim.to === 0)) {
-          window.__groveKbBlurAt = nowKbAnim;
-          // Blur while the WebView is still natively shrunk: a pad
-          // fall animation is invisible (pad is already 0, composer
-          // sits at the shrunken room bottom) and only causes the
-          // hang-then-fall after expand. Hold tot until the native
-          // expand snaps it to 0 above. Overlay keyboards (no shrink)
-          // keep the visible 250ms fall.
-          // v312 (video frames): holding on blur left the composer
-          // suspended until the late native expand, then it snapped
-          // down after the keyboard was already gone. With the frozen
-          // room the fall is visible, so start it on blur itself and
-          // ride the IME down; the later expand must not restart it.
-          if (layoutShrink > 24) {
-            // v325 resize mode: snap lift to 0 on blur (see tgStable
-            // close above). Holding for the late expand left the
-            // composer hanging mid-screen after the keyboard left.
-            window.__groveKbHold = false;
-            window.__groveKbClosedAt = nowKbAnim;
-            startKbAnim(0, 0, 0);
-          } else {
-            window.__groveKbHold = false;
-            startKbAnim(0, 200, 0);
-          }
-        }
-        else if (chatFocused && !window.__groveKbAnim && curTotal === 0 && !kbJustClosed && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt < 1500) startKbAnim(estKb, kbOpenDur, kbOpenDelay);
-        if (window.__groveKbAnim) {
-          var a = window.__groveKbAnim;
-          curTotal = kbAnimPos(a, nowKbAnim);
-          if (nowKbAnim >= a.start + a.delay + a.dur) window.__groveKbAnim = null;
-          window.__groveKbTotal = curTotal;
-          // v323 (Lycoris): if real shrink outgrows the animation target
-          // mid-flight, retarget immediately instead of settling short
-          // under the keyboard and waiting for self-heal.
-          if (chatFocused && a.to > 24 && layoutShrink > a.to + 24) startKbAnim(layoutShrink, 160, 0);
-        } else if (chatFocused && (!kbJustClosed || layoutShrink > curTotal + 24) && kb > 24 && Math.abs((layoutShrink > 24 ? layoutShrink : kb) - curTotal) > 2 && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 400 || (layoutShrink > 24 ? layoutShrink : kb) > curTotal + 24)) {
-          // v322 self-heal: a focused input with a measured shrink
-          // larger than the current lift means the composer is
-          // overlapped by the keyboard right now (missed focus edge,
-          // stale focus timestamp, or a corrupted estimate). Correct
-          // immediately instead of waiting for a focus-age gate that
-          // may never pass on a re-open.
-          startKbAnim(layoutShrink > 24 ? layoutShrink : kb, (layoutShrink > 24 ? layoutShrink : kb) > curTotal + 24 ? 160 : 200, 0);
-          curTotal = window.__groveKbTotal || curTotal;
-        } else if (!chatFocused && curTotal !== 0 && !window.__groveKbAnim && !window.__groveKbHold) {
-          curTotal = 0; window.__groveKbTotal = 0;
-        }
-        // v299: native WebView resize landed mid-animation (shrink
-        // jumped while WAAPI is running). Retarget phase-preserved
-        // against the new shrink so the composer's absolute
-        // position follows the same curve with no jump; the old
-        // code let applyKbFrame snap pad to ~0 in that frame,
-        // which was the visible detachment on early resizes
-        // (v298 log: resize at +158ms, composer jumped ~80px).
-        if (!kbPadFrozen && chatViewEarly && window.__groveKbWaapi && Math.abs(layoutShrink - window.__groveKbWaapi.shrink) > 24) {
-          var wa = window.__groveKbAnim;
-          if (wa && nowKbAnim - wa.start < wa.delay + wa.dur) {
-            startKbWaapi(wa.from, wa.to, wa.dur, wa.delay, nowKbAnim - wa.start, wa.s0 || 0);
-          } else {
-            cancelKbWaapi(curTotal <= 0 ? 0 : Math.max(0, kbPadRaw(curTotal)));
-          }
-        }
-        var targetKb = Math.round(curTotal);
-        var targetKbPad = Math.max(0, kbPadRaw(curTotal));
-        if (curTotal === 0) targetKbPad = 0;
-        var targetVvh = baseline ? Math.max(240, Math.round(baseline - curTotal)) : prevVvh;
-        var chatView0 = document.querySelector('.room-view.room-chat-open.open');
-        var applyKbFrame = function (kbNow, vvhNow, kbPadNow) {
-          // v298: compositor-only. One transform write on the chat
-          // page; no root CSS vars (whole-tree style recalc), no
-          // padding (room relayout), no scrollTop pinning (forced
-          // layout) while the keyboard moves. Messages and composer
-          // translate together exactly like Telegram.
-          window.__groveKbPadCur = kbPadNow || 0;
-          var page0 = chatView0 ? chatView0.querySelector('.room-chat-page') : null;
-          // v299: while WAAPI drives the transform on the
-          // compositor, JS must not write inline transform (sparse
-          // main-thread frames would reintroduce the jumps). Only
-          // write when no WAAPI is running, or the page element
-          // was re-rendered under a running animation.
-          if (window.__groveKbWaapi && window.__groveKbWaapi.page !== page0) {
-            var la2 = window.__groveKbAnim;
-            if (page0 && la2 && nowKbAnim < la2.start + la2.delay + la2.dur) {
-              startKbWaapi(la2.from, la2.to, la2.dur, la2.delay, nowKbAnim - la2.start, la2.s0 || 0);
-            } else cancelKbWaapi(null);
-          }
-          if (page0 && !window.__groveKbWaapi) {
-            page0.style.transform = kbPadNow > 0.05 ? 'translate3d(0,' + (-kbPadNow).toFixed(2) + 'px,0)' : '';
-            window.__groveKbPadVisual = kbPadNow || 0;
-          }
-          if (chatView0 && kbNow === 0) {
-            var cl0 = document.getElementById('roomChatList');
-            var inp0 = document.getElementById('roomChatInput');
-            if (cl0 && !(inp0 && document.activeElement === inp0) && window.__groveKbPinChat) {
-              cl0.scrollTop = cl0.scrollHeight;
-            }
-            if (!(inp0 && document.activeElement === inp0)) window.__groveKbPinChat = undefined;
-          } else if (chatView0 && window.__groveKbPinChat === undefined) {
-            var cl1 = document.getElementById('roomChatList');
-            if (cl1) window.__groveKbPinChat = cl1.scrollHeight - cl1.scrollTop - cl1.clientHeight < 140;
-          }
-        };
-        window.__groveKbGoal = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
-        window.__groveKbCur = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
-        if (chatView0) { chatView0.classList.remove('kb-anim'); chatView0.classList.toggle('kb-open', targetKbPad > 0); chatView0.classList.toggle('kb-moving', !!window.__groveKbAnim); }
-        applyKbFrame(targetKb, targetVvh, targetKbPad);
-        // v322: keep the watchdog alive while the input is focused
-        // and a keyboard is measured/expected, even if curTotal
-        // wrongly sits at 0 -- otherwise no sync ever runs to lift
-        // the composer out from behind the keyboard.
-        if (window.__groveKbHold && !chatFocused && layoutShrink < 24 && curTotal > 0 && !window.__groveKbAnim && window.__groveKbBlurAt && nowKbAnim - window.__groveKbBlurAt > 1500) { window.__groveKbHold = false; startKbAnim(0, 0, 0); }
-        if ((curTotal > 0 || window.__groveKbAnim || window.__groveKbHold || (chatFocused && (kb > 24 || (window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt < 2000)))) && chatView0) {
-          if (!window.__groveKbWatch) window.__groveKbWatch = setInterval(function () { syncVisualViewportVars(); }, 60);
-        } else if (window.__groveKbWatch) { clearInterval(window.__groveKbWatch); window.__groveKbWatch = null; }
-        if (window.__groveKbAnim && !window.__groveKbAnimTimer) { var kbAnimEnd = window.__groveKbAnim.start + window.__groveKbAnim.delay + window.__groveKbAnim.dur - nowKbAnim; window.__groveKbAnimTimer = setTimeout(function () { window.__groveKbAnimTimer = null; syncVisualViewportVars(); }, Math.max(30, kbAnimEnd + 20)); }
-      } catch (eKb) {}
       if (window.scrollX) window.scrollTo(0, window.scrollY || 0);
       if (document.documentElement.scrollLeft) document.documentElement.scrollLeft = 0;
       if (document.body && document.body.scrollLeft) document.body.scrollLeft = 0;
@@ -14400,10 +13941,6 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   setTimeout(handleTgViewportOrFullscreen, 220);
   setTimeout(reanchorFixedChrome, 600);
   window.addEventListener('resize', function () { reanchorFixedChrome(); }, { passive: true });
-  function groveKbFrameSync(until) { if (window.__groveKbRaf) cancelAnimationFrame(window.__groveKbRaf); var step = function () { syncVisualViewportVars(); if (Date.now() < until) window.__groveKbRaf = requestAnimationFrame(step); }; window.__groveKbRaf = requestAnimationFrame(step); }
-  try { if (navigator.virtualKeyboard && /Android/i.test(navigator.userAgent || '')) { /* v291: do NOT set overlaysContent=true -- in Telegram WebView it disables native viewport resize while geometrychange may never fire, detaching the composer. Listener only. */ navigator.virtualKeyboard.addEventListener('geometrychange', function (e) { try { window.__groveVkH = (e.target && e.target.boundingRect && e.target.boundingRect.height) || 0; } catch (eVk) { window.__groveVkH = 0; } syncVisualViewportVars(); }); } } catch (eVkBoot) {}
-  document.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'roomChatInput') { try { var clF=document.getElementById('roomChatList'); if(clF) window.__groveKbPinChat = clF.scrollHeight-clF.scrollTop-clF.clientHeight < 140; } catch(eF){} window.__groveKbFocusAt = Date.now(); window.__groveKbMeasured = false; window.__groveKbClosedAt = 0; syncVisualViewportVars(); setTimeout(syncVisualViewportVars, 420); setTimeout(syncVisualViewportVars, 700); } }, true);
-  document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'roomChatInput') { syncVisualViewportVars(); setTimeout(syncVisualViewportVars, 60); setTimeout(syncVisualViewportVars, 220); setTimeout(syncVisualViewportVars, 350); setTimeout(function () { syncVisualViewportVars(); try { var cl = document.getElementById('roomChatList'); if (cl && window.__groveKbPinChat === true) cl.scrollTop = cl.scrollHeight; window.__groveKbPinChat = undefined; } catch (ePin) {} }, 800); } }, true);
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', function () { syncVisualViewportVars(); }, { passive: true });
     window.visualViewport.addEventListener('scroll', function () { reanchorFixedChrome(); }, { passive: true });
@@ -30135,7 +29672,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     progressRaf: 0, progressPos: null, progressQueueId: 0, progressLastFrame: 0, scrubRatio: null, scrubFrame: 0,
     scrubPointerId: null, scrubRect: null, scrubOffset: 0, scrubQueueId: 0, pendingSeek: null, deferredRoomData: null, scrubReturn: false,
     preloadQueueId: 0, preloadUrl: '', preloadAudio: null, needsResume: false,
-    chatReply: null, chatReplyRenderedSig: '', pendingChat: [], replaceQueueId: 0, appliedStateAt: 0, pollInFlight: false, clockRtt: 0, chatBaseSig: '', chatKeyboardOpen: false, chatFocusIntentUntil: 0,
+    chatReply: null, chatReplyRenderedSig: '', pendingChat: [], replaceQueueId: 0, appliedStateAt: 0, pollInFlight: false, clockRtt: 0, chatBaseSig: '', kbdOpen: false, kbdLang: '', kbdMode: 'letters', kbdShift: 0, kbdEmojiCat: 0,
     listenCountedQueueId: 0, tabsSig: '', tintKey: '', tintCols: null, loadedSongId: 0, sessionSeq: 0,
     optimistic: false, enterSeq: 0, myRoomsCache: null, myRoomMeta: {}
   };
@@ -30543,7 +30080,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (roomState.resumeTimer) { clearTimeout(roomState.resumeTimer); roomState.resumeTimer = 0; }
     if (roomState.searchTimer) { clearTimeout(roomState.searchTimer); roomState.searchTimer = 0; }
     if (roomState.progressRaf) { try { cancelAnimationFrame(roomState.progressRaf); } catch (eRaf) {} roomState.progressRaf = 0; }
-    cancelRoomFade(); roomState.pendingToggle = null; roomState.intentionalPauseUntil = 0; roomState.endedSentFor = 0; roomState.pollInFlight = false; roomState.chatKeyboardOpen = false; roomState.reactionCursor = 0;
+    cancelRoomFade(); roomState.pendingToggle = null; roomState.intentionalPauseUntil = 0; roomState.endedSentFor = 0; roomState.pollInFlight = false; roomState.kbdOpen = false; roomState.reactionCursor = 0;
     try { audio.volume = 1; } catch (e0) {}
     try { if (roomState.roomId) safeStore.set('gm_room_token_' + roomState.roomId, ''); } catch (eTok) {}
     roomState.active = false;
@@ -31452,10 +30989,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           escapeHtmlLocal(roomState.chatReply.text) + '</span>' +
           '<button type="button" class="room-chat-reply-cancel" id="roomChatReplyCancel" aria-label="' + escapeHtmlLocal(t('roomCancelReply')) + '">\u00d7</button></div>';
       }
-      html += '<div class="room-chat-row"><input class="room-chat-input" id="roomChatInput" maxlength="500" placeholder="' +
+      html += '<div class="room-chat-row"><input class="room-chat-input" id="roomChatInput" maxlength="500" readonly inputmode="none" autocomplete="off" placeholder="' +
         escapeHtmlLocal(t('roomChatPh')) + '" value="' + escapeHtmlLocal(roomState.chatDraft || '') + '">' +
         '<button type="button" class="room-chat-send" id="roomChatSend" aria-label="' + escapeHtmlLocal(t('roomChatSend')) + '"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3.4 20.4 21.8 12 3.4 3.6l-.01 6.53L14 12 3.39 13.87z"/></svg></button></div>';
-      html += '</div></div>';
+      html += '</div>' + roomKbdHtml() + '</div>';
     } else {
       // People + settings
       html += '<div class="room-page">';
@@ -31527,10 +31064,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         else chatList.scrollTop = prevChatScroll;
       }
       roomState.chatJustOpened = false;
-      if (chatWasFocused && (roomState.chatKeyboardOpen || Date.now() < (roomState.chatFocusIntentUntil || 0))) {
+      if (chatWasFocused && roomState.kbdOpen) {
         var ci = roomEl('roomChatInput');
-        if (ci) { ci.focus({ preventScroll: true }); ci.setSelectionRange(ci.value.length, ci.value.length); }
+        if (ci) { ci.focus({ preventScroll: true }); try { ci.setSelectionRange(ci.value.length, ci.value.length); } catch (eCaret) {} }
       }
+      var rvKbd = roomEl('roomView');
+      if (rvKbd) rvKbd.classList.toggle('kbd-open', !!roomState.kbdOpen && page === 'chat');
     }
     roomState.chatReplyRenderedSig = roomState.chatReply ? [roomState.chatReply.id, roomState.chatReply.name, roomState.chatReply.text].join('\u0001') : '';
     if (page === 'player') roomApplyCoverTint(current, cover);
@@ -32064,6 +31603,224 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     }, { root: resultsEl, rootMargin: '320px 0px' });
     roomPickObserver.observe(sentinel);
   }
+  /* v328 custom in-app keyboard: four languages (fa/en/ru/ar),
+     numbers/symbols (two pages), emoji (categories + recents),
+     shift/caps-lock, long-press alternates, backspace repeat,
+     space-swipe cursor move, paste, hide. No native IME: the chat
+     input is readonly, this keyboard edits it at the caret. */
+  var ROOM_KBD_LANGS = ['fa', 'en', 'ru', 'ar'];
+  var ROOM_KBD_LAYOUTS = {
+    en: { name: 'English', rows: ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'] },
+    fa: { name: 'فارسی', rows: ['ضصثقفغعهخحجچ', 'شسیبلاتنمکگ', 'ظطزرذدپو'] },
+    ar: { name: 'العربية', rows: ['ضصثقفغعهخحجد', 'شسيبلاتنمكط', 'ئءؤرلاىةوزظ'] },
+    ru: { name: 'Русский', rows: ['йцукенгшщзхъ', 'фывапролджэ', 'ячсмитьбюё'] }
+  };
+  var ROOM_KBD_SHIFT = {
+    fa: { 'ض': 'ً', 'ص': 'ٌ', 'ث': 'ٍ', 'ق': 'َ', 'ف': 'ُ', 'غ': 'ِ', 'ع': 'ّ', 'ه': 'ْ', 'خ': ']', 'ح': '[', 'ج': '}', 'چ': '{', 'ش': 'ؤ', 'س': 'ئ', 'ی': 'ي', 'ب': 'إ', 'ل': 'أ', 'ا': 'آ', 'ت': 'ة', 'ن': 'ى', 'م': 'ٓ', 'ک': 'ك', 'گ': 'ژ', 'ظ': 'ٕ', 'ط': 'ٖ', 'ز': 'ٔ', 'ر': 'ٰ', 'ذ': 'ٗ', 'د': '٘', 'پ': 'ٙ', 'و': 'ٚ' },
+    ar: { 'ض': 'ً', 'ص': 'ٌ', 'ث': 'ٍ', 'ق': 'َ', 'ف': 'ُ', 'غ': 'ِ', 'ع': 'ّ', 'ه': 'ْ', 'خ': ']', 'ح': '[', 'ج': '}', 'د': '{', 'ش': 'ؤ', 'س': 'ئ', 'ي': 'ى', 'ب': 'إ', 'ل': 'أ', 'ا': 'آ', 'ت': 'ة', 'ن': 'ٓ', 'م': 'ٕ', 'ك': 'ٖ', 'ط': 'ٔ', 'ئ': 'ٗ', 'ء': '٘', 'ؤ': 'ٙ', 'ر': 'ٚ', 'ى': 'ٛ', 'ة': 'ٜ', 'و': 'ٝ', 'ز': 'ٞ', 'ظ': 'ٟ' }
+  };
+  var ROOM_KBD_ALT = {
+    a: 'àáâäæãåā', e: 'èéêëēėę', i: 'ìíîïīį', o: 'òóôöøõōœ', u: 'ùúûüū', y: 'ÿý', n: 'ñń', c: 'çćč', s: 'ßśšş', z: 'žźż', l: 'ł', d: 'đð', g: 'ğ', r: 'řŕ', t: 'ťţ', k: 'ķ',
+    'ی': 'يىئ', 'ک': 'ك', 'ا': 'آأإ', 'ه': 'ةۀ', 'و': 'ؤ', 'ز': 'ژ', 'ر': 'ڑ', 'د': 'ڈ',
+    'ي': 'ىئ', 'ك': 'ک', 'ا': 'آأإ', 'ه': 'ة', 'و': 'ؤ',
+    'е': 'ё', 'и': 'й', 'у': 'ў'
+  };
+  var ROOM_KBD_DIGITS = { fa: '۱۲۳۴۵۶۷۸۹۰', ar: '١٢٣٤٥٦٧٨٩٠', en: '1234567890', ru: '1234567890' };
+  var ROOM_KBD_SYMBOLS = [
+    ['-', '/', ':', '؛', '(', ')', '«', '»', '&', '@'],
+    ['.', '،', '؟', '!', "'", '"', '_', '#', '%', '*'],
+    ['+', '=', '<', '>', '[', ']', '{', '}', '\\', '|']
+  ];
+  var ROOM_KBD_SYMBOLS2 = [
+    ['~', '\`', '^', '°', '•', '…', '–', '—', '€', '$'],
+    ['£', '¥', '₽', '﷼', '¢', '©', '®', '™', '§', '¶'],
+    ['×', '÷', '±', '≠', '≤', '≥', '∞', '√', 'π', 'µ']
+  ];
+  var ROOM_KBD_EMOJI_CATS = [
+    { icon: '😀', items: '😀😁😂🤣😊😍😘😎🤩🥳😏😌😴🤔🤨😐🙄😬🤐🤫🤭🫠🙃😉😋😜🤪😝🤑🤗🤠😇🥰😚☺️🙂🤤😪😷🤒🤕🥴😵🤯🥺😢😭😱😳🥵🥶😡🤬👿💀💩🤡👻👽🤖🎃' },
+    { icon: '👍', items: '👍👎👌✌️🤞🤟🤘👏🙌🙏💪👊✊🤛🤜👋🤚🖐️✋🖖👈👉👆👇☝️✍️💅🤳🦾🦿🦵🦶👂👃🧠👀👁️👅👄💋🫦' },
+    { icon: '❤️', items: '❤️🧡💛💚💙💜🖤🤍🤎💔❣️💕💞💓💗💖💘💝💟☮️✝️☪️🕉️☸️✡️🔯🕎☯️☦️🛐⛎♈♉♊♋♌♍♎♏♐♑♒♓🆔⚛️🉑☢️☣️📴📳' },
+    { icon: '🎵', items: '🎵🎶🎤🎧🎸🎹🎺🎻🥁🎷🪕🎼🎬🎭🎨🎪🎟️🎫🏆🥇🥈🥉🏅🎖️🏵️🎗️🎮🕹️🎲♟️🎯🎳🎸🎻🎺🎷🥁🎤🎧📻📺📷📸📹🎥📽️🎞️📞☎️📟📠' },
+    { icon: '🌙', items: '🌙⭐🌟💫✨⚡☄️💥🔥🌈☀️🌤️⛅🌥️☁️🌦️🌧️⛈️🌩️🌨️❄️☃️⛄🌬️💨💧💦☔☂️🌊🌫️🌪️🌍🌎🌏🗺️🧭🏔️⛰️🌋🗻🏕️🏖️🏜️🏝️🏞️' },
+    { icon: '🍕', items: '🍕🍔🍟🌭🍿🧂🥓🥚🍳🧇🥞🧈🍞🥐🥖🥨🧀🥗🥙🥪🌮🌯🥫🍝🍜🍲🍛🍣🍱🥟🍤🍙🍚🍘🍥🥠🥮🍢🍡🍧🍨🍦🥧🧁🍰🎂🍮🍭🍬🍫🍩🍪🌰🥜🍯🥛🍼☕🍵🧃🥤🍶🍺🍻🥂🍷🥃🍸🍹🧉🍾' }
+  ];
+  function roomKbdLang() {
+    if (ROOM_KBD_LANGS.indexOf(roomState.kbdLang) >= 0) return roomState.kbdLang;
+    var saved = '';
+    try { saved = localStorage.getItem('groveKbdLang') || ''; } catch (eKbdLang) {}
+    roomState.kbdLang = ROOM_KBD_LANGS.indexOf(saved) >= 0 ? saved
+      : (ROOM_KBD_LANGS.indexOf(currentLang) >= 0 ? currentLang : 'fa');
+    return roomState.kbdLang;
+  }
+  function roomKbdKeyHtml(label, attrs, cls) {
+    return '<button type="button" class="room-kbd-key' + (cls ? ' ' + cls : '') + '" ' + attrs + '>' +
+      escapeHtmlLocal(label) + '</button>';
+  }
+  function roomKbdHtml() {
+    var lang = roomKbdLang();
+    var mode = roomState.kbdMode || 'letters';
+    var html = '<div class="room-kbd' + (roomState.kbdOpen ? ' open' : '') + '" id="roomKbd" dir="ltr">';
+    if (mode === 'emoji') {
+      var recents = [];
+      try { recents = JSON.parse(localStorage.getItem('groveKbdEmojiRecent') || '[]') || []; } catch (eRec) { recents = []; }
+      var cats = (recents.length ? [{ icon: '🕘', items: recents.join('') }] : []).concat(ROOM_KBD_EMOJI_CATS);
+      var cat = Math.min(roomState.kbdEmojiCat || 0, cats.length - 1);
+      html += '<div class="room-kbd-cats">' + cats.map(function (c, i) {
+        return '<button type="button" class="room-kbd-cat' + (i === cat ? ' active' : '') +
+          '" data-kbd-act="emoji-cat" data-kbd-cat="' + i + '">' + c.icon + '</button>';
+      }).join('') + '</div>';
+      html += '<div class="room-kbd-emoji-grid">' +
+        Array.from(cats[cat].items).filter(function (ch) { return ch !== '️'; }).map(function (ch) {
+          return roomKbdKeyHtml(ch, 'data-kbd-key="' + escapeHtmlLocal(ch) + '" data-kbd-emoji="1"', 'emoji-key');
+        }).join('') + '</div>';
+    } else if (mode === 'numbers' || mode === 'symbols') {
+      var digitRow = Array.from(ROOM_KBD_DIGITS[lang] || ROOM_KBD_DIGITS.en);
+      html += '<div class="room-kbd-row">' + digitRow.map(function (ch) {
+        return roomKbdKeyHtml(ch, 'data-kbd-key="' + escapeHtmlLocal(ch) + '"');
+      }).join('') + '</div>';
+      (mode === 'numbers' ? ROOM_KBD_SYMBOLS : ROOM_KBD_SYMBOLS2).forEach(function (row) {
+        html += '<div class="room-kbd-row">' + row.map(function (ch) {
+          return roomKbdKeyHtml(ch, 'data-kbd-key="' + escapeHtmlLocal(ch) + '"');
+        }).join('') + '</div>';
+      });
+      html += '<div class="room-kbd-row">' +
+        roomKbdKeyHtml(mode === 'numbers' ? '#+=' : '123', 'data-kbd-act="symbols"', 'fn') +
+        roomKbdKeyHtml('⌫', 'data-kbd-act="backspace"', 'fn') + '</div>';
+    } else {
+      var layout = ROOM_KBD_LAYOUTS[lang];
+      var shift = roomState.kbdShift || 0;
+      layout.rows.forEach(function (row, ri) {
+        html += '<div class="room-kbd-row">';
+        if (ri === 2) html += roomKbdKeyHtml(shift === 2 ? '⇪' : '⇧', 'data-kbd-act="shift"', 'fn' + (shift ? ' active' : ''));
+        Array.from(row).forEach(function (ch) {
+          var out = ch;
+          if (shift) {
+            if (ROOM_KBD_SHIFT[lang] && ROOM_KBD_SHIFT[lang][ch]) out = ROOM_KBD_SHIFT[lang][ch];
+            else out = ch.toUpperCase();
+          }
+          html += roomKbdKeyHtml(out, 'data-kbd-key="' + escapeHtmlLocal(out) + '" data-kbd-base="' + escapeHtmlLocal(ch) + '"');
+        });
+        if (ri === 2) html += roomKbdKeyHtml('⌫', 'data-kbd-act="backspace"', 'fn');
+        html += '</div>';
+      });
+    }
+    var langLabel = { fa: 'فا', en: 'EN', ru: 'RU', ar: 'عر' }[lang];
+    html += '<div class="room-kbd-row">' +
+      roomKbdKeyHtml(mode === 'letters' ? '123' : 'ABC', 'data-kbd-act="numbers"', 'fn') +
+      roomKbdKeyHtml(mode === 'emoji' ? 'ABC' : '😀', 'data-kbd-act="emoji"', 'fn') +
+      roomKbdKeyHtml('🌐 ' + langLabel, 'data-kbd-act="lang"', 'fn') +
+      roomKbdKeyHtml(ROOM_KBD_LAYOUTS[lang].name, 'data-kbd-act="space"', 'space') +
+      roomKbdKeyHtml('.', 'data-kbd-key="."', 'fn') +
+      roomKbdKeyHtml('📋', 'data-kbd-act="paste"', 'fn') +
+      roomKbdKeyHtml('⌄', 'data-kbd-act="hide"', 'fn') +
+      '</div></div>';
+    return html;
+  }
+  function roomKbdRefresh() {
+    var old = roomEl('roomKbd');
+    if (!old) return;
+    var holder = document.createElement('div');
+    holder.innerHTML = roomKbdHtml();
+    old.replaceWith(holder.firstChild);
+    var rv = roomEl('roomView');
+    if (rv) rv.classList.toggle('kbd-open', !!roomState.kbdOpen);
+  }
+  function roomKbdSetOpen(open) {
+    roomState.kbdOpen = !!open;
+    var kbd = roomEl('roomKbd');
+    if (kbd) kbd.classList.toggle('open', roomState.kbdOpen);
+    var rv = roomEl('roomView');
+    if (rv) rv.classList.toggle('kbd-open', roomState.kbdOpen);
+    if (roomState.kbdOpen) {
+      var ci = roomEl('roomChatInput');
+      if (ci && document.activeElement !== ci) ci.focus({ preventScroll: true });
+      var list = roomEl('roomChatList');
+      if (list && list.scrollHeight - list.scrollTop - list.clientHeight < 220) {
+        requestAnimationFrame(function () { list.scrollTop = list.scrollHeight; });
+      }
+    }
+  }
+  function roomKbdInsert(text) {
+    var input = roomEl('roomChatInput');
+    if (!input || !text) return;
+    var start = input.selectionStart == null ? input.value.length : input.selectionStart;
+    var end = input.selectionEnd == null ? start : input.selectionEnd;
+    var room = 500 - (input.value.length - (end - start));
+    if (room <= 0) return;
+    var ins = Array.from(String(text)).slice(0, room).join('');
+    input.value = input.value.slice(0, start) + ins + input.value.slice(end);
+    var caret = start + ins.length;
+    try { input.setSelectionRange(caret, caret); } catch (eCaret2) {}
+    roomState.chatDraft = input.value;
+    if (roomState.kbdShift === 1) { roomState.kbdShift = 0; roomKbdRefresh(); }
+  }
+  function roomKbdBackspace() {
+    var input = roomEl('roomChatInput');
+    if (!input) return;
+    var start = input.selectionStart == null ? input.value.length : input.selectionStart;
+    var end = input.selectionEnd == null ? start : input.selectionEnd;
+    if (start === end) {
+      if (start <= 0) return;
+      var before = input.value.slice(0, start);
+      var cut = 1;
+      try {
+        if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+          var segs = Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(before));
+          if (segs.length) cut = segs[segs.length - 1].segment.length;
+        } else cut = Array.from(before).pop().length;
+      } catch (eSeg) { cut = 1; }
+      start -= cut;
+    }
+    input.value = input.value.slice(0, start) + input.value.slice(end);
+    try { input.setSelectionRange(start, start); } catch (eCaret3) {}
+    roomState.chatDraft = input.value;
+  }
+  function roomKbdMoveCaret(delta) {
+    var input = roomEl('roomChatInput');
+    if (!input) return;
+    var pos = input.selectionStart == null ? input.value.length : input.selectionStart;
+    pos = Math.max(0, Math.min(input.value.length, pos + delta));
+    try { input.setSelectionRange(pos, pos); } catch (eCaret4) {}
+  }
+  function roomKbdAction(act, el) {
+    if (act === 'backspace') roomKbdBackspace();
+    else if (act === 'space') roomKbdInsert(' ');
+    else if (act === 'shift') {
+      var now = Date.now();
+      if (roomState.kbdShift === 1 && now - (roomState.kbdShiftAt || 0) < 400) roomState.kbdShift = 2;
+      else roomState.kbdShift = roomState.kbdShift ? 0 : 1;
+      roomState.kbdShiftAt = now;
+      roomKbdRefresh();
+    } else if (act === 'lang') {
+      var idx = ROOM_KBD_LANGS.indexOf(roomKbdLang());
+      roomState.kbdLang = ROOM_KBD_LANGS[(idx + 1) % ROOM_KBD_LANGS.length];
+      roomState.kbdShift = 0;
+      try { localStorage.setItem('groveKbdLang', roomState.kbdLang); } catch (eLangSave) {}
+      roomKbdRefresh();
+    } else if (act === 'numbers') {
+      roomState.kbdMode = roomState.kbdMode === 'letters' ? 'numbers' : 'letters';
+      roomKbdRefresh();
+    } else if (act === 'symbols') {
+      roomState.kbdMode = roomState.kbdMode === 'numbers' ? 'symbols' : 'numbers';
+      roomKbdRefresh();
+    } else if (act === 'emoji') {
+      roomState.kbdMode = roomState.kbdMode === 'emoji' ? 'letters' : 'emoji';
+      roomKbdRefresh();
+    } else if (act === 'emoji-cat') {
+      roomState.kbdEmojiCat = Number(el && el.getAttribute('data-kbd-cat')) || 0;
+      roomKbdRefresh();
+    } else if (act === 'hide') {
+      roomKbdSetOpen(false);
+      var ci = roomEl('roomChatInput');
+      if (ci) ci.blur();
+    } else if (act === 'paste') {
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        navigator.clipboard.readText().then(function (txt) {
+          if (txt) roomKbdInsert(String(txt).replace(/\s+/g, ' '));
+        }).catch(function () { showToast(t('actionFailed'), '⚠️'); });
+      }
+    }
+  }
   function roomSendChat() {
     var input = roomEl('roomChatInput');
     var text = input ? input.value.trim() : '';
@@ -32084,7 +31841,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       roomState.renderSig = '';
       renderRoom();
       var ci = roomEl('roomChatInput');
-      if (ci && document.activeElement !== ci && (roomState.chatKeyboardOpen || Date.now() < (roomState.chatFocusIntentUntil || 0))) ci.focus({ preventScroll: true });
+      if (ci && document.activeElement !== ci && roomState.kbdOpen) ci.focus({ preventScroll: true });
     }
     roomApi('chat', { roomId: roomState.roomId, text: text, replyToId: reply ? reply.id : 0 }).then(function (data) {
       if (data && data.ok && data.room) {
@@ -32223,6 +31980,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         if (roomState.page === 'chat') { renderRoom(); return; }
       }
       if (roomState.page !== target) {
+        if (target !== 'chat') roomState.kbdOpen = false;
         roomState.page = target;
         roomState.renderSig = '';
         var rv = roomEl('roomView');
@@ -32232,41 +31990,114 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
     var body = roomEl('roomBody');
     if (body) body.addEventListener('input', function (e) {
-      if (e.target && e.target.id === 'roomChatInput') {
-        roomState.chatDraft = e.target.value;
-        roomState.chatKeyboardOpen = true;
-        roomState.chatFocusIntentUntil = Date.now() + 4000;
-      }
+      if (e.target && e.target.id === 'roomChatInput') roomState.chatDraft = e.target.value;
     });
+    // v328 custom keyboard: tap composer opens it, tap messages closes
+    // it, keys edit at the caret on pointerdown (focus never leaves
+    // the readonly input, no native IME ever appears).
     if (body) body.addEventListener('pointerdown', function (e) {
-      if (e.target && e.target.id === 'roomChatInput') {
-        roomState.chatFocusIntentUntil = Date.now() + 4000;
+      if (e.target && e.target.id === 'roomChatInput') { roomKbdSetOpen(true); return; }
+      var altBtn = e.target.closest && e.target.closest('[data-kbd-alt]');
+      if (altBtn) {
+        e.preventDefault();
+        roomKbdInsert(altBtn.getAttribute('data-kbd-alt'));
+        var altPop = altBtn.closest('.room-kbd-alt');
+        if (altPop) altPop.remove();
+        return;
       }
-    }, true);
-    if (body) body.addEventListener('focusout', function (e) {
-      if (e.target && e.target.id === 'roomChatInput') {
-        roomState.chatKeyboardOpen = false;
-        roomState.chatFocusIntentUntil = 0;
-      }
-    });
-    // Android can dismiss the keyboard while the input stays focused.
-    // When the visual viewport grows back, blur it so a later render
-    // cannot resurrect the keyboard for this user.
-    if (window.visualViewport) {
-      var lastVvHeight = window.visualViewport.height || 0;
-      window.visualViewport.addEventListener('resize', function () {
-        var h = window.visualViewport.height || 0;
-        var ci = roomEl('roomChatInput');
-        if (ci && document.activeElement === ci && h > lastVvHeight + 80) {
-          roomState.chatKeyboardOpen = false;
-          roomState.chatFocusIntentUntil = 0;
-          ci.blur();
-        } else if (ci && document.activeElement === ci && h < lastVvHeight - 80) {
-          roomState.chatKeyboardOpen = true;
+      var keyBtn = e.target.closest && e.target.closest('[data-kbd-key],[data-kbd-act]');
+      if (keyBtn) {
+        e.preventDefault();
+        try { haptic('light'); } catch (eHap) {}
+        var act = keyBtn.getAttribute('data-kbd-act');
+        var key = keyBtn.getAttribute('data-kbd-key');
+        if (act === 'backspace') {
+          roomKbdBackspace();
+          var repeatDelay = setTimeout(function () {
+            var repeat = setInterval(roomKbdBackspace, 55);
+            var stopRepeat = function () {
+              clearInterval(repeat);
+              window.removeEventListener('pointerup', stopRepeat);
+              window.removeEventListener('pointercancel', stopRepeat);
+            };
+            window.addEventListener('pointerup', stopRepeat);
+            window.addEventListener('pointercancel', stopRepeat);
+          }, 380);
+          var cancelDelay = function () {
+            clearTimeout(repeatDelay);
+            window.removeEventListener('pointerup', cancelDelay);
+            window.removeEventListener('pointercancel', cancelDelay);
+          };
+          window.addEventListener('pointerup', cancelDelay);
+          window.addEventListener('pointercancel', cancelDelay);
+          return;
         }
-        if (h) lastVvHeight = h;
-      }, { passive: true });
-    }
+        if (act === 'space') {
+          // Swipe on space moves the caret; a plain tap inserts space.
+          var sx = e.clientX, moved = 0, lastStep = 0;
+          var spaceMove = function (ev) {
+            moved = ev.clientX - sx;
+            var step = Math.trunc(moved / 14);
+            if (step !== lastStep) { roomKbdMoveCaret(step - lastStep); lastStep = step; }
+          };
+          var spaceUp = function () {
+            window.removeEventListener('pointermove', spaceMove);
+            window.removeEventListener('pointerup', spaceUp);
+            window.removeEventListener('pointercancel', spaceUp);
+            if (Math.abs(moved) < 10) roomKbdInsert(' ');
+          };
+          window.addEventListener('pointermove', spaceMove);
+          window.addEventListener('pointerup', spaceUp);
+          window.addEventListener('pointercancel', spaceUp);
+          return;
+        }
+        if (act) { roomKbdAction(act, keyBtn); return; }
+        if (key) {
+          // Long-press shows alternates instead of inserting.
+          var base = keyBtn.getAttribute('data-kbd-base') || key;
+          var alts = ROOM_KBD_ALT[base] || ROOM_KBD_ALT[String(base).toLowerCase()] || '';
+          if (alts && !keyBtn.getAttribute('data-kbd-emoji')) {
+            var inserted = false;
+            var longTimer = setTimeout(function () {
+              inserted = true;
+              var pop = document.createElement('div');
+              pop.className = 'room-kbd-alt';
+              pop.innerHTML = Array.from(alts).map(function (ch) {
+                var out = roomState.kbdShift ? ch.toUpperCase() : ch;
+                return '<button type="button" data-kbd-alt="' + escapeHtmlLocal(out) + '">' + escapeHtmlLocal(out) + '</button>';
+              }).join('');
+              keyBtn.appendChild(pop);
+              try { haptic('medium'); } catch (eHap2) {}
+              var dismiss = function (ev) {
+                if (ev.target.closest && ev.target.closest('[data-kbd-alt]')) return;
+                pop.remove();
+                window.removeEventListener('pointerdown', dismiss, true);
+              };
+              setTimeout(function () { window.addEventListener('pointerdown', dismiss, true); }, 50);
+            }, 420);
+            var keyUp = function () {
+              clearTimeout(longTimer);
+              window.removeEventListener('pointerup', keyUp);
+              window.removeEventListener('pointercancel', keyUp);
+              if (!inserted) roomKbdInsert(key);
+            };
+            window.addEventListener('pointerup', keyUp);
+            window.addEventListener('pointercancel', keyUp);
+            return;
+          }
+          roomKbdInsert(key);
+          if (keyBtn.getAttribute('data-kbd-emoji')) {
+            try {
+              var rec = JSON.parse(localStorage.getItem('groveKbdEmojiRecent') || '[]') || [];
+              rec = [key].concat(rec.filter(function (x) { return x !== key; })).slice(0, 24);
+              localStorage.setItem('groveKbdEmojiRecent', JSON.stringify(rec));
+            } catch (eRecSave) {}
+          }
+        }
+        return;
+      }
+      if (e.target.closest && e.target.closest('#roomChatList')) roomKbdSetOpen(false);
+    }, true);
     // v263 reply-cancel must respond on touch-down, not after click:
     // focusing the composer starts keyboard/viewport motion and the
     // button could move under the finger, so the click landed late
@@ -32443,8 +32274,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         roomState.chatReply = { id: rid, name: target.name, text: String(target.text || '').slice(0, 160) };
         roomState.renderSig = '';
         renderRoom();
-        var rci = roomEl('roomChatInput');
-        if (rci) rci.focus();
+        roomKbdSetOpen(true);
       }
       function cleanup() {
         tracking = false;
