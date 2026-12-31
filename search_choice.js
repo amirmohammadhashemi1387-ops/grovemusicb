@@ -1512,15 +1512,20 @@ export function createSearchChoice(deps) {
       .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
     return norm(h.artist) + '|' + norm(h.title);
   }
-  async function backendRecognize(env, mediaUrl, mode) {
+  async function backendRecognize(env, mediaUrl, mode, onStrongHit) {
     const { backends } = backendConfig(env);
     if (!backends.length) return null;
     const num = (v, d) => {
       const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : d;
     };
-    const graceMs = num(env && env.GROVE_REC_GRACE_MS, 7000);
-    const conflictCapMs = num(env && env.GROVE_REC_CONFLICT_MS, 25000);
-    const hardCapMs = num(env && env.GROVE_REC_HARD_MS, 100000);
+    // 2026-12-31 speed pass (Lyc: recognition takes too long): the
+    // 7s single-hit grace alone was most of the wait on the common
+    // path. One backend already majority-votes its segments, so a
+    // short no-conflict grace keeps the exactness check without
+    // sitting idle; conflict/hard caps shrink the same way.
+    const graceMs = num(env && env.GROVE_REC_GRACE_MS, 1800);
+    const conflictCapMs = num(env && env.GROVE_REC_CONFLICT_MS, 12000);
+    const hardCapMs = num(env && env.GROVE_REC_HARD_MS, 60000);
     const controllers = backends.map(() => new AbortController());
     return await new Promise(resolve => {
       let done = false, launched = 0, settled = 0, notFound = null;
@@ -1574,7 +1579,7 @@ export function createSearchChoice(deps) {
           // Consensus but no audio features yet: brief wait for a
           // features-carrying hit (exact-version matching uses them).
           graceTimer = setTimeout(() => { if (!done) finishBest(); },
-            Math.min(graceMs, 4000));
+            Math.min(graceMs, 1200));
           timers.push(graceTimer);
           return;
         }
@@ -1597,12 +1602,22 @@ export function createSearchChoice(deps) {
         if (exactHits.length) finishBest();
         else finish(notFound);
       }, hardCapMs));
+      // Hedged launch (like downloads): the two primary backends
+      // start at once; the rest join at 2s/5s/8s/12s only if the
+      // answer is not settled yet. Launching all six at once made
+      // every backend fetch the whole media file through this
+      // Worker simultaneously and contend; the common case now
+      // finishes on the primary pair alone. A settled miss/error
+      // with no hit still launches the next backend immediately
+      // (below), so the not-found path does not wait out the hedge.
+      const hedgeUnit = num(env && env.GROVE_REC_HEDGE_MS, 1000);
+      const hedgeDelays = [0, 2, 3, 3, 4].map(n => n * hedgeUnit);
       const launch = i => {
         if (done || i >= backends.length || i < launched) return;
         launched = i + 1;
         if (i + 1 < backends.length) {
           timers.push(setTimeout(() => launch(i + 1),
-            mode === 'exact' ? 0 : 6000));
+            mode === 'exact' ? (hedgeDelays[i] ?? 4000) : 6000));
         }
         (async () => {
           const b = backends[i];
@@ -1636,6 +1651,11 @@ export function createSearchChoice(deps) {
                 exactHits.push(rec);
                 if (!notFound) notFound = rec;
                 settled++;
+                // Let the caller overlap the catalog search with
+                // the remaining consensus/grace wait.
+                if (rec.method !== 'stt' && onStrongHit) {
+                  try { onStrongHit(rec); } catch (e) {}
+                }
                 armEarlyExit();
                 if (done) return;
                 if (settled >= launched && launched >= backends.length) {
@@ -1647,22 +1667,32 @@ export function createSearchChoice(deps) {
           } catch (e) { if (done) return; }
           settled++;
           if (settled < launched) return;
-          if (launched < backends.length) { launch(launched); return; }
+          if (launched < backends.length) {
+            // Miss/error with no hit: next backend now, not at the
+            // hedge timer. With a hit already in, let the grace /
+            // consensus logic finish without more fan-out.
+            if (!strongHits().length) launch(launched);
+            return;
+          }
           if (mode === 'exact' && exactHits.length) {
             finishBest(); return;
           }
           finish(notFound); // null only when every backend errored
         })();
       };
+      // Wake every backend up front (fire-and-forget) so a hedged
+      // backend is already awake when its turn comes.
+      if (mode === 'exact') backends.forEach(b => wakePing(b));
       launch(0);
     });
   }
 
-  // Last-resort recognizer the search path never used: the Apify
-  // Shazam actor already configured for channel posting. Runs ONLY
-  // when every backend missed/errored, so success-path latency and
-  // quota use are unchanged; it only turns some not-founds (e.g.
-  // short reels whose segments all miss) into identifications.
+  // Apify Shazam actor already configured for channel posting.
+  // Started as a delayed hedge (see doSearch) only when no backend
+  // has produced a hit after several seconds, and its result is
+  // used only if every backend misses/errors — so the success path
+  // and its exactness are unchanged, but a slow not-found no longer
+  // pays backend time + Apify time back to back.
   async function apifyRecognize(env, mediaUrl) {
     const tokens = String((env && env.APIFY_TOKENS) || '')
       .split(',').map(t => t.trim()).filter(Boolean);
@@ -2165,38 +2195,6 @@ export function createSearchChoice(deps) {
     const mediaUrl = origin + '/audio/' + encodeURIComponent(draft.fileId) +
       (token ? ('?st=' + encodeURIComponent(token) + '&exp=' + exp + '&suid=worker_shazam') : '');
 
-    let rec = null, recFast = null, recExact = null;
-    const recT0 = Date.now();
-    try {
-      if (mode === 'both') {
-        [recFast, recExact] = await Promise.all([
-          backendRecognize(env, mediaUrl, 'fast').catch(() => null),
-          backendRecognize(env, mediaUrl, 'exact').catch(() => null)
-        ]);
-        rec = (recExact && recExact.found && recExact.title) ? recExact : recFast;
-      } else {
-        rec = await backendRecognize(env, mediaUrl, mode);
-      }
-    } catch (e) { rec = null; }
-    if (!rec || !rec.found || !String(rec.title || '').trim()) {
-      const apify = await apifyRecognize(env, mediaUrl).catch(() => null);
-      if (apify) rec = apify;
-    }
-    logStage('recognize', recT0, 'ok=' + (rec ? 1 : 0));
-
-    if (!rec) {
-      await offerPostAgain(env, draft, draftId,
-        L.recognize_failed, knownLang, mode);
-      return;
-    }
-    const title = String(rec.title || '').trim();
-    const artist = String(rec.artist || '').trim();
-    if (!rec.found || !title) {
-      await offerPostAgain(env, draft, draftId,
-        L.not_found, knownLang, mode);
-      return;
-    }
-
     const sentSecs = Number((draft.audio && draft.audio.duration) ||
       (draft.video && draft.video.duration) || 0);
     const sentDurationMs = sentSecs > 0 ? Math.round(sentSecs * 1000) : 0;
@@ -2225,6 +2223,84 @@ export function createSearchChoice(deps) {
         return (j && Array.isArray(j.results)) ? j : null;
       } catch (e) { return null; }
     };
+
+    let rec = null, recFast = null, recExact = null;
+    const recT0 = Date.now();
+    // Recognition cache: the same Telegram file (file_unique_id is
+    // content-stable across chats/users) never needs recognizing
+    // twice. Only confident hits are cached (never STT transcripts,
+    // never not-found), for 7 days.
+    const recCacheKey = draft.fileUniqueId
+      ? 'sc_rec_v1_' + draft.fileUniqueId : '';
+    if (recCacheKey) {
+      try {
+        const raw = await settingGet(env, recCacheKey);
+        const cached = raw ? JSON.parse(raw) : null;
+        if (cached && cached.found && cached.title
+            && Date.now() - Number(cached._ts || 0) < 7 * 86400000) {
+          rec = cached;
+        }
+      } catch (e) { rec = null; }
+    }
+    // Speculative search: start the catalog search on the first
+    // strong hit, overlapping the consensus/grace wait. Reused
+    // only when the final recognition is the same track; a failed
+    // or empty speculative search falls back to a normal search
+    // with the final identity fields.
+    let specSearch = null;
+    let sawStrongHit = false;
+    const onStrongHit = hit => {
+      sawStrongHit = true;
+      if (!specSearch && hit.audio_features) {
+        specSearch = { key: recVoteKey(hit),
+          promise: runSearch('exact', hit).catch(() => null) };
+      }
+    };
+    if (!rec) {
+      // Apify hedge: if no backend has hit after 10s, start Apify
+      // in parallel; used only on a full backend miss.
+      let apifyPromise = null;
+      const apifyHedgeMs = Number(env && env.GROVE_REC_APIFY_HEDGE_MS);
+      const apifyTimer = setTimeout(() => {
+        if (!sawStrongHit) {
+          apifyPromise = apifyRecognize(env, mediaUrl)
+            .catch(() => null);
+        }
+      }, Number.isFinite(apifyHedgeMs) && apifyHedgeMs >= 0
+        ? apifyHedgeMs : 10000);
+      try {
+        rec = await backendRecognize(env, mediaUrl, mode, onStrongHit);
+      } catch (e) { rec = null; }
+      clearTimeout(apifyTimer);
+      if (!rec || !rec.found || !String(rec.title || '').trim()) {
+        const apify = await (apifyPromise
+          || apifyRecognize(env, mediaUrl).catch(() => null));
+        if (apify) rec = apify;
+      } else if (apifyPromise) {
+        apifyPromise.catch(() => {}); // backend hit wins; ignore
+      }
+      if (recCacheKey && rec && rec.found && rec.title
+          && rec.method !== 'stt') {
+        settingSet(env, recCacheKey,
+          JSON.stringify({ ...rec, _ts: Date.now() }))
+          .catch(() => {});
+      }
+    }
+    logStage('recognize', recT0, 'ok=' + (rec ? 1 : 0));
+
+    if (!rec) {
+      await offerPostAgain(env, draft, draftId,
+        L.recognize_failed, knownLang, mode);
+      return;
+    }
+    const title = String(rec.title || '').trim();
+    const artist = String(rec.artist || '').trim();
+    if (!rec.found || !title) {
+      await offerPostAgain(env, draft, draftId,
+        L.not_found, knownLang, mode);
+      return;
+    }
+
     const searchT0 = Date.now();
     let search = null, searchFailed = false, results = [];
     if (mode === 'both') {
@@ -2250,7 +2326,14 @@ export function createSearchChoice(deps) {
       }
       results = results.slice(0, 40);
     } else {
-      search = await runSearch(mode, rec);
+      if (specSearch && specSearch.key === recVoteKey(rec)) {
+        search = await specSearch.promise;
+        if (!search || !search.results || !search.results.length) {
+          search = await runSearch(mode, rec);
+        }
+      } else {
+        search = await runSearch(mode, rec);
+      }
       searchFailed = !search;
       results = search && Array.isArray(search.results) ? search.results : [];
       if (mode === 'exact') {
