@@ -2776,13 +2776,28 @@ export function createSearchChoice(deps) {
       }
     } catch (e) { /* fall back to streaming upload */ }
     if (!urlInfo) {
-      try {
-        resp = await backendDownloadRace(env, payload, 300000,
-          '/download-result', { allowOld: true });
-      } catch (e) {
-        logStage('download_backend', backendT0, 'ok=0');
-        await statusP; // keep status-before-error message order
-        return fail('dl_no_service');
+      // One retry on a transient service failure (502/429/auth):
+      // p3rest hoodtrap reported "unavailable" 2026-12-31 although
+      // every backend could stream the exact item minutes later.
+      // A 409 exact verdict is definitive and never retries.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          resp = await backendDownloadRace(env, payload, 300000,
+            '/download-result', { allowOld: true });
+        } catch (e) {
+          if (attempt === 0) {
+            await new Promise(r => setTimeout(r, 800));
+            continue;
+          }
+          logStage('download_backend', backendT0, 'ok=0');
+          await statusP; // keep status-before-error message order
+          return fail('dl_no_service');
+        }
+        if (resp && resp.ok) break;
+        if (!resp || resp.status === 409 || attempt === 1) break;
+        try { resp.body && resp.body.cancel(); } catch (e) {}
+        resp = null;
+        await new Promise(r => setTimeout(r, 800));
       }
       if (resp.status === 409) {
         // No-delete rule: keep stored information (see above).
