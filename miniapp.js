@@ -4444,7 +4444,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v338"';
+    const shellEtag = '"grove-shell-20261231v339"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -11427,8 +11427,13 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     /* v336: letter keys slightly bigger (43px/18px), tighter gaps so
        total keyboard grows only ~9px and rows stay aligned, no jump
        when switching letters/numbers/emoji pages. */
-    .room-kbd-key{flex:1 1 0;min-width:0;height:43px;border:0;border-radius:8px;background:rgba(255,255,255,.10);color:var(--text,#fff);font-size:18px;font-weight:600;display:flex;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent;box-shadow:0 1px 0 rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.10);padding:0;position:relative}
-    .room-kbd-key:active,.room-kbd-key.pressed{background:color-mix(in srgb,var(--primary) 55%,rgba(255,255,255,.14));transform:translateY(1px)}
+    .room-kbd-key{flex:1 1 0;min-width:0;height:43px;transition:background-color .12s ease,transform .12s ease;border:0;border-radius:8px;background:rgba(255,255,255,.10);color:var(--text,#fff);font-size:18px;font-weight:600;display:flex;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent;box-shadow:0 1px 0 rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.10);padding:0;position:relative}
+    /* v339 fast typing: .pressed is set in JS on pointerdown for EVERY
+       key/pointer (multi-touch too); :active alone only animated the
+       first key in the WebView. Press is instant (0s), release fades. */
+    .room-kbd-key:active,.room-kbd-key.pressed{background:color-mix(in srgb,var(--primary) 55%,rgba(255,255,255,.14));transform:translateY(1px);transition-duration:0s}
+    .room-kbd-alt button.pressed{background:var(--primary);color:#fff}
+    .room-kbd-langpick button.pressed{background:color-mix(in srgb,var(--primary) 55%,rgba(255,255,255,.14))}
     .room-kbd-key.fn{flex:1.45 1 0;background:rgba(255,255,255,.05);font-size:14px;font-weight:700}
     .room-kbd-key.fn.active{background:color-mix(in srgb,var(--primary) 70%,transparent);color:#fff}
     /* v336: no shift key; backspace takes part of its space and the
@@ -12719,7 +12724,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v338';
+      var base = '/app/app.js?v=20261231v339';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -31760,6 +31765,36 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       '</div></div>';
     return html;
   }
+  /* v339 press animation: add .pressed synchronously on pointerdown
+     for each pointer (overlapping fingers animate independently),
+     keep it visible at least ~90ms so a very fast tap still shows,
+     then fade out. Returns a force-release for scroll-cancel. */
+  function roomKbdPressFx(el, pointerId) {
+    if (!el) return function () {};
+    if (el._kbdPressTimer) { clearTimeout(el._kbdPressTimer); el._kbdPressTimer = 0; }
+    el._kbdPressCount = (el._kbdPressCount || 0) + 1;
+    el._kbdPressAt = Date.now();
+    el.classList.add('pressed');
+    var done = false;
+    var release = function (force) {
+      if (done) return;
+      done = true;
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onUp, true);
+      el._kbdPressCount = Math.max(0, (el._kbdPressCount || 1) - 1);
+      if (el._kbdPressCount > 0) return;
+      var wait = force ? 0 : Math.max(0, 90 - (Date.now() - (el._kbdPressAt || 0)));
+      if (!wait) { el.classList.remove('pressed'); return; }
+      el._kbdPressTimer = setTimeout(function () {
+        el._kbdPressTimer = 0;
+        if (!el._kbdPressCount) el.classList.remove('pressed');
+      }, wait);
+    };
+    var onUp = function (ev) { if (ev.pointerId === pointerId) release(false); };
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onUp, true);
+    return release;
+  }
   function roomKbdRefresh() {
     var old = roomEl('roomKbd');
     if (!old) return;
@@ -32153,6 +32188,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (e.target && e.target.id === 'roomChatInput') { roomKbdSetOpen(true); return; }
       var altBtn = e.target.closest && e.target.closest('[data-kbd-alt]');
       if (altBtn) {
+        roomKbdPressFx(altBtn, e.pointerId);
         e.preventDefault();
         roomKbdInsert(altBtn.getAttribute('data-kbd-alt'));
         var altPop = altBtn.closest('.room-kbd-alt');
@@ -32161,6 +32197,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       var langPickBtn = e.target.closest && e.target.closest('[data-kbd-langpick]');
       if (langPickBtn) {
+        roomKbdPressFx(langPickBtn, e.pointerId);
         e.preventDefault();
         try { haptic('light'); } catch (eHap4) {}
         roomKbdSetLang(langPickBtn.getAttribute('data-kbd-langpick'));
@@ -32168,6 +32205,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
       var keyBtn = e.target.closest && e.target.closest('[data-kbd-key],[data-kbd-act]');
       if (keyBtn) {
+        var kbdPid = e.pointerId;
+        var kbdReleaseFx = roomKbdPressFx(keyBtn, kbdPid);
         e.preventDefault();
         try { haptic('light'); } catch (eHap) {}
         var act = keyBtn.getAttribute('data-kbd-act');
@@ -32179,7 +32218,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             langLong = true;
             roomKbdLangPicker();
           }, 420);
-          var langUp = function () {
+          var langUp = function (ev) { if (ev.pointerId !== kbdPid) return;
             clearTimeout(langTimer);
             window.removeEventListener('pointerup', langUp);
             window.removeEventListener('pointercancel', langUp);
@@ -32194,7 +32233,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           roomKbdBackspace();
           var repeatDelay = setTimeout(function () {
             var repeat = setInterval(roomKbdBackspace, 55);
-            var stopRepeat = function () {
+            var stopRepeat = function (ev) { if (ev.pointerId !== kbdPid) return;
               clearInterval(repeat);
               window.removeEventListener('pointerup', stopRepeat);
               window.removeEventListener('pointercancel', stopRepeat);
@@ -32202,7 +32241,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             window.addEventListener('pointerup', stopRepeat);
             window.addEventListener('pointercancel', stopRepeat);
           }, 380);
-          var cancelDelay = function () {
+          var cancelDelay = function (ev) { if (ev.pointerId !== kbdPid) return;
             clearTimeout(repeatDelay);
             window.removeEventListener('pointerup', cancelDelay);
             window.removeEventListener('pointercancel', cancelDelay);
@@ -32215,11 +32254,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           // Swipe on space moves the caret; a plain tap inserts space.
           var sx = e.clientX, moved = 0, lastStep = 0;
           var spaceMove = function (ev) {
+            if (ev.pointerId !== kbdPid) return;
             moved = ev.clientX - sx;
             var step = Math.trunc(moved / 14);
             if (step !== lastStep) { roomKbdMoveCaret(step - lastStep); lastStep = step; }
           };
-          var spaceUp = function () {
+          var spaceUp = function (ev) { if (ev.pointerId !== kbdPid) return;
             window.removeEventListener('pointermove', spaceMove);
             window.removeEventListener('pointerup', spaceUp);
             window.removeEventListener('pointercancel', spaceUp);
@@ -32257,7 +32297,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
               };
               setTimeout(function () { window.addEventListener('pointerdown', dismiss, true); }, 50);
             }, 420);
-            var keyUp = function () {
+            var keyUp = function (ev) { if (ev.pointerId !== kbdPid) return;
               clearTimeout(longTimer);
               window.removeEventListener('pointerup', keyUp);
               window.removeEventListener('pointercancel', keyUp);
@@ -32272,9 +32312,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             // Insert only on release with (almost) no finger movement.
             var emX = e.clientX, emY = e.clientY, emMoved = false;
             var emMove = function (ev) {
-              if (Math.abs(ev.clientX - emX) > 10 || Math.abs(ev.clientY - emY) > 10) emMoved = true;
+              if (ev.pointerId !== kbdPid) return;
+              if (Math.abs(ev.clientX - emX) > 10 || Math.abs(ev.clientY - emY) > 10) { emMoved = true; kbdReleaseFx(true); }
             };
             var emUp = function (ev) {
+              if (ev.pointerId !== kbdPid) return;
               window.removeEventListener('pointermove', emMove);
               window.removeEventListener('pointerup', emUp);
               window.removeEventListener('pointercancel', emCancel);
@@ -32286,7 +32328,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
                 localStorage.setItem('groveKbdEmojiRecent', JSON.stringify(rec));
               } catch (eRecSave) {}
             };
-            var emCancel = function () {
+            var emCancel = function (ev) {
+              if (ev.pointerId !== kbdPid) return;
               window.removeEventListener('pointermove', emMove);
               window.removeEventListener('pointerup', emUp);
               window.removeEventListener('pointercancel', emCancel);
