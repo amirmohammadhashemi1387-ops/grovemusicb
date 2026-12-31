@@ -4444,7 +4444,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v337"';
+    const shellEtag = '"grove-shell-20261231v338"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -11434,6 +11434,11 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     /* v336: no shift key; backspace takes part of its space and the
        letters stretch evenly across the row. */
     .room-kbd-key.bksp{flex:1.9 1 0}
+    /* v338 Gboard format: every letter-row key (incl. backspace) is
+       exactly one unit wide in all four languages; shorter rows are
+       centred like Gboard instead of stretching their keys. */
+    .room-kbd-row.letters .room-kbd-key{flex:0 0 calc((100% - (var(--kbd-cols,11) - 1)*3px)/var(--kbd-cols,11))}
+    .room-kbd-hint{position:absolute;top:2px;right:5px;font-size:9px;font-weight:600;opacity:.55;line-height:1;pointer-events:none}
     .room-kbd-key.space{flex:4.2 1 0;font-size:13px;font-weight:700;letter-spacing:.02em;color:var(--text-dim,rgba(255,255,255,.65))}
     .room-kbd-key.send-key{background:var(--primary);color:#fff;flex:1.45 1 0}
     .room-kbd-key.emoji-key{font-size:21px;background:transparent;box-shadow:none;height:38px}
@@ -12714,7 +12719,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v337';
+      var base = '/app/app.js?v=20261231v338';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -31658,9 +31663,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   var ROOM_KBD_LANGS = ['fa', 'en', 'ru', 'ar'];
   var ROOM_KBD_LAYOUTS = {
     en: { name: 'English', rows: ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'] },
-    fa: { name: 'فارسی', rows: ['ضصثقفغعهخحجچ', 'شسیبلاتنمکگ', 'ظطزرذدپو'] },
+    fa: { name: 'فارسی', rows: ['ضصثقفغعهخحج', 'شسیبلاتنمکگ', 'ظطژزرذدپوچ'] },
     ar: { name: 'العربية', rows: ['ضصثقفغعهخحجد', 'شسيبلاتنمكط', 'ئءؤرلاىةوزظ'] },
-    ru: { name: 'Русский', rows: ['йцукенгшщзхъ', 'фывапролджэ', 'ячсмитьбюё'] }
+    ru: { name: 'Русский', rows: ['йцукенгшщзхъ', 'фывапролджэ', 'ячсмитьбю'] }
   };
   var ROOM_KBD_SHIFT = {
     fa: { 'ض': 'ً', 'ص': 'ٌ', 'ث': 'ٍ', 'ق': 'َ', 'ف': 'ُ', 'غ': 'ِ', 'ع': 'ّ', 'ه': 'ْ', 'خ': ']', 'ح': '[', 'ج': '}', 'چ': '{', 'ش': 'ؤ', 'س': 'ئ', 'ی': 'ي', 'ب': 'إ', 'ل': 'أ', 'ا': 'آ', 'ت': 'ة', 'ن': 'ى', 'م': 'ٓ', 'ک': 'ك', 'گ': 'ژ', 'ظ': 'ٕ', 'ط': 'ٖ', 'ز': 'ٔ', 'ر': 'ٰ', 'ذ': 'ٗ', 'د': '٘', 'پ': 'ٙ', 'و': 'ٚ' },
@@ -31694,14 +31699,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       : (ROOM_KBD_LANGS.indexOf(currentLang) >= 0 ? currentLang : 'fa');
     return roomState.kbdLang;
   }
-  function roomKbdKeyHtml(label, attrs, cls) {
+  function roomKbdKeyHtml(label, attrs, cls, hint) {
     return '<button type="button" class="room-kbd-key' + (cls ? ' ' + cls : '') + '" ' + attrs + '>' +
+      (hint ? '<span class="room-kbd-hint">' + escapeHtmlLocal(hint) + '</span>' : '') +
       escapeHtmlLocal(label) + '</button>';
   }
   function roomKbdHtml() {
     var lang = roomKbdLang();
     var mode = roomState.kbdMode || 'letters';
-    var html = '<div class="room-kbd' + (roomState.kbdOpen ? ' open' : '') + '" id="roomKbd" dir="ltr">';
+    var kbdCols = Math.max.apply(null, ROOM_KBD_LAYOUTS[lang].rows.map(function (r, ri) {
+      return Array.from(r).length + (ri === 2 ? 1 : 0);
+    }));
+    var html = '<div class="room-kbd lang-' + lang + (roomState.kbdOpen ? ' open' : '') +
+      '" id="roomKbd" dir="ltr" style="--kbd-cols:' + kbdCols + '">';
     if (mode === 'emoji') {
       var recents = [];
       try { recents = JSON.parse(localStorage.getItem('groveKbdEmojiRecent') || '[]') || []; } catch (eRec) { recents = []; }
@@ -31728,9 +31738,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     } else {
       var layout = ROOM_KBD_LAYOUTS[lang];
       layout.rows.forEach(function (row, ri) {
-        html += '<div class="room-kbd-row">';
-        Array.from(row).forEach(function (ch) {
-          html += roomKbdKeyHtml(ch, 'data-kbd-key="' + escapeHtmlLocal(ch) + '" data-kbd-base="' + escapeHtmlLocal(ch) + '"');
+        html += '<div class="room-kbd-row letters">';
+        Array.from(row).forEach(function (ch, ci) {
+          var hint = (lang === 'fa' && ri === 0) ? (Array.from(ROOM_KBD_DIGITS.fa)[ci] || '') : '';
+          html += roomKbdKeyHtml(ch, 'data-kbd-key="' + escapeHtmlLocal(ch) + '" data-kbd-base="' + escapeHtmlLocal(ch) + '"' +
+            (hint ? ' data-kbd-hint="' + escapeHtmlLocal(hint) + '"' : ''), '', hint);
         });
         if (ri === 2) html += roomKbdKeyHtml('⌫', 'data-kbd-act="backspace"', 'fn bksp');
         html += '</div>';
@@ -32224,7 +32236,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           var base = keyBtn.getAttribute('data-kbd-base') || key;
           var shiftAlt = (ROOM_KBD_SHIFT[roomKbdLang()] || {})[base] ||
             (String(base).toUpperCase() !== String(base) ? String(base).toUpperCase() : '');
-          var alts = Array.from(new Set(Array.from(shiftAlt +
+          var alts = Array.from(new Set(Array.from((keyBtn.getAttribute('data-kbd-hint') || '') + shiftAlt +
             (ROOM_KBD_ALT[base] || ROOM_KBD_ALT[String(base).toLowerCase()] || '')))).join('');
           if (alts && !keyBtn.getAttribute('data-kbd-emoji')) {
             var inserted = false;
