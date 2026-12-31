@@ -4439,7 +4439,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v332"';
+    const shellEtag = '"grove-shell-20261231v333"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -12700,7 +12700,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v332';
+      var base = '/app/app.js?v=20261231v333';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -22935,7 +22935,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       clearLyricsLongPress();
       lyricsLongPressFired = false;
-      lyricsPressStart = { x: e.clientX, y: e.clientY };
+      lyricsPressStart = { x: e.clientX, y: e.clientY, at: Date.now() };
       lyricsLongPressTimer = setTimeout(function () {
         lyricsLongPressTimer = null;
         lyricsLongPressFired = true;
@@ -22951,7 +22951,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
     lyricsSubToggleBtn.addEventListener('contextmenu', function (e) {
       e.preventDefault();
+      // v333: settings open ONLY on a real long-press. A contextmenu that
+      // arrives right after pointerdown (short tap) must not open them.
+      var heldMs = lyricsPressStart && lyricsPressStart.at ? Date.now() - lyricsPressStart.at : 9999;
       clearLyricsLongPress();
+      if (heldMs < 400) return;
       if (!lyricsLongPressFired) withLyricsTranslationAccess(openLyricsLangInline);
       lyricsLongPressFired = true;
     });
@@ -22960,11 +22964,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         lyricsLongPressFired = false;
         return;
       }
+      // v333: a click/tap only toggles translation on/off — even the very
+      // first time, before a language was ever configured (defaults apply).
+      // Language settings open only by long-pressing this button.
       withLyricsTranslationAccess(function () {
-        if (!state.lyricsLangConfigured) {
-          openLyricsLangInline();
-          return;
-        }
         closeLyricsLangInline();
         haptic('light');
         setLyricsTranslationEnabled(!state.lyricsTranslateEnabled, true);
@@ -31227,6 +31230,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       input.placeholder = t('roomNamePh');
       input.value = room ? (room.name || '') : '';
     }
+    if (gate && !gate.classList.contains('open')) roomState.nameGateOpenedAt = Date.now();
     if (gate) gate.classList.add('open');
     setTimeout(function () { if (input) input.focus(); }, 60);
   }
@@ -31374,6 +31378,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       notice.textContent = noticeText || '';
       notice.classList.toggle('show', !!noticeText);
     }
+    if (gate && !gate.classList.contains('open')) roomState.myGateOpenedAt = Date.now();
     if (gate) gate.classList.add('open');
     // v273: cached list paints instantly; fresh data replaces it.
     if (roomState.myRoomsCache) renderMyRoomsData(roomState.myRoomsCache);
@@ -31955,7 +31960,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   function initRoomUi() {
     var createBtn = roomEl('roomCreateBtn');
-    if (createBtn) createBtn.addEventListener('pointerdown', function () {
+    if (createBtn) createBtn.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
       roomState.homePointerAt = Date.now(); createRoomFlow(true);
     });
     if (createBtn) createBtn.addEventListener('click', function () {
@@ -31963,7 +31969,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       createRoomFlow(true);
     });
     var myBtn = roomEl('roomMyBtn');
-    if (myBtn) myBtn.addEventListener('pointerdown', function () {
+    if (myBtn) myBtn.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
       roomState.homePointerAt = Date.now(); openMyRooms();
     });
     if (myBtn) myBtn.addEventListener('click', function () {
@@ -31974,7 +31981,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (myClose) myClose.addEventListener('click', closeMyRooms);
     var myGate = roomEl('roomMyGate');
     if (myGate) myGate.addEventListener('click', function (e) {
-      if (e.target === myGate) { closeMyRooms(); return; }
+      // The tap that opened this gate (pointerdown) can deliver its click
+      // to the backdrop now covering the button; that click must not
+      // close the gate it just opened.
+      if (e.target === myGate) { if (Date.now() - (roomState.myGateOpenedAt || 0) > 700) closeMyRooms(); return; }
       var renameBtn = e.target.closest('[data-my-room-rename]');
       if (renameBtn) {
         openRoomNameGate('rename', { id: renameBtn.getAttribute('data-my-room-rename'), name: renameBtn.getAttribute('data-my-room-name') || '' });
@@ -32015,7 +32025,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     });
     var nameGate = roomEl('roomNameGate');
     if (nameGate) nameGate.addEventListener('click', function (e) {
-      if (e.target === nameGate) closeRoomNameGate();
+      if (e.target === nameGate && Date.now() - (roomState.nameGateOpenedAt || 0) > 700) closeRoomNameGate();
     });
     var back = roomEl('roomBackBtn');
     if (back) back.addEventListener('click', function () { roomExitSession(true); });
