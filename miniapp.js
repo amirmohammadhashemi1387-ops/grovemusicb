@@ -4439,7 +4439,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v329"';
+    const shellEtag = '"grove-shell-20261231v330"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -11409,14 +11409,15 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-view.room-chat-open .room-body{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding-bottom:0}
     .room-view.room-chat-open .room-chat-page{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;transform:none;will-change:auto;animation:none;overflow:visible}
     .room-view.room-chat-open .room-chat{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overflow-anchor:none;-webkit-mask-image:none;mask-image:none}
-    .room-view.room-chat-open .room-chat-composer{position:static;flex:none;transform:none;margin:6px 8px calc(var(--safe-bottom) + 8px)}
+    .room-view.room-chat-open .room-chat-composer{position:static;flex:none;transform:none;margin:6px 8px calc(var(--safe-bottom) + 8px);transition:margin .30s cubic-bezier(.22,1,.36,1)}
     .room-view.room-chat-open.kbd-open .room-chat-composer{margin-bottom:6px}
     .room-chat-input{caret-color:var(--primary)}
     /* Custom keyboard: mini-app glass design, Telegram-like keys. */
-    .room-kbd{display:none;flex:none;margin:0 4px calc(var(--safe-bottom) + 4px);padding:5px 4px 3px;border-radius:16px;background:color-mix(in srgb,var(--surface,#1e1a30) 88%,transparent);border:1px solid rgba(255,255,255,.08);box-shadow:0 -6px 24px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.10);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);user-select:none;-webkit-user-select:none;touch-action:none;direction:ltr}
-    .room-kbd.open{display:block;animation:roomKbdIn .22s cubic-bezier(.22,1,.36,1)}
-    @keyframes roomKbdIn{from{opacity:.4;transform:translate3d(0,14px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
-    @media (prefers-reduced-motion:reduce){.room-kbd.open{animation:none}}
+    /* v330 smooth open/close: height animates in the flex column so
+       the composer and message list move gradually, no jump. */
+    .room-kbd{display:block;flex:none;max-height:0;opacity:0;overflow:hidden;pointer-events:none;transform:translate3d(0,10px,0);margin:0 4px 0;padding:0 4px;border-radius:16px;background:color-mix(in srgb,var(--surface,#1e1a30) 88%,transparent);border:1px solid rgba(255,255,255,.08);box-shadow:0 -6px 24px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.10);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);user-select:none;-webkit-user-select:none;touch-action:none;direction:ltr;transition:max-height .30s cubic-bezier(.22,1,.36,1),opacity .22s ease,transform .30s cubic-bezier(.22,1,.36,1),margin .30s cubic-bezier(.22,1,.36,1),padding .30s cubic-bezier(.22,1,.36,1)}
+    .room-kbd.open{max-height:340px;opacity:1;pointer-events:auto;transform:translate3d(0,0,0);margin:0 4px calc(var(--safe-bottom) + 4px);padding:5px 4px 3px}
+    @media (prefers-reduced-motion:reduce){.room-kbd{transition:none}}
     .room-kbd-row{display:flex;gap:4px;margin-bottom:4px;justify-content:center}
     .room-kbd-row:last-child{margin-bottom:0}
     .room-kbd-key{flex:1 1 0;min-width:0;height:40px;border:0;border-radius:8px;background:rgba(255,255,255,.10);color:var(--text,#fff);font-size:17px;font-weight:600;display:flex;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent;box-shadow:0 1px 0 rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.10);padding:0;position:relative}
@@ -11426,7 +11427,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-kbd-key.space{flex:4.2 1 0;font-size:13px;font-weight:700;letter-spacing:.02em;color:var(--text-dim,rgba(255,255,255,.65))}
     .room-kbd-key.send-key{background:var(--primary);color:#fff;flex:1.45 1 0}
     .room-kbd-key.emoji-key{font-size:21px;background:transparent;box-shadow:none;height:38px}
-    .room-kbd-emoji-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:2px;max-height:152px;overflow-y:auto;overscroll-behavior:contain;padding:2px;scrollbar-width:none}
+    .room-kbd-emoji-grid{touch-action:pan-y;display:grid;grid-template-columns:repeat(8,1fr);gap:2px;max-height:152px;overflow-y:auto;overscroll-behavior:contain;padding:2px;scrollbar-width:none}
     .room-kbd-emoji-grid::-webkit-scrollbar{display:none}
     .room-kbd-cats{display:flex;gap:4px;margin-bottom:5px;justify-content:center}
     .room-kbd-cat{flex:1 1 0;height:30px;border:0;border-radius:9px;background:transparent;font-size:18px;cursor:pointer;-webkit-tap-highlight-color:transparent}
@@ -11436,7 +11437,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-kbd-alt button:active{background:var(--primary);color:#fff}
     /* v329 long-press 🌐: manual language picker above the keyboard. */
     .room-kbd{position:relative}
-    .room-kbd-langpick{position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);width:min(280px,calc(100% - 16px));padding:6px;border-radius:16px;background:color-mix(in srgb,var(--surface,#241d3d) 94%,transparent);border:1px solid rgba(255,255,255,.16);box-shadow:0 14px 36px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.12);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);z-index:40;animation:roomKbdIn .18s cubic-bezier(.22,1,.36,1)}
+    .room-kbd-langpick{position:fixed;bottom:220px;left:50%;transform:translateX(-50%);width:min(280px,calc(100% - 16px));padding:6px;border-radius:16px;background:color-mix(in srgb,var(--surface,#241d3d) 94%,transparent);border:1px solid rgba(255,255,255,.16);box-shadow:0 14px 36px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.12);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);z-index:40;animation:roomKbdIn .18s cubic-bezier(.22,1,.36,1)}
     .room-kbd-langpick button{display:flex;align-items:center;gap:10px;width:100%;height:48px;border:0;border-radius:11px;background:transparent;color:var(--text,#fff);font-size:16px;font-weight:700;cursor:pointer;padding:0 14px;text-align:left;-webkit-tap-highlight-color:transparent}
     .room-kbd-langpick button:active{background:color-mix(in srgb,var(--primary) 55%,rgba(255,255,255,.14))}
     .room-kbd-langpick button.active{background:color-mix(in srgb,var(--primary) 32%,rgba(255,255,255,.08))}
@@ -12698,7 +12699,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v329';
+      var base = '/app/app.js?v=20261231v330';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -31727,16 +31728,33 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   }
   function roomKbdSetOpen(open) {
     roomState.kbdOpen = !!open;
+    if (!open) { var lp2 = document.querySelector('.room-kbd-langpick'); if (lp2) lp2.remove(); }
     var kbd = roomEl('roomKbd');
     if (kbd) kbd.classList.toggle('open', roomState.kbdOpen);
     var rv = roomEl('roomView');
     if (rv) rv.classList.toggle('kbd-open', roomState.kbdOpen);
+    if (!roomState.kbdOpen) {
+      var clist = roomEl('roomChatList');
+      if (clist && clist.scrollHeight - clist.scrollTop - clist.clientHeight < 220) {
+        var cStart = Date.now();
+        var cStep = function () {
+          clist.scrollTop = clist.scrollHeight;
+          if (Date.now() - cStart < 340) requestAnimationFrame(cStep);
+        };
+        requestAnimationFrame(cStep);
+      }
+    }
     if (roomState.kbdOpen) {
       var ci = roomEl('roomChatInput');
       if (ci && document.activeElement !== ci) ci.focus({ preventScroll: true });
       var list = roomEl('roomChatList');
       if (list && list.scrollHeight - list.scrollTop - list.clientHeight < 220) {
-        requestAnimationFrame(function () { list.scrollTop = list.scrollHeight; });
+        var pinStart = Date.now();
+        var pinStep = function () {
+          list.scrollTop = list.scrollHeight;
+          if (Date.now() - pinStart < 340) requestAnimationFrame(pinStep);
+        };
+        requestAnimationFrame(pinStep);
       }
     }
   }
@@ -31788,6 +31806,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     roomState.kbdShift = 0;
     roomState.kbdMode = 'letters';
     try { localStorage.setItem('groveKbdLang', lang); } catch (eLangSave2) {}
+    var lp = document.querySelector('.room-kbd-langpick');
+    if (lp) lp.remove();
     roomKbdRefresh();
   }
   /* v329: long-press 🌐 opens this picker to choose a language
@@ -31795,7 +31815,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
   function roomKbdLangPicker() {
     var kbd = roomEl('roomKbd');
     if (!kbd) return;
-    var old = kbd.querySelector('.room-kbd-langpick');
+    var host = roomEl('roomView') || document.body;
+    var old = host.querySelector('.room-kbd-langpick');
     if (old) { old.remove(); return; }
     var cur = roomKbdLang();
     var labels = { fa: 'فا', en: 'EN', ru: 'RU', ar: 'عر' };
@@ -31809,7 +31830,9 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         escapeHtmlLocal(ROOM_KBD_LAYOUTS[code].name) + '</span>' +
         (code === cur ? '<span class="kbd-lang-check">✓</span>' : '') + '</button>';
     }).join('');
-    kbd.appendChild(pop);
+    var kRect = kbd.getBoundingClientRect();
+    pop.style.bottom = Math.max(8, window.innerHeight - kRect.top + 8) + 'px';
+    host.appendChild(pop);
     try { haptic('medium'); } catch (eHap3) {}
     var dismiss = function (ev) {
       if (ev.target.closest && ev.target.closest('.room-kbd-langpick')) return;
@@ -32140,14 +32163,36 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             window.addEventListener('pointercancel', keyUp);
             return;
           }
-          roomKbdInsert(key);
           if (keyBtn.getAttribute('data-kbd-emoji')) {
-            try {
-              var rec = JSON.parse(localStorage.getItem('groveKbdEmojiRecent') || '[]') || [];
-              rec = [key].concat(rec.filter(function (x) { return x !== key; })).slice(0, 24);
-              localStorage.setItem('groveKbdEmojiRecent', JSON.stringify(rec));
-            } catch (eRecSave) {}
+            // v330: scrolling the emoji grid must not select an emoji.
+            // Insert only on release with (almost) no finger movement.
+            var emX = e.clientX, emY = e.clientY, emMoved = false;
+            var emMove = function (ev) {
+              if (Math.abs(ev.clientX - emX) > 10 || Math.abs(ev.clientY - emY) > 10) emMoved = true;
+            };
+            var emUp = function (ev) {
+              window.removeEventListener('pointermove', emMove);
+              window.removeEventListener('pointerup', emUp);
+              window.removeEventListener('pointercancel', emCancel);
+              if (emMoved || Math.abs(ev.clientX - emX) > 10 || Math.abs(ev.clientY - emY) > 10) return;
+              roomKbdInsert(key);
+              try {
+                var rec = JSON.parse(localStorage.getItem('groveKbdEmojiRecent') || '[]') || [];
+                rec = [key].concat(rec.filter(function (x) { return x !== key; })).slice(0, 24);
+                localStorage.setItem('groveKbdEmojiRecent', JSON.stringify(rec));
+              } catch (eRecSave) {}
+            };
+            var emCancel = function () {
+              window.removeEventListener('pointermove', emMove);
+              window.removeEventListener('pointerup', emUp);
+              window.removeEventListener('pointercancel', emCancel);
+            };
+            window.addEventListener('pointermove', emMove);
+            window.addEventListener('pointerup', emUp);
+            window.addEventListener('pointercancel', emCancel);
+            return;
           }
+          roomKbdInsert(key);
         }
         return;
       }
