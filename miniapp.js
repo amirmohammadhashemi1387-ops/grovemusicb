@@ -4439,7 +4439,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v323"';
+    const shellEtag = '"grove-shell-20261231v324"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -9365,7 +9365,7 @@ export function buildMiniAppHTML() {
     .room-chat-quote{display:block;width:100%;text-align:start;margin:2px 0 6px;padding:6px 9px;border-radius:10px;border:0;border-inline-start:3px solid var(--primary);background:rgba(255,255,255,.08);color:var(--text);cursor:pointer;font-size:12px;line-height:1.45}
     .room-chat-quote-name{font-weight:800;color:#7dd3fc}
     .room-chat-quote-text{display:block;opacity:.82;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .room-chat-msg.flash{outline:2px solid var(--primary);outline-offset:2px;box-shadow:0 0 0 6px color-mix(in srgb,var(--primary) 28%,transparent),0 4px 18px color-mix(in srgb,var(--primary) 45%,transparent);animation:roomChatFlash 2.2s ease .3s both}
+    .room-chat-msg.flash{outline:2px solid var(--primary);outline-offset:2px;box-shadow:0 0 0 6px color-mix(in srgb,var(--primary) 28%,transparent),0 4px 18px color-mix(in srgb,var(--primary) 45%,transparent);animation:roomChatFlash 2.2s ease both}
     @keyframes roomChatFlash{0%,60%{background:color-mix(in srgb,var(--primary) 62%,#1b1630)}100%{background:var(--surface,#1e1a30)}}
     .room-chat-msg.me.flash{animation-name:roomChatFlashMe}
     @keyframes roomChatFlashMe{0%,60%{background:color-mix(in srgb,#fff 48%,var(--primary))}100%{background:color-mix(in srgb,var(--primary) 72%,#123)}}
@@ -12641,7 +12641,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v323';
+      var base = '/app/app.js?v=20261231v324';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -31004,21 +31004,60 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     try { reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (eRm2) {}
     // A poll landing mid-jump must not snap back to the bottom.
     roomState.chatScrollToken = (roomState.chatScrollToken || 0) + 1;
-    roomState.chatJumpUntil = Date.now() + 1000;
-    try { list.scrollTo({ top: Math.max(0, top), behavior: reduceMotion ? 'auto' : 'smooth' }); }
-    catch (eSc) { list.scrollTop = Math.max(0, top); }
-    el.classList.remove('flash');
-    void el.offsetWidth; // restart the highlight even on repeat taps
-    el.classList.add('flash');
+    roomState.chatJumpUntil = Date.now() + 1800;
+    var targetTop = Math.max(0, top);
+    var startTop = list.scrollTop;
+    try { list.scrollTo({ top: targetTop, behavior: reduceMotion ? 'auto' : 'smooth' }); }
+    catch (eSc) { list.scrollTop = targetTop; }
+    // v324: the highlight clock starts on ARRIVAL, not on tap. Before,
+    // the flash was added immediately, so for a replied-to message far
+    // above, the smooth scroll consumed the bright hold phase and the
+    // message arrived already fading -- visibly dimmer than a nearby
+    // target that needed no scroll. Now both get the full bright phase.
+    var token = roomState.chatScrollToken;
     // v318: remember the target so a poll re-render cannot strip the
-    // Telegram-like color highlight before it finishes.
+    // Telegram-like color highlight before it finishes. chatFlashPending
+    // keeps polls from starting the flash early, mid-scroll.
     roomState.chatFlashId = Number(id) || 0;
-    roomState.chatFlashUntil = Date.now() + 2600;
+    roomState.chatFlashPending = token;
+    roomState.chatFlashUntil = Date.now() + 4200;
     clearTimeout(roomState.chatFlashTimer);
-    roomState.chatFlashTimer = setTimeout(function () {
-      el.classList.remove('flash');
-      if (roomState.chatFlashId === (Number(id) || 0)) roomState.chatFlashId = 0;
-    }, 2600);
+    var applyFlash = function () {
+      if (roomState.chatScrollToken !== token) return; // superseded by a newer jump
+      roomState.chatFlashPending = 0;
+      var node = roomEl('roomChatMsg-' + id) || el;
+      var lr = list.getBoundingClientRect();
+      var nr = node.getBoundingClientRect();
+      if (nr.bottom < lr.top || nr.top > lr.bottom) {
+        // Scroll was interrupted before the target became visible.
+        if (roomState.chatFlashId === (Number(id) || 0)) roomState.chatFlashId = 0;
+        return;
+      }
+      node.classList.remove('flash');
+      void node.offsetWidth; // restart the highlight even on repeat taps
+      node.classList.add('flash');
+      roomState.chatFlashUntil = Date.now() + 2400;
+      clearTimeout(roomState.chatFlashTimer);
+      roomState.chatFlashTimer = setTimeout(function () {
+        node.classList.remove('flash');
+        if (roomState.chatFlashId === (Number(id) || 0)) roomState.chatFlashId = 0;
+      }, 2400);
+    };
+    if (reduceMotion || Math.abs(targetTop - startTop) < 24) { applyFlash(); return true; }
+    var startedAt = Date.now();
+    var lastTop = list.scrollTop;
+    var lastMoveAt = startedAt;
+    var waitArrival = function () {
+      if (roomState.chatScrollToken !== token) return;
+      var now = Date.now();
+      var cur = list.scrollTop;
+      if (Math.abs(cur - lastTop) > 0.5) { lastTop = cur; lastMoveAt = now; }
+      var arrived = Math.abs(cur - targetTop) <= 2;
+      var settled = now - startedAt > 180 && now - lastMoveAt > 90;
+      if (arrived || settled || now - startedAt > 1600) { applyFlash(); return; }
+      requestAnimationFrame(waitArrival);
+    };
+    requestAnimationFrame(waitArrival);
     return true;
   }
   function roomQuoteJump(id) {
@@ -31197,7 +31236,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
             }
           });
         }
-        if (roomState.chatFlashId && Date.now() < (roomState.chatFlashUntil || 0)) {
+        if (roomState.chatFlashId && !roomState.chatFlashPending && Date.now() < (roomState.chatFlashUntil || 0)) {
           var flashNode = roomEl('roomChatMsg-' + roomState.chatFlashId);
           if (flashNode && !flashNode.classList.contains('flash')) flashNode.classList.add('flash');
         }
