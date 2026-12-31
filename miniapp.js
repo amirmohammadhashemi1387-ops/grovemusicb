@@ -3038,7 +3038,12 @@ export function isValidTranslationText(orig, translated, targetLang, songTitle, 
   return true;
 }
 
-const ART_ALLOWED_HOST_SUFFIXES = ['mzstatic.com', 'dzcdn.net', 'scdn.co', 'images.genius.com'];
+// Every cover CDN the five search sources return: iTunes, Deezer,
+// Spotify, Genius, YouTube (ytimg), YouTube Music (googleusercontent/
+// ggpht) and SoundCloud (sndcdn). Missing the last four made tracks
+// downloaded from YouTube/SoundCloud show coverless in the Mini App
+// even though artwork_url was stored and the bot card showed it.
+const ART_ALLOWED_HOST_SUFFIXES = ['mzstatic.com', 'dzcdn.net', 'scdn.co', 'images.genius.com', 'ytimg.com', 'sndcdn.com', 'googleusercontent.com', 'ggpht.com'];
 
 function normalizeArtworkUrl(rawUrl, size = 320) {
   let u;
@@ -18093,6 +18098,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       }
     };
     imgEl.onerror = function () {
+      // Proxy failed: retry the stored cover URL directly once
+      // before giving up to the default cover.
+      if (!imgEl.dataset.retriedDirect && /^https:\/\//i.test(raw)
+          && imgEl.getAttribute('src') !== raw) {
+        imgEl.dataset.retriedDirect = '1';
+        imgEl.src = raw;
+        return;
+      }
       if (imgEl.src !== DEFAULT_COVER) {
         imgEl.src = DEFAULT_COVER;
         imgEl.classList.add('loaded');
