@@ -4444,7 +4444,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v334"';
+    const shellEtag = '"grove-shell-20261231v335"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -9376,7 +9376,7 @@ export function buildMiniAppHTML() {
        bubble, holds briefly, then everything fades back to normal. */
     /* v331 cleaner highlight: one soft bright row + bright bubble, no gradient. */
     .room-chat-msg.flash{outline:none;box-shadow:0 1px 2px rgba(0,0,0,.28);transform:none;animation:roomChatFlash 2s ease both}
-    .room-chat-msg.flash::before{content:"";position:absolute;z-index:-1;top:-4px;bottom:-4px;left:50%;width:100vw;transform:translateX(-50%);pointer-events:none;background:color-mix(in srgb,#fff 34%,var(--primary));animation:roomChatFlashBackdrop 2s ease both}
+    .room-chat-msg.flash::before{content:"";position:absolute;z-index:-1;top:-4px;bottom:-4px;left:50%;width:100vw;transform:translateX(-50%);pointer-events:none;background:color-mix(in srgb,#fff 34%,var(--primary));filter:blur(5px);animation:roomChatFlashBackdrop 2s ease both}
     @keyframes roomChatFlashBackdrop{0%,55%{opacity:.5}100%{opacity:0}}
     @keyframes roomChatFlash{0%,55%{background:color-mix(in srgb,#fff 68%,var(--primary));color:#101828}100%{background:var(--surface,#1e1a30);color:var(--text)}}
     .room-chat-msg.me.flash{animation-name:roomChatFlashMe}
@@ -11409,7 +11409,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-view.room-chat-open .room-header,.room-view.room-chat-open .room-tabs{position:static;flex:none}
     .room-view.room-chat-open .room-body{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding-bottom:0}
     .room-view.room-chat-open .room-chat-page{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;transform:none;will-change:auto;animation:none;overflow:visible}
-    .room-view.room-chat-open .room-chat{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overflow-anchor:none;-webkit-mask-image:none;mask-image:none}
+    .room-view.room-chat-open .room-chat{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overflow-anchor:none;-webkit-mask-image:none;mask-image:none;touch-action:pan-y;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
     .room-view.room-chat-open .room-chat-composer{position:static;flex:none;transform:none;margin:6px 8px calc(var(--safe-bottom) + 8px);transition:margin .30s cubic-bezier(.22,1,.36,1)}
     .room-view.room-chat-open.kbd-open .room-chat-composer{margin-bottom:6px}
     .room-chat-input{caret-color:var(--primary)}
@@ -11441,7 +11441,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     .room-kbd-langpick{position:fixed;bottom:220px;left:50%;transform:translateX(-50%);width:min(280px,calc(100% - 16px));padding:6px;border-radius:16px;background:color-mix(in srgb,var(--surface,#241d3d) 94%,transparent);border:1px solid rgba(255,255,255,.16);box-shadow:0 14px 36px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.12);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);z-index:40;animation:roomKbdIn .18s cubic-bezier(.22,1,.36,1)}
     .room-kbd-langpick button{display:flex;align-items:center;gap:10px;width:100%;height:48px;border:0;border-radius:11px;background:transparent;color:var(--text,#fff);font-size:16px;font-weight:700;cursor:pointer;padding:0 14px;text-align:left;-webkit-tap-highlight-color:transparent}
     .room-kbd-langpick button:active{background:color-mix(in srgb,var(--primary) 55%,rgba(255,255,255,.14))}
-    .room-kbd-langpick button.active{background:color-mix(in srgb,var(--primary) 32%,rgba(255,255,255,.08))}
+    .room-kbd-langpick button.active{background:color-mix(in srgb,var(--primary) 26%,rgba(255,255,255,.06));-webkit-backdrop-filter:blur(8px) saturate(1.15);backdrop-filter:blur(8px) saturate(1.15)}
     .room-kbd-langpick .kbd-lang-code{font-size:12px;font-weight:800;opacity:.6;min-width:30px}
     .room-kbd-langpick .kbd-lang-check{margin-left:auto;color:var(--primary);font-size:18px}
     /* v331 clean reply animation: no bounce, icon follows the drag. */
@@ -12705,7 +12705,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v334';
+      var base = '/app/app.js?v=20261231v335';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -30799,6 +30799,7 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           });
         }
         var hasNewMessage = (room.chat || []).some(function (c) { return !roomEl('roomChatMsg-' + c.id); });
+        var hasNewOwnMessage = (room.chat || []).some(function (c) { return c.isMe && !roomEl('roomChatMsg-' + c.id); });
         Array.prototype.slice.call(existingChatList.children).forEach(function (node) {
           var mid = node.getAttribute && node.getAttribute('data-room-msg');
           if (!mid || !desired[mid]) node.remove();
@@ -30851,11 +30852,17 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
               '<button type="button" class="room-chat-reply-cancel" id="roomChatReplyCancel" aria-label="' + escapeHtmlLocal(t('roomCancelReply')) + '">\u00d7</button></div>');
           }
         }
-        if (roomState.chatJustOpened || hasNewMessage) {
+        // v335: never yank the list to the bottom on an ordinary poll.
+        // The old wasNearBottom branch re-pinned on every render, so
+        // trying to scroll up from near the bottom snapped straight
+        // back; and any new message pinned even while reading history.
+        // Pin only on entering chat, on your own new message, or when
+        // a new message arrives while already at the bottom.
+        if (roomState.chatJustOpened || hasNewOwnMessage ||
+            (hasNewMessage && wasNearBottom && Date.now() > (roomState.chatJumpUntil || 0))) {
           roomScrollChatToNewest(existingChatList, false);
           roomState.chatJustOpened = false;
-        } else if (wasNearBottom && Date.now() > (roomState.chatJumpUntil || 0)) existingChatList.scrollTop = existingChatList.scrollHeight;
-        else if (existingChatList.scrollTop !== prevScroll) existingChatList.scrollTop = prevScroll;
+        } else if (existingChatList.scrollTop !== prevScroll) existingChatList.scrollTop = prevScroll;
         var stablePickBox = roomEl('roomPickBox');
         if (stablePickBox) stablePickBox.style.display = 'none';
         roomState.chatBaseSig = chatBaseSig;
@@ -31755,29 +31762,23 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
     if (kbd) kbd.classList.toggle('open', roomState.kbdOpen);
     var rv = roomEl('roomView');
     if (rv) rv.classList.toggle('kbd-open', roomState.kbdOpen);
-    if (!roomState.kbdOpen) {
-      var clist = roomEl('roomChatList');
-      if (clist && clist.scrollHeight - clist.scrollTop - clist.clientHeight < 220) {
-        var cStart = Date.now();
-        var cStep = function () {
-          clist.scrollTop = clist.scrollHeight;
-          if (Date.now() - cStart < 340) requestAnimationFrame(cStep);
-        };
-        requestAnimationFrame(cStep);
-      }
+    // v335: one cancellable pin loop. A user scroll drag bumps
+    // chatPinToken, so the loop stops instead of fighting the finger
+    // and dragging the list back to the bottom for 340ms.
+    var pinList = roomEl('roomChatList');
+    if (pinList && pinList.scrollHeight - pinList.scrollTop - pinList.clientHeight < 220) {
+      var pinToken = (roomState.chatPinToken = (roomState.chatPinToken || 0) + 1);
+      var pinStart = Date.now();
+      var pinStep = function () {
+        if (roomState.chatPinToken !== pinToken || !pinList.isConnected) return;
+        pinList.scrollTop = pinList.scrollHeight;
+        if (Date.now() - pinStart < 340) requestAnimationFrame(pinStep);
+      };
+      requestAnimationFrame(pinStep);
     }
     if (roomState.kbdOpen) {
       var ci = roomEl('roomChatInput');
       if (ci && document.activeElement !== ci) ci.focus({ preventScroll: true });
-      var list = roomEl('roomChatList');
-      if (list && list.scrollHeight - list.scrollTop - list.clientHeight < 220) {
-        var pinStart = Date.now();
-        var pinStep = function () {
-          list.scrollTop = list.scrollHeight;
-          if (Date.now() - pinStart < 340) requestAnimationFrame(pinStep);
-        };
-        requestAnimationFrame(pinStep);
-      }
     }
   }
   function roomKbdInsert(text) {
@@ -31884,6 +31885,19 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
       pop.remove();
       window.removeEventListener('pointerdown', dismiss, true);
     };
+    // v335: the picker is appended to #roomView, outside #roomBody, so
+    // the delegated keyboard handler on #roomBody never saw its taps
+    // and every language button was dead. Handle selection directly
+    // on the picker (pointerdown, like the rest of the keyboard).
+    pop.addEventListener('pointerdown', function (ev) {
+      var btn = ev.target.closest && ev.target.closest('[data-kbd-langpick]');
+      if (!btn) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      window.removeEventListener('pointerdown', dismiss, true);
+      try { haptic('light'); } catch (eHap5) {}
+      roomKbdSetLang(btn.getAttribute('data-kbd-langpick'));
+    });
     setTimeout(function () { window.addEventListener('pointerdown', dismiss, true); }, 50);
   }
   function roomKbdAction(act, el) {
@@ -32277,7 +32291,38 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         }
         return;
       }
-      if (e.target.closest && e.target.closest('#roomChatList')) roomKbdSetOpen(false);
+      if (e.target.closest && e.target.closest('#roomChatList')) {
+        // v335: close the keyboard only on a TAP on the messages.
+        // Closing on pointerdown meant every attempt to scroll the
+        // messages first collapsed the keyboard, resized the list
+        // mid-gesture and made scrolling jump/fight. A drag (scroll
+        // or swipe-reply) keeps the keyboard and cancels any pin loop.
+        if (!roomState.kbdOpen || e.isPrimary === false) return;
+        var tapX = e.clientX, tapY = e.clientY, tapAt = Date.now(), tapMoved = false;
+        var tapMove = function (ev) {
+          if (Math.abs(ev.clientX - tapX) > 10 || Math.abs(ev.clientY - tapY) > 10) {
+            tapMoved = true;
+            roomState.chatPinToken = (roomState.chatPinToken || 0) + 1;
+            tapCleanup();
+          }
+        };
+        var tapUp = function (ev) {
+          tapCleanup();
+          if (tapMoved || ev.type === 'pointercancel') return;
+          if (Math.abs(ev.clientX - tapX) > 10 || Math.abs(ev.clientY - tapY) > 10) return;
+          if (Date.now() - tapAt > 600) return;
+          if (ev.target.closest && ev.target.closest('[data-room-quote]')) return;
+          roomKbdSetOpen(false);
+        };
+        var tapCleanup = function () {
+          window.removeEventListener('pointermove', tapMove);
+          window.removeEventListener('pointerup', tapUp);
+          window.removeEventListener('pointercancel', tapUp);
+        };
+        window.addEventListener('pointermove', tapMove);
+        window.addEventListener('pointerup', tapUp);
+        window.addEventListener('pointercancel', tapUp);
+      }
     }, true);
     // v263 reply-cancel must respond on touch-down, not after click:
     // focusing the composer starts keyboard/viewport motion and the
