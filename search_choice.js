@@ -3008,7 +3008,11 @@ export function createSearchChoice(deps) {
   // searched download is stored source='search', owner_id=user,
   // channel_msg_id NULL: visible to its owner, not in the public
   // channel library. Existing rows are reused (same file_id, or a
-  // visible title+artist row) and never overwritten.
+  // visible title+artist row); their metadata is not overwritten,
+  // except empty cover/album/genre are backfilled from this exact
+  // download's snapshot — a row first created without a cover (older
+  // download, channel/user row) otherwise stayed coverless in the
+  // Mini App forever even though the download card showed the cover.
   async function indexSearchSong(env, userId, snapshot, fileId) {
     try {
       if (!fileId || !env || !env.MY_DB) return null;
@@ -3016,15 +3020,36 @@ export function createSearchChoice(deps) {
       // the title+artist match, exactly as when they were serial.
       const [byFile, byName] = await Promise.all([
         env.MY_DB.prepare(
-          'SELECT rowid AS id FROM songs WHERE file_id=? LIMIT 1'
+          'SELECT rowid AS id, artwork_url, album, genre FROM songs WHERE file_id=? LIMIT 1'
         ).bind(String(fileId)).first().catch(() => null),
         env.MY_DB.prepare(
-          'SELECT rowid AS id FROM songs WHERE lower(title)=lower(?) AND lower(artist)=lower(?) AND file_id IS NOT NULL AND (channel_msg_id > 0 OR owner_id=?) ORDER BY CASE WHEN channel_msg_id > 0 THEN 0 ELSE 1 END, rowid DESC LIMIT 1'
+          'SELECT rowid AS id, artwork_url, album, genre FROM songs WHERE lower(title)=lower(?) AND lower(artist)=lower(?) AND file_id IS NOT NULL AND (channel_msg_id > 0 OR owner_id=?) ORDER BY CASE WHEN channel_msg_id > 0 THEN 0 ELSE 1 END, rowid DESC LIMIT 1'
         ).bind(String(snapshot.title || ''), String(snapshot.artist || ''),
           Number(userId) || 0).first().catch(() => null)
       ]);
-      if (byFile && Number(byFile.id) > 0) return Number(byFile.id);
-      if (byName && Number(byName.id) > 0) return Number(byName.id);
+      const existing = (byFile && Number(byFile.id) > 0) ? byFile
+        : (byName && Number(byName.id) > 0) ? byName : null;
+      if (existing) {
+        const cover = upgradeCoverUrl(snapshot.cover_url);
+        // Same file_id: the displayed cover is this file's cover, so
+        // it also replaces a different stored one. Title+artist reuse
+        // may be another copy, so there only an empty cover is filled.
+        const artwork = (existing === byFile && cover)
+          ? cover : (String(existing.artwork_url || '').trim() || cover);
+        const album = String(existing.album || '').trim()
+          || String(snapshot.album || '');
+        const genre = String(existing.genre || '').trim()
+          || String(snapshot.genre || '');
+        if (artwork !== String(existing.artwork_url || '')
+            || album !== String(existing.album || '')
+            || genre !== String(existing.genre || '')) {
+          await env.MY_DB.prepare(
+            'UPDATE songs SET artwork_url=?, album=?, genre=? WHERE rowid=?'
+          ).bind(artwork, album, genre, Number(existing.id))
+            .run().catch(() => null);
+        }
+        return Number(existing.id);
+      }
       const title = String(snapshot.title || 'Unknown Title');
       const artist = String(snapshot.artist || 'Unknown Artist');
       const album = String(snapshot.album || '');
@@ -3058,7 +3083,7 @@ export function createSearchChoice(deps) {
       catch (e) { appUrl = ''; }
     }
     if (!appUrl && env && env.APP_URL) {
-      appUrl = String(env.APP_URL).replace(/\/+$/, '') + '/app?v=20261231v331&lang='
+      appUrl = String(env.APP_URL).replace(/\/+$/, '') + '/app?v=20261231v332&lang='
         + encodeURIComponent(lang) + (songId ? '&song=' + songId : '');
     }
     return appUrl;

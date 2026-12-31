@@ -1049,7 +1049,7 @@ async function signMiniAppUid(uid, botToken) {
 async function buildMiniAppUrl(origin, lang, userId, env, songId = null, tab = null, extraParams = null) {
   const safeLang = ['fa', 'en', 'ru', 'ar'].includes(String(lang || '')) ? lang : 'fa';
   const configuredOrigin = env && (env.APP_URL || env.WORKER_URL) ? String(env.APP_URL || env.WORKER_URL).replace(/\/+$/, '') : '';
-  let url = (configuredOrigin || origin) + '/app?v=20261231v331&lang=' + encodeURIComponent(safeLang);
+  let url = (configuredOrigin || origin) + '/app?v=20261231v332&lang=' + encodeURIComponent(safeLang);
   const cleanUid = userId != null ? String(userId).trim() : '';
   if (cleanUid && cleanUid !== 'guest') {
     url += '&uid=' + encodeURIComponent(cleanUid);
@@ -3280,7 +3280,21 @@ async function saveSongToIndex(fileId, title, artist, msgId, env, album, genre, 
     const sameOwnerUserUpload = incomingSource === 'user' && existingSource === 'user'
       && opts.ownerId != null && ex.owner_id != null
       && Number(ex.owner_id) === Number(opts.ownerId);
-    if (!sameOwnerUserUpload) return Number(ex.id) || null;
+    if (!sameOwnerUserUpload) {
+      // Reuse must not leave the Mini App coverless: fill only empty
+      // cover/album/genre from the incoming exact metadata, never
+      // overwrite curated values or any other field.
+      const fillArt = String(ex.artwork_url || '').trim() || String(artwork || '').trim();
+      const fillAlbum = String(ex.album || '').trim() || String(album || '').trim();
+      const fillGenre = String(ex.genre || '').trim() || String(genre || '').trim();
+      if (fillArt !== String(ex.artwork_url || '')
+          || fillAlbum !== String(ex.album || '')
+          || fillGenre !== String(ex.genre || '')) {
+        await env.MY_DB.prepare('UPDATE songs SET artwork_url=?,album=?,genre=? WHERE file_id=?')
+          .bind(fillArt, fillAlbum, fillGenre, fileId).run().catch(() => null);
+      }
+      return Number(ex.id) || null;
+    }
   }
   const al = (album && String(album).trim()) || ((ex && ex.album) || '');
   const rawG = (genre && String(genre).trim()) || ((ex && ex.genre) || '');
