@@ -1496,14 +1496,35 @@ export function createSearchChoice(deps) {
   // Recognition across ALL backends: a fast 200 {found:false} from the
   // first server must not end the search (video audio often fails on
   // one recognizer and hits on another — Altare also has AudD/STT).
-  // Staggered launch (next after 6s or on fast settle), first found
-  // wins, not-found only after every backend answered.
+  // Exact mode launches every backend at once (hit rate unchanged),
+  // but no longer WAITS for every backend once the answer is settled:
+  // each backend already majority-votes its own segments, so two
+  // independent backends agreeing on title+artist is consensus and
+  // finishes immediately; a single hit finishes after a short grace
+  // with no conflicting hit. Previously the slowest sleeping backend
+  // (Ample/sandbox, up to the 150s timeout) dictated recognition time
+  // even when the primary pair had already agreed. Not-found still
+  // requires every backend to answer (or the hard cap), so the
+  // not-found rate does not change. STT transcript hits are weak:
+  // they never trigger early exit and lose ties to real recognizers.
+  function recVoteKey(h) {
+    const norm = v => String(v || '').toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
+    return norm(h.artist) + '|' + norm(h.title);
+  }
   async function backendRecognize(env, mediaUrl, mode) {
     const { backends } = backendConfig(env);
     if (!backends.length) return null;
+    const num = (v, d) => {
+      const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : d;
+    };
+    const graceMs = num(env && env.GROVE_REC_GRACE_MS, 7000);
+    const conflictCapMs = num(env && env.GROVE_REC_CONFLICT_MS, 25000);
+    const hardCapMs = num(env && env.GROVE_REC_HARD_MS, 100000);
     const controllers = backends.map(() => new AbortController());
     return await new Promise(resolve => {
-      let done = false, launched = 0, settled = 0, notFound = null; const exactHits = [];
+      let done = false, launched = 0, settled = 0, notFound = null;
+      const exactHits = [];
       const timers = [];
       const finish = val => {
         if (done) return; done = true;
@@ -1511,30 +1532,89 @@ export function createSearchChoice(deps) {
         controllers.forEach(c => { try { c.abort(); } catch (e) {} });
         resolve(val);
       };
+      const strongHits = () => exactHits.filter(h => h.method !== 'stt');
+      const finishBest = () => {
+        const counts = {};
+        exactHits.forEach(h => {
+          const k = recVoteKey(h);
+          counts[k] = (counts[k] || 0) + 1;
+        });
+        const ranked = exactHits.slice().sort((a, b) =>
+          (counts[recVoteKey(b)] || 0) - (counts[recVoteKey(a)] || 0) ||
+          ((b.method !== 'stt' ? 1 : 0) - (a.method !== 'stt' ? 1 : 0)) ||
+          ((b.audio_features ? 1 : 0) - (a.audio_features ? 1 : 0)));
+        const best = ranked[0];
+        const withFeat = ranked.find(h => h.audio_features);
+        if (!best.audio_features && withFeat) {
+          best.audio_features = withFeat.audio_features;
+        }
+        best.exact_votes = counts[recVoteKey(best)];
+        finish(best);
+      };
+      // After a hit: consensus (2 agreeing) finishes at once; one hit
+      // with no conflict finishes after the grace; conflicting hits
+      // wait for a second vote, all-settled, or the conflict cap.
+      let graceTimer = null, conflictTimer = null;
+      const armEarlyExit = () => {
+        if (done || mode !== 'exact') return;
+        const strong = strongHits();
+        if (!strong.length) return;
+        const counts = {};
+        strong.forEach(h => {
+          const k = recVoteKey(h);
+          counts[k] = (counts[k] || 0) + 1;
+        });
+        const top = Math.max(...Object.values(counts));
+        const distinct = Object.keys(counts).length;
+        const hasFeatures = strong.some(h => h.audio_features);
+        if (top >= 2 && (hasFeatures || settled >= launched)) {
+          finishBest(); return;
+        }
+        if (top >= 2 && !graceTimer) {
+          // Consensus but no audio features yet: brief wait for a
+          // features-carrying hit (exact-version matching uses them).
+          graceTimer = setTimeout(() => { if (!done) finishBest(); },
+            Math.min(graceMs, 4000));
+          timers.push(graceTimer);
+          return;
+        }
+        if (distinct === 1 && !graceTimer) {
+          graceTimer = setTimeout(() => { if (!done) finishBest(); },
+            graceMs);
+          timers.push(graceTimer);
+        }
+        if (distinct > 1 && top < 2) {
+          if (graceTimer) { clearTimeout(graceTimer); graceTimer = null; }
+          if (!conflictTimer) {
+            conflictTimer = setTimeout(() => { if (!done) finishBest(); },
+              conflictCapMs);
+            timers.push(conflictTimer);
+          }
+        }
+      };
+      timers.push(setTimeout(() => {
+        if (done) return;
+        if (exactHits.length) finishBest();
+        else finish(notFound);
+      }, hardCapMs));
       const launch = i => {
         if (done || i >= backends.length || i < launched) return;
         launched = i + 1;
         if (i + 1 < backends.length) {
-          timers.push(setTimeout(() => launch(i + 1), mode === 'exact' ? 0 : 6000));
+          timers.push(setTimeout(() => launch(i + 1),
+            mode === 'exact' ? 0 : 6000));
         }
         (async () => {
           const b = backends[i];
           const launchT0 = Date.now();
           try {
+            // Wake ping fire-and-forget: the POST itself wakes a
+            // sleeping app; awaiting /health first added a full
+            // round trip (~1s) before every recognition attempt.
             if (i > 0 || b.url.includes('.ample.run')
-                || b.url.includes('.instabox.tech')) {
-              try {
-                // Wake ping is bounded: exact mode waits for every
-                // backend, so a stalled health check must not stall
-                // recognition indefinitely.
-                await Promise.race([
-                  fetchFn(b.url + '/health',
-                    { method: 'GET', signal: controllers[i].signal }),
-                  new Promise(r => setTimeout(r, 20000))]);
-              } catch (e) { if (done) return; }
-            }
+                || b.url.includes('.instabox.tech')) wakePing(b);
             const timer = setTimeout(() => {
-              try { controllers[i].abort(); } catch (e) {} }, 150000);
+              try { controllers[i].abort(); } catch (e) {} }, hardCapMs);
             timers.push(timer);
             let resp, rec;
             try {
@@ -1553,10 +1633,15 @@ export function createSearchChoice(deps) {
                 logStage('recognize_backend', launchT0,
                   'winner=' + (i + 1) + ' method=' + (rec.method || ''));
                 if (mode !== 'exact') { finish(rec); return; }
-                // Exact: collect votes/features from every backend;
-                // majority title wins, features from first exact hit.
                 exactHits.push(rec);
                 if (!notFound) notFound = rec;
+                settled++;
+                armEarlyExit();
+                if (done) return;
+                if (settled >= launched && launched >= backends.length) {
+                  finishBest(); return;
+                }
+                return;
               } else if (!notFound) notFound = rec;
             }
           } catch (e) { if (done) return; }
@@ -1564,26 +1649,52 @@ export function createSearchChoice(deps) {
           if (settled < launched) return;
           if (launched < backends.length) { launch(launched); return; }
           if (mode === 'exact' && exactHits.length) {
-            const counts = {};
-            exactHits.forEach(h => {
-              const k = (h.artist || '') + '|' + (h.title || '');
-              counts[k] = (counts[k] || 0) + 1;
-            });
-            exactHits.sort((a, b) =>
-              (counts[(b.artist || '') + '|' + (b.title || '')] || 0) -
-              (counts[(a.artist || '') + '|' + (a.title || '')] || 0) ||
-              ((b.audio_features ? 1 : 0) - (a.audio_features ? 1 : 0)));
-            const best = exactHits[0];
-            const withFeat = exactHits.find(h => h.audio_features);
-            if (!best.audio_features && withFeat) best.audio_features = withFeat.audio_features;
-            best.exact_votes = counts[(best.artist || '') + '|' + (best.title || '')];
-            finish(best); return;
+            finishBest(); return;
           }
           finish(notFound); // null only when every backend errored
         })();
       };
       launch(0);
     });
+  }
+
+  // Last-resort recognizer the search path never used: the Apify
+  // Shazam actor already configured for channel posting. Runs ONLY
+  // when every backend missed/errored, so success-path latency and
+  // quota use are unchanged; it only turns some not-founds (e.g.
+  // short reels whose segments all miss) into identifications.
+  async function apifyRecognize(env, mediaUrl) {
+    const tokens = String((env && env.APIFY_TOKENS) || '')
+      .split(',').map(t => t.trim()).filter(Boolean);
+    for (const token of tokens) {
+      try {
+        const init = {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ audioUrl: mediaUrl })
+        };
+        if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+          init.signal = AbortSignal.timeout(30000);
+        }
+        const r = await fetchFn(
+          'https://api.apify.com/v2/acts/dev00~shazam-song-recognition-api'
+          + '/run-sync-get-dataset-items?token='
+          + encodeURIComponent(token) + '&timeout=60', init);
+        if (!r.ok) continue;
+        const items = await r.json().catch(() => null);
+        const song = Array.isArray(items) ? items[0] : null;
+        const title = String((song && (song.title || song.name)) || '')
+          .trim();
+        if (!title) return null; // actor answered: genuine no-match
+        const artist = String(song.artist || song.artist_name
+          || song.subtitle
+          || (song.artists && song.artists[0] && song.artists[0].name)
+          || '').trim();
+        return { ok: true, found: true, method: 'apify_shazam',
+          title, artist, audio_features: null };
+      } catch (e) { /* try next token */ }
+    }
+    return null;
   }
 
   // Cache/wake warming: after a search, ping every backend health in
@@ -2067,6 +2178,10 @@ export function createSearchChoice(deps) {
         rec = await backendRecognize(env, mediaUrl, mode);
       }
     } catch (e) { rec = null; }
+    if (!rec || !rec.found || !String(rec.title || '').trim()) {
+      const apify = await apifyRecognize(env, mediaUrl).catch(() => null);
+      if (apify) rec = apify;
+    }
     logStage('recognize', recT0, 'ok=' + (rec ? 1 : 0));
 
     if (!rec) {
@@ -2860,7 +2975,7 @@ export function createSearchChoice(deps) {
       catch (e) { appUrl = ''; }
     }
     if (!appUrl && env && env.APP_URL) {
-      appUrl = String(env.APP_URL).replace(/\/+$/, '') + '/app?v=20261231v320&lang='
+      appUrl = String(env.APP_URL).replace(/\/+$/, '') + '/app?v=20261231v321&lang='
         + encodeURIComponent(lang) + (songId ? '&song=' + songId : '');
     }
     return appUrl;

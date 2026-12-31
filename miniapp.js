@@ -4439,7 +4439,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v320"';
+    const shellEtag = '"grove-shell-20261231v321"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -12641,7 +12641,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v320';
+      var base = '/app/app.js?v=20261231v321';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13878,8 +13878,21 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         var visCandidates = [vvRaw, innerH].filter(function (x) { return x > 200; });
         var vvH = visCandidates.length ? Math.min.apply(null, visCandidates) : 0;
         var chatFocused = !!(document.activeElement && document.activeElement.id === 'roomChatInput');
-        if (!chatFocused && vvH) window.__groveStableH = Math.max(tgStable || 0, vvH);
-        var baseline = Math.max(window.__groveStableH || 0, tgStable || 0, vvH || 0);
+        // v321 ROOT FIX (video 2026-12-31 11:39, frame-measured): TG
+        // viewportStableHeight lives in a different coordinate space
+        // than the WebView layout viewport (it includes area outside
+        // the mini-app box, ~56px on Lyc's phone). Mixing it into the
+        // baseline inflated every keyboard measurement by that amount:
+        // the composer landed attached at t+0.40s, then the settle
+        // correction jumped it ~58px ABOVE the keyboard, and on close
+        // layoutShrink never fell below 24 (56px residue) so the
+        // expand-fall never fired -- composer hung ~200ms after the
+        // keyboard was gone, then dropped in steps. Baseline is now
+        // WebView-only; TG stable is tracked against its OWN full
+        // height for the shrunk/full signals below.
+        if (!chatFocused && vvH > 300) window.__groveStableH = vvH;
+        if (!chatFocused && tgStable > 300) window.__groveTgStableFull = Math.max(window.__groveTgStableFull || 0, tgStable);
+        var baseline = Math.max(window.__groveStableH || 0, vvH || 0);
         var kb = baseline && vvH ? Math.max(0, Math.round(baseline - vvH)) : 0;
         // v288 best practice (visualViewport keyboard tracking): the
         // keyboard inset is layout height minus the visual viewport's
@@ -13938,10 +13951,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // differs. Composer bottom offset therefore follows exactly
         // one curve on open and close, attached to the keyboard.
         var estKb = window.__groveKbH || 0;
-        try { estKb = estKb || Number(localStorage.getItem('groveKbH')) || 0; } catch (eCk) {}
-        if (!(estKb >= 200 && estKb <= 500)) estKb = Math.round(Math.max(260, Math.min(380, (baseline || 700) * 0.40)));
-        if (chatFocused && kb > 24 && tgStable > 300 && baseline - tgStable > 100 && layoutShrink > 24) {
-          window.__groveKbH = kb; try { localStorage.setItem('groveKbH', String(kb)); } catch (eSk) {}
+        try { estKb = estKb || Number(localStorage.getItem('groveKbH2')) || 0; } catch (eCk) {} // v321: new key; old groveKbH may hold the inflated height
+        if (!(estKb >= 200 && estKb <= 500)) estKb = Math.round(Math.max(240, Math.min(380, (baseline || 700) * 0.35))); // v321: 0.35*735=257 ~ measured 255; 0.40 overshot first open
+        if (chatFocused && layoutShrink > 24 && kb > 24 && Math.abs(kb - layoutShrink) <= 32) {
+          // v321: cache the native layout shrink (ground truth for a
+          // resize keyboard), never a cross-coordinate measurement.
+          window.__groveKbH = layoutShrink; try { localStorage.setItem('groveKbH2', String(layoutShrink)); } catch (eSk) {}
         }
         var wasKbFocused = !!window.__groveKbWasFocused;
         window.__groveKbWasFocused = chatFocused;
@@ -14151,10 +14166,10 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // 80+340 rose well before the keyboard appeared.
         var kbOpenDelay = 160;
         var kbOpenDur = 220;
-        var kbStableShrunk = !!(tgStable > 300 && baseline - tgStable > 100);
+        var kbStableShrunk = !!(tgStable > 300 && (window.__groveTgStableFull || 0) - tgStable > 100);
         var kbEasedNow = function (a) { return kbAnimPos(a, nowKbAnim); };
         if (window.__groveKbExpandFall) { window.__groveKbExpandFall = false; if (!(window.__groveKbAnim && window.__groveKbAnim.to === 0)) startKbAnim(0, 200, 0); }
-        if (curTotal > 24 && tgStable >= baseline - 2 && (layoutShrink > 24 || prevShrink > 24) && !(window.__groveKbAnim && window.__groveKbAnim.to === 0) && (chatFocused || wasKbFocused) && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 500)) {
+        if (curTotal > 24 && tgStable > 300 && (window.__groveTgStableFull || 0) > 300 && tgStable >= (window.__groveTgStableFull || 0) - 2 && (layoutShrink > 24 || prevShrink > 24) && !(window.__groveKbAnim && window.__groveKbAnim.to === 0) && (chatFocused || wasKbFocused) && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 500)) {
           if (window.__groveKbAnim) { curTotal = kbEasedNow(window.__groveKbAnim); window.__groveKbTotal = curTotal; }
           window.__groveKbClosedAt = nowKbAnim;
           window.__groveKbBlurAt = nowKbAnim;
@@ -14183,8 +14198,8 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           curTotal = kbAnimPos(a, nowKbAnim);
           if (nowKbAnim >= a.start + a.delay + a.dur) window.__groveKbAnim = null;
           window.__groveKbTotal = curTotal;
-        } else if (chatFocused && !kbJustClosed && kb > 24 && Math.abs(kb - curTotal) > 2 && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt > 400) {
-          startKbAnim(kb, 200, 0);
+        } else if (chatFocused && !kbJustClosed && kb > 24 && Math.abs((layoutShrink > 24 ? layoutShrink : kb) - curTotal) > 2 && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt > 400) {
+          startKbAnim(layoutShrink > 24 ? layoutShrink : kb, 200, 0);
           curTotal = window.__groveKbTotal || curTotal;
         } else if (!chatFocused && curTotal !== 0 && !window.__groveKbAnim && !window.__groveKbHold) {
           curTotal = 0; window.__groveKbTotal = 0;
