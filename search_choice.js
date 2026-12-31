@@ -1549,7 +1549,12 @@ export function createSearchChoice(deps) {
           ((b.method !== 'stt' ? 1 : 0) - (a.method !== 'stt' ? 1 : 0)) ||
           ((b.audio_features ? 1 : 0) - (a.audio_features ? 1 : 0)));
         const best = ranked[0];
-        const withFeat = ranked.find(h => h.audio_features);
+        // Features describe the exact version heard (tempo/pitch):
+        // only borrow them from a hit that voted for the SAME
+        // title+artist, never from a conflicting version's hit.
+        const bestKey = recVoteKey(best);
+        const withFeat = ranked.find(h =>
+          recVoteKey(h) === bestKey && h.audio_features);
         if (!best.audio_features && withFeat) {
           best.audio_features = withFeat.audio_features;
         }
@@ -1571,7 +1576,10 @@ export function createSearchChoice(deps) {
         });
         const top = Math.max(...Object.values(counts));
         const distinct = Object.keys(counts).length;
-        const hasFeatures = strong.some(h => h.audio_features);
+        const topKey = Object.keys(counts)
+          .sort((a, b) => counts[b] - counts[a])[0];
+        const hasFeatures = strong.some(h =>
+          recVoteKey(h) === topKey && h.audio_features);
         if (top >= 2 && (hasFeatures || settled >= launched)) {
           finishBest(); return;
         }
@@ -3083,7 +3091,7 @@ export function createSearchChoice(deps) {
       catch (e) { appUrl = ''; }
     }
     if (!appUrl && env && env.APP_URL) {
-      appUrl = String(env.APP_URL).replace(/\/+$/, '') + '/app?v=20261231v333&lang='
+      appUrl = String(env.APP_URL).replace(/\/+$/, '') + '/app?v=20261231v334&lang='
         + encodeURIComponent(lang) + (songId ? '&song=' + songId : '');
     }
     return appUrl;
