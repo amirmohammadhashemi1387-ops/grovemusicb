@@ -4439,7 +4439,7 @@ export async function handleMiniApp(req, env, ctx) {
     // v143: shell carries all CSS, so it must revalidate on every open
     // (ETag makes that a cheap 304 when unchanged). The old max-age+SWR
     // served stale UI for minutes after a deploy ("not fixed" reports).
-    const shellEtag = '"grove-shell-20261231v321"';
+    const shellEtag = '"grove-shell-20261231v322"';
     const shellHeaders = {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -11336,7 +11336,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
        A mask over the scrolling list can force repaint work during IME
        travel; the room body still hard-clips messages under the tabs. */
     .room-view.room-chat-open .room-chat-page{transform:translateZ(0);isolation:isolate}
-    .room-view.room-chat-open.kb-moving .room-chat{-webkit-mask-image:none;mask-image:none}
+    .room-view.room-chat-open.kb-moving .room-chat,.room-view.room-chat-open.kb-open .room-chat{-webkit-mask-image:none;mask-image:none}
     @media (prefers-reduced-motion:reduce){.room-view.room-chat-open{transition:none}.room-chat-msg.msg-enter{animation:none}}
 
     /* v238 glass lyrics perf: one cheap backdrop blur (dock only, 12px),
@@ -12641,7 +12641,7 @@ html,body,.sheet-body,.full-player,.channel-gate,.lyrics-content,.pl-detail-scro
     (function () {
       var attempt = 0;
       var maxAttempts = 6;
-      var base = '/app/app.js?v=20261231v321';
+      var base = '/app/app.js?v=20261231v322';
       var retryDelays = [450, 900, 1600, 2800, 4500];
       function showRetryButton() {
         var box = document.getElementById('groveBootError');
@@ -13890,7 +13890,22 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // keyboard was gone, then dropped in steps. Baseline is now
         // WebView-only; TG stable is tracked against its OWN full
         // height for the shrunk/full signals below.
-        if (!chatFocused && vvH > 300) window.__groveStableH = vvH;
+        // v322 ROOT FIX (video 2026-12-31 11:44): the baseline was
+        // overwritten by any unfocused sync, including the transient
+        // ~691px viewport mid-close (blur lands before the native
+        // expand finishes). The next open then measured shrink
+        // against 691 instead of 735, under-lifted the composer by
+        // ~44px and left its lower half overlapped by the keyboard
+        // (frames 2.70-3.45s), even though the first open was fine.
+        // The stable height is a maximum, like tgStableFull; it only
+        // resets on a real width change (rotation) or a collapsed
+        // mini-app, never on a transient shrunken viewport.
+        if (!chatFocused && vvH > 300) {
+          var kbCollapsed = (typeof TG !== 'undefined' && TG && TG.isExpanded === false);
+          if (kbCollapsed || (window.__groveStableW && Math.abs(layoutW - window.__groveStableW) > 40)) window.__groveStableH = vvH;
+          else window.__groveStableH = Math.max(window.__groveStableH || 0, vvH);
+          window.__groveStableW = layoutW;
+        }
         if (!chatFocused && tgStable > 300) window.__groveTgStableFull = Math.max(window.__groveTgStableFull || 0, tgStable);
         var baseline = Math.max(window.__groveStableH || 0, vvH || 0);
         var kb = baseline && vvH ? Math.max(0, Math.round(baseline - vvH)) : 0;
@@ -13951,12 +13966,12 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         // differs. Composer bottom offset therefore follows exactly
         // one curve on open and close, attached to the keyboard.
         var estKb = window.__groveKbH || 0;
-        try { estKb = estKb || Number(localStorage.getItem('groveKbH2')) || 0; } catch (eCk) {} // v321: new key; old groveKbH may hold the inflated height
+        try { estKb = estKb || Number(localStorage.getItem('groveKbH3')) || 0; } catch (eCk) {} // v321: new key; old groveKbH may hold the inflated height
         if (!(estKb >= 200 && estKb <= 500)) estKb = Math.round(Math.max(240, Math.min(380, (baseline || 700) * 0.35))); // v321: 0.35*735=257 ~ measured 255; 0.40 overshot first open
         if (chatFocused && layoutShrink > 24 && kb > 24 && Math.abs(kb - layoutShrink) <= 32) {
           // v321: cache the native layout shrink (ground truth for a
           // resize keyboard), never a cross-coordinate measurement.
-          window.__groveKbH = layoutShrink; try { localStorage.setItem('groveKbH2', String(layoutShrink)); } catch (eSk) {}
+          window.__groveKbH = layoutShrink; try { localStorage.setItem('groveKbH3', String(layoutShrink)); } catch (eSk) {}
         }
         var wasKbFocused = !!window.__groveKbWasFocused;
         window.__groveKbWasFocused = chatFocused;
@@ -14198,8 +14213,14 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
           curTotal = kbAnimPos(a, nowKbAnim);
           if (nowKbAnim >= a.start + a.delay + a.dur) window.__groveKbAnim = null;
           window.__groveKbTotal = curTotal;
-        } else if (chatFocused && !kbJustClosed && kb > 24 && Math.abs((layoutShrink > 24 ? layoutShrink : kb) - curTotal) > 2 && window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt > 400) {
-          startKbAnim(layoutShrink > 24 ? layoutShrink : kb, 200, 0);
+        } else if (chatFocused && !kbJustClosed && kb > 24 && Math.abs((layoutShrink > 24 ? layoutShrink : kb) - curTotal) > 2 && (!window.__groveKbFocusAt || nowKbAnim - window.__groveKbFocusAt > 400 || (layoutShrink > 24 ? layoutShrink : kb) > curTotal + 24)) {
+          // v322 self-heal: a focused input with a measured shrink
+          // larger than the current lift means the composer is
+          // overlapped by the keyboard right now (missed focus edge,
+          // stale focus timestamp, or a corrupted estimate). Correct
+          // immediately instead of waiting for a focus-age gate that
+          // may never pass on a re-open.
+          startKbAnim(layoutShrink > 24 ? layoutShrink : kb, (layoutShrink > 24 ? layoutShrink : kb) > curTotal + 24 ? 160 : 200, 0);
           curTotal = window.__groveKbTotal || curTotal;
         } else if (!chatFocused && curTotal !== 0 && !window.__groveKbAnim && !window.__groveKbHold) {
           curTotal = 0; window.__groveKbTotal = 0;
@@ -14263,7 +14284,11 @@ const MINIAPP_CLIENT_JS = String.raw`(function miniAppClientBundle() {
         window.__groveKbCur = { kb: targetKb, vvh: targetVvh, kbPad: targetKbPad };
         if (chatView0) { chatView0.classList.remove('kb-anim'); chatView0.classList.toggle('kb-open', targetKbPad > 0); chatView0.classList.toggle('kb-moving', !!window.__groveKbAnim); }
         applyKbFrame(targetKb, targetVvh, targetKbPad);
-        if ((curTotal > 0 || window.__groveKbAnim) && chatView0) {
+        // v322: keep the watchdog alive while the input is focused
+        // and a keyboard is measured/expected, even if curTotal
+        // wrongly sits at 0 -- otherwise no sync ever runs to lift
+        // the composer out from behind the keyboard.
+        if ((curTotal > 0 || window.__groveKbAnim || (chatFocused && (kb > 24 || (window.__groveKbFocusAt && nowKbAnim - window.__groveKbFocusAt < 2000)))) && chatView0) {
           if (!window.__groveKbWatch) window.__groveKbWatch = setInterval(function () { syncVisualViewportVars(); }, 60);
         } else if (window.__groveKbWatch) { clearInterval(window.__groveKbWatch); window.__groveKbWatch = null; }
         if (window.__groveKbAnim && !window.__groveKbAnimTimer) { var kbAnimEnd = window.__groveKbAnim.start + window.__groveKbAnim.delay + window.__groveKbAnim.dur - nowKbAnim; window.__groveKbAnimTimer = setTimeout(function () { window.__groveKbAnimTimer = null; syncVisualViewportVars(); }, Math.max(30, kbAnimEnd + 20)); }
